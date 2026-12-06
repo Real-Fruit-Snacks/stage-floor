@@ -6,6 +6,7 @@ import {
   COLS,
   DESKS,
   findAStar,
+  isValidEditorPropPlacement,
   ROWS,
   VH,
   VW,
@@ -17,14 +18,36 @@ import {
   drawBullpenDesk,
   drawChairBackrestInFront,
   drawChairSeat,
+  drawConferenceRoomSuite,
+  drawCopier,
   drawDirectorExecutiveDesk,
+  drawEditorProp,
+  drawEspressoNook,
   drawExecChairBehind,
+  drawFicusTree,
   drawReceptionDesk,
+  drawStaticRoomAnimations,
   drawStaticRoomBase,
-  getWorldPalette
+  getWorldPalette,
+  STATIC_PLANTS
 } from "../engine/worlds";
 import { playStudioTone } from "../engine/audio";
 import { AgentPortrait } from "./AgentPortrait";
+
+type AgentJob =
+  | { type: "walk-points"; pts: Point2D[]; idx: number; unseatOnStart?: boolean; seatOnEnd?: boolean }
+  | {
+      type: "astar";
+      gx: number;
+      gy: number;
+      endFace?: FacingDir;
+      endBubble?: string;
+      onArrive?: () => void;
+      pts?: Point2D[];
+      idx?: number;
+    }
+  | { type: "wait"; left: number; state?: AgentState; face?: FacingDir }
+  | { type: "go-home"; pts?: Point2D[]; idx?: number; returnPts?: Point2D[]; returnIdx?: number };
 
 interface AgentSim {
   id: string;
@@ -34,12 +57,7 @@ interface AgentSim {
   seated: boolean;
   state: AgentState;
   holdingCoffee: boolean;
-  jobs: Array<
-    | { type: "unseat"; tx: number; ty: number }
-    | { type: "astar"; gx: number; gy: number; endFace?: FacingDir; endBubble?: string; pts?: Point2D[]; idx?: number }
-    | { type: "wait"; left: number; state?: AgentState; face?: FacingDir }
-    | { type: "go-home"; pts?: Point2D[]; idx?: number }
-  >;
+  jobs: AgentJob[];
   lastPath: Point2D[];
   overrideBubble?: string;
   bubbleUntil?: number;
@@ -96,6 +114,16 @@ interface Props {
   onToast: (msg: string) => void;
 }
 
+function drawCrispRectOutline(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string) {
+  const rx = Math.round(x);
+  const ry = Math.round(y);
+  ctx.fillStyle = color;
+  ctx.fillRect(rx, ry, w, 1);
+  ctx.fillRect(rx, ry + h - 1, w, 1);
+  ctx.fillRect(rx, ry, 1, h);
+  ctx.fillRect(rx + w - 1, ry, 1, h);
+}
+
 export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function StudioFloorCanvas(
   {
     agents,
@@ -119,6 +147,11 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
 ) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const offRef = useRef<HTMLCanvasElement | null>(null);
+  const staticOffRef = useRef<HTMLCanvasElement | null>(null);
+  const staticKeyRef = useRef<string>("");
+  const canvasSizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
+  const gatePopRef = useRef<HTMLDivElement | null>(null);
+
   const agentsRef = useRef<FloorAgent[]>(agents);
   agentsRef.current = agents;
 
@@ -129,7 +162,6 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     callArc: { x0: number; y0: number; x1: number; y1: number; until: number } | null;
     espressoSteamUntil: number;
     whiteboardNotes: number;
-    clickMarker: { x: number; y: number; until: number } | null;
     particles: Particle[];
     badges: ToolBadge[];
   }>({
@@ -137,31 +169,69 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     callArc: null,
     espressoSteamUntil: 0,
     whiteboardNotes: 4,
-    clickMarker: null,
     particles: [],
     badges: []
   });
 
   const timeRef = useRef(0);
-  const autoLifeRef = useRef<{ nextAt: number; cursor: number }>({ nextAt: 4.0, cursor: 0 });
+  const autoLifeRef = useRef<{ nextAt: number; cursor: number }>({ nextAt: 4.5, cursor: 0 });
   const floorEventRef = useRef(onFloorEvent);
   floorEventRef.current = onFloorEvent;
+
   const [hoveredAgent, setHoveredAgent] = useState<FloorAgent | null>(null);
   const [cardPos, setCardPos] = useState<{ left: number; top: number }>({ left: 16, top: 16 });
   const [activeGatePopover, setActiveGatePopover] = useState<{ gate: ApprovalGate; left: number; top: number } | null>(null);
   const hoveredIdRef = useRef<string | null>(null);
 
-  // Close inline gate popover if the gate was resolved
+  // Sync collision grid & recompute any active A* paths whenever World Editor props change
+  useEffect(() => {
+    gridRef.current = buildCollisionGrid(extraProps);
+    simMapRef.current.forEach((sim) => {
+      sim.jobs.forEach((job) => {
+        if (job.type === "astar" || job.type === "go-home") {
+          job.pts = undefined;
+          job.idx = 0;
+        }
+      });
+    });
+  }, [extraProps]);
+
+  // Cache display canvas dimensions via ResizeObserver (zero per-frame getBoundingClientRect calls)
+  useEffect(() => {
+    const dst = canvasRef.current;
+    if (!dst) return;
+    const syncSize = () => {
+      const r = dst.getBoundingClientRect();
+      canvasSizeRef.current = { width: r.width, height: r.height };
+    };
+    syncSize();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncSize) : null;
+    ro?.observe(dst);
+    window.addEventListener("resize", syncSize);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", syncSize);
+    };
+  }, []);
+
+  // Close inline gate popover if gate resolved, and handle Escape + initial focus
   useEffect(() => {
     if (!activeGatePopover) return;
     const stillPending = pendingGates.some((g) => g.id === activeGatePopover.gate.id && g.status === "pending");
-    if (!stillPending) setActiveGatePopover(null);
+    if (!stillPending) {
+      setActiveGatePopover(null);
+      return;
+    }
+    gatePopRef.current?.focus();
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setActiveGatePopover(null);
+      }
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
   }, [pendingGates, activeGatePopover]);
-
-  // Sync collision grid whenever World Editor props change
-  useEffect(() => {
-    gridRef.current = buildCollisionGrid(extraProps);
-  }, [extraProps]);
 
   // Sync agent list into sim states without losing active walking positions
   useEffect(() => {
@@ -192,16 +262,18 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     gy: number,
     endFace: FacingDir,
     endBubble?: string,
-    returnAfterSec = 0
+    returnAfterSec = 0,
+    onArrive?: () => void
   ) => {
     const meta = agentsRef.current.find((x) => x.id === agentId);
     const sim = simMapRef.current.get(agentId);
     if (!meta || !sim) return;
     sim.jobs = [];
     if (sim.seated) {
-      sim.jobs.push({ type: "unseat", tx: meta.exitX, ty: meta.exitY });
+      const exitPts = meta.exitPath && meta.exitPath.length > 0 ? meta.exitPath : [{ x: meta.exitX, y: meta.exitY }];
+      sim.jobs.push({ type: "walk-points", pts: exitPts, idx: 0, unseatOnStart: true });
     }
-    sim.jobs.push({ type: "astar", gx, gy, endFace, endBubble });
+    sim.jobs.push({ type: "astar", gx, gy, endFace, endBubble, onArrive });
     if (returnAfterSec > 0) {
       sim.jobs.push({ type: "wait", left: returnAfterSec, state: "idle", face: endFace });
       sim.jobs.push({ type: "go-home" });
@@ -211,29 +283,36 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
   useImperativeHandle(ref, () => ({
     triggerBrief: () => {
       playStudioTone(soundOn, "click");
-      walkAgentTo("ORCH-01", 96, 188, "left", "Briefing Architect", 2.6);
+      walkAgentTo("ORCH-01", 96, 188, "left", "Briefing Architect", 2.8, () => {
+        const arch = simMapRef.current.get("CLAUDE-A");
+        if (arch && arch.jobs.length === 0) {
+          arch.faceOverride = "right";
+          arch.faceOverrideUntil = timeRef.current + 2.8;
+        }
+      });
       onToast("[orch] Director walking through doorway to brief Architect");
     },
     triggerHuddle: () => {
       playStudioTone(soundOn, "click");
-      walkAgentTo("ORCH-01", 204, 102, "up", "Sprint huddle", 3.4);
-      walkAgentTo("CLAUDE-A", 236, 102, "up", "PKCE ready", 3.4);
-      walkAgentTo("GEMINI-C", 268, 102, "up", "LX 512 clean", 3.4);
+      walkAgentTo("ORCH-01", 204, 100, "up", "Sprint huddle", 3.4);
+      walkAgentTo("CLAUDE-A", 236, 100, "up", "PKCE ready", 3.4);
+      walkAgentTo("GEMINI-C", 260, 100, "up", "LX 512 clean", 3.4);
       onToast("[orch] 3 agents walking via A* to Conference Room");
     },
     triggerWhiteboard: () => {
       playStudioTone(soundOn, "click");
-      walkAgentTo("CLAUDE-A", 132, 134, "up", "Pinning fact #15", 2.8);
-      walkAgentTo("GEMINI-C", 156, 134, "up", "Syncing tokens", 2.8);
+      walkAgentTo("CLAUDE-A", 132, 138, "up", "Pinning fact #15", 2.8);
+      walkAgentTo("GEMINI-C", 156, 138, "up", "Syncing tokens", 2.8);
       fxRef.current.whiteboardNotes = Math.min(5, fxRef.current.whiteboardNotes + 1);
       onToast("[board] Architect & Designer syncing at whiteboard");
     },
     triggerCoffee: () => {
       playStudioTone(soundOn, "click");
-      walkAgentTo("WRITER-E", 404, 134, "right", "brewing espresso", 2.8);
-      fxRef.current.espressoSteamUntil = timeRef.current + 6.5;
-      const sim = simMapRef.current.get("WRITER-E");
-      if (sim) sim.holdingCoffee = true;
+      walkAgentTo("WRITER-E", 436, 162, "up", "brewing espresso", 2.8, () => {
+        fxRef.current.espressoSteamUntil = timeRef.current + 3.4;
+        const sim = simMapRef.current.get("WRITER-E");
+        if (sim) sim.holdingCoffee = true;
+      });
       onToast("[coffee] Scribe heading to Espresso Nook");
     },
     triggerIntercomCall: () => {
@@ -243,8 +322,14 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       fxRef.current.callArc = { x0: 368, y0: 210, x1: 45, y1: 68, until: t + 3.0 };
       const r = simMapRef.current.get("FRONT-01");
       const d = simMapRef.current.get("ORCH-01");
-      if (r) r.overrideBubble = "[ext] Patching Ext 100";
-      if (d) d.overrideBubble = "[ring] Director on line";
+      if (r) {
+        r.overrideBubble = "[ext] Patching Ext 100";
+        r.bubbleUntil = t + 3.4;
+      }
+      if (d) {
+        d.overrideBubble = "[ring] Director on line";
+        d.bubbleUntil = t + 3.6;
+      }
       playStudioTone(soundOn, "chirp");
       onToast("[ext] Reception (Ext 000) patched incoming call to Director (Ext 100)");
     },
@@ -298,6 +383,12 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       c.height = VH;
       offRef.current = c;
     }
+    if (!staticOffRef.current) {
+      const sc = document.createElement("canvas");
+      sc.width = VW;
+      sc.height = VH;
+      staticOffRef.current = sc;
+    }
     let raf = 0;
     let lastTs = performance.now();
 
@@ -314,11 +405,11 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       const grid = gridRef.current;
       const fx = fxRef.current;
 
-      // 0. Autonomous Studio Life Scheduler (calm, organic office movement & interactions — zero arcade buttons)
+      // 0. Autonomous Studio Life Scheduler (calm, organic office movement & interactions)
       if (!editMode && tSec >= autoLifeRef.current.nextAt) {
         const stepIdx = autoLifeRef.current.cursor % 6;
         autoLifeRef.current.cursor += 1;
-        autoLifeRef.current.nextAt = tSec + 9.5 + (stepIdx % 3) * 2.2;
+        autoLifeRef.current.nextAt = tSec + 10.0 + (stepIdx % 3) * 2.4;
 
         const isFree = (id: string) => {
           const s = simMapRef.current.get(id);
@@ -332,7 +423,6 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         };
 
         if (stepIdx === 0 && isFree("FRONT-01") && isFree("ORCH-01")) {
-          // Reception patches an incoming webhook/call to Director over intercom
           fx.ringing["FRONT-01"] = tSec + 2.2;
           fx.ringing["ORCH-01"] = tSec + 2.6;
           fx.callArc = { x0: 368, y0: 210, x1: 45, y1: 68, until: tSec + 2.8 };
@@ -340,56 +430,71 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
           speak("ORCH-01", "[ring] copy, routing", 3.6);
           floorEventRef.current?.("Reception patched incoming call Ext 000 -> Director");
         } else if (stepIdx === 1 && isFree("WRITER-E")) {
-          // Idle Scribe strolls over to the Espresso Nook for a fresh cup
-          walkAgentTo("WRITER-E", 404, 134, "right", "brewing espresso", 2.8);
-          fx.espressoSteamUntil = tSec + 6.5;
-          const s = simMapRef.current.get("WRITER-E");
-          if (s) s.holdingCoffee = true;
+          // Walk directly in front of south-facing Espresso groupheads; steam & mug trigger ON ARRIVAL
+          walkAgentTo("WRITER-E", 436, 162, "up", "brewing espresso", 2.8, () => {
+            fx.espressoSteamUntil = timeRef.current + 3.4;
+            const s = simMapRef.current.get("WRITER-E");
+            if (s) s.holdingCoffee = true;
+          });
           floorEventRef.current?.("Scribe stepped over to the Espresso Nook");
         } else if (stepIdx === 2 && isFree("ORCH-01")) {
-          // Director steps out through his doorway to check in with Architect; Architect turns briefly to talk
-          walkAgentTo("ORCH-01", 96, 188, "left", "checking pkce.rs", 2.8);
-          const arch = simMapRef.current.get("CLAUDE-A");
-          if (arch && arch.jobs.length === 0) {
-            arch.faceOverride = "right";
-            arch.faceOverrideUntil = tSec + 6.0;
-          }
+          // Director steps behind desk -> doorway -> Architect; Architect turns right ON ARRIVAL
+          walkAgentTo("ORCH-01", 96, 188, "left", "checking pkce.rs", 2.8, () => {
+            const arch = simMapRef.current.get("CLAUDE-A");
+            if (arch && arch.jobs.length === 0) {
+              arch.faceOverride = "right";
+              arch.faceOverrideUntil = timeRef.current + 2.8;
+            }
+          });
           floorEventRef.current?.("Director checking in with Architect on wt/auth-pkce");
         } else if (stepIdx === 3 && isFree("LOCAL-D")) {
-          // Archivist walks over to the water cooler for a quick break
-          walkAgentTo("LOCAL-D", 434, 82, "up", "refilling cup", 2.4);
+          // Directly in front of the water cooler spigots (x=450, y=84)
+          walkAgentTo("LOCAL-D", 450, 84, "up", "refilling cup", 2.4);
           floorEventRef.current?.("Archivist paused by the water cooler");
         } else if (stepIdx === 4 && isFree("CLAUDE-A") && isFree("GEMINI-C")) {
-          // Architect & Designer sync briefly at the whiteboard
-          walkAgentTo("CLAUDE-A", 132, 134, "up", "syncing tokens", 3.0);
-          walkAgentTo("GEMINI-C", 156, 134, "up", "updating LX 512", 3.0);
+          walkAgentTo("CLAUDE-A", 132, 138, "up", "syncing tokens", 3.0);
+          walkAgentTo("GEMINI-C", 156, 138, "up", "updating LX 512", 3.0);
           fx.whiteboardNotes = Math.min(5, fx.whiteboardNotes + 1);
           floorEventRef.current?.("Architect & Designer synced at the studio whiteboard");
         } else if (stepIdx === 5 && isFree("ORCH-01") && isFree("GEMINI-C")) {
-          // Quick standup check-in in the Conference Room
-          walkAgentTo("ORCH-01", 204, 102, "up", "quick standup", 3.2);
-          walkAgentTo("GEMINI-C", 244, 102, "up", "UI audit ready", 3.2);
+          // Walk cleanly into Conference Room open row r=12 (y=100)
+          walkAgentTo("ORCH-01", 204, 100, "up", "quick standup", 3.2);
+          walkAgentTo("GEMINI-C", 244, 100, "up", "UI audit ready", 3.2);
           floorEventRef.current?.("Director & Designer held a quick Conference Room standup");
         }
       }
 
-      // 1. Step A* paths and stand/sit transitions
+      // 1. Step multi-leg unseat, A* paths, and safe go-home transitions
       const speed = 48;
       agentsRef.current.forEach((meta) => {
         const sim = simMapRef.current.get(meta.id);
         if (!sim || !sim.jobs.length) return;
         const job = sim.jobs[0];
-        if (job.type === "unseat") {
-          sim.seated = false;
-          sim.state = "walking";
-          const dx = job.tx - sim.x;
-          const dy = job.ty - sim.y;
-          const d = Math.hypot(dx, dy);
-          sim.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up";
-          if (d <= speed * dt + 0.8) {
-            sim.x = job.tx;
-            sim.y = job.ty;
+        if (job.type === "walk-points") {
+          if (job.unseatOnStart) sim.seated = false;
+          if (job.idx >= job.pts.length) {
+            if (job.seatOnEnd) {
+              sim.seated = meta.seatType !== "standing";
+              sim.dir = meta.homeFace;
+              sim.state = meta.state;
+              sim.overrideBubble = undefined;
+              sim.bubbleUntil = undefined;
+              sim.holdingCoffee = false;
+              sim.lastPath = [];
+            }
             sim.jobs.shift();
+            return;
+          }
+          const pt = job.pts[job.idx];
+          const dx = pt.x - sim.x;
+          const dy = pt.y - sim.y;
+          const d = Math.hypot(dx, dy);
+          sim.state = "walking";
+          if (d > 0.4) sim.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up";
+          if (d <= speed * dt + 0.8) {
+            sim.x = pt.x;
+            sim.y = pt.y;
+            job.idx += 1;
           } else {
             sim.x += (dx / d) * speed * dt;
             sim.y += (dy / d) * speed * dt;
@@ -400,12 +505,19 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
             job.idx = 0;
             sim.lastPath = job.pts;
           }
-          if (!job.pts.length || (job.idx ?? 0) >= job.pts.length) {
+          if (!job.pts.length) {
+            // Unreachable goal: stay safely where we are (never clip through walls!)
+            sim.state = "idle";
+            sim.jobs.shift();
+            return;
+          }
+          if ((job.idx ?? 0) >= job.pts.length) {
             sim.dir = job.endFace ?? "down";
             if (job.endBubble) {
               sim.overrideBubble = job.endBubble;
               sim.bubbleUntil = tSec + 3.4;
             }
+            job.onArrive?.();
             sim.state = "idle";
             sim.jobs.shift();
             return;
@@ -435,6 +547,13 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
             job.idx = 0;
             sim.lastPath = job.pts;
           }
+          if (!job.pts.length) {
+            // Unreachable home exit (e.g. blocked doorway): stay put rather than clipping walls!
+            sim.state = "idle";
+            sim.lastPath = [];
+            sim.jobs.shift();
+            return;
+          }
           if ((job.idx ?? 0) < job.pts.length) {
             const pt = job.pts[job.idx ?? 0];
             const dx = pt.x - sim.x;
@@ -451,10 +570,16 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               sim.y += (dy / d) * speed * dt;
             }
           } else {
-            const dx = meta.seatX - sim.x;
-            const dy = meta.seatY - sim.y;
-            const d = Math.hypot(dx, dy);
-            if (d <= speed * dt + 0.8) {
+            // Reverse the safe exitPath back to the seat so behind-desk seats never cross their desk!
+            if (!job.returnPts) {
+              const rev = meta.exitPath && meta.exitPath.length > 0
+                ? [...meta.exitPath].reverse().slice(1)
+                : [];
+              job.returnPts = [...rev, { x: meta.seatX, y: meta.seatY }];
+              job.returnIdx = 0;
+            }
+            const rIdx = job.returnIdx ?? 0;
+            if (rIdx >= job.returnPts.length) {
               sim.x = meta.seatX;
               sim.y = meta.seatY;
               sim.seated = meta.seatType !== "standing";
@@ -466,53 +591,95 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               sim.lastPath = [];
               sim.jobs.shift();
             } else {
-              sim.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up";
-              sim.x += (dx / d) * speed * dt;
-              sim.y += (dy / d) * speed * dt;
+              const pt = job.returnPts[rIdx];
+              const dx = pt.x - sim.x;
+              const dy = pt.y - sim.y;
+              const d = Math.hypot(dx, dy);
+              sim.state = "walking";
+              if (d > 0.4) sim.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up";
+              if (d <= speed * dt + 0.8) {
+                sim.x = pt.x;
+                sim.y = pt.y;
+                job.returnIdx = rIdx + 1;
+              } else {
+                sim.x += (dx / d) * speed * dt;
+                sim.y += (dy / d) * speed * dt;
+              }
             }
           }
         }
       });
 
-      // 2. Render static 16x16 world + decor
-      drawStaticRoomBase(ctx, p, tSec, fx.whiteboardNotes, tSec < fx.espressoSteamUntil, extraProps);
-
-      // 3. Director Executive Suite (Executive chair behind -> Director -> Executive desk in front!)
-      drawExecChairBehind(ctx, 68, 62, p);
-      const dirMeta = agentsRef.current.find((a) => a.id === "ORCH-01");
-      const dirSim = simMapRef.current.get("ORCH-01");
-      if (dirMeta && dirSim && dirSim.seated) {
-        drawTallCrewSprite(ctx, {
-          x: dirSim.x,
-          y: dirSim.y,
-          dir: dirSim.dir,
-          state: dirSim.state,
-          seated: true,
-          seed: 0.3,
-          appearance: dirMeta.appearance,
-          tSec
-        });
+      // 2. Blit cached static room layer (only rebuilt on theme/world/whiteboard change!) + tiny animations
+      const sKey = `${worldId}|${isLight ? "L" : "D"}|${fx.whiteboardNotes}`;
+      if (staticKeyRef.current !== sKey) {
+        const sctx = staticOffRef.current!.getContext("2d")!;
+        sctx.imageSmoothingEnabled = false;
+        drawStaticRoomBase(sctx, p, fx.whiteboardNotes);
+        staticKeyRef.current = sKey;
       }
-      drawDirectorExecutiveDesk(
-        ctx,
-        dirSim?.seated ? dirSim.state : "idle",
-        Boolean(dirSim?.seated),
-        dirMeta?.appearance,
-        tSec < (fx.ringing["ORCH-01"] ?? 0),
-        p,
-        tSec
-      );
+      ctx.drawImage(staticOffRef.current!, 0, 0);
+      drawStaticRoomAnimations(ctx, p, tSec);
 
-      // 4. Y-sorted render queue (Bullpen desks + Front Reception desk + chairs + seated/walking agents)
+      // 3. Full Y-sorted render queue (ALL furniture, desks, suites, plants, editor props & walking agents!)
       const renderables: Array<{ y: number; draw: () => void }> = [];
 
-      // Front Reception Suite (Swivel chair behind -> Receptionist -> Reception counter in front!)
+      // Director Executive Suite (Y-sorted at y=72 so walking south passes in front and north passes behind!)
+      const dirMeta = agentsRef.current.find((a) => a.id === "ORCH-01");
+      const dirSim = simMapRef.current.get("ORCH-01");
+      renderables.push({
+        y: 72,
+        draw: () => {
+          drawExecChairBehind(ctx, 68, 62, p);
+          if (dirMeta && dirSim && dirSim.seated) {
+            drawTallCrewSprite(ctx, {
+              x: dirSim.x,
+              y: dirSim.y,
+              dir: dirSim.dir,
+              state: dirSim.state,
+              seated: true,
+              seed: 0.3,
+              appearance: dirMeta.appearance,
+              tSec
+            });
+          }
+          drawDirectorExecutiveDesk(
+            ctx,
+            dirSim?.seated ? dirSim.state : "idle",
+            Boolean(dirSim?.seated),
+            dirMeta?.appearance,
+            tSec < (fx.ringing["ORCH-01"] ?? 0),
+            p,
+            tSec
+          );
+        }
+      });
+
+      // Conference Room Suite (Y-sorted at y=76)
+      renderables.push({
+        y: 76,
+        draw: () => drawConferenceRoomSuite(ctx, p)
+      });
+
+      // Commercial Espresso Nook (Y-sorted at y=136 so walking north passes behind bean hopper!)
+      renderables.push({
+        y: 136,
+        draw: () => drawEspressoNook(ctx, p, tSec, tSec < fx.espressoSteamUntil)
+      });
+
+      // Network Copier (Y-sorted at y=204)
+      renderables.push({
+        y: 204,
+        draw: () => drawCopier(ctx, p, tSec)
+      });
+
+      // Front Reception Suite (Y-sorted at y=214)
       const recMeta = agentsRef.current.find((a) => a.id === "FRONT-01");
       const recSim = simMapRef.current.get("FRONT-01");
       renderables.push({
         y: 214,
         draw: () => {
-          drawExecChairBehind(ctx, 398, 202, p);
+          drawExecChairBehind(ctx, 398, 204, p);
           if (recMeta && recSim && recSim.seated) {
             drawTallCrewSprite(ctx, {
               x: recSim.x,
@@ -537,9 +704,28 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         }
       });
 
+      // Static Potted Ficus Trees (Y-sorted at py + 6)
+      STATIC_PLANTS.forEach(([px, py]) => {
+        renderables.push({
+          y: py + 6,
+          draw: () => drawFicusTree(ctx, px, py, p, tSec)
+        });
+      });
+
+      // World Editor custom props (Y-sorted so agents walk cleanly behind/in front of placed props!)
+      extraProps.forEach((pr) => {
+        renderables.push({
+          y: pr.type === "plant" ? pr.y + 6 : pr.y,
+          draw: () => drawEditorProp(ctx, pr, p, tSec)
+        });
+      });
+
+      // Bullpen Desks (including any newly spawned agents assigned to vacant desks!)
       DESKS.forEach((d) => {
-        const occ = d.agentId ? agentsRef.current.find((a) => a.id === d.agentId) : undefined;
-        const sim = d.agentId ? simMapRef.current.get(d.agentId) : undefined;
+        const occ =
+          agentsRef.current.find((a) => a.deskId === d.id) ??
+          (d.agentId ? agentsRef.current.find((a) => a.id === d.agentId) : undefined);
+        const sim = occ ? simMapRef.current.get(occ.id) : undefined;
         const seatedHere = Boolean(occ && sim && sim.seated);
         renderables.push({
           y: d.y,
@@ -549,7 +735,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               d,
               occ,
               seatedHere,
-              Boolean(d.agentId && tSec < (fx.ringing[d.agentId] ?? 0)),
+              Boolean(occ && tSec < (fx.ringing[occ.id] ?? 0)),
               p,
               tSec
             );
@@ -580,6 +766,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         });
       });
 
+      // Walking / Standing Agents
       agentsRef.current.forEach((meta) => {
         const sim = simMapRef.current.get(meta.id);
         if (!sim || sim.seated) return;
@@ -603,7 +790,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       renderables.sort((a, b) => a.y - b.y);
       renderables.forEach((r) => r.draw());
 
-      // Intercom call arc + click pulse
+      // Intercom call arc (aligned to +0.5 crisp pixel)
       if (fx.callArc && tSec < fx.callArc.until) {
         ctx.save();
         ctx.strokeStyle = "#74B8E8";
@@ -611,20 +798,15 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         ctx.setLineDash([3, 3]);
         ctx.lineDashOffset = -tSec * 18;
         ctx.beginPath();
-        ctx.moveTo(fx.callArc.x0, fx.callArc.y0);
+        ctx.moveTo(fx.callArc.x0 + 0.5, fx.callArc.y0 + 0.5);
         ctx.quadraticCurveTo(
           (fx.callArc.x0 + fx.callArc.x1) / 2,
           Math.min(fx.callArc.y0, fx.callArc.y1) - 22,
-          fx.callArc.x1,
-          fx.callArc.y1
+          fx.callArc.x1 + 0.5,
+          fx.callArc.y1 + 0.5
         );
         ctx.stroke();
         ctx.restore();
-      }
-      if (fx.clickMarker && tSec < fx.clickMarker.until) {
-        ctx.strokeStyle = "#F06E2B";
-        ctx.lineWidth = 1;
-        ctx.strokeRect(fx.clickMarker.x - 4, fx.clickMarker.y - 4, 8, 8);
       }
 
       // Collision debug overlay or World Editor grid
@@ -636,45 +818,46 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               ctx.fillRect(c * CELL, r * CELL, CELL, CELL);
             } else {
               ctx.strokeStyle = editMode ? "rgba(240,110,43,0.22)" : "rgba(116,184,232,0.14)";
-              ctx.strokeRect(c * CELL, r * CELL, CELL, CELL);
+              ctx.strokeRect(c * CELL + 0.5, r * CELL + 0.5, CELL - 1, CELL - 1);
             }
           }
         }
         simMapRef.current.forEach((sim) => {
           if (sim.lastPath.length > 1) {
             ctx.strokeStyle = "#3DDC97";
-            ctx.lineWidth = 1.5;
+            ctx.lineWidth = 1;
             ctx.beginPath();
-            ctx.moveTo(sim.lastPath[0].x, sim.lastPath[0].y);
-            sim.lastPath.slice(1).forEach((pt) => ctx.lineTo(pt.x, pt.y));
+            ctx.moveTo(sim.lastPath[0].x + 0.5, sim.lastPath[0].y + 0.5);
+            sim.lastPath.slice(1).forEach((pt) => ctx.lineTo(pt.x + 0.5, pt.y + 0.5));
             ctx.stroke();
           }
         });
       }
 
-      // Selection/hover brackets
+      // Crisp 1px pixel-aligned selection/hover brackets (zero blurry half-alpha strokes!)
       agentsRef.current.forEach((meta) => {
         const sim = simMapRef.current.get(meta.id);
         if (!sim) return;
         if (meta.id === selectedId || meta.id === hoveredIdRef.current) {
-          ctx.strokeStyle = meta.id === selectedId ? "#F06E2B" : "#74B8E8";
-          ctx.lineWidth = 1;
-          ctx.strokeRect(Math.round(sim.x - 13), Math.round(sim.y - 14), 26, 26);
+          drawCrispRectOutline(
+            ctx,
+            Math.round(sim.x - 13),
+            Math.round(sim.y - 14),
+            26,
+            26,
+            meta.id === selectedId ? "#F06E2B" : "#74B8E8"
+          );
         }
       });
 
-      ctx.strokeStyle = p.frameOut;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(10, 8, VW - 20, VH - 18);
-
-      // 5. Blit crisp nearest-neighbor pixel buffer + Native HiDPI Foreground Text & FX!
+      // 4. Blit nearest-neighbor pixel buffer + Native Full-DPR HiDPI Foreground Text & FX!
       const dst = canvasRef.current;
       if (dst) {
-        const rect = dst.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0) {
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
-          const pw = Math.round(rect.width * dpr);
-          const ph = Math.round(rect.height * dpr);
+        const { width: rw, height: rh } = canvasSizeRef.current;
+        if (rw > 0 && rh > 0) {
+          const dpr = Math.min(window.devicePixelRatio || 1, 3);
+          const pw = Math.round(rw * dpr);
+          const ph = Math.round(rh * dpr);
           if (dst.width !== pw || dst.height !== ph) {
             dst.width = pw;
             dst.height = ph;
@@ -685,8 +868,10 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
           dc.drawImage(off, 0, 0, pw, ph);
 
           dc.setTransform(dpr, 0, 0, dpr, 0, 0);
-          const sx = rect.width / VW;
-          const sy = rect.height / VH;
+          dc.imageSmoothingEnabled = true;
+          const sx = rw / VW;
+          const sy = rh / VH;
+          const fontPx = Math.max(8, Math.round(11 * Math.min(1, sx / 1.45)));
           const placed: Array<{ x: number; y: number; w: number; h: number }> = [];
 
           agentsRef.current.forEach((meta) => {
@@ -698,38 +883,41 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
             const isHovered = meta.id === hoveredIdRef.current;
             const isAlert = sim.state === "alert";
 
-            // Quiet-by-default nameplates: crisp on selected/hovered/alert only — zero visual clutter over idle crew
+            // Quiet-by-default nameplates with WCAG AA >= 4.5:1 contrast (deep ink on beacon/warn!)
             if (isSelected || isHovered || isAlert) {
-              dc.font = '700 11px "Azeret Mono", Consolas, monospace';
+              dc.font = `700 ${fontPx}px "Azeret Mono", Consolas, monospace`;
               dc.textBaseline = "middle";
-              const nw = Math.ceil(dc.measureText(meta.name).width) + 10;
-              const nh = 16;
+              const padX = fontPx <= 9 ? 4 : 5;
+              const nw = Math.ceil(dc.measureText(meta.name).width) + padX * 2;
+              const nh = fontPx + 5;
               const ny = Math.round(ay + (sim.seated ? 13 : 11) * sy);
               dc.fillStyle = isSelected
-                ? (isLight ? "#D85A1B" : "#F06E2B")
+                ? "#F06E2B"
                 : isAlert
-                  ? (isLight ? "#885800" : "#B56A00")
-                  : (isLight ? "rgba(24,32,44,0.92)" : "rgba(11,11,16,0.92)");
+                  ? "#FFC247"
+                  : isLight
+                    ? "rgba(24,32,44,0.94)"
+                    : "rgba(11,11,16,0.94)";
               dc.fillRect(Math.round(ax - nw / 2), ny, nw, nh);
-              dc.fillStyle = "#FFFFFF";
-              dc.fillText(meta.name, Math.round(ax - nw / 2) + 5, ny + nh / 2 + 0.5);
+              dc.fillStyle = isSelected || isAlert ? "#121417" : "#FFFFFF";
+              dc.fillText(meta.name, Math.round(ax - nw / 2) + padX, ny + nh / 2 + 0.5);
             }
 
-            // Gentle floating pixel "zZ" drift above sleeping agents (replaces noisy static text box)
+            // Subtle floating pixel "zZ" drift above sleeping agents
             if (sim.state === "sleeping" && !sim.overrideBubble) {
               const drift = (tSec * 0.7 + meta.num) % 1;
               const alpha = drift < 0.2 ? drift / 0.2 : drift > 0.75 ? (1 - drift) / 0.25 : 1;
               dc.save();
               dc.globalAlpha = alpha * 0.72;
-              dc.font = '700 10px "Azeret Mono", Consolas, monospace';
+              dc.font = `700 ${Math.max(8, fontPx - 1)}px "Azeret Mono", Consolas, monospace`;
               dc.fillStyle = isLight ? "#4E6278" : "#74B8E8";
               dc.fillText("z", Math.round(ax + 8 + drift * 5), Math.round(ay - 18 * sy - drift * 12));
-              dc.font = '700 12px "Azeret Mono", Consolas, monospace';
+              dc.font = `700 ${fontPx + 1}px "Azeret Mono", Consolas, monospace`;
               dc.fillText("Z", Math.round(ax + 14 + drift * 7), Math.round(ay - 25 * sy - drift * 14));
               dc.restore();
             }
 
-            // Quiet-by-default speech bubbles: ONLY for urgent [alert] gates OR live transient interactions!
+            // Quiet-by-default speech bubbles: ONLY for urgent [alert] gates OR live transient interactions
             const hasActiveTransient = Boolean(sim.overrideBubble && (!sim.bubbleUntil || tSec < sim.bubbleUntil));
             if (sim.overrideBubble && sim.bubbleUntil && tSec >= sim.bubbleUntil) {
               sim.overrideBubble = undefined;
@@ -744,11 +932,12 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
                   : 1;
               dc.save();
               dc.globalAlpha = fadeAlpha;
-              dc.font = '600 11px "Azeret Mono", Consolas, monospace';
+              dc.font = `600 ${fontPx}px "Azeret Mono", Consolas, monospace`;
               dc.textBaseline = "middle";
-              const bw = Math.ceil(dc.measureText(bubbleText).width) + 14;
-              const bh = 19;
-              const bx = Math.round(Math.max(14, Math.min(rect.width - bw - 14, ax - bw / 2)));
+              const padB = fontPx <= 9 ? 5 : 7;
+              const bw = Math.ceil(dc.measureText(bubbleText).width) + padB * 2;
+              const bh = fontPx + 8;
+              const bx = Math.round(Math.max(10, Math.min(rw - bw - 10, ax - bw / 2)));
               let by = Math.round(ay - 28 * sy - bh / 2);
               for (const q of placed) {
                 if (bx < q.x + q.w + 4 && bx + bw + 4 > q.x && Math.abs(by - q.y) < bh + 3) {
@@ -782,7 +971,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               dc.stroke();
 
               dc.fillStyle = isAlert ? (isLight ? "#885800" : "#FFC247") : p.bubbleInk;
-              dc.fillText(bubbleText, bx + 7, by + bh / 2 + 0.5);
+              dc.fillText(bubbleText, bx + padB, by + bh / 2 + 0.5);
               dc.restore();
             }
           });
@@ -836,10 +1025,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     return () => cancelAnimationFrame(raf);
   }, [worldId, isLight, selectedId, showDebug, editMode, extraProps]);
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const vx = ((e.clientX - rect.left) / rect.width) * VW;
-    const vy = ((e.clientY - rect.top) / rect.height) * VH;
+  const hitTestAgent = (vx: number, vy: number): FloorAgent | null => {
     let hit: FloorAgent | null = null;
     let best = 22;
     agents.forEach((a) => {
@@ -851,21 +1037,30 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         hit = a;
       }
     });
-    hoveredIdRef.current = hit ? (hit as FloorAgent).id : null;
+    return hit;
+  };
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+    const vx = ((e.clientX - rect.left) / rect.width) * VW;
+    const vy = ((e.clientY - rect.top) / rect.height) * VH;
+    const hit = hitTestAgent(vx, vy);
+    hoveredIdRef.current = hit ? hit.id : null;
     setHoveredAgent(hit);
-    if (hit) {
-      const sim = simMapRef.current.get((hit as FloorAgent).id);
+    if (hit && rect.height >= 280) {
+      const sim = simMapRef.current.get(hit.id);
       if (sim) {
         const sx = rect.width / VW;
         const sy = rect.height / VH;
         const ax = sim.x * sx;
         const ay = sim.y * sy;
         const cw = 260;
-        const ch = 228;
+        const ch = 264;
         let left = ax + 34;
         if (left + cw > rect.width - 10) left = ax - cw - 34;
         left = Math.max(10, Math.min(rect.width - cw - 10, left));
-        const top = Math.max(10, Math.min(rect.height - ch - 10, ay - ch * 0.45));
+        const top = Math.max(8, Math.min(rect.height - ch - 8, ay - ch * 0.45));
         setCardPos({ left: Math.round(left), top: Math.round(top) });
       }
     }
@@ -873,6 +1068,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
 
   const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
     const vx = Math.round(((e.clientX - rect.left) / rect.width) * VW);
     const vy = Math.round(((e.clientY - rect.top) / rect.height) * VH);
 
@@ -883,27 +1079,33 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       } else {
         const gx = Math.round(vx / 8) * 8;
         const gy = Math.round(vy / 8) * 8;
+        const occupied = [...simMapRef.current.values()].map((s) => ({ x: s.x, y: s.y }));
+        if (!isValidEditorPropPlacement(gx, gy, editorBrush, occupied)) {
+          onToast("[!] cannot place prop on a wall, doorway, desk, or agent");
+          return;
+        }
         onChangeProps([...extraProps, { type: editorBrush, x: gx, y: gy }]);
         onToast(`[editor] placed ${editorBrush} at (${gx}, ${gy})`);
       }
       return;
     }
 
-    if (hoveredIdRef.current) {
-      const clickedId = hoveredIdRef.current;
-      onSelectAgent(clickedId);
+    // Direct coordinate hit-test (works on touch/mobile AND moving agents!)
+    const hit = hitTestAgent(vx, vy);
+    if (hit) {
+      onSelectAgent(hit.id);
       playStudioTone(soundOn, "click");
-      const gate = pendingGates.find((g) => g.agentId === clickedId && g.status === "pending");
+      const gate = pendingGates.find((g) => g.agentId === hit.id && g.status === "pending");
       if (gate) {
-        const sim = simMapRef.current.get(clickedId);
+        const sim = simMapRef.current.get(hit.id);
         const sx = rect.width / VW;
         const sy = rect.height / VH;
         const gx = (sim?.x ?? vx) * sx;
         const gy = (sim?.y ?? vy) * sy;
-        const pw = 290;
-        const ph = 144;
-        const left = Math.round(Math.max(12, Math.min(rect.width - pw - 12, gx - pw / 2)));
-        const top = Math.round(Math.max(12, Math.min(rect.height - ph - 12, gy - ph - 26)));
+        const pw = Math.min(312, rect.width - 16);
+        const ph = 186;
+        const left = Math.round(Math.max(8, Math.min(rect.width - pw - 8, gx - pw / 2)));
+        const top = Math.round(Math.max(8, Math.min(rect.height - ph - 8, gy - ph - 20)));
         setActiveGatePopover({ gate, left, top });
       } else {
         setActiveGatePopover(null);
@@ -913,12 +1115,31 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     }
   };
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      const idx = agents.findIndex((a) => a.id === selectedId);
+      const nextIdx = (idx + (e.key === "ArrowRight" ? 1 : -1) + agents.length) % agents.length;
+      if (agents[nextIdx]) {
+        onSelectAgent(agents[nextIdx].id);
+        playStudioTone(soundOn, "click");
+      }
+    } else if (e.key === "Enter" || e.key === " ") {
+      const gate = pendingGates.find((g) => g.agentId === selectedId && g.status === "pending");
+      if (gate) {
+        e.preventDefault();
+        setActiveGatePopover({ gate, left: 24, top: 24 });
+      }
+    }
+  };
+
   return (
     <div className="floor-bezel">
       <div className="canvas-box">
         <canvas
           ref={canvasRef}
           className="studio-canvas"
+          tabIndex={0}
           style={{ cursor: editMode ? "crosshair" : hoveredAgent ? "pointer" : "default" }}
           onMouseMove={handleMouseMove}
           onMouseLeave={() => {
@@ -926,10 +1147,11 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
             setHoveredAgent(null);
           }}
           onClick={handleClick}
-          aria-label="stage-floor interactive 16x16 studio world"
+          onKeyDown={handleKeyDown}
+          aria-label="stage-floor interactive studio floor — use Left/Right arrows to focus crew members, Enter to inspect pending approval gate"
         />
 
-        {hoveredAgent && !editMode && !activeGatePopover && (
+        {hoveredAgent && !editMode && !activeGatePopover && canvasSizeRef.current.height >= 280 && (
           <aside
             className="bball-card"
             style={{ left: cardPos.left, top: cardPos.top }}
@@ -938,7 +1160,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
             <div className="bball-top-rule" />
             <div className="bball-hdr">
               <strong style={{ color: "var(--rfs-beacon-ink)" }}>
-                BAY #0{hoveredAgent.num} · EXT {hoveredAgent.ext}
+                BAY #{String(hoveredAgent.num).padStart(2, "0")} · EXT {hoveredAgent.ext}
               </strong>
               <span className="rfs-badge b-steel" style={{ padding: "0 5px", fontSize: 10 }}>
                 <span className="k">{hoveredAgent.tier}</span>
@@ -952,7 +1174,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
                   {hoveredAgent.id} · {hoveredAgent.title}
                 </div>
                 <span
-                  className={`rfs-badge ${hoveredAgent.state === "alert" ? "b-warn" : hoveredAgent.state === "typing" ? "b-beacon" : "b-ok"}`}
+                  className={`rfs-badge ${hoveredAgent.state === "alert" ? "b-warn" : hoveredAgent.state === "typing" ? "b-beacon" : "b-steel"}`}
                   style={{ justifySelf: "start", padding: "0 5px", fontSize: 10 }}
                 >
                   <span className="k">[{hoveredAgent.state}]</span> {hoveredAgent.bubble}
@@ -989,9 +1211,12 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
 
         {activeGatePopover && !editMode && (
           <div
+            ref={gatePopRef}
             className="gate-pop"
             role="dialog"
+            aria-modal="false"
             aria-label={`Approval gate for ${activeGatePopover.gate.agentName}`}
+            tabIndex={-1}
             style={{ left: activeGatePopover.left, top: activeGatePopover.top }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -999,9 +1224,32 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
             <div style={{ padding: "10px 11px", display: "grid", gap: 7 }}>
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <span className="rfs-badge b-warn"><span className="k">[gate]</span> {activeGatePopover.gate.agentName}</span>
-                <button className="rfs-btn" type="button" style={{ padding: "1px 6px" }} onClick={() => setActiveGatePopover(null)}>x</button>
+                <button
+                  className="rfs-btn"
+                  type="button"
+                  style={{ padding: "1px 6px" }}
+                  aria-label="Close approval popover"
+                  onClick={() => setActiveGatePopover(null)}
+                >
+                  x
+                </button>
               </div>
-              <div className="mono" style={{ fontSize: 11, background: "var(--rfs-code-bg)", border: "1px solid var(--rfs-line)", borderRadius: 4, padding: "5px 7px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              <div style={{ fontSize: 12, fontWeight: 600 }}>{activeGatePopover.gate.title}</div>
+              <div className="mono mute" style={{ fontSize: 10 }}>Scope: {activeGatePopover.gate.scope}</div>
+              <div
+                className="mono"
+                style={{
+                  fontSize: 11,
+                  background: "var(--rfs-code-bg)",
+                  border: "1px solid var(--rfs-line)",
+                  borderRadius: 4,
+                  padding: "6px 7px",
+                  whiteSpace: "pre-wrap",
+                  wordBreak: "break-word",
+                  maxHeight: 84,
+                  overflowY: "auto"
+                }}
+              >
                 $ {activeGatePopover.gate.command}
               </div>
               <div className="row" style={{ gap: 5 }}>
@@ -1025,7 +1273,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
                     setActiveGatePopover(null);
                   }}
                 >
-                  Always
+                  Always (Thread)
                 </button>
                 <button
                   className="rfs-btn rfs-btn-fault"

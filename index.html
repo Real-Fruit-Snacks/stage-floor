@@ -9,8 +9,9 @@
     try {
       var saved = localStorage.getItem("rfs-theme") || localStorage.getItem("color-scheme");
       if (saved === "light" || saved === "dark") {
+        document.documentElement.setAttribute("data-rfs-theme", saved);
         document.querySelector('meta[name="color-scheme"]').content = saved;
-        document.querySelector('meta[name="theme-color"]').content = saved === "light" ? "#f5f7f9" : "#050507";
+        document.querySelector('meta[name="theme-color"]').content = saved === "light" ? "#eef2f6" : "#050507";
       }
     } catch (e) {}
   </script>
@@ -28,10 +29,10 @@
       "url": "https://real-fruit-snacks.github.io/stage-floor/"
     }
   </script>
-  <link rel="icon" href="/favicon.ico" sizes="32x32">
-  <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="./favicon.ico" sizes="32x32">
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="manifest" href="./manifest.webmanifest">
 </head>
 <body class="rfs-shell">
   <div id="root"></div>

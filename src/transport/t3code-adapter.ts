@@ -11,6 +11,8 @@ export class T3CodeTransport implements StageTransport {
   private listeners = new Set<(ev: TransportEvent) => void>();
   private reqSeq = 1;
   private reconnectTimer: number | null = null;
+  private reconnectAttempts = 0;
+  private readonly maxReconnectAttempts = 5;
   private lastUrl = "ws://127.0.0.1:3773/ws";
   private lastToken?: string;
   private manualClose = false;
@@ -24,59 +26,95 @@ export class T3CodeTransport implements StageTransport {
     return () => this.listeners.delete(listener);
   }
 
-  async connect(url: string, token?: string): Promise<void> {
+  private closeCurrentSocket() {
+    if (!this.ws) return;
+    const prev = this.ws;
+    this.ws = null;
+    prev.onopen = null;
+    prev.onmessage = null;
+    prev.onerror = null;
+    prev.onclose = null;
+    try {
+      prev.close();
+    } catch {
+      /* ignore already-closed socket */
+    }
+  }
+
+  async connect(url: string, token?: string, isRetry = false): Promise<void> {
     this.manualClose = false;
     this.lastUrl = url;
     this.lastToken = token;
     this.clearReconnect();
-    this.emit({ type: "status", status: "connecting", detail: url });
-
-    const finalUrl = token
-      ? `${url}${url.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`
-      : url;
+    this.closeCurrentSocket();
+    if (!isRetry) {
+      this.reconnectAttempts = 0;
+      this.emit({ type: "status", status: "connecting", detail: url });
+    }
 
     return new Promise((resolve, reject) => {
+      let settled = false;
+      const doneResolve = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      const doneReject = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+
       try {
-        const socket = new WebSocket(finalUrl);
+        // Never append bearer tokens to URL query strings (avoids proxy/access-log leaks); authenticate post-open.
+        const socket = new WebSocket(url);
         this.ws = socket;
 
         const timeout = window.setTimeout(() => {
-          if (socket.readyState !== WebSocket.OPEN) {
-            socket.close();
+          if (this.ws === socket && socket.readyState !== WebSocket.OPEN) {
+            this.closeCurrentSocket();
             this.emit({
               type: "status",
               status: "disconnected",
               detail: `Timed out connecting to ${url}`
             });
-            reject(new Error(`Timed out connecting to ${url}`));
+            doneReject(new Error(`Timed out connecting to ${url}`));
           }
         }, 4500);
 
         socket.onopen = () => {
+          if (this.ws !== socket) return;
           window.clearTimeout(timeout);
+          this.reconnectAttempts = 0;
           this.emit({ type: "status", status: "connected", detail: url });
-          // Subscribe to t3code orchestration & usage channels
+          if (token) {
+            this.sendRpc("server.authenticate", { token });
+          }
           this.sendRpc("orchestration.subscribeShell", {});
           this.sendRpc("server.getConfig", {});
-          resolve();
+          doneResolve();
         };
 
         socket.onmessage = (msg) => {
+          if (this.ws !== socket) return;
           this.handleIncoming(msg.data);
         };
 
         socket.onerror = () => {
+          if (this.ws !== socket) return;
           window.clearTimeout(timeout);
           this.emit({
             type: "status",
             status: "disconnected",
             detail: `Unable to reach ${url}`
           });
-          reject(new Error(`Unable to reach ${url}`));
+          doneReject(new Error(`Unable to reach ${url}`));
         };
 
         socket.onclose = () => {
+          if (this.ws !== socket) return;
           window.clearTimeout(timeout);
+          this.ws = null;
           if (!this.manualClose) {
             this.emit({
               type: "status",
@@ -85,10 +123,11 @@ export class T3CodeTransport implements StageTransport {
             });
             this.scheduleReconnect();
           }
+          doneReject(new Error(`Connection closed to ${url}`));
         };
       } catch (err) {
         this.emit({ type: "status", status: "disconnected", detail: String(err) });
-        reject(err);
+        doneReject(err instanceof Error ? err : new Error(String(err)));
       }
     });
   }
@@ -96,22 +135,29 @@ export class T3CodeTransport implements StageTransport {
   disconnect(): void {
     this.manualClose = true;
     this.clearReconnect();
-    if (this.ws) {
-      this.ws.close();
-      this.ws = null;
-    }
+    this.closeCurrentSocket();
     this.emit({ type: "status", status: "disconnected", detail: "Disconnected by operator" });
   }
 
   private scheduleReconnect() {
     this.clearReconnect();
+    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
+      this.emit({
+        type: "status",
+        status: "disconnected",
+        detail: `Could not reconnect to ${this.lastUrl} after ${this.maxReconnectAttempts} attempts`
+      });
+      return;
+    }
+    const delayMs = Math.min(30000, 3000 * Math.pow(2, this.reconnectAttempts));
+    this.reconnectAttempts += 1;
     this.reconnectTimer = window.setTimeout(() => {
       if (!this.manualClose) {
-        this.connect(this.lastUrl, this.lastToken).catch(() => {
-          // Next close triggers retry cleanly
+        this.connect(this.lastUrl, this.lastToken, true).catch(() => {
+          /* scheduleReconnect will advance backoff on close */
         });
       }
-    }, 4000);
+    }, delayMs);
   }
 
   private clearReconnect() {
@@ -121,14 +167,21 @@ export class T3CodeTransport implements StageTransport {
     }
   }
 
-  private sendRpc(method: string, payload: Record<string, unknown>) {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+  private sendRpc(method: string, payload: Record<string, unknown>): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      this.emit({
+        type: "toast",
+        message: `[x] not connected to t3code server — ${method} was not sent`
+      });
+      return false;
+    }
     const frame = {
       id: String(this.reqSeq++),
       method,
       params: payload
     };
     this.ws.send(JSON.stringify(frame));
+    return true;
   }
 
   private handleIncoming(raw: unknown) {
@@ -136,16 +189,32 @@ export class T3CodeTransport implements StageTransport {
     try {
       const msg = JSON.parse(raw) as Record<string, unknown>;
       const kind = String(msg.type ?? msg.method ?? "");
-      if (kind.includes("terminal") && typeof msg.data === "string") {
+      const threadId = typeof msg.threadId === "string" && msg.threadId.trim() ? msg.threadId.trim() : null;
+      if (kind.includes("terminal") && typeof msg.data === "string" && threadId) {
         this.emit({
           type: "pty_chunk",
-          agentId: String(msg.threadId ?? "CLAUDE-A"),
+          agentId: threadId,
           chunk: msg.data
         });
-      } else if (kind.includes("thread") && typeof msg.summary === "string") {
+      } else if (kind.includes("approval") && typeof msg.command === "string" && threadId) {
+        this.emit({
+          type: "gate_added",
+          gate: {
+            id: String(msg.approvalId ?? msg.id ?? `gate-${Date.now()}`),
+            agentId: threadId,
+            agentName: String(msg.agentName ?? threadId),
+            worktree: String(msg.worktree ?? "main"),
+            title: String(msg.title ?? "Command approval required"),
+            command: msg.command,
+            scope: String(msg.scope ?? "TerminalOperateScope"),
+            age: "just now",
+            status: "pending"
+          }
+        });
+      } else if (kind.includes("thread") && typeof msg.summary === "string" && threadId) {
         this.emit({
           type: "agent_bubble",
-          agentId: String(msg.threadId ?? "ORCH-01"),
+          agentId: threadId,
           bubble: msg.summary.slice(0, 28),
           state: "typing"
         });
@@ -160,11 +229,17 @@ export class T3CodeTransport implements StageTransport {
     text: string,
     opts?: { permissionMode?: PermissionMode; worktree?: boolean }
   ): Promise<void> {
-    this.sendRpc("orchestration.sendTurn", {
+    const sent = this.sendRpc("orchestration.sendTurn", {
       threadId: agentId,
       input: text,
       permissionMode: opts?.permissionMode ?? "supervised",
       isolatedWorktree: opts?.worktree ?? true
+    });
+    if (!sent) return;
+    const now = new Date().toTimeString().slice(0, 8);
+    this.emit({
+      type: "turn_added",
+      turn: { id: `turn-${Date.now()}`, agentId, role: "operator", timestamp: now, text }
     });
     this.emit({ type: "agent_bubble", agentId, bubble: text.slice(0, 24), state: "typing" });
     this.emit({ type: "pty_chunk", agentId, chunk: `\r\n$ ${text}\r\n[t3code] turn dispatched\r\n` });
@@ -175,26 +250,30 @@ export class T3CodeTransport implements StageTransport {
     decision: "approved" | "denied",
     always = false
   ): Promise<void> {
-    this.sendRpc("orchestration.resolveApproval", {
+    const sent = this.sendRpc("orchestration.resolveApproval", {
       approvalId: gateId,
       decision,
       scope: always ? "thread" : "once"
     });
+    if (!sent) return;
     this.emit({ type: "gate_resolved", gateId, status: decision });
   }
 
   async interruptTurn(agentId: string): Promise<void> {
-    this.sendRpc("orchestration.interruptTurn", { threadId: agentId });
+    const sent = this.sendRpc("orchestration.interruptTurn", { threadId: agentId });
+    if (!sent) return;
     this.emit({ type: "agent_bubble", agentId, bubble: "interrupted", state: "idle" });
   }
 
   async rollbackCheckpoint(agentId: string, checkpointId: string): Promise<void> {
-    this.sendRpc("git.rollbackCheckpoint", { threadId: agentId, checkpointId });
+    const sent = this.sendRpc("git.rollbackCheckpoint", { threadId: agentId, checkpointId });
+    if (!sent) return;
     this.emit({ type: "toast", message: `[ok] rolled back ${agentId} to ${checkpointId}` });
   }
 
   async sendTerminalInput(agentId: string, data: string): Promise<void> {
-    this.sendRpc("terminal.write", { threadId: agentId, data });
+    const sent = this.sendRpc("terminal.write", { threadId: agentId, data });
+    if (!sent) return;
     this.emit({ type: "pty_chunk", agentId, chunk: data });
   }
 }

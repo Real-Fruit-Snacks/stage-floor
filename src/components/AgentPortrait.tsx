@@ -13,23 +13,26 @@ export function AgentPortrait({ appearance, size = 28, isLight, className }: Pro
   const ref = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
-    if (ref.current) {
-      drawTallCrewPortrait(ref.current, appearance, isLight);
+    const c = ref.current;
+    if (!c) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const px = Math.max(16, Math.round(size * dpr));
+    if (c.width !== px || c.height !== px) {
+      c.width = px;
+      c.height = px;
     }
+    drawTallCrewPortrait(c, appearance, isLight);
   }, [appearance, isLight, size]);
 
   return (
     <canvas
       ref={ref}
-      width={size}
-      height={size}
       className={className}
       style={{
         width: size,
         height: size,
         borderRadius: 4,
         border: "1px solid var(--rfs-line-strong)",
-        imageRendering: "pixelated",
         display: "block",
         flexShrink: 0
       }}

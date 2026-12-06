@@ -56,6 +56,24 @@ const HAIR_FRONT: Record<AgentAppearance["hairStyle"], string[]> = {
   messy: ["...oo.oooo.oo...", "...oHHhhhhhho...", "..oHhhhhhhhhdo..", "..ohddhhhdhhdo.."]
 };
 
+const HAIR_BACK_TOP: Record<AgentAppearance["hairStyle"], string[]> = {
+  part: ["....oooooooo....", "...oHHHHHHHHo...", "..oHhhhhhhhhdo.."],
+  bob: ["....oooooooo....", "...oHHHHHHHHo...", "..oHhhhhhhhhdo.."],
+  curly: ["...oo.oooo.oo...", "..oHhoHHHHohho..", ".oHhhhhhhhhhdo.."],
+  pony: ["....oooooooo....", "...oHHHHHHHHo...", "..oHhhhhhhhhdoo."],
+  cap: ["....oooooooo....", "...oHHHHHHHHo...", "..oHHHHHHHHHho.."],
+  messy: ["...oo.oooo.oo...", "...oHHhhhhhho...", "..oHhhhhhhhhdo.."]
+};
+
+const HAIR_SIDE_TOP: Record<AgentAppearance["hairStyle"], string[]> = {
+  part: ["....ooooooo.....", "...oHHHHhhho....", "..oHhhhhhhddo..."],
+  bob: ["....ooooooo.....", "...oHHHHHHHHo...", "..oHhhhhhhddo..."],
+  curly: ["...oo.ooooo.....", "..oHhoHHHHhho...", ".ooHhhhhhhddo..."],
+  pony: ["....ooooooo.....", ".oooHHHHhhho....", ".oHohhhhhhddo..."],
+  cap: ["....ooooooo.....", "...oHHHHHHHHoo..", "..oHHHHHHHHHHHo."],
+  messy: ["...oo.ooooo.....", "...oHHhhhhhho...", "..oHhhhhhhddo..."]
+};
+
 export interface TallSpriteDrawParams {
   x: number;
   y: number;
@@ -69,9 +87,9 @@ export interface TallSpriteDrawParams {
 }
 
 /**
- * Locked Option B — Tall Studio Crew (18x26 / 16x24 handcrafted 3-tone bitmap sprites).
- * Supports true 4-directional 6-frame walking, grounded seated poses (zero floating legs),
- * natural blinks, glasses, studio headsets, and steaming coffee mugs.
+ * Locked Option B — Tall Studio Crew (16x24 handcrafted 3-tone bitmap sprites).
+ * Supports full 4-directional 6-frame walking, distinct hair styles, headsets, glasses,
+ * and coffee mugs in all 4 directions, plus grounded seated poses.
  */
 export function drawTallCrewSprite(ctx: CanvasRenderingContext2D, p: TallSpriteDrawParams) {
   const pal = buildPalette(p.appearance);
@@ -121,9 +139,8 @@ export function drawTallCrewSprite(ctx: CanvasRenderingContext2D, p: TallSpriteD
       ox,
       oy,
       [
-        "....oooooooo....",
-        "...oHHHHHHHHo...",
-        "..oHhhhhhhhhdo..",
+        "................",
+        ...HAIR_BACK_TOP[p.appearance.hairStyle],
         "..ohhhhhhhhhdo..",
         "..ohhhddddhhdo..",
         "..ohdddddddddo..",
@@ -135,11 +152,29 @@ export function drawTallCrewSprite(ctx: CanvasRenderingContext2D, p: TallSpriteD
       ],
       pal
     );
+    // Back-view hairstyle details (ponytail bun, cap adjuster strap, bob fringe)
+    if (p.appearance.hairStyle === "pony") {
+      paintMatrix(ctx, ox + 6, oy + 5, ["oooo", "oHho", "oddo", "oooo"], pal);
+    } else if (p.appearance.hairStyle === "cap") {
+      paintMatrix(ctx, ox + 5, oy + 5, ["oooooo", "oaaaao"], pal);
+    } else if (p.appearance.hairStyle === "bob") {
+      paintMatrix(ctx, ox, oy + 7, ["..oh........do..", "..od........do.."], pal);
+    }
+    if (p.appearance.headset) {
+      paintMatrix(ctx, ox, oy + 5, [".oo..........oo.", ".om..........mo.", ".oo..........oo."], pal);
+      ctx.fillStyle = "#F06E2B";
+      ctx.fillRect(ox + 4, oy + 2, 8, 1);
+    }
+    if (p.holdingCoffee && !p.seated) {
+      paintMatrix(ctx, ox + 13, oy + 12, ["ooo", "wmw", "www", "ooo"], pal);
+    }
     return;
   }
 
   if (p.dir === "left" || p.dir === "right") {
-    const eye = blink ? "....odddssso...." : "....odddswes....";
+    const flip = p.dir === "left";
+    // Crisp right-edge ink outline on face profile; padded to exact 22 rows so feet align at y+7 with shadow at y+8!
+    const eye = blink ? "....odddssso...." : "....odddsweo....";
     const arm =
       wf === 1 || wf === 2
         ? "....oCcsCCvCo..."
@@ -151,15 +186,16 @@ export function drawTallCrewSprite(ctx: CanvasRenderingContext2D, p: TallSpriteD
       ox,
       oy,
       [
-        "....ooooooo.....",
-        "...oHHHHhhho....",
-        "..oHhhhhhhddo...",
-        "..ohhhddhssso...",
+        "................",
+        "................",
+        "................",
+        ...HAIR_SIDE_TOP[p.appearance.hairStyle],
+        "..ohhhddhsso....",
         eye,
-        "....odddsees....",
-        "....oddssssso...",
-        ".....okkkkko....",
-        ".....ooooooo....",
+        "....odddseeo....",
+        "....oddsssso....",
+        ".....okkkko.....",
+        ".....oooooo.....",
         "....oCCCaaCo....",
         "....oCCcCCaCo...",
         arm,
@@ -167,12 +203,25 @@ export function drawTallCrewSprite(ctx: CanvasRenderingContext2D, p: TallSpriteD
         ...(p.seated ? [] : ["....ovvvvvvvo...", "....ovvvvvvvo...", ".....ooooooo....", ...standingLegs])
       ],
       pal,
-      p.dir === "left"
+      flip
     );
+    if (p.appearance.glasses) {
+      ctx.fillStyle = "rgba(116,184,232,0.55)";
+      ctx.fillRect(flip ? ox + 4 : ox + 9, oy + 7, 3, 2);
+    }
+    if (p.appearance.headset) {
+      ctx.fillStyle = INK;
+      ctx.fillRect(flip ? ox + 8 : ox + 5, oy + 7, 3, 4);
+      ctx.fillStyle = "#F06E2B";
+      ctx.fillRect(flip ? ox + 9 : ox + 6, oy + 8, 1, 2);
+    }
+    if (p.holdingCoffee && !p.seated) {
+      paintMatrix(ctx, flip ? ox + 1 : ox + 12, oy + 14, ["ooo", "wmw", "www", "ooo"], pal);
+    }
     return;
   }
 
-  // Front-facing (Director seated behind executive desk, or walking south)
+  // Front-facing (Director & Receptionist behind desks, or walking south)
   const eye1 = p.state === "sleeping" || blink ? "..osssssssssso.." : "..osswesswesso..";
   const armL = p.state === "typing" && typeStep === 0 ? "s" : "c";
   const armR = p.state === "typing" && typeStep === 1 ? "s" : "c";
@@ -230,7 +279,7 @@ export function drawTallCrewSprite(ctx: CanvasRenderingContext2D, p: TallSpriteD
   if (p.appearance.headset) {
     paintMatrix(ctx, ox, oy + 4, [".oo..........oo.", ".om..........mo.", ".om..........mo.", ".oo..........oo."], pal);
   }
-  if (p.holdingCoffee) {
+  if (p.holdingCoffee && !p.seated) {
     paintMatrix(ctx, ox + 13, oy + 11, ["ooo", "wmw", "www", "ooo"], pal);
   }
 }
@@ -245,8 +294,8 @@ export function getMouseOffset(tSec: number, seed: number, active: boolean): { m
 }
 
 /**
- * Draws forearms/sleeves and animated hands reaching forward onto a bullpen desk's
- * keyboard (left hand tapping) and wireless mouse (right hand gliding).
+ * Draws shoulder-connected forearms/sleeves and animated hands reaching forward onto a bullpen desk's
+ * keyboard (left hand tapping) and wireless mouse (right hand gliding). Skipped when sleeping!
  */
 export function drawBullpenDeskHands(
   ctx: CanvasRenderingContext2D,
@@ -257,20 +306,21 @@ export function drawBullpenDeskHands(
   seed: number,
   tSec: number
 ) {
+  if (state === "sleeping") return;
   const active = state === "typing" || state === "alert";
   const { mx, my } = getMouseOffset(tSec, seed, active);
   const tap = active ? Math.floor((tSec + seed) * 5.2) % 2 : 0;
-  const shiftL = active ? Math.floor((tSec + seed) * 2.1) % 3 - 1 : 0;
+  const shiftL = active ? (Math.floor((tSec + seed) * 2.1) % 3) - 1 : 0;
 
-  // Left forearm & hand reaching onto mechanical keyboard
+  // Left arm seamlessly connecting seated shoulder (deskX - 6, deskY + 11) forward onto keyboard
   const lx = Math.round(deskX - 8 + shiftL);
   const ly = Math.round(deskY - 1 + (tap === 0 && active ? -1 : 0));
   ctx.fillStyle = INK;
-  ctx.fillRect(lx - 1, ly + 2, 5, 6);
+  ctx.fillRect(lx - 1, ly + 2, 5, 10);
   ctx.fillStyle = appearance.shirt;
-  ctx.fillRect(lx, ly + 3, 3, 4);
+  ctx.fillRect(lx, ly + 3, 3, 9);
   ctx.fillStyle = appearance.shirtHi;
-  ctx.fillRect(lx, ly + 3, 1, 3);
+  ctx.fillRect(lx, ly + 3, 1, 8);
   // Hand / fingers on keycaps
   ctx.fillStyle = INK;
   ctx.fillRect(lx - 1, ly - 1, 5, 4);
@@ -279,16 +329,16 @@ export function drawBullpenDeskHands(
   ctx.fillStyle = appearance.skinHi;
   ctx.fillRect(lx, ly, 2, 1);
 
-  // Right forearm & hand resting on and gliding the wireless mouse
+  // Right arm seamlessly connecting seated shoulder (deskX + 6, deskY + 11) forward onto wireless mouse
   const rx = Math.round(deskX + 8 + mx);
   const ry = Math.round(deskY - 1 + my);
   ctx.fillStyle = INK;
-  ctx.fillRect(rx - 1, ry + 2, 5, 6);
+  ctx.fillRect(rx - 1, ry + 2, 5, 10);
   ctx.fillStyle = appearance.shirt;
-  ctx.fillRect(rx, ry + 3, 3, 4);
+  ctx.fillRect(rx, ry + 3, 3, 9);
   ctx.fillStyle = appearance.shirtHi;
-  ctx.fillRect(rx + 2, ry + 3, 1, 3);
-  // Hand resting atop the mouse
+  ctx.fillRect(rx + 2, ry + 3, 1, 8);
+  // Hand resting atop the moving wireless mouse
   ctx.fillStyle = INK;
   ctx.fillRect(rx - 1, ry - 1, 5, 4);
   ctx.fillStyle = appearance.skin;
@@ -298,41 +348,41 @@ export function drawBullpenDeskHands(
 }
 
 /**
- * Draws forearms/hands resting over the north edge of a south-facing executive or reception desk
- * (Director / Receptionist typing on keyboard & sliding mouse behind their rear-facing monitors).
+ * Draws forearms/hands resting clearly on the unobstructed left/north keyboard & mouse mat
+ * of a south-facing executive or reception desk (to the left of the rear-facing dual monitors).
  */
 export function drawSouthDeskHands(
   ctx: CanvasRenderingContext2D,
-  deskX: number,
+  matX: number,
   deskY: number,
   appearance: AgentAppearance,
   state: AgentState,
   seed: number,
   tSec: number
 ) {
+  if (state === "sleeping") return;
   const active = state === "typing" || state === "alert";
   const { mx, my } = getMouseOffset(tSec, seed, active);
   const tap = active ? Math.floor((tSec + seed) * 5.0) % 2 : 0;
 
-  // Agent faces south, so from camera perspective their RIGHT hand (mouse) is on the LEFT side of the desk,
-  // and their LEFT hand (keyboard) is center-right!
-  const mouseX = Math.round(deskX - 11 + mx);
-  const mouseY = Math.round(deskY - 8 + my);
+  // Facing south: operator's right hand (mouse) sits on the left of the blotter; left hand taps keyboard
+  const mouseX = Math.round(matX + 2 + mx);
+  const mouseY = Math.round(deskY - 7 + my);
   ctx.fillStyle = INK;
-  ctx.fillRect(mouseX - 1, mouseY - 1, 5, 4);
+  ctx.fillRect(mouseX - 1, mouseY - 2, 5, 5);
+  ctx.fillStyle = appearance.shirt;
+  ctx.fillRect(mouseX, mouseY - 2, 3, 2);
   ctx.fillStyle = appearance.skin;
   ctx.fillRect(mouseX, mouseY, 3, 2);
-  ctx.fillStyle = appearance.skinHi;
-  ctx.fillRect(mouseX, mouseY, 1, 1);
 
-  const kbX = Math.round(deskX - 2 + (active ? (tap ? 1 : -1) : 0));
-  const kbY = Math.round(deskY - 8 + (tap === 1 && active ? 1 : 0));
+  const kbX = Math.round(matX + 10 + (active ? (tap ? 1 : -1) : 0));
+  const kbY = Math.round(deskY - 7 + (tap === 1 && active ? 1 : 0));
   ctx.fillStyle = INK;
-  ctx.fillRect(kbX - 1, kbY - 1, 5, 4);
+  ctx.fillRect(kbX - 1, kbY - 2, 5, 5);
+  ctx.fillStyle = appearance.shirt;
+  ctx.fillRect(kbX, kbY - 2, 3, 2);
   ctx.fillStyle = appearance.skin;
   ctx.fillRect(kbX, kbY, 3, 2);
-  ctx.fillStyle = appearance.skinHi;
-  ctx.fillRect(kbX + 1, kbY, 1, 1);
 }
 
 /** Renders a crisp zoomed front-facing portrait onto any square canvas (Sidebar, Strip, Baseball Card, Avatar Builder). */
@@ -356,14 +406,14 @@ export function drawTallCrewPortrait(
   ctx.fillRect(0, 0, w, h);
 
   const tmp = document.createElement("canvas");
-  tmp.width = 20;
-  tmp.height = 20;
+  tmp.width = 16;
+  tmp.height = 16;
   const tc = tmp.getContext("2d");
   if (!tc) return;
   tc.imageSmoothingEnabled = false;
 
   drawTallCrewSprite(tc, {
-    x: 10,
+    x: 8,
     y: 12,
     dir: "down",
     state: "idle",
@@ -373,6 +423,11 @@ export function drawTallCrewPortrait(
     tSec: 0.5
   });
 
-  const pad = Math.round(w * 0.06);
-  ctx.drawImage(tmp, pad, pad, w - pad * 2, h - pad * 2);
+  // Strict integer pixel magnification so eyes, glasses & earcups never warp across uneven widths
+  const scale = Math.max(1, Math.floor(Math.min(w, h) / 16));
+  const dw = 16 * scale;
+  const dh = 16 * scale;
+  const dx = Math.floor((w - dw) / 2);
+  const dy = h - dh;
+  ctx.drawImage(tmp, dx, dy, dw, dh);
 }

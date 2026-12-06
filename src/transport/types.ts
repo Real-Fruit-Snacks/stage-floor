@@ -55,6 +55,7 @@ export interface FloorAgent {
   seatY: number;
   exitX: number;
   exitY: number;
+  exitPath?: Array<{ x: number; y: number }>;
   homeFace: FacingDir;
   appearance: AgentAppearance;
   ptyLog: string[];

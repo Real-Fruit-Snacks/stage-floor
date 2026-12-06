@@ -10,6 +10,7 @@ export interface WallRect {
   w: number;
   h: number;
   draw: boolean;
+  orientation?: "horizontal" | "vertical";
   hc?: number;
   hf?: number;
 }
@@ -46,21 +47,26 @@ export const WALLS: WallRect[] = [
   { x: 0, y: 260, w: VW, h: 12, draw: false },
   { x: 0, y: 0, w: 12, h: VH, draw: false },
   { x: 468, y: 0, w: 12, h: VH, draw: false },
-  { x: 132, y: 28, w: 10, h: 62, draw: true, hc: 5, hf: 57 },
-  { x: 12, y: 108, w: 42, h: 20, draw: true, hc: 5, hf: 15 },
-  { x: 96, y: 108, w: 112, h: 20, draw: true, hc: 5, hf: 15 },
-  { x: 250, y: 108, w: 86, h: 20, draw: true, hc: 5, hf: 15 },
-  { x: 328, y: 28, w: 10, h: 92, draw: true, hc: 5, hf: 87 },
-  { x: 328, y: 176, w: 10, h: 86, draw: true, hc: 5, hf: 81 }
+  // Vertical partition walls (clean T-junctions — zero floating gaps, zero protrusion past y=260)
+  { x: 132, y: 28, w: 10, h: 86, draw: true, orientation: "vertical" },
+  { x: 328, y: 28, w: 10, h: 86, draw: true, orientation: "vertical" },
+  { x: 328, y: 176, w: 10, h: 84, draw: true, orientation: "vertical" },
+  // Horizontal partition walls (drawn cleanly over vertical T-junctions)
+  { x: 12, y: 108, w: 42, h: 20, draw: true, orientation: "horizontal", hc: 5, hf: 15 },
+  { x: 96, y: 108, w: 112, h: 20, draw: true, orientation: "horizontal", hc: 5, hf: 15 },
+  { x: 250, y: 108, w: 88, h: 20, draw: true, orientation: "horizontal", hc: 5, hf: 15 }
 ];
 
 export const SOLID_PROPS: SolidRect[] = [
   { id: "dir-desk", x: 40, y: 62, w: 58, h: 22 },
-  { id: "conf-tbl", x: 168, y: 52, w: 128, h: 42 },
+  { id: "dir-seat", x: 60, y: 48, w: 16, h: 12 },
+  // Shifted up 4px so row r=12 (y=96..103) stays 100% open between conference chairs & south doorway
+  { id: "conf-tbl", x: 168, y: 48, w: 128, h: 42 },
   { id: "racks", x: 348, y: 32, w: 84, h: 40 },
   { id: "cooler", x: 440, y: 38, w: 20, h: 32 },
   { id: "espresso", x: 420, y: 112, w: 46, h: 38 },
   { id: "reception-desk", x: 360, y: 204, w: 76, h: 24 },
+  { id: "rec-seat", x: 390, y: 188, w: 16, h: 12 },
   { id: "printer", x: 288, y: 192, w: 28, h: 24 },
   { id: "p1", x: 112, y: 34, w: 16, h: 18 },
   { id: "p2", x: 308, y: 34, w: 16, h: 18 },
@@ -68,6 +74,32 @@ export const SOLID_PROPS: SolidRect[] = [
   { id: "p4", x: 306, y: 238, w: 16, h: 20 },
   { id: "p5", x: 444, y: 230, w: 16, h: 20 }
 ];
+
+/** Doorway & critical transit zones that World Editor props cannot block. */
+export const PROTECTED_ZONES: SolidRect[] = [
+  { id: "door-dir", x: 48, y: 98, w: 54, h: 36 },
+  { id: "door-conf", x: 200, y: 94, w: 58, h: 40 },
+  { id: "door-hall", x: 318, y: 116, w: 30, h: 64 },
+  { id: "dir-exit", x: 18, y: 48, w: 24, h: 52 },
+  { id: "rec-exit", x: 338, y: 186, w: 24, h: 36 }
+];
+
+export function isValidEditorPropPlacement(
+  x: number,
+  y: number,
+  type: PlacedProp["type"],
+  occupiedPoints: Point2D[] = []
+): boolean {
+  const hw = type === "desk" ? 26 : type === "rack" ? 12 : 8;
+  const hh = type === "desk" ? 13 : type === "rack" ? 18 : 10;
+  if (x - hw < 14 || x + hw > VW - 14 || y - hh < 36 || y + hh > VH - 14) return false;
+  const overlaps = (r: { x: number; y: number; w: number; h: number }) =>
+    x + hw > r.x && x - hw < r.x + r.w && y + hh > r.y && y - hh < r.y + r.h;
+  if (WALLS.some(overlaps) || SOLID_PROPS.some(overlaps) || PROTECTED_ZONES.some(overlaps)) return false;
+  if (DESKS.some((d) => overlaps({ x: d.x - 28, y: d.y - 12, w: 56, h: 28 }))) return false;
+  if (occupiedPoints.some((pt) => Math.hypot(pt.x - x, pt.y - y) < Math.max(hw, hh) + 10)) return false;
+  return true;
+}
 
 export const DESKS: DeskStation[] = [
   { id: "bay-arch", agentId: "CLAUDE-A", x: 68, y: 158, seatX: 68, seatY: 169, exitX: 68, exitY: 188, roleL: "code", roleR: "diff" },

@@ -29,7 +29,7 @@ export function ApprovalInboxView({
       <div className="row" style={{ justifyContent: "space-between" }}>
         <div className="rfs-seg" role="group" aria-label="Filter approval gates">
           {(["pending", "resolved", "all"] as const).map((f) => (
-            <button key={f} className="rfs-seg-btn" aria-selected={filter === f} type="button" onClick={() => setFilter(f)}>
+            <button key={f} className="rfs-seg-btn" aria-pressed={filter === f} type="button" onClick={() => setFilter(f)}>
               {f === "pending" ? `Pending (${gates.filter((g) => g.status === "pending").length})` : f === "resolved" ? "Resolved" : "All"}
             </button>
           ))}
@@ -445,9 +445,9 @@ export function HiveMemoryView({
       <div className="rfs-card">
         <div className="rfs-card-head">
           <h2 className="rfs-card-title">PROJECT INSTRUCTIONS</h2>
-          <div className="rfs-seg">
-            <button className="rfs-seg-btn" aria-selected={docTab === "t3"} type="button" onClick={() => setDocTab("t3")}>t3.json</button>
-            <button className="rfs-seg-btn" aria-selected={docTab === "agents"} type="button" onClick={() => setDocTab("agents")}>AGENTS.md</button>
+          <div className="rfs-seg" role="group" aria-label="Project instruction files">
+            <button className="rfs-seg-btn" aria-pressed={docTab === "t3"} type="button" onClick={() => setDocTab("t3")}>t3.json</button>
+            <button className="rfs-seg-btn" aria-pressed={docTab === "agents"} type="button" onClick={() => setDocTab("agents")}>AGENTS.md</button>
           </div>
         </div>
         <pre className="mono" style={{ margin: 0, padding: 14, background: "var(--rfs-code-bg)", fontSize: 12, lineHeight: 1.6, whiteSpace: "pre-wrap" }}>
@@ -552,6 +552,18 @@ export function FloatingCaptureWidget({
     return () => window.clearInterval(id);
   }, [recording]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
@@ -561,7 +573,7 @@ export function FloatingCaptureWidget({
         <div style={{ padding: 12, display: "grid", gap: 9 }}>
           <div className="row" style={{ justifyContent: "space-between" }}>
             <span className="rfs-badge b-ok"><span className="k">[local]</span> Field Capture · whisper.cpp</span>
-            <button className="rfs-btn" type="button" style={{ padding: "1px 6px" }} onClick={onClose}>x</button>
+            <button className="rfs-btn" type="button" style={{ padding: "1px 6px" }} aria-label="Close Field Capture" onClick={onClose}>x</button>
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(20, 1fr)", alignItems: "end", gap: 3, height: 42, padding: "5px 6px", background: "var(--rfs-code-bg)", border: "1px solid var(--rfs-line)", borderRadius: 4 }}>
             {bars.map((h, i) => (

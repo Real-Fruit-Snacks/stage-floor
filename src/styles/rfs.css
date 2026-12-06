@@ -34,7 +34,7 @@
   --rfs-steel-wash: rgba(31, 84, 122, 0.22);
 
   --rfs-beacon: #F06E2B;
-  --rfs-beacon-fill: #D85A1B;
+  --rfs-beacon-fill: #B8420B;
   --rfs-beacon-ink: #FF9254;
   --rfs-beacon-wash: rgba(240, 110, 43, 0.18);
 
@@ -264,14 +264,16 @@ html, body, #root {
   white-space: nowrap;
 }
 .rfs-seg-btn:hover { color: var(--rfs-text); }
-.rfs-seg-btn[aria-selected="true"] {
+.rfs-seg-btn[aria-selected="true"],
+.rfs-seg-btn[aria-pressed="true"] {
   background: var(--rfs-surface-2);
   color: var(--rfs-text);
   border-color: var(--rfs-line-strong);
   box-shadow: inset 0 -2px 0 var(--rfs-beacon);
 }
 
-html[data-rfs-theme="light"] .rfs-seg-btn[aria-selected="true"] {
+html[data-rfs-theme="light"] .rfs-seg-btn[aria-selected="true"],
+html[data-rfs-theme="light"] .rfs-seg-btn[aria-pressed="true"] {
   background: #FFFFFF;
   box-shadow: inset 0 -2px 0 var(--rfs-beacon), 0 1px 2px rgba(18, 26, 38, 0.08);
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { AgentAppearance, FloorAgent, HairStyle, PermissionMode } from "../transport/types";
+import { DESKS } from "../engine/collision";
 import { AgentPortrait } from "./AgentPortrait";
 
 /* --------------------------------------------------------------------------
@@ -88,12 +89,14 @@ export function CommandPalette({
 }) {
   const ref = useRef<HTMLDialogElement | null>(null);
   const [q, setQ] = useState("");
+  const [activeIdx, setActiveIdx] = useState(0);
 
   useEffect(() => {
     const dlg = ref.current;
     if (!dlg) return;
     if (open && !dlg.open) {
       setQ("");
+      setActiveIdx(0);
       dlg.showModal();
     } else if (!open && dlg.open) {
       dlg.close();
@@ -103,6 +106,10 @@ export function CommandPalette({
   const filtered = actions.filter(
     (a) => !q.trim() || a.label.toLowerCase().includes(q.toLowerCase()) || a.tag.toLowerCase().includes(q.toLowerCase())
   );
+
+  useEffect(() => {
+    setActiveIdx(0);
+  }, [q]);
 
   return (
     <dialog
@@ -121,17 +128,42 @@ export function CommandPalette({
           style={{ width: "100%" }}
           value={q}
           onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (!filtered.length) return;
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setActiveIdx((i) => (i + 1) % filtered.length);
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setActiveIdx((i) => (i - 1 + filtered.length) % filtered.length);
+            } else if (e.key === "Enter") {
+              e.preventDefault();
+              const picked = filtered[activeIdx] ?? filtered[0];
+              if (picked) {
+                picked.run();
+                onClose();
+              }
+            }
+          }}
           placeholder="Type a command, thread, world, or layout..."
           autoFocus
         />
       </div>
       <div style={{ maxHeight: 300, overflowY: "auto" }}>
-        {filtered.map((a) => (
+        {filtered.map((a, idx) => (
           <button
             key={a.id}
             type="button"
             className="rfs-nav-btn"
-            style={{ borderRadius: 0, borderBottom: "1px solid var(--rfs-line)", justifyContent: "space-between", padding: "9px 14px" }}
+            style={{
+              borderRadius: 0,
+              borderBottom: "1px solid var(--rfs-line)",
+              justifyContent: "space-between",
+              padding: "9px 14px",
+              background: idx === activeIdx ? "var(--rfs-surface-2)" : undefined,
+              color: idx === activeIdx ? "var(--rfs-text)" : undefined
+            }}
+            onMouseEnter={() => setActiveIdx(idx)}
             onClick={() => {
               a.run();
               onClose();
@@ -175,12 +207,14 @@ export function NewAgentModal({
   open,
   isLight,
   nextNum,
+  existingAgents,
   onClose,
   onCreate
 }: {
   open: boolean;
   isLight: boolean;
   nextNum: number;
+  existingAgents: FloorAgent[];
   onClose: () => void;
   onCreate: (agent: FloorAgent) => void;
 }) {
@@ -230,6 +264,17 @@ export function NewAgentModal({
         onSubmit={(e) => {
           e.preventDefault();
           const slug = `${cli.split("-")[0].toUpperCase()}-${nextNum}`;
+          // Assign to the first vacant bullpen desk before falling back to non-overlapping floor spots
+          const takenDesks = new Set(existingAgents.map((a) => a.deskId).filter(Boolean));
+          const freeDesk = DESKS.find((d) => !takenDesks.has(d.id));
+          const extraIdx = Math.max(0, existingAgents.length - 7);
+          const standSpots = [
+            { x: 296, y: 146 },
+            { x: 274, y: 186 },
+            { x: 356, y: 146 },
+            { x: 376, y: 162 }
+          ];
+          const spot = standSpots[extraIdx % standSpots.length];
           onCreate({
             id: slug,
             num: nextNum,
@@ -250,12 +295,13 @@ export function NewAgentModal({
             perk: "Fuel: Studio Drip",
             state: "typing",
             bubble: "initialized",
-            seatType: "standing",
-            seatX: 296,
-            seatY: 146,
-            exitX: 296,
-            exitY: 146,
-            homeFace: "down",
+            seatType: freeDesk ? "bullpen" : "standing",
+            deskId: freeDesk?.id,
+            seatX: freeDesk ? freeDesk.seatX : spot.x,
+            seatY: freeDesk ? freeDesk.seatY : spot.y,
+            exitX: freeDesk ? freeDesk.exitX : spot.x,
+            exitY: freeDesk ? freeDesk.exitY : spot.y,
+            homeFace: freeDesk ? "up" : "down",
             appearance,
             ptyLog: [`$ ${cli} --worktree ${wt}`, "[ok] thread created via t3code RPC"]
           });

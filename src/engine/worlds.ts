@@ -164,6 +164,15 @@ export function drawWall(ctx: CanvasRenderingContext2D, x: number, y: number, w:
   }
 }
 
+/** Architectural north-south partition wall (top-down cap + side depth, zero horizontal wainscot glitch). */
+export function drawVerticalWall(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, p: WorldThemePalette) {
+  ctx.fillStyle = p.ao; ctx.fillRect(x + w, y + 2, 3, Math.max(0, h - 2));
+  ctx.fillStyle = INK; ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = p.wallCap; ctx.fillRect(x + 1, y + 1, w - 2, h - 2);
+  ctx.fillStyle = p.wallTrim; ctx.fillRect(x + w - 2, y + 1, 1, h - 2);
+  ctx.fillStyle = p.wallUpper; ctx.fillRect(x + 2, y + 2, Math.max(1, w - 5), h - 4);
+}
+
 /** Front-facing touching dual monitors (for North-facing bullpen crew whose backs face us). */
 export function drawTouchingDualMonitors(
   ctx: CanvasRenderingContext2D,
@@ -546,29 +555,30 @@ export function drawDirectorExecutiveDesk(
   ctx.fillStyle = p.deskHi; ctx.fillRect(x - hw + 1, y - 9, hw * 2 - 2, 2);
   ctx.fillStyle = p.deskFront; ctx.fillRect(x - hw + 1, y + 4, hw * 2 - 2, 7);
 
-  // Executive leather desk blotter + keyboard/mouse along north edge
+  // Executive leather desk blotter, keyboard & animated mouse cleanly unobstructed on the LEFT of monitors!
+  const matX = x - 14;
   ctx.fillStyle = p.light ? "#2C3542" : "#181C26";
-  ctx.fillRect(x - 14, y - 8, 28, 8);
+  ctx.fillRect(matX, y - 8, 18, 8);
   const { mx, my } = getMouseOffset(tSec, 0.3, active);
-  ctx.fillStyle = "#525B70"; ctx.fillRect(x - 6, y - 7, 11, 2);
-  ctx.fillStyle = "#C5CEDB"; ctx.fillRect(x - 12 + mx, y - 7 + my, 3, 2);
-
-  // Director's hands visible on keyboard & mouse behind the rear-facing monitors
-  if (seated && appearance) {
-    drawSouthDeskHands(ctx, x, y, appearance, state, 0.3, tSec);
-  }
+  ctx.fillStyle = "#525B70"; ctx.fillRect(matX + 8, y - 6, 9, 2);
+  ctx.fillStyle = "#C5CEDB"; ctx.fillRect(matX + 2 + mx, y - 6 + my, 3, 2);
 
   // Brass/Beacon nameplate on front desk apron
   ctx.fillStyle = "#F06E2B"; ctx.fillRect(x - 10, y + 6, 20, 3);
   ctx.fillStyle = INK; ctx.fillRect(x - 8, y + 7, 16, 1);
 
-  // Rear-facing dual monitors (facing NORTH toward Director, so we see the metallic rear shells!)
-  drawRearDualMonitors(ctx, x + 10, y - 14, active, p.light, tSec);
+  // Rear-facing dual monitors on the right half (x+17 => cx=85, spans 70..100? keep inside desk x+13 => 66..96)
+  drawRearDualMonitors(ctx, x + 14, y - 13, active, p.light, tSec);
+
+  // Director's hands cleanly visible on the unobstructed blotter (drawn AFTER desk so never hidden by monitors)
+  if (seated && appearance) {
+    drawSouthDeskHands(ctx, matX, y, appearance, state, 0.3, tSec);
+  }
 
   // VoIP desk phone & ceramic mug
-  drawDeskPhone(ctx, x - hw + 3, y - 5, ringing, tSec);
-  ctx.fillStyle = INK; ctx.fillRect(x - hw + 14, y - 5, 5, 5);
-  ctx.fillStyle = "#F06E2B"; ctx.fillRect(x - hw + 15, y - 4, 3, 3);
+  drawDeskPhone(ctx, x - hw + 2, y - 5, ringing, tSec);
+  ctx.fillStyle = INK; ctx.fillRect(x - hw + 11, y - 2, 4, 4);
+  ctx.fillStyle = "#F06E2B"; ctx.fillRect(x - hw + 12, y - 1, 2, 2);
 }
 
 /** Front-desk Reception counter with slatted architectural front, glow accent, rear monitors & switchboard phone. */
@@ -607,43 +617,46 @@ export function drawReceptionDesk(
   ctx.fillStyle = g;
   ctx.fillRect(x - 18, y + 2, 36, 2);
 
-  // Desk blotter, keyboard & animated mouse along north lip
+  // Desk blotter, keyboard & animated mouse cleanly unobstructed between switchboard & rear monitors!
+  const matX = x - 18;
   ctx.fillStyle = p.light ? "#2C3542" : "#181C26";
-  ctx.fillRect(x - 14, y - 8, 28, 7);
+  ctx.fillRect(matX, y - 8, 18, 7);
   const { mx, my } = getMouseOffset(tSec, 7.2, active);
-  ctx.fillStyle = "#525B70"; ctx.fillRect(x - 5, y - 7, 11, 2);
-  ctx.fillStyle = "#C5CEDB"; ctx.fillRect(x - 11 + mx, y - 7 + my, 3, 2);
+  ctx.fillStyle = "#525B70"; ctx.fillRect(matX + 8, y - 6, 9, 2);
+  ctx.fillStyle = "#C5CEDB"; ctx.fillRect(matX + 2 + mx, y - 6 + my, 3, 2);
 
-  // Receptionist's hands on keyboard & mouse
+  // Rear-facing dual monitors cleanly positioned on the right half (no overlap over hands!)
+  drawRearDualMonitors(ctx, x + 16, y - 13, active, p.light, tSec);
+
+  // Receptionist's hands on keyboard & mouse cleanly unobstructed
   if (seated && appearance) {
-    drawSouthDeskHands(ctx, x, y, appearance, state, 7.2, tSec);
+    drawSouthDeskHands(ctx, matX, y, appearance, state, 7.2, tSec);
   }
 
-  // Rear-facing dual monitors (facing NORTH toward Receptionist!)
-  drawRearDualMonitors(ctx, x + 6, y - 14, active, p.light, tSec);
-
-  // Multi-line switchboard VoIP phone (left side)
-  drawDeskPhone(ctx, x - hw + 4, y - 6, ringing, tSec, true);
+  // Multi-line switchboard VoIP phone (far left)
+  drawDeskPhone(ctx, x - hw + 3, y - 6, ringing, tSec, true);
 
   // Visitor sign-in clipboard / notepad (right guest ledge)
-  ctx.fillStyle = INK; ctx.fillRect(x + hw - 13, y - 4, 9, 7);
-  ctx.fillStyle = "#F5F7F9"; ctx.fillRect(x + hw - 12, y - 3, 7, 5);
-  ctx.fillStyle = "#1F547A"; ctx.fillRect(x + hw - 11, y - 2, 5, 1);
-  ctx.fillStyle = "#9AA5B4"; ctx.fillRect(x + hw - 11, y, 4, 1);
+  ctx.fillStyle = INK; ctx.fillRect(x + hw - 12, y - 2, 9, 6);
+  ctx.fillStyle = "#F5F7F9"; ctx.fillRect(x + hw - 11, y - 1, 7, 4);
+  ctx.fillStyle = "#1F547A"; ctx.fillRect(x + hw - 10, y, 5, 1);
 }
 
 export function drawStaticRoomBase(
   ctx: CanvasRenderingContext2D,
   p: WorldThemePalette,
-  tSec: number,
-  whiteboardNotes: number,
-  espressoSteam: boolean,
-  extraProps: PlacedProp[]
+  whiteboardNotes: number
 ) {
   ctx.fillStyle = p.voidBg; ctx.fillRect(0, 0, VW, VH);
 
+  // Strictly clip all floor tiles, rugs, and ambient light pools inside the studio perimeter (12,32)..(468,260)
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(12, 32, VW - 24, VH - 44);
+  ctx.clip();
+
   // Bullpen woven acoustic carpet
-  for (let y = 32; y < VH - 10; y += 16) {
+  for (let y = 32; y < VH - 12; y += 16) {
     for (let x = 12; x < VW - 12; x += 16) {
       ctx.fillStyle = (((x - 12) / 16 + (y - 32) / 16) & 1) ? p.carpetB : p.carpetA;
       ctx.fillRect(x, y, 16, 16);
@@ -663,7 +676,7 @@ export function drawStaticRoomBase(
     }
   }
   // Right wing (Server Ops, Break Nook & Front Lobby) ceramic tile
-  for (let ty = 32; ty < VH - 10; ty += 12) {
+  for (let ty = 32; ty < VH - 12; ty += 12) {
     for (let tx = 332; tx < VW - 12; tx += 12) {
       ctx.fillStyle = (((tx - 332) / 12 + (ty - 32) / 12) & 1) ? p.tileB : p.tileA;
       ctx.fillRect(tx, ty, 12, 12);
@@ -677,13 +690,13 @@ export function drawStaticRoomBase(
     ctx.strokeStyle = p.rugTrim; ctx.lineWidth = 1; ctx.strokeRect(x + 2.5, y + 2.5, w - 5, h - 5);
   });
 
-  // Subtle ambient warm architectural light pools in Dark mode (adds studio depth)
+  // Subtle ambient warm architectural light pools in Dark mode (clipped strictly inside perimeter!)
   if (!p.light) {
     [
       { x: 68, y: 70, r: 44, col: "rgba(240,110,43,0.065)" },
       { x: 232, y: 72, r: 58, col: "rgba(116,184,232,0.055)" },
       { x: 152, y: 185, r: 74, col: "rgba(116,184,232,0.045)" },
-      { x: 398, y: 214, r: 50, col: "rgba(240,110,43,0.065)" }
+      { x: 398, y: 214, r: 46, col: "rgba(240,110,43,0.065)" }
     ].forEach((lp) => {
       const rg = ctx.createRadialGradient(lp.x, lp.y, 4, lp.x, lp.y, lp.r);
       rg.addColorStop(0, lp.col);
@@ -693,28 +706,15 @@ export function drawStaticRoomBase(
     });
   }
 
-  // Front Entrance Welcome Mat & Glass Double Entry Doors (bottom-right lobby)
-  ctx.fillStyle = p.rugA; ctx.fillRect(374, 240, 48, 16);
-  ctx.fillStyle = p.rugB; ctx.fillRect(376, 242, 44, 12);
-  ctx.strokeStyle = p.rugTrim; ctx.lineWidth = 1; ctx.strokeRect(375.5, 241.5, 45, 13);
-  // Glass double doors set in the south lobby wall
-  ctx.fillStyle = INK; ctx.fillRect(372, 256, 52, 8);
-  ctx.fillStyle = p.light ? "#88B9DB" : "#214A6B"; ctx.fillRect(374, 258, 23, 5);
-  ctx.fillStyle = p.light ? "#9AC8E8" : "#27577D"; ctx.fillRect(399, 258, 23, 5);
-  ctx.fillStyle = "#E8EEF5"; ctx.fillRect(396, 257, 4, 6); // brushed aluminum center mullions
-  ctx.fillStyle = "#F06E2B"; ctx.fillRect(394, 259, 1, 2); ctx.fillRect(401, 259, 1, 2); // door handles
+  // Front Entrance Welcome Mat (inside perimeter clip)
+  ctx.fillStyle = p.rugA; ctx.fillRect(374, 236, 48, 15);
+  ctx.fillStyle = p.rugB; ctx.fillRect(376, 238, 44, 11);
+  ctx.strokeStyle = p.rugTrim; ctx.lineWidth = 1; ctx.strokeRect(375.5, 237.5, 45, 12);
 
-  // Doorway threshold strips & architectural brushed-metal door jambs
+  // Doorway threshold strips
   ctx.fillStyle = p.light ? "#9BA4B0" : "#2F3342";
   ctx.fillRect(54, 114, 42, 2); ctx.fillRect(208, 114, 42, 2); ctx.fillRect(330, 120, 3, 56);
-  const drawJamb = (jx: number, jy: number, w: number, h: number) => {
-    ctx.fillStyle = INK; ctx.fillRect(jx, jy, w, h);
-    ctx.fillStyle = p.light ? "#7C8898" : "#5A6276"; ctx.fillRect(jx + 1, jy + 1, Math.max(1, w - 2), Math.max(1, h - 2));
-  };
-  // Director doorway jambs + Conference doorway jambs + Hallway jambs
-  drawJamb(52, 108, 3, 20); drawJamb(95, 108, 3, 20);
-  drawJamb(206, 108, 3, 20); drawJamb(249, 108, 3, 20);
-  drawJamb(328, 118, 10, 3); drawJamb(328, 174, 10, 3);
+  ctx.restore();
 
   // Back wall + Cyclorama sunrise windows (strictly inside room bounds — zero wall overlap)
   drawWall(ctx, 10, 8, VW - 20, 6, 22, p);
@@ -753,7 +753,7 @@ export function drawStaticRoomBase(
     ctx.restore();
   });
 
-  // Director bookcase, framed art, sweeping wall clock
+  // Director bookcase, framed art, wall clock housing
   ctx.fillStyle = INK; ctx.fillRect(20, 16, 32, 20); ctx.fillStyle = p.confFront; ctx.fillRect(21, 17, 30, 18);
   ["#74B8E8", "#F06E2B", "#3DDC97", "#E5E7EB", "#FFC247", "#1F547A"].forEach((c, i) => {
     ctx.fillStyle = c; ctx.fillRect(23 + i * 4, 19, 3, 6); ctx.fillRect(23 + ((i + 2) % 6) * 4, 27, 3, 6);
@@ -762,10 +762,17 @@ export function drawStaticRoomBase(
   const ag = ctx.createLinearGradient(65, 19, 83, 26); ag.addColorStop(0, "#1F547A"); ag.addColorStop(1, "#F06E2B");
   ctx.fillStyle = ag; ctx.fillRect(65, 19, 18, 7);
   ctx.fillStyle = INK; ctx.fillRect(98, 16, 10, 10); ctx.fillStyle = "#F06E2B"; ctx.fillRect(99, 17, 8, 8); ctx.fillStyle = "#FFF"; ctx.fillRect(100, 18, 6, 6);
-  ctx.fillStyle = INK; ctx.fillRect(102, 19, 1, 2); ctx.fillRect(102, 21, Math.floor(tSec) % 2 ? 3 : 2, 1);
 
-  // Partition walls + whiteboard + pinboard
-  WALLS.filter((w) => w.draw).forEach((w) => drawWall(ctx, w.x, w.y, w.w, w.hc ?? 5, w.hf ?? 15, p));
+  // Partition walls (vertical walls first, then horizontal walls cleanly over T-junctions, then doorway jambs!)
+  WALLS.filter((w) => w.draw && w.orientation === "vertical").forEach((w) => drawVerticalWall(ctx, w.x, w.y, w.w, w.h, p));
+  WALLS.filter((w) => w.draw && w.orientation !== "vertical").forEach((w) => drawWall(ctx, w.x, w.y, w.w, w.hc ?? 5, w.hf ?? 15, p));
+  const drawJamb = (jx: number, jy: number, w: number, h: number) => {
+    ctx.fillStyle = INK; ctx.fillRect(jx, jy, w, h);
+    ctx.fillStyle = p.light ? "#7C8898" : "#5A6276"; ctx.fillRect(jx + 1, jy + 1, Math.max(1, w - 2), Math.max(1, h - 2));
+  };
+  drawJamb(52, 108, 3, 20); drawJamb(95, 108, 3, 20);
+  drawJamb(206, 108, 3, 20); drawJamb(249, 108, 3, 20);
+  drawJamb(328, 127, 10, 3); drawJamb(328, 175, 10, 3);
   ctx.fillStyle = INK; ctx.fillRect(114, 113, 56, 13); ctx.fillStyle = "#F5F7F9"; ctx.fillRect(115, 114, 54, 11);
   ctx.fillStyle = "#C4CDD8"; ctx.fillRect(115, 124, 54, 1); // marker tray
   ["#F06E2B", "#FFC247", "#3DDC97", "#74B8E8", "#FF5C6C"].slice(0, whiteboardNotes).forEach((c, i) => {
@@ -774,46 +781,75 @@ export function drawStaticRoomBase(
   ctx.fillStyle = INK; ctx.fillRect(266, 114, 36, 11); ctx.fillStyle = "#9C734C"; ctx.fillRect(267, 115, 34, 9);
   ctx.fillStyle = "#F5F7F9"; ctx.fillRect(270, 117, 8, 5); ctx.fillStyle = "#FF9254"; ctx.fillRect(281, 117, 7, 5);
 
-  // Server racks (top-right ops zone)
-  [350, 378, 406].forEach((rx, idx) => {
+  // Server rack chassis (top-right ops zone; LEDs animated in drawStaticRoomAnimations)
+  [350, 378, 406].forEach((rx) => {
     ctx.fillStyle = p.ao; ctx.fillRect(rx + 1, 68, 22, 4);
     ctx.fillStyle = INK; ctx.fillRect(rx, 34, 22, 36); ctx.fillStyle = "#1B1E28"; ctx.fillRect(rx + 1, 35, 20, 34);
     for (let u = 0; u < 6; u++) {
       ctx.fillStyle = "#0B0C11"; ctx.fillRect(rx + 3, 40 + u * 5, 16, 4);
-      ctx.fillStyle = u === 0 ? "#F06E2B" : (Math.floor(tSec * 1.8 + idx + u) % 3 ? "#3DDC97" : "#1F547A");
-      ctx.fillRect(rx + 4, 41 + u * 5, 2, 2);
       ctx.fillStyle = "#74B8E8"; ctx.fillRect(rx + 9, 41 + u * 5, 8, 1);
     }
   });
 
-  // Realistic Water Cooler (top-right beside server racks)
-  drawWaterCooler(ctx, 442, 40, p, tSec);
+  // Studio Lobby Sign Plaque (mounted flush on vertical partition wall x=337..342 facing Reception)
+  ctx.fillStyle = INK; ctx.fillRect(337, 182, 5, 22);
+  const sg = ctx.createLinearGradient(338, 183, 338, 203);
+  sg.addColorStop(0, "#1F547A"); sg.addColorStop(1, "#F06E2B");
+  ctx.fillStyle = sg; ctx.fillRect(338, 183, 3, 20);
 
-  // Compact Commercial Espresso & Break Nook (mid-right wall, above Lobby)
+  // Outer perimeter architectural frame + flush south glass double entry doors (never sliced by stroke!)
+  ctx.strokeStyle = p.frameOut;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(11, 9, VW - 22, VH - 20);
+  // South lobby perimeter wall segments flanking the glass double doors cleanly inside y=253..261
+  ctx.fillStyle = INK; ctx.fillRect(338, 253, 34, 8); ctx.fillRect(424, 253, 45, 8);
+  ctx.fillStyle = p.wallCap; ctx.fillRect(339, 254, 32, 6); ctx.fillRect(425, 254, 43, 6);
+  // Glass double entry doors seated flush inside the south wall opening
+  ctx.fillStyle = INK; ctx.fillRect(372, 253, 52, 8);
+  ctx.fillStyle = p.light ? "#88B9DB" : "#214A6B"; ctx.fillRect(374, 254, 22, 6);
+  ctx.fillStyle = p.light ? "#9AC8E8" : "#27577D"; ctx.fillRect(400, 254, 22, 6);
+  ctx.fillStyle = "#E8EEF5"; ctx.fillRect(396, 254, 4, 6);
+  ctx.fillStyle = "#F06E2B"; ctx.fillRect(394, 256, 1, 2); ctx.fillRect(401, 256, 1, 2);
+}
+
+/** Lightweight per-frame animated details over the cached static room layer (clock, rack LEDs, cooler bubble). */
+export function drawStaticRoomAnimations(ctx: CanvasRenderingContext2D, p: WorldThemePalette, tSec: number) {
+  // Wall clock ticking hand
+  ctx.fillStyle = "#FFF"; ctx.fillRect(100, 18, 6, 6);
+  ctx.fillStyle = INK; ctx.fillRect(102, 19, 1, 2); ctx.fillRect(102, 21, Math.floor(tSec) % 2 ? 3 : 2, 1);
+
+  // Blinking server rack status LEDs
+  [350, 378, 406].forEach((rx, idx) => {
+    for (let u = 0; u < 6; u++) {
+      ctx.fillStyle = u === 0 ? "#F06E2B" : (Math.floor(tSec * 1.8 + idx + u) % 3 ? "#3DDC97" : "#1F547A");
+      ctx.fillRect(rx + 4, 41 + u * 5, 2, 2);
+    }
+  });
+
+  // Realistic Water Cooler (with rising air bubble)
+  drawWaterCooler(ctx, 442, 40, p, tSec);
+}
+
+/** Y-sortable Commercial Espresso & Break Nook (so walking north at y=100 passes behind bean hopper!). */
+export function drawEspressoNook(ctx: CanvasRenderingContext2D, p: WorldThemePalette, tSec: number, espressoSteam: boolean) {
   ctx.fillStyle = p.ao; ctx.fillRect(423, 146, 42, 4);
   ctx.fillStyle = INK; ctx.fillRect(422, 116, 44, 32);
   ctx.fillStyle = p.cabinet; ctx.fillRect(423, 117, 42, 17);
   ctx.fillStyle = p.deskHi; ctx.fillRect(423, 117, 42, 2);
   ctx.fillStyle = p.cabinetSh; ctx.fillRect(423, 134, 42, 13);
-  // Cabinet door seam + warm under-counter accent strip
   ctx.fillStyle = "rgba(0,0,0,0.22)"; ctx.fillRect(444, 135, 1, 11);
   ctx.fillStyle = "rgba(240,110,43,0.45)"; ctx.fillRect(425, 134, 38, 1);
-  // Two-group stainless espresso machine + bean hopper + gauge + cups
   ctx.fillStyle = INK; ctx.fillRect(426, 107, 22, 19);
   ctx.fillStyle = "#677086"; ctx.fillRect(427, 110, 20, 15);
-  ctx.fillStyle = "#9BA5BA"; ctx.fillRect(427, 110, 20, 3); // brushed cup warmer top
-  // Bean hopper on top-left
+  ctx.fillStyle = "#9BA5BA"; ctx.fillRect(427, 110, 20, 3);
   ctx.fillStyle = INK; ctx.fillRect(428, 105, 6, 5);
   ctx.fillStyle = "#4A2E1B"; ctx.fillRect(429, 106, 4, 3);
-  // Cup stack on top-right
   ctx.fillStyle = "#FFFFFF"; ctx.fillRect(439, 108, 3, 2); ctx.fillRect(443, 108, 3, 2);
-  // Brew bay + portafilter + pressure gauge + mug
   ctx.fillStyle = "#181C26"; ctx.fillRect(429, 117, 16, 7);
-  ctx.fillStyle = "#F06E2B"; ctx.fillRect(429, 114, 3, 2); // power LED
-  ctx.fillStyle = "#74B8E8"; ctx.fillRect(434, 114, 3, 2); // pressure gauge
-  ctx.fillStyle = "#D4DCE6"; ctx.fillRect(432, 117, 4, 2); ctx.fillRect(439, 117, 4, 2); // dual groupheads
-  ctx.fillStyle = "#FFFFFF"; ctx.fillRect(433, 120, 3, 3); // espresso cup
-  // Frothing milk pitcher + ceramic mugs on counter
+  ctx.fillStyle = "#F06E2B"; ctx.fillRect(429, 114, 3, 2);
+  ctx.fillStyle = "#74B8E8"; ctx.fillRect(434, 114, 3, 2);
+  ctx.fillStyle = "#D4DCE6"; ctx.fillRect(432, 117, 4, 2); ctx.fillRect(439, 117, 4, 2);
+  ctx.fillStyle = "#FFFFFF"; ctx.fillRect(433, 120, 3, 3);
   ctx.fillStyle = "#C8D2DE"; ctx.fillRect(451, 120, 4, 5);
   ctx.fillStyle = "#74B8E8"; ctx.fillRect(457, 121, 4, 4);
   if (espressoSteam) {
@@ -822,65 +858,62 @@ export function drawStaticRoomBase(
     ctx.fillRect(434, 103 - sp * 2, 2, 2);
     ctx.fillRect(437, 101 - sp * 2, 2, 2);
   }
+}
 
-  // Studio Lobby Sign Plaque (mounted cleanly on partition wall facing Front Reception)
-  ctx.fillStyle = INK; ctx.fillRect(339, 182, 5, 22);
-  const sg = ctx.createLinearGradient(340, 183, 340, 203);
-  sg.addColorStop(0, "#1F547A"); sg.addColorStop(1, "#F06E2B");
-  ctx.fillStyle = sg; ctx.fillRect(340, 183, 3, 20);
-
-  // Detailed Multifunction Network Copier / Printer (bullpen east side)
+/** Y-sortable multifunction network copier / printer. */
+export function drawCopier(ctx: CanvasRenderingContext2D, p: WorldThemePalette, tSec: number) {
   ctx.fillStyle = p.ao; ctx.fillRect(290, 214, 26, 4);
   ctx.fillStyle = INK; ctx.fillRect(288, 192, 28, 23);
   ctx.fillStyle = p.cabinet; ctx.fillRect(289, 193, 26, 21);
-  // Top dark glass ADF scanner lid
   ctx.fillStyle = "#2A303E"; ctx.fillRect(289, 193, 26, 6);
   ctx.fillStyle = "#485168"; ctx.fillRect(290, 194, 24, 2);
-  // Control panel + backlit cyan LCD + status LED
   ctx.fillStyle = "#181C26"; ctx.fillRect(304, 199, 10, 4);
   ctx.fillStyle = "#74B8E8"; ctx.fillRect(305, 200, 5, 2);
   ctx.fillStyle = Math.floor(tSec * 2.0) % 4 === 0 ? "#F06E2B" : "#3DDC97";
   ctx.fillRect(311, 200, 2, 2);
-  // Recessed output tray + periodic printed sheet sliding out
   ctx.fillStyle = "#1B1E28"; ctx.fillRect(290, 200, 12, 5);
   const printSlide = Math.floor(tSec * 1.4) % 8 < 3 ? 2 : 0;
   ctx.fillStyle = "#FFFFFF"; ctx.fillRect(292 - printSlide, 201, 8, 3);
-  // Two lower paper cassettes with drawer handles
   ctx.fillStyle = p.cabinetSh; ctx.fillRect(290, 206, 24, 7);
   ctx.fillStyle = INK; ctx.fillRect(290, 209, 24, 1);
   ctx.fillStyle = "#7D8898"; ctx.fillRect(299, 207, 6, 1); ctx.fillRect(299, 211, 6, 1);
+}
 
-  // Hand-crafted Potted Ficus Trees (zero blocky squares!)
-  [[120, 44], [316, 44], [22, 248], [314, 248], [452, 242]].forEach(([x, y]) => drawFicusTree(ctx, x, y, p, tSec));
+/** Y-sortable conference room table + 10 chairs (shifted up 4px so corridor r=12 is 100% open). */
+export function drawConferenceRoomSuite(ctx: CanvasRenderingContext2D, p: WorldThemePalette) {
+  for (let cx = 194; cx <= 270; cx += 22) drawChairSeat(ctx, cx, 49, p);
+  drawChairSeat(ctx, 173, 67, p); drawChairSeat(ctx, 291, 67, p);
+  ctx.fillStyle = p.ao; ctx.fillRect(182, 82, 104, 5);
+  ctx.fillStyle = INK; ctx.fillRect(180, 52, 104, 30);
+  ctx.fillStyle = p.confTop; ctx.fillRect(181, 53, 102, 23);
+  ctx.fillStyle = p.deskHi; ctx.fillRect(181, 53, 102, 2);
+  ctx.fillStyle = p.confFront; ctx.fillRect(181, 76, 102, 5);
+  ctx.fillStyle = "#1E222E"; ctx.fillRect(194, 59, 12, 8); ctx.fillStyle = "#74B8E8"; ctx.fillRect(196, 60, 8, 4);
+  ctx.fillStyle = "#1B1E28"; ctx.fillRect(228, 62, 8, 6); ctx.fillStyle = "#3DDC97"; ctx.fillRect(231, 64, 2, 2);
+  ctx.fillStyle = "#B84A20"; ctx.fillRect(256, 63, 6, 4);
+  ctx.fillStyle = "#29845E"; ctx.fillRect(255, 60, 8, 3);
+  ctx.fillStyle = "#63CF9E"; ctx.fillRect(257, 59, 4, 2);
+  for (let cx = 194; cx <= 270; cx += 22) drawChairBackrestInFront(ctx, cx, 84, p);
+}
 
-  // Conference room chairs + polished wood table + AV hub + mini tabletop plant
-  for (let cx = 194; cx <= 270; cx += 22) drawChairSeat(ctx, cx, 53, p);
-  drawChairSeat(ctx, 173, 72, p); drawChairSeat(ctx, 291, 72, p);
-  ctx.fillStyle = p.ao; ctx.fillRect(182, 86, 104, 5);
-  ctx.fillStyle = INK; ctx.fillRect(180, 56, 104, 30);
-  ctx.fillStyle = p.confTop; ctx.fillRect(181, 57, 102, 23);
-  ctx.fillStyle = p.deskHi; ctx.fillRect(181, 57, 102, 2);
-  ctx.fillStyle = p.confFront; ctx.fillRect(181, 80, 102, 5);
-  // Open laptop + conference speakerphone puck + miniature succulent bowl
-  ctx.fillStyle = "#1E222E"; ctx.fillRect(194, 63, 12, 8); ctx.fillStyle = "#74B8E8"; ctx.fillRect(196, 64, 8, 4);
-  ctx.fillStyle = "#1B1E28"; ctx.fillRect(228, 66, 8, 6); ctx.fillStyle = "#3DDC97"; ctx.fillRect(231, 68, 2, 2);
-  ctx.fillStyle = "#B84A20"; ctx.fillRect(256, 67, 6, 4);
-  ctx.fillStyle = "#29845E"; ctx.fillRect(255, 64, 8, 3);
-  ctx.fillStyle = "#63CF9E"; ctx.fillRect(257, 63, 4, 2);
-  for (let cx = 194; cx <= 270; cx += 22) drawChairBackrestInFront(ctx, cx, 89, p);
+export const STATIC_PLANTS: Array<[number, number]> = [
+  [120, 44],
+  [316, 44],
+  [22, 248],
+  [314, 248],
+  [452, 238]
+];
 
-  // User-placed World Editor props
-  extraProps.forEach((pr) => {
-    if (pr.type === "plant") drawFicusTree(ctx, pr.x, pr.y, p, tSec);
-    else if (pr.type === "rack") {
-      ctx.fillStyle = INK; ctx.fillRect(pr.x - 11, pr.y - 18, 22, 36);
-      ctx.fillStyle = "#1B1E28"; ctx.fillRect(pr.x - 10, pr.y - 17, 20, 34);
-      ctx.fillStyle = "#F06E2B"; ctx.fillRect(pr.x - 7, pr.y - 12, 3, 2);
-      ctx.fillStyle = "#3DDC97"; ctx.fillRect(pr.x - 7, pr.y - 6, 3, 2);
-    } else {
-      drawBullpenDesk(ctx, { id: "ed", agentId: null, x: pr.x, y: pr.y, seatX: pr.x, seatY: pr.y + 11, exitX: pr.x, exitY: pr.y + 24, roleL: "code", roleR: "code" }, undefined, false, false, p, tSec);
-    }
-  });
+export function drawEditorProp(ctx: CanvasRenderingContext2D, pr: PlacedProp, p: WorldThemePalette, tSec: number) {
+  if (pr.type === "plant") drawFicusTree(ctx, pr.x, pr.y, p, tSec);
+  else if (pr.type === "rack") {
+    ctx.fillStyle = INK; ctx.fillRect(pr.x - 11, pr.y - 18, 22, 36);
+    ctx.fillStyle = "#1B1E28"; ctx.fillRect(pr.x - 10, pr.y - 17, 20, 34);
+    ctx.fillStyle = "#F06E2B"; ctx.fillRect(pr.x - 7, pr.y - 12, 3, 2);
+    ctx.fillStyle = "#3DDC97"; ctx.fillRect(pr.x - 7, pr.y - 6, 3, 2);
+  } else {
+    drawBullpenDesk(ctx, { id: "ed", agentId: null, x: pr.x, y: pr.y, seatX: pr.x, seatY: pr.y + 11, exitX: pr.x, exitY: pr.y + 24, roleL: "code", roleR: "code" }, undefined, false, false, p, tSec);
+  }
 }
 
 export { DESKS };

@@ -33,7 +33,7 @@ export function ThreadTimelineView({
 
   return (
     <div className="page-wrap">
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.55fr) minmax(260px, 310px)", gap: 14, alignItems: "start" }}>
+      <div className="thread-split">
         <div style={{ display: "grid", gap: 12 }}>
           <div className="rfs-card">
             <div className="rfs-card-head">
@@ -204,34 +204,40 @@ export function ThreadTimelineView({
             </span>
           </div>
           <div className="rfs-card-body" style={{ display: "grid", gap: 8 }}>
-            {(agentCkpts.length ? agentCkpts : checkpoints).map((c) => (
-              <div
-                key={c.id}
-                style={{
-                  background: "var(--rfs-code-bg)",
-                  border: `1px solid ${c.isHead ? "var(--rfs-beacon)" : "var(--rfs-line)"}`,
-                  borderRadius: 5,
-                  padding: "9px 10px",
-                  display: "grid",
-                  gap: 5
-                }}
-              >
-                <div className="row" style={{ justifyContent: "space-between" }}>
-                  <strong className="mono">#{c.num} · {c.time}</strong>
-                  {c.isHead ? (
-                    <span className="rfs-badge b-beacon">
-                      <span className="k">[head]</span>
-                    </span>
-                  ) : (
-                    <button className="rfs-btn" type="button" style={{ padding: "2px 7px", fontSize: 11 }} onClick={() => onRequestRollback(c)}>
-                      Rollback...
-                    </button>
-                  )}
-                </div>
-                <div className="mute" style={{ fontSize: 12 }}>{c.summary}</div>
-                <div className="mono mute" style={{ fontSize: 11 }}>{c.stats}</div>
+            {agentCkpts.length === 0 ? (
+              <div className="mono mute" style={{ fontSize: 12, padding: "12px 4px" }}>
+                No git checkpoints recorded yet for {agent.worktree}.
               </div>
-            ))}
+            ) : (
+              agentCkpts.map((c) => (
+                <div
+                  key={c.id}
+                  style={{
+                    background: "var(--rfs-code-bg)",
+                    border: `1px solid ${c.isHead ? "var(--rfs-beacon)" : "var(--rfs-line)"}`,
+                    borderRadius: 5,
+                    padding: "9px 10px",
+                    display: "grid",
+                    gap: 5
+                  }}
+                >
+                  <div className="row" style={{ justifyContent: "space-between" }}>
+                    <strong className="mono">#{c.num} · {c.time}</strong>
+                    {c.isHead ? (
+                      <span className="rfs-badge b-beacon">
+                        <span className="k">[head]</span>
+                      </span>
+                    ) : (
+                      <button className="rfs-btn" type="button" style={{ padding: "2px 7px", fontSize: 11 }} onClick={() => onRequestRollback(c)}>
+                        Rollback...
+                      </button>
+                    )}
+                  </div>
+                  <div className="mute" style={{ fontSize: 12 }}>{c.summary}</div>
+                  <div className="mono mute" style={{ fontSize: 11 }}>{c.stats}</div>
+                </div>
+              ))
+            )}
           </div>
         </aside>
       </div>
@@ -295,11 +301,11 @@ export function DiffViewer({ agent, onToast, onRequestDropWorktree }: DiffProps)
             </span>
           </div>
           <div className="row">
-            <div className="rfs-seg">
-              <button className="rfs-seg-btn" aria-selected={!split} type="button" onClick={() => setSplit(false)}>
+            <div className="rfs-seg" role="group" aria-label="Diff view mode">
+              <button className="rfs-seg-btn" aria-pressed={!split} type="button" onClick={() => setSplit(false)}>
                 Unified
               </button>
-              <button className="rfs-seg-btn" aria-selected={split} type="button" onClick={() => setSplit(true)}>
+              <button className="rfs-seg-btn" aria-pressed={split} type="button" onClick={() => setSplit(true)}>
                 Side-by-Side
               </button>
             </div>
@@ -316,7 +322,7 @@ export function DiffViewer({ agent, onToast, onRequestDropWorktree }: DiffProps)
         </div>
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "240px minmax(0, 1fr)", gap: 12, alignItems: "start" }}>
+      <div className="diff-split">
         <div className="rfs-card">
           <div className="rfs-card-head">
             <h2 className="rfs-card-title">CHANGED FILES</h2>

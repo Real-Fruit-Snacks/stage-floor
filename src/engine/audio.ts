@@ -6,6 +6,9 @@ export function playStudioTone(enabled: boolean, kind: "click" | "ok" | "fail" |
     if (!audioCtx) {
       audioCtx = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
     }
+    if (audioCtx.state === "suspended") {
+      void audioCtx.resume();
+    }
     const t = audioCtx.currentTime;
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();

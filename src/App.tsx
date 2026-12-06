@@ -92,6 +92,7 @@ export default function App() {
   const [connStatus, setConnStatus] = useState<ConnectionStatus>("demo");
   const [connDetail, setConnDetail] = useState("Local Studio Sandbox");
   const [activeProfile, setActiveProfile] = useState("demo");
+  const [lastServerUrl, setLastServerUrl] = useState("ws://127.0.0.1:3773/ws");
 
   const [agents, setAgents] = useState<FloorAgent[]>(INITIAL_AGENTS);
   const [selectedId, setSelectedId] = useState("CLAUDE-A");
@@ -143,7 +144,7 @@ export default function App() {
     const meta = document.querySelector('meta[name="color-scheme"]');
     if (meta) meta.setAttribute("content", theme);
     const tc = document.querySelector('meta[name="theme-color"]');
-    if (tc) tc.setAttribute("content", theme === "light" ? "#f5f7f9" : "#050507");
+    if (tc) tc.setAttribute("content", theme === "light" ? "#eef2f6" : "#050507");
     try {
       if (theme === "dark") localStorage.removeItem("rfs-theme");
       else localStorage.setItem("rfs-theme", "light");
@@ -167,11 +168,18 @@ export default function App() {
       } else if (ev.type === "pty_chunk") {
         setAgents((prev) =>
           prev.map((a) =>
-            a.id === ev.agentId ? { ...a, ptyLog: [...a.ptyLog, ...ev.chunk.split(/\r?\n/).filter(Boolean)] } : a
+            a.id === ev.agentId
+              ? { ...a, ptyLog: [...a.ptyLog, ...ev.chunk.split(/\r?\n/).filter(Boolean)].slice(-400) }
+              : a
           )
         );
       } else if (ev.type === "turn_added") {
         setTurns((prev) => [...prev, ev.turn]);
+      } else if (ev.type === "gate_added") {
+        setGates((prev) => (prev.some((g) => g.id === ev.gate.id) ? prev : [ev.gate, ...prev]));
+        setAgents((prev) =>
+          prev.map((a) => (a.id === ev.gate.agentId ? { ...a, state: "alert", bubble: `$ ${ev.gate.command.slice(0, 18)} (!)` } : a))
+        );
       } else if (ev.type === "gate_resolved") {
         setGates((prev) => prev.map((g) => (g.id === ev.gateId ? { ...g, status: ev.status } : g)));
       } else if (ev.type === "toast") {
@@ -190,6 +198,7 @@ export default function App() {
   }, []);
 
   const connectLiveServer = async (url: string, token?: string) => {
+    setLastServerUrl(url);
     const live = new T3CodeTransport();
     wireTransport(live);
     try {
@@ -232,7 +241,7 @@ export default function App() {
     showToast(`[${decision === "approved" ? "ok" : "x"}] ${gate?.agentName ?? gateId} ${decision}`);
   };
 
-  // Global keyboard shortcuts (Ctrl+K, 1-6 focus bay, Alt+Enter approve top gate)
+  // Global keyboard shortcuts (Ctrl+K, Ctrl+Shift+Space, 1-9 focus bay, Alt+Enter approve top gate outside inputs/dialogs)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -245,7 +254,12 @@ export default function App() {
         setCaptureOpen((o) => !o);
         return;
       }
-      if (e.altKey && e.key === "Enter") {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const inEditable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean((e.target as HTMLElement | null)?.isContentEditable);
+      const modalOpen = Boolean(document.querySelector("dialog[open]")) || paletteOpen || newAgentOpen || connectOpen || Boolean(destructive);
+      if (inEditable || modalOpen) return;
+
+      if (e.altKey && e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
         const topGate = gates.find((g) => g.status === "pending");
         if (topGate) {
           e.preventDefault();
@@ -253,9 +267,7 @@ export default function App() {
         }
         return;
       }
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (e.key >= "1" && e.key <= "9") {
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key >= "1" && e.key <= "9") {
         const target = agents[Number(e.key) - 1];
         if (target) {
           setSelectedId(target.id);
@@ -265,7 +277,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [agents, gates, soundOn]);
+  }, [agents, gates, soundOn, paletteOpen, newAgentOpen, connectOpen, destructive]);
 
   const paletteActions: PaletteAction[] = useMemo(
     () => [
@@ -276,17 +288,23 @@ export default function App() {
         hint: "Agent",
         run: () => setSelectedId(a.id)
       })),
-      { id: "p-floor", tag: "[view]", label: "Go to 2D Studio Floor", hint: "Nav", run: () => setPage("floor") },
-      { id: "p-thread", tag: "[view]", label: "Open Structured Thread Timeline", hint: "Nav", run: () => setPage("thread") },
-      { id: "p-pty", tag: "[view]", label: "Open Multi-Terminal Deck (@xterm)", hint: "Nav", run: () => setPage("pty") },
-      { id: "p-inbox", tag: "[gate]", label: `Open Approval Inbox (${pendingCount} pending)`, hint: "Nav", run: () => setPage("inbox") },
-      { id: "p-routing", tag: "[orch]", label: "Open Director Model Routing & 429 Failover", hint: "Nav", run: () => setPage("routing") },
+      { id: "p-floor", tag: "[view]", label: "Go to 2D Studio Floor", hint: "Nav", run: () => { setLayout("studio"); setPage("floor"); } },
+      { id: "p-thread", tag: "[view]", label: "Open Structured Thread Timeline", hint: "Nav", run: () => { setLayout("studio"); setPage("thread"); } },
+      { id: "p-pty", tag: "[view]", label: "Open Multi-Terminal Deck (@xterm)", hint: "Nav", run: () => { setLayout("studio"); setPage("pty"); } },
+      { id: "p-diffs", tag: "[view]", label: "Open Git & Diffs Viewer", hint: "Nav", run: () => { setLayout("studio"); setPage("diffs"); } },
+      { id: "p-inbox", tag: "[gate]", label: `Open Approval Inbox (${pendingCount} pending)`, hint: "Nav", run: () => { setLayout("studio"); setPage("inbox"); } },
+      { id: "p-routing", tag: "[orch]", label: "Open Director Model Routing & 429 Failover", hint: "Nav", run: () => { setLayout("studio"); setPage("routing"); } },
+      { id: "p-tasks", tag: "[view]", label: "Open Tasks Kanban", hint: "Nav", run: () => { setLayout("studio"); setPage("tasks"); } },
+      { id: "p-memory", tag: "[view]", label: "Open Hive Memory & Project Instructions", hint: "Nav", run: () => { setLayout("studio"); setPage("memory"); } },
+      { id: "p-mcp", tag: "[view]", label: "Open MCP Servers & Cron Automations", hint: "Nav", run: () => { setLayout("studio"); setPage("mcp"); } },
+      { id: "p-spawn", tag: "[new]", label: "Spawn New Agent & Worktree...", hint: "Agent", run: () => setNewAgentOpen(true) },
       { id: "p-split", tag: "[layout]", label: `Switch to ${layout === "studio" ? "Classic Split" : "Studio"} layout`, hint: "Layout", run: () => setLayout((l) => (l === "studio" ? "split" : "studio")) },
       { id: "p-theme", tag: "[theme]", label: `Switch to ${isLight ? "LX 263 Dark" : "LX 512 Light"}`, hint: "Theme", run: () => setTheme((t) => (t === "light" ? "dark" : "light")) },
-      { id: "p-editor", tag: "[world]", label: editMode ? "Close Floor Layout Editor" : "Open Floor Layout Editor", hint: "Floor", run: () => { setPage("floor"); setEditMode((e) => !e); } },
+      { id: "p-sound", tag: "[audio]", label: soundOn ? "Mute Studio Sound Cues" : "Enable Studio Sound Cues", hint: "Audio", run: () => setSoundOn((s) => !s) },
+      { id: "p-editor", tag: "[world]", label: editMode ? "Close Floor Layout Editor" : "Open Floor Layout Editor", hint: "Floor", run: () => { setLayout("studio"); setPage("floor"); setEditMode((e) => !e); } },
       { id: "p-connect", tag: "[rpc]", label: "Connect to Live t3code Server (/ws)", hint: "Server", run: () => setConnectOpen(true) }
     ],
-    [agents, pendingCount, layout, isLight, editMode]
+    [agents, pendingCount, layout, isLight, editMode, soundOn]
   );
 
   const repos = useMemo(() => [...new Set(agents.map((a) => a.repo))], [agents]);
@@ -297,12 +315,12 @@ export default function App() {
       <header className="rfs-shell-header">
         <div className="topbar-inner">
           <div className="row">
-            <img src="/icon.svg" alt="" width={26} height={26} style={{ display: "block" }} />
+            <img src="./icon.svg" alt="" width={26} height={26} style={{ display: "block" }} />
             <strong style={{ fontFamily: "var(--rfs-font-display)", fontSize: 19, letterSpacing: "0.06em" }}>
               STAGE-FLOOR
             </strong>
             <select
-              className="rfs-select"
+              className="rfs-select mob-hide"
               style={{ padding: "3px 7px", fontSize: 11 }}
               value={activeProfile}
               aria-label="Server profile"
@@ -328,7 +346,7 @@ export default function App() {
 
           <div className="row">
             <select
-              className="rfs-select"
+              className="rfs-select mob-hide"
               style={{ padding: "3px 7px", fontSize: 11 }}
               value={worldId}
               aria-label="Studio world theme"
@@ -339,10 +357,11 @@ export default function App() {
               ))}
             </select>
             <button
-              className="rfs-btn"
+              className="rfs-btn mob-hide"
               type="button"
               aria-pressed={editMode}
               onClick={() => {
+                setLayout("studio");
                 setPage("floor");
                 setEditMode((e) => !e);
               }}
@@ -356,7 +375,7 @@ export default function App() {
               Ctrl+K
             </button>
             <button
-              className="rfs-btn"
+              className="rfs-btn mob-hide"
               type="button"
               aria-pressed={soundOn}
               onClick={() => {
@@ -375,7 +394,7 @@ export default function App() {
             >
               {isLight ? "LX 512 Light" : "LX 263 Dark"}
             </button>
-            <div className="rfs-seg" role="tablist" aria-label="Workspace layout">
+            <div className="rfs-seg mob-hide" role="tablist" aria-label="Workspace layout">
               <button className="rfs-seg-btn" role="tab" aria-selected={layout === "split"} type="button" onClick={() => setLayout("split")}>
                 Split
               </button>
@@ -488,8 +507,13 @@ export default function App() {
                             <div style={{ minWidth: 0 }}>
                               <div className="row" style={{ justifyContent: "space-between", gap: 4 }}>
                                 <strong style={{ fontSize: 12 }}>{a.name}</strong>
-                                <span className={`rfs-badge ${a.state === "alert" ? "b-warn" : a.state === "typing" ? "b-beacon" : "b-ok"}`} style={{ padding: "0 4px", fontSize: 10 }}>
-                                  <span className="k">[{a.state.slice(0, 3)}]</span>
+                                <span
+                                  className={`rfs-badge ${a.state === "alert" ? "b-warn" : a.state === "typing" ? "b-beacon" : "b-steel"}`}
+                                  style={{ padding: "0 4px", fontSize: 10 }}
+                                >
+                                  <span className="k">
+                                    [{a.state === "alert" ? "gate" : a.state === "typing" ? "run" : a.state === "sleeping" ? "zzz" : "idle"}]
+                                  </span>
                                 </span>
                               </div>
                               <div className="mono mute" style={{ fontSize: 10 }}>
@@ -523,9 +547,9 @@ export default function App() {
                       <div className="rfs-card-body row" style={{ justifyContent: "space-between", background: "var(--rfs-beacon-wash)" }}>
                         <div className="row">
                           <span className="rfs-badge b-beacon"><span className="k">[editor]</span> click floor to place</span>
-                          <div className="rfs-seg">
+                          <div className="rfs-seg" role="group" aria-label="Floor editor brush">
                             {(["desk", "plant", "rack", "erase"] as const).map((br) => (
-                              <button key={br} className="rfs-seg-btn" aria-selected={editorBrush === br} type="button" onClick={() => setEditorBrush(br)}>
+                              <button key={br} className="rfs-seg-btn" aria-pressed={editorBrush === br} type="button" onClick={() => setEditorBrush(br)}>
                                 {br}
                               </button>
                             ))}
@@ -629,7 +653,7 @@ export default function App() {
                       value={composerText}
                       onChange={(e) => setComposerText(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey) {
+                        if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
                           e.preventDefault();
                           e.currentTarget.form?.requestSubmit();
                         }
@@ -638,7 +662,8 @@ export default function App() {
                     />
                     <div className="row" style={{ justifyContent: "space-between", paddingTop: 6, borderTop: "1px solid var(--rfs-line)" }}>
                       <span className="mono mute" style={{ fontSize: 11 }}>
-                        orchestration.sendTurn · {selectedAgent.worktree} · hover any employee for Baseball Card
+                        orchestration.sendTurn · {selectedAgent.worktree}
+                        <span className="touch-hide"> · hover any employee for Baseball Card</span>
                       </span>
                       <button className="rfs-btn rfs-btn-horizon" type="submit">
                         Send Turn -&gt;
@@ -839,6 +864,7 @@ export default function App() {
                       body: `Sends SIGTERM to ${selectedAgent.name}'s active PTY in ${selectedAgent.worktree}. Uncommitted files remain on disk.`,
                       confirmLabel: "Terminate Bay",
                       onConfirm: () => {
+                        void transportRef.current.interruptTurn(selectedAgent.id);
                         setAgents((prev) => prev.map((a) => (a.id === selectedAgent.id ? { ...a, state: "idle", bubble: "stopped" } : a)));
                         showToast(`[ok] terminated ${selectedAgent.id}`);
                       }
@@ -848,48 +874,59 @@ export default function App() {
                   Kill...
                 </button>
               </div>
-              <div className="cc-tabs">
+              <div className="cc-tabs" role="tablist" aria-label="Command Center tabs">
                 {(["pty", "turns", "diff", "inbox"] as const).map((t) => (
-                  <button key={t} className="cc-tab" aria-selected={splitTab === t} type="button" onClick={() => setSplitTab(t)}>
+                  <button key={t} className="cc-tab" role="tab" aria-selected={splitTab === t} type="button" onClick={() => setSplitTab(t)}>
                     {t === "inbox" ? `inbox (${pendingCount})` : t}
                   </button>
                 ))}
               </div>
-              <div className="row" style={{ justifyContent: "space-between", padding: "6px 12px", borderBottom: "1px dashed var(--rfs-line-strong)", background: "var(--rfs-code-bg)", fontFamily: "var(--rfs-font-mono)", fontSize: 11 }}>
-                <span className="t-ok">[live] {selectedAgent.cli}</span>
-                <span className="row" style={{ gap: 4 }}>
-                  <button className="rfs-btn" type="button" style={{ padding: "1px 6px" }} onClick={() => setSplitFontPx((n) => Math.max(10, n - 1))}>-</button>
-                  <span>{splitFontPx}px</span>
-                  <button className="rfs-btn" type="button" style={{ padding: "1px 6px" }} onClick={() => setSplitFontPx((n) => Math.min(16, n + 1))}>+</button>
-                </span>
-              </div>
+              {splitTab !== "inbox" && (
+                <div className="row" style={{ justifyContent: "space-between", padding: "6px 12px", borderBottom: "1px dashed var(--rfs-line-strong)", background: "var(--rfs-code-bg)", fontFamily: "var(--rfs-font-mono)", fontSize: 11 }}>
+                  <span className="t-ok">[live] {selectedAgent.cli}</span>
+                  <span className="row" style={{ gap: 4 }}>
+                    <button className="rfs-btn" type="button" style={{ padding: "1px 6px" }} aria-label="Decrease font size" onClick={() => setSplitFontPx((n) => Math.max(10, n - 1))}>-</button>
+                    <span>{splitFontPx}px</span>
+                    <button className="rfs-btn" type="button" style={{ padding: "1px 6px" }} aria-label="Increase font size" onClick={() => setSplitFontPx((n) => Math.min(16, n + 1))}>+</button>
+                  </span>
+                </div>
+              )}
               <div className="cc-body" style={{ fontSize: splitFontPx }}>
                 {splitTab === "pty" && selectedAgent.ptyLog.join("\n")}
-                {splitTab === "turns" && (
-                  <div style={{ display: "grid", gap: 8, whiteSpace: "normal" }}>
-                    {turns
-                      .filter((t) => t.agentId === selectedAgent.id || turns.filter((x) => x.agentId === selectedAgent.id).length === 0)
-                      .map((t) => (
-                        <div key={t.id} style={{ padding: "7px 9px", background: "var(--rfs-surface)", border: "1px solid var(--rfs-line)", borderRadius: 4 }}>
-                          <div className="row" style={{ justifyContent: "space-between", marginBottom: 4 }}>
-                            <span className={t.role === "operator" ? "t-steel" : "t-beacon"}>[{t.role}]</span>
-                            <span className="mute">{t.timestamp}</span>
+                {splitTab === "turns" && (() => {
+                  const agentTurns = turns.filter((t) => t.agentId === selectedAgent.id);
+                  return (
+                    <div style={{ display: "grid", gap: 8, whiteSpace: "normal" }}>
+                      {agentTurns.length === 0 ? (
+                        <div className="mute">No turns recorded yet for {selectedAgent.name} ({selectedAgent.worktree}).</div>
+                      ) : (
+                        agentTurns.map((t) => (
+                          <div key={t.id} style={{ padding: "7px 9px", background: "var(--rfs-surface)", border: "1px solid var(--rfs-line)", borderRadius: 4 }}>
+                            <div className="row" style={{ justifyContent: "space-between", marginBottom: 4 }}>
+                              <span className={t.role === "operator" ? "t-steel" : "t-beacon"}>[{t.role}]</span>
+                              <span className="mute">{t.timestamp}</span>
+                            </div>
+                            <div>{t.text}</div>
                           </div>
-                          <div>{t.text}</div>
-                        </div>
-                      ))}
-                  </div>
-                )}
+                        ))
+                      )}
+                    </div>
+                  );
+                })()}
                 {splitTab === "diff" && (
-                  <div style={{ display: "grid", gap: 2 }}>
-                    <div className="t-steel">@@ -18,5 +18,7 @@ {selectedAgent.worktree} · src/auth/pkce.rs</div>
-                    <div className="t-fail">- if verifier.len() &lt; 32 &#123;</div>
-                    <div className="t-ok">+ if !(43..=128).contains(&amp;verifier.len()) &#123;</div>
-                    <div className="t-ok">+   return Err(AuthError::InvalidPkceLength);</div>
-                    <div className="t-ok">+ &#125;</div>
-                    <div className="mute">  let digest = Sha256::digest(verifier.as_bytes());</div>
-                    <div className="t-ok">+ Ok(URL_SAFE_NO_PAD.encode(digest))</div>
-                  </div>
+                  selectedAgent.id === "CLAUDE-A" || selectedAgent.id === "CODEX-B" ? (
+                    <div style={{ display: "grid", gap: 2 }}>
+                      <div className="t-steel">@@ -18,5 +18,7 @@ {selectedAgent.worktree} · src/auth/pkce.rs</div>
+                      <div className="t-fail">- if verifier.len() &lt; 32 &#123;</div>
+                      <div className="t-ok">+ if !(43..=128).contains(&amp;verifier.len()) &#123;</div>
+                      <div className="t-ok">+   return Err(AuthError::InvalidPkceLength);</div>
+                      <div className="t-ok">+ &#125;</div>
+                      <div className="mute">  let digest = Sha256::digest(verifier.as_bytes());</div>
+                      <div className="t-ok">+ Ok(URL_SAFE_NO_PAD.encode(digest))</div>
+                    </div>
+                  ) : (
+                    <div className="mute">Clean working tree on {selectedAgent.worktree} (0 uncommitted hunks).</div>
+                  )
                 )}
                 {splitTab === "inbox" && (
                   <div style={{ display: "grid", gap: 8, whiteSpace: "normal" }}>
@@ -899,10 +936,13 @@ export default function App() {
                           <strong>{g.agentName}</strong>
                           <span className={g.status === "pending" ? "t-warn" : g.status === "approved" ? "t-ok" : "t-fail"}>[{g.status}]</span>
                         </div>
-                        <div className="mono">$ {g.command}</div>
+                        <div style={{ fontSize: 12 }}>{g.title}</div>
+                        <div className="mute" style={{ fontSize: 10 }}>Scope: {g.scope}</div>
+                        <div className="mono" style={{ wordBreak: "break-word" }}>$ {g.command}</div>
                         {g.status === "pending" && (
                           <div className="row">
                             <button className="rfs-btn rfs-btn-steel" type="button" style={{ padding: "3px 8px", fontSize: 11 }} onClick={() => void handleResolveGate(g.id, "approved", false)}>Approve</button>
+                            <button className="rfs-btn" type="button" style={{ padding: "3px 8px", fontSize: 11 }} onClick={() => void handleResolveGate(g.id, "approved", true)}>Always</button>
                             <button className="rfs-btn rfs-btn-fault" type="button" style={{ padding: "3px 8px", fontSize: 11 }} onClick={() => void handleResolveGate(g.id, "denied", false)}>Deny</button>
                           </div>
                         )}
@@ -918,6 +958,9 @@ export default function App() {
                   const v = composerText.trim();
                   if (!v) return;
                   void transportRef.current.sendTurn(selectedAgent.id, v);
+                  floorRef.current?.spawnFx(selectedAgent.id, "gear");
+                  floorRef.current?.sayTransient(selectedAgent.id, v.slice(0, 24), 3.6);
+                  pushTicker(`Dispatched turn to ${selectedAgent.name}: "${v.slice(0, 48)}"`);
                   setComposerText("");
                 }}
               >
@@ -926,6 +969,12 @@ export default function App() {
                   rows={2}
                   value={composerText}
                   onChange={(e) => setComposerText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+                      e.preventDefault();
+                      e.currentTarget.form?.requestSubmit();
+                    }
+                  }}
                   placeholder={`Queue message for ${selectedAgent.name}...`}
                 />
                 <div className="row" style={{ justifyContent: "space-between" }}>
@@ -1010,6 +1059,7 @@ export default function App() {
         open={newAgentOpen}
         isLight={isLight}
         nextNum={agents.length + 1}
+        existingAgents={agents}
         onClose={() => setNewAgentOpen(false)}
         onCreate={(ag) => {
           setAgents((prev) => [...prev, ag]);
@@ -1019,7 +1069,7 @@ export default function App() {
       />
       <ConnectModal
         open={connectOpen}
-        defaultUrl="ws://127.0.0.1:3773/ws"
+        defaultUrl={lastServerUrl}
         onClose={() => setConnectOpen(false)}
         onConnectLive={(url, token) => void connectLiveServer(url, token)}
         onUseDemo={switchToDemo}

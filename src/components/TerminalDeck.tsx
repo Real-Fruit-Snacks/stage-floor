@@ -28,6 +28,10 @@ function XtermPane({
   const lastLogLen = useRef(0);
   const [cmd, setCmd] = useState("");
 
+  const onSendRef = useRef(onSendCommand);
+  onSendRef.current = onSendCommand;
+  const lineBufRef = useRef("");
+
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
@@ -37,7 +41,7 @@ function XtermPane({
       fontSize: 12,
       fontFamily: '"Azeret Mono", "Cascadia Mono", Consolas, monospace',
       theme: isLight
-        ? { background: "#F1F4F7", foreground: "#121417", cursor: "#F06E2B", selectionBackground: "rgba(31,84,122,0.2)" }
+        ? { background: "#F2F5F9", foreground: "#121417", cursor: "#F06E2B", selectionBackground: "rgba(31,84,122,0.2)" }
         : { background: "#08080B", foreground: "#F2F3F7", cursor: "#F06E2B", selectionBackground: "rgba(116,184,232,0.25)" }
     });
     const fit = new FitAddon();
@@ -46,6 +50,23 @@ function XtermPane({
     agent.ptyLog.forEach((line) => term.writeln(line));
     lastLogLen.current = agent.ptyLog.length;
     termRef.current = term;
+
+    const dataSub = term.onData((chunk) => {
+      if (chunk === "\r") {
+        const line = lineBufRef.current.trim();
+        lineBufRef.current = "";
+        term.write("\r\n");
+        if (line) onSendRef.current(line);
+      } else if (chunk === "\x7f") {
+        if (lineBufRef.current.length > 0) {
+          lineBufRef.current = lineBufRef.current.slice(0, -1);
+          term.write("\b \b");
+        }
+      } else if (chunk >= " ") {
+        lineBufRef.current += chunk;
+        term.write(chunk);
+      }
+    });
 
     const safeFit = () => {
       if (disposed || !host || host.clientWidth === 0 || host.clientHeight === 0) return;
@@ -64,10 +85,20 @@ function XtermPane({
       window.cancelAnimationFrame(rafId);
       ro?.disconnect();
       window.removeEventListener("resize", safeFit);
+      dataSub.dispose();
       termRef.current = null;
       term.dispose();
     };
-  }, [agent.id, isLight]);
+  }, [agent.id]);
+
+  // Update theme in-place without destroying/recreating xterm or replaying cleared scrollback
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    term.options.theme = isLight
+      ? { background: "#F2F5F9", foreground: "#121417", cursor: "#F06E2B", selectionBackground: "rgba(31,84,122,0.2)" }
+      : { background: "#08080B", foreground: "#F2F3F7", cursor: "#F06E2B", selectionBackground: "rgba(116,184,232,0.25)" };
+  }, [isLight]);
 
   useEffect(() => {
     const term = termRef.current;
@@ -151,10 +182,10 @@ export function TerminalDeck({ agents, selectedId, isLight, onSendCommand, onFee
           <span className="mute">Persistent host PTYs owned by t3code server</span>
         </div>
         <div className="rfs-seg" role="group" aria-label="Terminal layout">
-          <button className="rfs-seg-btn" aria-selected={split} type="button" onClick={() => setSplit(true)}>
+          <button className="rfs-seg-btn" aria-pressed={split} type="button" onClick={() => setSplit(true)}>
             2-Pane Split
           </button>
-          <button className="rfs-seg-btn" aria-selected={!split} type="button" onClick={() => setSplit(false)}>
+          <button className="rfs-seg-btn" aria-pressed={!split} type="button" onClick={() => setSplit(false)}>
             Single Focus
           </button>
         </div>
