@@ -52,12 +52,12 @@ function MiniSuiteCanvas({ summary, worldId, isLight }: MiniCanvasProps) {
 interface Props {
   suites: RepoSuiteSummary[];
   agents: FloorAgent[];
-  selectedId: string;
+  selectedId: string | null;
   pendingGateCount: number;
   worldId: WorldId;
   isLight: boolean;
   onEnterSuite: (repo: string) => void;
-  onSelectAgent: (agentId: string) => void;
+  onSelectAgent: (agentId: string | null) => void;
   onOpenInbox: () => void;
   onOpenSpawn: () => void;
   onRunSitrep: () => void;
@@ -126,7 +126,7 @@ export function BuildingDirectoryView({
                   key={staff.id}
                   type="button"
                   className={`hq-staff-pill ${selectedId === staff.id ? "is-selected" : ""}`}
-                  onClick={() => onSelectAgent(staff.id)}
+                  onClick={() => onSelectAgent(selectedId === staff.id ? null : staff.id)}
                 >
                   <AgentPortrait appearance={staff.appearance} size={20} isLight={isLight} />
                   <strong style={{ fontSize: 11 }}>{staff.name}</strong>

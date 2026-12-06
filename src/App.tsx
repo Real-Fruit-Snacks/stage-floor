@@ -139,7 +139,7 @@ export default function App() {
     const extra = (initialSaved?.spawnedAgents ?? []).filter((a) => !BASE_AGENT_IDS.has(a.id));
     return [...INITIAL_AGENTS, ...extra];
   });
-  const [selectedId, setSelectedId] = useState("CLAUDE-A");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [searchRoster, setSearchRoster] = useState("");
   const [collapsedFloors, setCollapsedFloors] = useState<Record<string, boolean>>({});
   const [gates, setGates] = useState<ApprovalGate[]>(INITIAL_GATES);
@@ -228,7 +228,7 @@ export default function App() {
         const merged = [updatedDirector, ...ev.agents];
         setAgents(merged);
         setGates(ev.gates);
-        setSelectedId((prev) => (merged.some((a) => a.id === prev) ? prev : ev.agents[0]?.id ?? "ORCH-01"));
+        setSelectedId((prev) => (prev && merged.some((a) => a.id === prev) ? prev : null));
         setActiveRepo((prev) => (prev === "all" || liveRepos.includes(prev) ? prev : "all"));
         pushTicker(
           `[t3code] hydrated ${ev.agents.length} live thread${ev.agents.length === 1 ? "" : "s"} across ${liveRepos.length} repo${liveRepos.length === 1 ? "" : "s"}`
@@ -412,7 +412,7 @@ export default function App() {
   }, [connStatus, page, layout, selectedId]);
 
   const selectedAgent = useMemo(
-    () => agents.find((a) => a.id === selectedId) ?? agents[0],
+    () => (selectedId ? agents.find((a) => a.id === selectedId) : undefined) ?? agents[0],
     [agents, selectedId]
   );
   const pendingCount = useMemo(() => gates.filter((g) => g.status === "pending").length, [gates]);
@@ -942,6 +942,10 @@ export default function App() {
                               type="button"
                               className={`roster-row ${a.id === selectedId ? "is-active" : ""}`}
                               onClick={() => {
+                                if (a.id === selectedId) {
+                                  setSelectedId(null);
+                                  return;
+                                }
                                 setSelectedId(a.id);
                                 if (activeRepo !== "all" && activeRepo !== a.repo) {
                                   setActiveRepo(a.repo);
@@ -1061,7 +1065,9 @@ export default function App() {
                       <span className="mute">Target</span>
                       <AgentPortrait appearance={selectedAgent.appearance} size={22} isLight={isLight} />
                       <strong title={selectedAgent.id}>
-                        {selectedAgent.name} ({formatShortAgentId(selectedAgent.id)})
+                        {selectedId
+                          ? `${selectedAgent.name} (${formatShortAgentId(selectedAgent.id)})`
+                          : `${selectedAgent.name} (default)`}
                       </strong>
                       <span className="rfs-badge b-steel"><span className="k">[{selectedAgent.cli}]</span> {selectedAgent.model}</span>
                       <RfsSelect
@@ -1164,7 +1170,7 @@ export default function App() {
               {page === "pty" && (
                 <TerminalDeck
                   agents={agents}
-                  selectedId={selectedId}
+                  selectedId={selectedAgent.id}
                   isLight={isLight}
                   onSendCommand={(aid, cmd) => transportRef.current.sendTerminalInput(aid, cmd)}
                   onFeedToThread={(aid, snippet) => {
@@ -1478,7 +1484,7 @@ export default function App() {
                       key={a.id}
                       type="button"
                       className={`strip-card ${a.id === selectedId ? "is-selected" : ""}`}
-                      onClick={() => setSelectedId(a.id)}
+                      onClick={() => setSelectedId(a.id === selectedId ? null : a.id)}
                     >
                       <div className="row" style={{ flexWrap: "nowrap" }}>
                         <AgentPortrait appearance={a.appearance} size={32} isLight={isLight} />

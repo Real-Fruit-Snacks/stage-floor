@@ -100,7 +100,7 @@ export interface StudioFloorHandle {
 interface Props {
   agents: FloorAgent[];
   pendingGates?: ApprovalGate[];
-  selectedId: string;
+  selectedId: string | null;
   activeRepo?: string | "all";
   suiteTheme?: SuiteVisualTheme;
   suiteOpenTasks?: number;
@@ -109,7 +109,7 @@ interface Props {
   worldId: WorldId;
   isLight: boolean;
   soundOn: boolean;
-  onSelectAgent: (id: string) => void;
+  onSelectAgent: (id: string | null) => void;
   onSwitchToHq?: () => void;
   onResolveGate?: (gateId: string, decision: "approved" | "denied", always?: boolean) => Promise<boolean> | boolean | void;
   onOpenInbox?: () => void;
@@ -1078,7 +1078,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
 
   const hitTestAgent = (vx: number, vy: number): FloorAgent | null => {
     let hit: FloorAgent | null = null;
-    let best = 22;
+    let best = 16;
     agents.forEach((a) => {
       const sim = simMapRef.current.get(a.id);
       if (!sim) return;
@@ -1136,9 +1136,14 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       return;
     }
     if (hit) {
-      onSelectAgent(hit.id);
       playStudioTone(soundOn, "click");
       const gate = pendingGates.find((g) => g.agentId === hit.id && g.status === "pending");
+      if (hit.id === selectedId && !gate) {
+        onSelectAgent(null);
+        setActiveGatePopover(null);
+        return;
+      }
+      onSelectAgent(hit.id);
       if (gate) {
         const sim = simMapRef.current.get(hit.id);
         const sx = rect.width / VW;
@@ -1154,15 +1159,25 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         setActiveGatePopover(null);
       }
     } else {
+      if (selectedId !== null) onSelectAgent(null);
       setActiveGatePopover(null);
     }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
+    if (e.key === "Escape") {
+      if (selectedId !== null || activeGatePopover) {
+        e.preventDefault();
+        onSelectAgent(null);
+        setActiveGatePopover(null);
+      }
+      return;
+    }
     if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
       e.preventDefault();
       const idx = agents.findIndex((a) => a.id === selectedId);
-      const nextIdx = (idx + (e.key === "ArrowRight" ? 1 : -1) + agents.length) % agents.length;
+      const baseIdx = idx >= 0 ? idx : (e.key === "ArrowRight" ? -1 : 0);
+      const nextIdx = (baseIdx + (e.key === "ArrowRight" ? 1 : -1) + agents.length) % agents.length;
       if (agents[nextIdx]) {
         onSelectAgent(agents[nextIdx].id);
         playStudioTone(soundOn, "click");
