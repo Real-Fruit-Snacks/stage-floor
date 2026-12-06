@@ -1,0 +1,239 @@
+import type { BlackboardFact, KanbanTask } from "./types";
+
+export const DEFAULT_HIVE_URL = "http://127.0.0.1:3774";
+
+export interface HiveHandoff {
+  id: string;
+  fromAgent: string;
+  toAgent: string;
+  repo: string;
+  kind: "handoff" | "brief" | "status";
+  summary: string;
+  body: string;
+  status: "unread" | "read" | "done";
+  timestamp: string;
+}
+
+export interface HiveCronRun {
+  id: string;
+  automationId: string;
+  name: string;
+  route: string;
+  outcome: "ok" | "warn" | "fail";
+  summary: string;
+  durationMs: number;
+  ranAt: string;
+}
+
+export interface HiveCliConfig {
+  id: "claude-code" | "codex-cli" | "antigravity-gemini" | "opencode";
+  label: string;
+  file: string;
+  format: "json" | "toml";
+  snippet: string;
+}
+
+export interface HiveSnapshot {
+  dbPath: string;
+  facts: BlackboardFact[];
+  tasks: KanbanTask[];
+  handoffs: HiveHandoff[];
+  cronRuns: HiveCronRun[];
+}
+
+export const DEFAULT_CLI_CONFIGS: HiveCliConfig[] = [
+  {
+    id: "claude-code",
+    label: "Claude Code",
+    file: "~/.claude.json",
+    format: "json",
+    snippet: JSON.stringify(
+      {
+        mcpServers: {
+          "stagefloor-hive": {
+            command: "node",
+            args: ["<path-to-stage-floor>/server/hive-mcp/index.mjs", "--stdio"]
+          }
+        }
+      },
+      null,
+      2
+    )
+  },
+  {
+    id: "codex-cli",
+    label: "Codex CLI",
+    file: "~/.codex/config.toml",
+    format: "toml",
+    snippet: [
+      `[mcp_servers.stagefloor-hive]`,
+      `command = "node"`,
+      `args = ["<path-to-stage-floor>/server/hive-mcp/index.mjs", "--stdio"]`
+    ].join("\n")
+  },
+  {
+    id: "antigravity-gemini",
+    label: "Antigravity / Gemini",
+    file: "~/.gemini/antigravity/mcp_config.json",
+    format: "json",
+    snippet: JSON.stringify(
+      {
+        mcpServers: {
+          "stagefloor-hive": {
+            command: "node",
+            args: ["<path-to-stage-floor>/server/hive-mcp/index.mjs", "--stdio"]
+          }
+        }
+      },
+      null,
+      2
+    )
+  },
+  {
+    id: "opencode",
+    label: "OpenCode",
+    file: "opencode.json",
+    format: "json",
+    snippet: JSON.stringify(
+      {
+        mcp: {
+          "stagefloor-hive": {
+            type: "local",
+            command: ["node", "<path-to-stage-floor>/server/hive-mcp/index.mjs", "--stdio"],
+            enabled: true
+          }
+        }
+      },
+      null,
+      2
+    )
+  }
+];
+
+async function hiveFetch<T>(path: string, init?: RequestInit, baseUrl = DEFAULT_HIVE_URL): Promise<T | null> {
+  try {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), 1600) : null;
+    try {
+      const res = await fetch(`${baseUrl}${path}`, {
+        ...init,
+        signal: controller?.signal,
+        headers: {
+          "content-type": "application/json",
+          ...(init?.headers ?? {})
+        }
+      });
+      if (!res.ok) return null;
+      return (await res.json()) as T;
+    } finally {
+      if (timer !== null) window.clearTimeout(timer);
+    }
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchHiveSnapshot(baseUrl = DEFAULT_HIVE_URL): Promise<HiveSnapshot | null> {
+  return hiveFetch<HiveSnapshot>("/api/hive/snapshot", undefined, baseUrl);
+}
+
+export async function fetchHiveConfigs(
+  baseUrl = DEFAULT_HIVE_URL
+): Promise<{ dbPath: string; configs: HiveCliConfig[] } | null> {
+  return hiveFetch<{ dbPath: string; configs: HiveCliConfig[] }>("/api/hive/configs", undefined, baseUrl);
+}
+
+export async function searchHiveFacts(
+  query: string,
+  baseUrl = DEFAULT_HIVE_URL
+): Promise<BlackboardFact[] | null> {
+  const res = await hiveFetch<{ facts: BlackboardFact[] }>(
+    `/api/hive/facts?q=${encodeURIComponent(query)}`,
+    undefined,
+    baseUrl
+  );
+  return res?.facts ?? null;
+}
+
+export async function hivePinFact(
+  fact: { id?: string; author: string; text: string; repo?: string; timestamp?: string },
+  baseUrl = DEFAULT_HIVE_URL
+): Promise<BlackboardFact | null> {
+  const res = await hiveFetch<{ fact: BlackboardFact }>(
+    "/api/hive/facts",
+    { method: "POST", body: JSON.stringify(fact) },
+    baseUrl
+  );
+  return res?.fact ?? null;
+}
+
+export async function hiveCreateTask(
+  task: { id?: string; title: string; repo?: string; priority?: "p0" | "p1" | "p2"; col?: 0 | 1 | 2; tag?: string; agentId?: string },
+  baseUrl = DEFAULT_HIVE_URL
+): Promise<KanbanTask | null> {
+  const res = await hiveFetch<{ task: KanbanTask }>(
+    "/api/hive/tasks",
+    { method: "POST", body: JSON.stringify(task) },
+    baseUrl
+  );
+  return res?.task ?? null;
+}
+
+export async function hivePatchTask(
+  id: string,
+  patch: Record<string, unknown>,
+  baseUrl = DEFAULT_HIVE_URL
+): Promise<KanbanTask | null> {
+  const res = await hiveFetch<{ task: KanbanTask }>(
+    `/api/hive/tasks/${encodeURIComponent(id)}`,
+    { method: "PATCH", body: JSON.stringify(patch) },
+    baseUrl
+  );
+  return res?.task ?? null;
+}
+
+export async function hiveDeleteTask(id: string, baseUrl = DEFAULT_HIVE_URL): Promise<boolean> {
+  const res = await hiveFetch<{ deleted: boolean }>(
+    `/api/hive/tasks/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+    baseUrl
+  );
+  return Boolean(res?.deleted);
+}
+
+export async function hivePostHandoff(
+  payload: { fromAgent: string; toAgent: string; repo?: string; kind?: "handoff" | "brief" | "status"; summary: string; body?: string },
+  baseUrl = DEFAULT_HIVE_URL
+): Promise<HiveHandoff | null> {
+  const res = await hiveFetch<{ handoff: HiveHandoff }>(
+    "/api/hive/handoffs",
+    { method: "POST", body: JSON.stringify(payload) },
+    baseUrl
+  );
+  return res?.handoff ?? null;
+}
+
+export async function hiveAckHandoff(
+  id: string,
+  status: "read" | "done",
+  baseUrl = DEFAULT_HIVE_URL
+): Promise<boolean> {
+  const res = await hiveFetch<{ updated: boolean }>(
+    `/api/hive/handoffs/${encodeURIComponent(id)}`,
+    { method: "PATCH", body: JSON.stringify({ status }) },
+    baseUrl
+  );
+  return Boolean(res?.updated);
+}
+
+export async function hiveRecordCronRun(
+  payload: { automationId: string; name: string; route: string; outcome?: "ok" | "warn" | "fail"; summary: string; durationMs?: number },
+  baseUrl = DEFAULT_HIVE_URL
+): Promise<HiveCronRun | null> {
+  const res = await hiveFetch<{ run: HiveCronRun }>(
+    "/api/hive/cron-runs",
+    { method: "POST", body: JSON.stringify(payload) },
+    baseUrl
+  );
+  return res?.run ?? null;
+}

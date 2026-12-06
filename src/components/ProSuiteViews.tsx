@@ -9,6 +9,7 @@ import type {
   ProviderQuota,
   RoleTier
 } from "../transport/types";
+import type { HiveCliConfig, HiveCronRun, HiveHandoff } from "../transport/hive-client";
 import {
   DIRECTOR_AGENTS_MD,
   DIRECTOR_T3_JSON,
@@ -615,48 +616,190 @@ export function TasksKanbanView({
 
 export function HiveMemoryView({
   facts,
-  onAddFact
+  handoffs = [],
+  hiveOnline = false,
+  hiveDbPath,
+  onAddFact,
+  onSearchFacts,
+  onPostHandoff,
+  onAckHandoff,
+  onRefreshHive
 }: {
   facts: BlackboardFact[];
+  handoffs?: HiveHandoff[];
+  hiveOnline?: boolean;
+  hiveDbPath?: string;
   onAddFact: (text: string) => void;
+  onSearchFacts?: (query: string) => Promise<BlackboardFact[] | null>;
+  onPostHandoff?: (toAgent: string, summary: string) => void;
+  onAckHandoff?: (id: string, status: "read" | "done") => void;
+  onRefreshHive?: () => void;
 }) {
   const [search, setSearch] = useState("");
+  const [ftsHits, setFtsHits] = useState<BlackboardFact[] | null>(null);
   const [draft, setDraft] = useState("");
+  const [handoffTo, setHandoffTo] = useState("ORCH-01");
+  const [handoffText, setHandoffText] = useState("");
   const [docTab, setDocTab] = useState<"t3" | "agents">("t3");
 
-  const filtered = facts.filter((f) => !search.trim() || f.text.toLowerCase().includes(search.toLowerCase()) || f.author.toLowerCase().includes(search.toLowerCase()));
+  useEffect(() => {
+    if (!hiveOnline || !onSearchFacts || !search.trim()) {
+      setFtsHits(null);
+      return;
+    }
+    let cancelled = false;
+    const id = window.setTimeout(() => {
+      void onSearchFacts(search.trim()).then((rows) => {
+        if (!cancelled) setFtsHits(rows);
+      });
+    }, 140);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(id);
+    };
+  }, [search, hiveOnline, onSearchFacts]);
+
+  const filtered =
+    ftsHits !== null
+      ? ftsHits
+      : facts.filter(
+          (f) =>
+            !search.trim() ||
+            f.text.toLowerCase().includes(search.toLowerCase()) ||
+            f.author.toLowerCase().includes(search.toLowerCase())
+        );
 
   return (
     <div className="page-wrap two-col">
-      <div className="rfs-card">
-        <div className="rfs-card-head">
-          <h2 className="rfs-card-title">HIVE BLACKBOARD (SQLITE FTS5)</h2>
-          <span className="rfs-badge b-ok"><span className="k">[mcp]</span> stagefloor-hive</span>
-        </div>
-        <div className="rfs-card-body" style={{ display: "grid", gap: 10 }}>
-          <input className="rfs-input" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search shared facts across t3code threads..." />
-          <form
-            className="row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const v = draft.trim();
-              if (!v) return;
-              onAddFact(v);
-              setDraft("");
-            }}
-          >
-            <input className="rfs-input" style={{ flex: 1 }} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Pin new shared fact..." />
-            <button className="rfs-btn rfs-btn-steel" type="submit">Pin Fact</button>
-          </form>
-          <div style={{ display: "grid", gap: 7 }}>
-            {filtered.map((f) => (
-              <div key={f.id} className="breaker-row">
-                <div>
-                  <span className="rfs-badge b-steel"><span className="k">[{f.author}]</span> {f.timestamp}</span>
-                  <span style={{ marginLeft: 8 }}>{f.text}</span>
+      <div style={{ display: "grid", gap: 12 }}>
+        <div className="rfs-card">
+          <div className="rfs-card-head">
+            <h2 className="rfs-card-title">HIVE BLACKBOARD (SQLITE FTS5)</h2>
+            <div className="row" style={{ gap: 6 }}>
+              <span className={`rfs-badge ${hiveOnline ? "b-ok" : "b-steel"}`}>
+                <span className="k">{hiveOnline ? "[sqlite-fts5]" : "[local]"}</span>{" "}
+                {hiveOnline ? "stagefloor-hive live" : "browser fallback"}
+              </span>
+              {onRefreshHive && (
+                <button className="rfs-btn rfs-btn-outline" type="button" style={{ padding: "2px 7px", fontSize: 11 }} onClick={onRefreshHive}>
+                  Sync
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="rfs-card-body" style={{ display: "grid", gap: 10 }}>
+            <div className="mono mute" style={{ fontSize: 11 }}>
+              {hiveOnline
+                ? `WAL DB: ${hiveDbPath ?? "~/.stage-floor/hive.db"} · BM25 FTS5 search active`
+                : "Run `pnpm hive:http` to sync live with ~/.stage-floor/hive.db across Claude, Codex, Antigravity & OpenCode."}
+            </div>
+            <input
+              className="rfs-input"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={hiveOnline ? "SQLite FTS5 search across all threads..." : "Search shared facts across t3code threads..."}
+            />
+            <form
+              className="row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const v = draft.trim();
+                if (!v) return;
+                onAddFact(v);
+                setDraft("");
+              }}
+            >
+              <input className="rfs-input" style={{ flex: 1 }} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Pin new shared fact..." />
+              <button className="rfs-btn rfs-btn-steel" type="submit">Pin Fact</button>
+            </form>
+            <div style={{ display: "grid", gap: 7 }}>
+              {filtered.map((f) => (
+                <div key={f.id} className="breaker-row">
+                  <div>
+                    <span className="rfs-badge b-steel"><span className="k">[{f.author}]</span> {f.timestamp}</span>
+                    <span style={{ marginLeft: 8 }}>{f.text}</span>
+                  </div>
                 </div>
+              ))}
+              {filtered.length === 0 && (
+                <div className="mono mute" style={{ fontSize: 12 }}>0 matching facts</div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Cross-Agent Handoffs & Briefs */}
+        <div className="rfs-card">
+          <div className="rfs-card-head">
+            <h2 className="rfs-card-title">CROSS-AGENT HANDOFFS &amp; BRIEFS</h2>
+            <span className="rfs-badge b-beacon">
+              <span className="k">[inbox]</span> {handoffs.filter((h) => h.status === "unread").length} unread
+            </span>
+          </div>
+          <div className="rfs-card-body" style={{ display: "grid", gap: 9 }}>
+            {onPostHandoff && (
+              <form
+                className="row"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const s = handoffText.trim();
+                  if (!s) return;
+                  onPostHandoff(handoffTo, s);
+                  setHandoffText("");
+                }}
+              >
+                <select
+                  className="rfs-select"
+                  value={handoffTo}
+                  onChange={(e) => setHandoffTo(e.target.value)}
+                  aria-label="Handoff recipient"
+                  style={{ width: 112 }}
+                >
+                  <option value="ORCH-01">ORCH-01</option>
+                  <option value="CLAUDE-A">CLAUDE-A</option>
+                  <option value="CODEX-B">CODEX-B</option>
+                  <option value="GEMINI-C">GEMINI-C</option>
+                  <option value="all">@all</option>
+                </select>
+                <input
+                  className="rfs-input"
+                  style={{ flex: 1 }}
+                  value={handoffText}
+                  onChange={(e) => setHandoffText(e.target.value)}
+                  placeholder="Post handoff note or review brief..."
+                />
+                <button className="rfs-btn rfs-btn-steel" type="submit">Post</button>
+              </form>
+            )}
+            {handoffs.length === 0 ? (
+              <div className="mono mute" style={{ fontSize: 12 }}>
+                No cross-agent handoffs yet. Agents write here via MCP `post_handoff` and `report_status`.
               </div>
-            ))}
+            ) : (
+              handoffs.map((h) => (
+                <div key={h.id} className="breaker-row" style={{ opacity: h.status === "done" ? 0.62 : 1 }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="row" style={{ gap: 6 }}>
+                      <span className={`rfs-badge ${h.status === "unread" ? "b-beacon" : "b-steel"}`}>
+                        <span className="k">[{h.kind}]</span> {h.fromAgent} -&gt; {h.toAgent}
+                      </span>
+                      <span className="mono mute" style={{ fontSize: 10 }}>{h.timestamp}</span>
+                    </div>
+                    <div style={{ marginTop: 4, fontSize: 12 }}>{h.summary}</div>
+                  </div>
+                  {onAckHandoff && h.status !== "done" && (
+                    <button
+                      type="button"
+                      className="rfs-btn rfs-btn-outline"
+                      style={{ padding: "2px 7px", fontSize: 11 }}
+                      onClick={() => onAckHandoff(h.id, "done")}
+                    >
+                      Done
+                    </button>
+                  )}
+                </div>
+              ))
+            )}
           </div>
         </div>
       </div>
@@ -680,62 +823,167 @@ export function HiveMemoryView({
 export function McpAndAutomationsView({
   mcps,
   automations,
+  cliConfigs = [],
+  cronRuns = [],
+  hiveOnline = false,
   onToggleMcp,
   onToggleAutomation,
-  onRunAutomation
+  onRunAutomation,
+  onToast
 }: {
   mcps: McpServerItem[];
   automations: AutomationItem[];
+  cliConfigs?: HiveCliConfig[];
+  cronRuns?: HiveCronRun[];
+  hiveOnline?: boolean;
   onToggleMcp: (id: string) => void;
   onToggleAutomation: (id: string) => void;
   onRunAutomation: (a: AutomationItem) => void;
+  onToast?: (msg: string) => void;
 }) {
+  const [activeCli, setActiveCli] = useState<string>(cliConfigs[0]?.id ?? "claude-code");
+  const currentCfg = cliConfigs.find((c) => c.id === activeCli) ?? cliConfigs[0];
+
   return (
     <div className="page-wrap two-col">
-      <div className="rfs-card">
-        <div className="rfs-card-head">
-          <h2 className="rfs-card-title">MCP SERVERS &amp; SKILLS</h2>
-          <span className="rfs-badge b-ok"><span className="k">[mit]</span> unlimited machines</span>
-        </div>
-        <div className="rfs-card-body" style={{ display: "grid", gap: 8 }}>
-          {mcps.map((m) => (
-            <div key={m.id} className="breaker-row">
-              <div>
-                <div className="row">
-                  <span className={`rfs-badge ${m.enabled ? "b-ok" : "b-warn"}`}><span className="k">[mcp]</span> {m.name}</span>
-                  <span className="mono mute">{m.transport}</span>
+      <div style={{ display: "grid", gap: 12 }}>
+        <div className="rfs-card">
+          <div className="rfs-card-head">
+            <h2 className="rfs-card-title">MCP SERVERS &amp; SKILLS</h2>
+            <span className="rfs-badge b-ok"><span className="k">[mit]</span> unlimited machines</span>
+          </div>
+          <div className="rfs-card-body" style={{ display: "grid", gap: 8 }}>
+            {mcps.map((m) => (
+              <div key={m.id} className="breaker-row">
+                <div>
+                  <div className="row">
+                    <span className={`rfs-badge ${m.enabled ? "b-ok" : "b-warn"}`}><span className="k">[mcp]</span> {m.name}</span>
+                    <span className="mono mute">{m.transport}</span>
+                  </div>
+                  <div className="mute" style={{ fontSize: 12, marginTop: 3 }}>{m.desc}</div>
                 </div>
-                <div className="mute" style={{ fontSize: 12, marginTop: 3 }}>{m.desc}</div>
+                <input type="checkbox" className="rfs-switch" checked={m.enabled} onChange={() => onToggleMcp(m.id)} aria-label={`Toggle ${m.name}`} />
               </div>
-              <input type="checkbox" className="rfs-switch" checked={m.enabled} onChange={() => onToggleMcp(m.id)} aria-label={`Toggle ${m.name}`} />
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
+
+        {/* 4-CLI Registration Snippets for stagefloor-hive */}
+        {currentCfg && (
+          <div className="rfs-card">
+            <div className="rfs-card-head">
+              <h2 className="rfs-card-title">REGISTER STAGEFLOOR-HIVE MCP</h2>
+              <span className={`rfs-badge ${hiveOnline ? "b-ok" : "b-steel"}`}>
+                <span className="k">[stdio]</span> {hiveOnline ? "resolved path" : "template"}
+              </span>
+            </div>
+            <div className="rfs-card-body" style={{ display: "grid", gap: 9 }}>
+              <div className="rfs-seg" role="tablist" aria-label="CLI MCP configuration target">
+                {cliConfigs.map((cfg) => (
+                  <button
+                    key={cfg.id}
+                    type="button"
+                    role="tab"
+                    className="rfs-seg-btn"
+                    aria-selected={currentCfg.id === cfg.id}
+                    onClick={() => setActiveCli(cfg.id)}
+                  >
+                    {cfg.label}
+                  </button>
+                ))}
+              </div>
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <span className="mono mute" style={{ fontSize: 11 }}>
+                  Target file: <strong>{currentCfg.file}</strong>
+                </span>
+                <button
+                  type="button"
+                  className="rfs-btn rfs-btn-steel"
+                  style={{ padding: "3px 8px", fontSize: 11 }}
+                  onClick={() => {
+                    if (navigator.clipboard?.writeText) {
+                      void navigator.clipboard.writeText(currentCfg.snippet);
+                      onToast?.(`[ok] copied ${currentCfg.label} MCP snippet (${currentCfg.file})`);
+                    }
+                  }}
+                >
+                  Copy Snippet
+                </button>
+              </div>
+              <pre
+                className="mono"
+                style={{
+                  margin: 0,
+                  padding: 10,
+                  borderRadius: 5,
+                  border: "1px solid var(--rfs-line)",
+                  background: "var(--rfs-code-bg)",
+                  fontSize: 11,
+                  lineHeight: 1.5,
+                  whiteSpace: "pre-wrap",
+                  wordBreak: "break-word"
+                }}
+              >
+                {currentCfg.snippet}
+              </pre>
+            </div>
+          </div>
+        )}
       </div>
 
-      <div className="rfs-card">
-        <div className="rfs-card-head">
-          <h2 className="rfs-card-title">LOCAL AUTOMATIONS &amp; CRON</h2>
-          <span className="rfs-badge b-steel"><span className="k">[scheduledTask]</span> t3code</span>
-        </div>
-        <div className="rfs-card-body" style={{ display: "grid", gap: 8 }}>
-          {automations.map((a) => (
-            <div key={a.id} className="breaker-row">
-              <div>
-                <div className="row">
-                  <span className="rfs-badge b-steel"><span className="k">[cron]</span> {a.name}</span>
-                  <span className="mono t-beacon">{a.trigger}</span>
+      <div style={{ display: "grid", gap: 12 }}>
+        <div className="rfs-card">
+          <div className="rfs-card-head">
+            <h2 className="rfs-card-title">LOCAL AUTOMATIONS &amp; CRON</h2>
+            <span className="rfs-badge b-steel"><span className="k">[scheduledTask]</span> t3code</span>
+          </div>
+          <div className="rfs-card-body" style={{ display: "grid", gap: 8 }}>
+            {automations.map((a) => (
+              <div key={a.id} className="breaker-row">
+                <div>
+                  <div className="row">
+                    <span className="rfs-badge b-steel"><span className="k">[cron]</span> {a.name}</span>
+                    <span className="mono t-beacon">{a.trigger}</span>
+                  </div>
+                  <div className="mute" style={{ fontSize: 12, marginTop: 3 }}>Route: {a.route}</div>
                 </div>
-                <div className="mute" style={{ fontSize: 12, marginTop: 3 }}>Route: {a.route}</div>
+                <div className="row">
+                  <button className="rfs-btn" type="button" style={{ padding: "3px 8px" }} onClick={() => onRunAutomation(a)}>
+                    Run Now
+                  </button>
+                  <input type="checkbox" className="rfs-switch" checked={a.enabled} onChange={() => onToggleAutomation(a.id)} aria-label={`Toggle ${a.name}`} />
+                </div>
               </div>
-              <div className="row">
-                <button className="rfs-btn" type="button" style={{ padding: "3px 8px" }} onClick={() => onRunAutomation(a)}>
-                  Run Now
-                </button>
-                <input type="checkbox" className="rfs-switch" checked={a.enabled} onChange={() => onToggleAutomation(a.id)} aria-label={`Toggle ${a.name}`} />
+            ))}
+          </div>
+        </div>
+
+        <div className="rfs-card">
+          <div className="rfs-card-head">
+            <h2 className="rfs-card-title">RECENT CRON RUN LOGS</h2>
+            <span className="rfs-badge b-steel"><span className="k">[log]</span> {cronRuns.length} runs</span>
+          </div>
+          <div className="rfs-card-body" style={{ display: "grid", gap: 7 }}>
+            {cronRuns.length === 0 ? (
+              <div className="mono mute" style={{ fontSize: 12 }}>
+                No scheduled runs logged yet. Click Run Now above or log via MCP `record_cron_run`.
               </div>
-            </div>
-          ))}
+            ) : (
+              cronRuns.slice(0, 8).map((r) => (
+                <div key={r.id} className="breaker-row">
+                  <div style={{ minWidth: 0 }}>
+                    <div className="row" style={{ gap: 6 }}>
+                      <span className={`rfs-badge ${r.outcome === "ok" ? "b-ok" : r.outcome === "warn" ? "b-warn" : "b-fail"}`}>
+                        <span className="k">[{r.outcome}]</span> {r.name}
+                      </span>
+                      <span className="mono mute" style={{ fontSize: 10 }}>{r.ranAt} · {r.route}</span>
+                    </div>
+                    <div className="mute" style={{ fontSize: 12, marginTop: 3 }}>{r.summary}</div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       </div>
     </div>

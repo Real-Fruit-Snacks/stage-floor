@@ -10,7 +10,10 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 5174",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/stage-floor.test.ts"
+    "test": "node --test tests/stage-floor.test.ts",
+    "hive:http": "node server/hive-mcp/index.mjs --http",
+    "hive:mcp": "node server/hive-mcp/index.mjs --stdio",
+    "hive:configs": "node server/hive-mcp/index.mjs --print-configs"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.10.0",

@@ -32,6 +32,23 @@ import {
   MockTransport
 } from "./transport/mock-adapter";
 import { T3CodeTransport } from "./transport/t3code-adapter";
+import {
+  DEFAULT_CLI_CONFIGS,
+  DEFAULT_HIVE_URL,
+  fetchHiveConfigs,
+  fetchHiveSnapshot,
+  hiveAckHandoff,
+  hiveCreateTask,
+  hiveDeleteTask,
+  hivePatchTask,
+  hivePinFact,
+  hivePostHandoff,
+  hiveRecordCronRun,
+  searchHiveFacts,
+  type HiveCliConfig,
+  type HiveCronRun,
+  type HiveHandoff
+} from "./transport/hive-client";
 import { playStudioTone } from "./engine/audio";
 import { planDirectorTurn, type StudioPageId } from "./engine/director-brain";
 import {
@@ -124,6 +141,11 @@ export default function App() {
   const [facts, setFacts] = useState<BlackboardFact[]>(() => initialSaved?.facts ?? INITIAL_FACTS);
   const [mcps, setMcps] = useState<McpServerItem[]>(() => initialSaved?.mcps ?? INITIAL_MCPS);
   const [automations, setAutomations] = useState<AutomationItem[]>(() => initialSaved?.automations ?? INITIAL_AUTOMATIONS);
+  const [hiveOnline, setHiveOnline] = useState(false);
+  const [hiveDbPath, setHiveDbPath] = useState<string | undefined>(undefined);
+  const [hiveHandoffs, setHiveHandoffs] = useState<HiveHandoff[]>([]);
+  const [hiveCronRuns, setHiveCronRuns] = useState<HiveCronRun[]>([]);
+  const [hiveCliConfigs, setHiveCliConfigs] = useState<HiveCliConfig[]>(DEFAULT_CLI_CONFIGS);
 
   const [composerText, setComposerText] = useState("");
   const [composerAtts, setComposerAtts] = useState<TurnAttachment[]>([]);
@@ -298,6 +320,41 @@ export default function App() {
     setActiveRepo("all");
     showToast("[ok] switched to Local Demo Mode");
   };
+
+  const syncFromHive = async (silent = true) => {
+    const snap = await fetchHiveSnapshot(DEFAULT_HIVE_URL);
+    if (!snap) {
+      setHiveOnline(false);
+      if (!silent) showToast("[!] stagefloor-hive HTTP API not reachable on 127.0.0.1:3774 (run `pnpm hive:http`)");
+      return false;
+    }
+    setHiveOnline(true);
+    setHiveDbPath(snap.dbPath);
+    if (snap.facts.length > 0) setFacts(snap.facts);
+    if (snap.tasks.length > 0) setTasks(snap.tasks);
+    setHiveHandoffs(snap.handoffs);
+    setHiveCronRuns(snap.cronRuns);
+    const cfgs = await fetchHiveConfigs(DEFAULT_HIVE_URL);
+    if (cfgs?.configs?.length) setHiveCliConfigs(cfgs.configs);
+    if (!silent) showToast(`[ok] synced with SQLite FTS5 Hive (${snap.facts.length} facts · ${snap.tasks.length} tasks)`);
+    return true;
+  };
+
+  useEffect(() => {
+    let es: EventSource | null = null;
+    let alive = true;
+    void syncFromHive(true).then((ok) => {
+      if (!ok || !alive || typeof EventSource === "undefined") return;
+      es = new EventSource(`${DEFAULT_HIVE_URL}/api/hive/events`);
+      es.onmessage = () => {
+        void syncFromHive(true);
+      };
+    });
+    return () => {
+      alive = false;
+      es?.close();
+    };
+  }, []);
 
   // Automatically attach live t3code PTY stream when inspecting a thread in Terminal Deck or Classic Split
   useEffect(() => {
@@ -1111,58 +1168,65 @@ export default function App() {
                   activeRepo={activeRepo}
                   onClearRepoScope={() => setActiveRepo("all")}
                   onAddTask={(title, priority) => {
+                    const id = `tsk-${tasks.length + 1}-${Date.now().toString().slice(-3)}`;
+                    const repo = activeRepo === "all" ? "stage-floor" : activeRepo;
                     setTasks((prev) => [
-                      {
-                        id: `tsk-${prev.length + 1}-${Date.now().toString().slice(-3)}`,
-                        col: 0,
-                        title,
-                        tag: "queued",
-                        repo: activeRepo === "all" ? "stage-floor" : activeRepo,
-                        priority
-                      },
+                      { id, col: 0, title, tag: "queued", repo, priority },
                       ...prev
                     ]);
+                    if (hiveOnline) void hiveCreateTask({ id, title, repo, priority, col: 0, tag: "queued" });
                     pushTicker(`Added Kanban task [${priority}]: "${title}"`);
                   }}
                   onEditTask={(id, title) => {
                     setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, title } : t)));
+                    if (hiveOnline) void hivePatchTask(id, { title });
                     showToast(`[ok] updated ${id}`);
                   }}
                   onCyclePriority={(id) => {
                     const order: Array<"p0" | "p1" | "p2"> = ["p0", "p1", "p2"];
+                    let nextPrio: "p0" | "p1" | "p2" = "p1";
                     setTasks((prev) =>
                       prev.map((t) => {
                         if (t.id !== id) return t;
-                        const next = order[(order.indexOf(t.priority ?? "p1") + 1) % order.length];
-                        return { ...t, priority: next };
+                        nextPrio = order[(order.indexOf(t.priority ?? "p1") + 1) % order.length];
+                        return { ...t, priority: nextPrio };
                       })
                     );
+                    if (hiveOnline) void hivePatchTask(id, { priority: nextPrio });
                   }}
                   onDeleteTask={(id) => {
                     setTasks((prev) => prev.filter((t) => t.id !== id));
+                    if (hiveOnline) void hiveDeleteTask(id);
                     showToast(`[ok] removed ${id}`);
                   }}
                   onToggleArchiveTask={(id) => {
+                    const target = tasks.find((t) => t.id === id);
                     setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, archived: !t.archived } : t)));
+                    if (hiveOnline && target) void hivePatchTask(id, { archived: !target.archived });
                   }}
-                  onAdvanceTask={(id) =>
+                  onAdvanceTask={(id) => {
                     setTasks((prev) =>
                       prev.map((t) =>
                         t.id === id && t.col < 2
                           ? { ...t, col: (t.col + 1) as 0 | 1 | 2, tag: t.col + 1 === 2 ? "ready" : t.tag }
                           : t
                       )
-                    )
-                  }
-                  onMoveTaskBack={(id) =>
+                    );
+                    if (hiveOnline) void hivePatchTask(id, { action: "advance" });
+                  }}
+                  onMoveTaskBack={(id) => {
+                    const target = tasks.find((t) => t.id === id);
                     setTasks((prev) =>
                       prev.map((t) =>
                         t.id === id && t.col > 0
                           ? { ...t, col: (t.col - 1) as 0 | 1 | 2, agentId: t.col - 1 === 0 ? undefined : t.agentId }
                           : t
                       )
-                    )
-                  }
+                    );
+                    if (hiveOnline && target && target.col > 0) {
+                      void hivePatchTask(id, { col: target.col - 1, agentId: target.col - 1 === 0 ? null : target.agentId });
+                    }
+                  }}
                   onDirectorAutoAssign={() => {
                     void sendAgentTurn("ORCH-01", "triage kanban", { stayOnPage: true });
                   }}
@@ -1183,12 +1247,41 @@ export default function App() {
               {page === "memory" && (
                 <HiveMemoryView
                   facts={facts}
-                  onAddFact={(text) =>
-                    setFacts((prev) => [
-                      { id: `f-${Date.now()}`, author: "OPERATOR", text, timestamp: new Date().toTimeString().slice(0, 5) },
-                      ...prev
-                    ])
-                  }
+                  handoffs={hiveHandoffs}
+                  hiveOnline={hiveOnline}
+                  hiveDbPath={hiveDbPath}
+                  onAddFact={(text) => {
+                    const id = `f-${Date.now()}`;
+                    const timestamp = new Date().toTimeString().slice(0, 5);
+                    setFacts((prev) => [{ id, author: "OPERATOR", text, timestamp }, ...prev]);
+                    if (hiveOnline) {
+                      void hivePinFact({ id, author: "OPERATOR", text, repo: activeRepo, timestamp });
+                    }
+                  }}
+                  onSearchFacts={(q) => searchHiveFacts(q)}
+                  onPostHandoff={(toAgent, summary) => {
+                    const localItem: HiveHandoff = {
+                      id: `ho-${Date.now()}`,
+                      fromAgent: "OPERATOR",
+                      toAgent,
+                      repo: activeRepo,
+                      kind: "handoff",
+                      summary,
+                      body: "",
+                      status: "unread",
+                      timestamp: new Date().toTimeString().slice(0, 5)
+                    };
+                    setHiveHandoffs((prev) => [localItem, ...prev]);
+                    if (hiveOnline) {
+                      void hivePostHandoff({ fromAgent: "OPERATOR", toAgent, repo: activeRepo, kind: "handoff", summary });
+                    }
+                    showToast(`[ok] posted handoff -> ${toAgent}`);
+                  }}
+                  onAckHandoff={(id, status) => {
+                    setHiveHandoffs((prev) => prev.map((h) => (h.id === id ? { ...h, status } : h)));
+                    if (hiveOnline) void hiveAckHandoff(id, status);
+                  }}
+                  onRefreshHive={() => void syncFromHive(false)}
                 />
               )}
 
@@ -1196,11 +1289,38 @@ export default function App() {
                 <McpAndAutomationsView
                   mcps={mcps}
                   automations={automations}
+                  cliConfigs={hiveCliConfigs}
+                  cronRuns={hiveCronRuns}
+                  hiveOnline={hiveOnline}
                   onToggleMcp={(id) => setMcps((prev) => prev.map((m) => (m.id === id ? { ...m, enabled: !m.enabled } : m)))}
                   onToggleAutomation={(id) =>
                     setAutomations((prev) => prev.map((a) => (a.id === id ? { ...a, enabled: !a.enabled } : a)))
                   }
-                  onRunAutomation={(a) => showToast(`[ok] triggered ${a.name} -> ${a.route}`)}
+                  onRunAutomation={(a) => {
+                    const run: HiveCronRun = {
+                      id: `run-${Date.now()}`,
+                      automationId: a.id,
+                      name: a.name,
+                      route: a.route,
+                      outcome: "ok",
+                      summary: `Triggered manually from studio -> ${a.route}`,
+                      durationMs: 42,
+                      ranAt: new Date().toISOString().slice(0, 16).replace("T", " ")
+                    };
+                    setHiveCronRuns((prev) => [run, ...prev]);
+                    if (hiveOnline) {
+                      void hiveRecordCronRun({
+                        automationId: a.id,
+                        name: a.name,
+                        route: a.route,
+                        outcome: "ok",
+                        summary: run.summary,
+                        durationMs: run.durationMs
+                      });
+                    }
+                    showToast(`[ok] triggered ${a.name} -> ${a.route}`);
+                  }}
+                  onToast={showToast}
                 />
               )}
 

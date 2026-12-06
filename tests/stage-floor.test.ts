@@ -19,6 +19,9 @@ import {
 import { drawBullpenDeskHands, drawTallCrewSprite } from "../src/engine/sprites-tall.ts";
 import { buildRepoDirectorySummaries, getRepoSuiteTheme, isPointInElevator } from "../src/engine/suites.ts";
 import { drawMiniSuiteCutaway } from "../src/engine/worlds.ts";
+import { openHiveDb } from "../server/hive-mcp/db.mjs";
+import { buildCliRegistrationConfigs, handleMcpMessage, HIVE_MCP_TOOLS } from "../server/hive-mcp/mcp-protocol.mjs";
+import { createHiveHttpServer } from "../server/hive-mcp/http-api.mjs";
 import {
   INITIAL_AGENTS,
   INITIAL_AUTOMATIONS,
@@ -711,4 +714,132 @@ test("Building Directory groups repo suites with distinct themes, live gates, el
   drawMiniSuiteCutaway(mockCtx, 240, 126, "studio", false, summaries[0], 1.2);
   drawMiniSuiteCutaway(mockCtx, 240, 126, "bridge", true, summaries[1], 2.4);
   assert.ok(draws > 120, `Mini cutaway renderer must draw detailed pixel primitives, got ${draws}`);
+});
+
+test("stagefloor-hive SQLite FTS5 DB, Stdio MCP JSON-RPC, 4-CLI configs, and local HTTP API work end-to-end", async () => {
+  const hive = openHiveDb(":memory:");
+  try {
+    // 1. MCP initialize & tools/list
+    const initRes = handleMcpMessage(hive, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05" } });
+    assert.equal(initRes?.result?.serverInfo?.name, "stagefloor-hive");
+    const listRes = handleMcpMessage(hive, { jsonrpc: "2.0", id: 2, method: "tools/list" });
+    assert.equal(listRes?.result?.tools?.length, HIVE_MCP_TOOLS.length);
+    assert.ok(HIVE_MCP_TOOLS.length >= 14);
+
+    // 2. Hive Memory Blackboard FTS5 (including hyphenated repo names & delete trigger sync)
+    const pinRes = handleMcpMessage(hive, {
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "pin_fact", arguments: { author: "ORCH-01", repo: "t3-mcp-hive", text: "Enforce RFC 7636 PKCE verifier bounds in t3-mcp-hive" } }
+    });
+    assert.equal(pinRes?.result?.isError, false);
+    const searchRes = handleMcpMessage(hive, {
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: { name: "search_facts", arguments: { query: "t3-mcp-hive PKCE" } }
+    });
+    const hits = JSON.parse(searchRes!.result!.content[0].text) as Array<{ id: string; text: string }>;
+    assert.equal(hits.length, 1);
+    assert.ok(hits[0].text.includes("RFC 7636"));
+
+    // 3. Tasks Kanban create -> claim -> advance
+    const mkTask = handleMcpMessage(hive, {
+      jsonrpc: "2.0",
+      id: 5,
+      method: "tools/call",
+      params: { name: "create_task", arguments: { title: "Audit LX 512 contrast", repo: "stage-floor", priority: "p0" } }
+    });
+    const createdTask = JSON.parse(mkTask!.result!.content[0].text) as { id: string; col: number };
+    assert.equal(createdTask.col, 0);
+    const claimed = JSON.parse(
+      handleMcpMessage(hive, {
+        jsonrpc: "2.0",
+        id: 6,
+        method: "tools/call",
+        params: { name: "claim_task", arguments: { id: createdTask.id, agentId: "GEMINI-C" } }
+      })!.result!.content[0].text
+    ) as { col: number; agentId: string };
+    assert.equal(claimed.col, 1);
+    assert.equal(claimed.agentId, "GEMINI-C");
+    const advanced = JSON.parse(
+      handleMcpMessage(hive, {
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: { name: "advance_task", arguments: { id: createdTask.id } }
+      })!.result!.content[0].text
+    ) as { col: number; tag: string };
+    assert.equal(advanced.col, 2);
+    assert.equal(advanced.tag, "ready");
+
+    // 4. Cross-Agent Handoffs & Status Reports
+    handleMcpMessage(hive, {
+      jsonrpc: "2.0",
+      id: 8,
+      method: "tools/call",
+      params: { name: "report_status", arguments: { agentId: "CLAUDE-A", repo: "stage-floor", summary: "PKCE refactor green" } }
+    });
+    const inbox = JSON.parse(
+      handleMcpMessage(hive, {
+        jsonrpc: "2.0",
+        id: 9,
+        method: "tools/call",
+        params: { name: "read_inbox", arguments: { toAgent: "ORCH-01" } }
+      })!.result!.content[0].text
+    ) as Array<{ fromAgent: string; summary: string }>;
+    assert.equal(inbox.length, 1);
+    assert.equal(inbox[0].fromAgent, "CLAUDE-A");
+
+    // 5. Cron Run Logs
+    handleMcpMessage(hive, {
+      jsonrpc: "2.0",
+      id: 10,
+      method: "tools/call",
+      params: { name: "record_cron_run", arguments: { automationId: "au-1", name: "Nightly Brand Audit", route: "LOCAL-D", outcome: "ok", summary: "0 oklch" } }
+    });
+    const runs = JSON.parse(
+      handleMcpMessage(hive, {
+        jsonrpc: "2.0",
+        id: 11,
+        method: "tools/call",
+        params: { name: "get_recent_runs", arguments: {} }
+      })!.result!.content[0].text
+    ) as Array<{ name: string; outcome: string }>;
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].outcome, "ok");
+
+    // 6. All 4 CLI registration snippets generated cleanly
+    const cfgs = buildCliRegistrationConfigs("C:/stage-floor/server/hive-mcp/index.mjs", "C:/Users/Matt/.stage-floor/hive.db");
+    assert.deepEqual(
+      cfgs.map((c) => c.id),
+      ["claude-code", "codex-cli", "antigravity-gemini", "opencode"]
+    );
+    assert.ok(cfgs.every((c) => c.snippet.includes("stagefloor-hive") && c.snippet.includes("index.mjs")));
+
+    // 7. Local HTTP API ephemeral port roundtrip
+    const httpSrv = createHiveHttpServer(hive, {
+      entryScriptPath: "C:/stage-floor/server/hive-mcp/index.mjs",
+      host: "127.0.0.1",
+      port: 0
+    });
+    const { url } = await httpSrv.listen();
+    try {
+      const health = (await (await fetch(`${url}/api/hive/health`)).json()) as { ok: boolean; counts: { facts: number; tasks: number } };
+      assert.equal(health.ok, true);
+      assert.equal(health.counts.facts, 1);
+      assert.equal(health.counts.tasks, 1);
+
+      const searchHttp = (await (await fetch(`${url}/api/hive/facts?q=PKCE`)).json()) as { facts: Array<{ text: string }> };
+      assert.equal(searchHttp.facts.length, 1);
+
+      const cfgsHttp = (await (await fetch(`${url}/api/hive/configs`)).json()) as { configs: Array<{ id: string }> };
+      assert.equal(cfgsHttp.configs.length, 4);
+    } finally {
+      await httpSrv.close();
+    }
+  } finally {
+    hive.close();
+  }
 });
