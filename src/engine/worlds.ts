@@ -1,0 +1,886 @@
+import type { AgentAppearance, AgentState, FloorAgent, WorldId } from "../transport/types";
+import { DESKS, WALLS, VW, VH, type DeskStation, type PlacedProp } from "./collision";
+import { drawSouthDeskHands, getMouseOffset } from "./sprites-tall";
+
+const INK = "#14111D";
+
+export interface WorldThemePalette {
+  light: boolean;
+  voidBg: string;
+  frameOut: string;
+  carpetA: string;
+  carpetB: string;
+  carpetSeam: string;
+  woodA: string;
+  woodB: string;
+  woodC: string;
+  woodSeam: string;
+  tileA: string;
+  tileB: string;
+  tileSeam: string;
+  wallCap: string;
+  wallUpper: string;
+  wallWain: string;
+  wallTrim: string;
+  deskTop: string;
+  deskHi: string;
+  deskFront: string;
+  deskLeg: string;
+  confTop: string;
+  confFront: string;
+  chair: string;
+  chairHi: string;
+  chairSh: string;
+  rugA: string;
+  rugB: string;
+  rugTrim: string;
+  cabinet: string;
+  cabinetSh: string;
+  ao: string;
+  sunBeam: string;
+  bubbleBg: string;
+  bubbleOut: string;
+  bubbleInk: string;
+}
+
+export function getWorldPalette(worldId: WorldId, isLight: boolean): WorldThemePalette {
+  if (worldId === "bridge") {
+    return isLight
+      ? {
+          light: true, voidBg: "#DCE4EE", frameOut: "#8B98A8", carpetA: "#D7E0EA", carpetB: "#CDD8E4", carpetSeam: "#B8C5D4",
+          woodA: "#C9D4E0", woodB: "#BCC8D6", woodC: "#D3DDE8", woodSeam: "#9EADBE",
+          tileA: "#E6EBF1", tileB: "#DBE2EA", tileSeam: "#C4CED9",
+          wallCap: "#FFFFFF", wallUpper: "#EDF2F7", wallWain: "#D5DEE9", wallTrim: "#B0BDCE",
+          deskTop: "#BCC8D6", deskHi: "#D6E0EC", deskFront: "#8797AA", deskLeg: "#394454",
+          confTop: "#B0BECD", confFront: "#7C8DA1",
+          chair: "#1F547A", chairHi: "#3A7BAE", chairSh: "#12324A",
+          rugA: "#1F547A", rugB: "#163F5E", rugTrim: "#F06E2B",
+          cabinet: "#E0E6EE", cabinetSh: "#B2BCC9", ao: "rgba(18,22,32,0.14)", sunBeam: "rgba(116,184,232,0.20)",
+          bubbleBg: "#FFFFFF", bubbleOut: "#7E8C9E", bubbleInk: "#121417"
+        }
+      : {
+          light: false, voidBg: "#050507", frameOut: "#14111D", carpetA: "#12161F", carpetB: "#0E121A", carpetSeam: "#1C2330",
+          woodA: "#18202B", woodB: "#131A24", woodC: "#1F2936", woodSeam: "#0D1219",
+          tileA: "#161922", tileB: "#12151D", tileSeam: "#202533",
+          wallCap: "#343B4A", wallUpper: "#1E2430", wallWain: "#161B24", wallTrim: "#2B3445",
+          deskTop: "#27303E", deskHi: "#3A475C", deskFront: "#1A202B", deskLeg: "#12161F",
+          confTop: "#242D3B", confFront: "#181E28",
+          chair: "#1F547A", chairHi: "#3575A4", chairSh: "#112D44",
+          rugA: "#183E5C", rugB: "#112E45", rugTrim: "#F06E2B",
+          cabinet: "#232938", cabinetSh: "#181C26", ao: "rgba(0,0,0,0.40)", sunBeam: "rgba(116,184,232,0.10)",
+          bubbleBg: "#12131A", bubbleOut: "#464D62", bubbleInk: "#F2F3F7"
+        };
+  }
+  if (worldId === "loft") {
+    return isLight
+      ? {
+          light: true, voidBg: "#E6E0D7", frameOut: "#A2988C", carpetA: "#EAE4DA", carpetB: "#E1D9CC", carpetSeam: "#CEC4B5",
+          woodA: "#DFC39D", woodB: "#D3B287", woodC: "#E7CEAC", woodSeam: "#B89368",
+          tileA: "#EFEAE2", tileB: "#E5DFD6", tileSeam: "#CEC6BB",
+          wallCap: "#FFFFFF", wallUpper: "#F7F3EC", wallWain: "#E6DFD5", wallTrim: "#C9C0B4",
+          deskTop: "#C99A6E", deskHi: "#DFB184", deskFront: "#976D47", deskLeg: "#3E3835",
+          confTop: "#BC8C60", confFront: "#88603E",
+          chair: "#26465E", chairHi: "#3D6F94", chairSh: "#182D3E",
+          rugA: "#1F4F73", rugB: "#183F5C", rugTrim: "#F06E2B",
+          cabinet: "#E8E1D7", cabinetSh: "#C2B9AC", ao: "rgba(24,18,14,0.13)", sunBeam: "rgba(255,214,160,0.22)",
+          bubbleBg: "#FFFFFF", bubbleOut: "#8B8176", bubbleInk: "#121417"
+        }
+      : {
+          light: false, voidBg: "#050507", frameOut: "#14111D", carpetA: "#191514", carpetB: "#151211", carpetSeam: "#241E1C",
+          woodA: "#33251D", woodB: "#2B1F18", woodC: "#3C2C23", woodSeam: "#1C1410",
+          tileA: "#1D1918", tileB: "#181514", tileSeam: "#282220",
+          wallCap: "#3B3330", wallUpper: "#26201E", wallWain: "#1C1816", wallTrim: "#332C29",
+          deskTop: "#4E3A2C", deskHi: "#664C3A", deskFront: "#33251C", deskLeg: "#1E1918",
+          confTop: "#443227", confFront: "#2C2018",
+          chair: "#1F547A", chairHi: "#3575A4", chairSh: "#12324A",
+          rugA: "#173A54", rugB: "#112B40", rugTrim: "#F06E2B",
+          cabinet: "#2D2726", cabinetSh: "#1F1B1A", ao: "rgba(0,0,0,0.38)", sunBeam: "rgba(240,110,43,0.10)",
+          bubbleBg: "#141214", bubbleOut: "#4C4442", bubbleInk: "#F2F3F7"
+        };
+  }
+  if (worldId === "bunker") {
+    return isLight
+      ? {
+          light: true, voidBg: "#DCE2E8", frameOut: "#8D98A6", carpetA: "#DFE4EA", carpetB: "#D6DCE3", carpetSeam: "#C2CAD4",
+          woodA: "#CBD1DA", woodB: "#BFC7D1", woodC: "#D6DCE4", woodSeam: "#A3ACB8",
+          tileA: "#E7EBF0", tileB: "#DCE1E8", tileSeam: "#C5CDD7",
+          wallCap: "#FFFFFF", wallUpper: "#EFF3F7", wallWain: "#D8DFE7", wallTrim: "#B4BEC9",
+          deskTop: "#BAC3CF", deskHi: "#D3DBE4", deskFront: "#8B95A3", deskLeg: "#343A46",
+          confTop: "#ADB7C4", confFront: "#7F8A98",
+          chair: "#1F547A", chairHi: "#3A7BAE", chairSh: "#12324A",
+          rugA: "#243748", rugB: "#1B2A38", rugTrim: "#F06E2B",
+          cabinet: "#DFE4EC", cabinetSh: "#B0B9C5", ao: "rgba(18,22,32,0.14)", sunBeam: "rgba(240,110,43,0.15)",
+          bubbleBg: "#FFFFFF", bubbleOut: "#7E8998", bubbleInk: "#121417"
+        }
+      : {
+          light: false, voidBg: "#050507", frameOut: "#14111D", carpetA: "#121317", carpetB: "#0E0F13", carpetSeam: "#1B1D24",
+          woodA: "#1B1D23", woodB: "#16181E", woodC: "#21242B", woodSeam: "#101116",
+          tileA: "#15161B", tileB: "#111217", tileSeam: "#1E2028",
+          wallCap: "#32343F", wallUpper: "#1E2028", wallWain: "#15171D", wallTrim: "#2B2D38",
+          deskTop: "#2A2D38", deskHi: "#3D4252", deskFront: "#1C1E26", deskLeg: "#121319",
+          confTop: "#252832", confFront: "#181A22",
+          chair: "#1F547A", chairHi: "#3575A4", chairSh: "#12324A",
+          rugA: "#17344B", rugB: "#112738", rugTrim: "#F06E2B",
+          cabinet: "#242730", cabinetSh: "#181A21", ao: "rgba(0,0,0,0.40)", sunBeam: "rgba(240,110,43,0.09)",
+          bubbleBg: "#111116", bubbleOut: "#424554", bubbleInk: "#F2F3F7"
+        };
+  }
+  // Default: Cyclorama Studio (LX 512 Alabaster Day vs LX 263 Beacon Horizon)
+  return isLight
+    ? {
+        light: true, voidBg: "#DCE3EC", frameOut: "#8B97A6", carpetA: "#DDE6E4", carpetB: "#D4DFDC", carpetSeam: "#C2D0CC",
+        woodA: "#E2C6A1", woodB: "#D6B68C", woodC: "#EAD1B0", woodSeam: "#BA956C",
+        tileA: "#ECF0F5", tileB: "#E2E7EE", tileSeam: "#CCD4DF",
+        wallCap: "#FFFFFF", wallUpper: "#F3F6FA", wallWain: "#DCE3EC", wallTrim: "#B9C4D2",
+        deskTop: "#CFA57A", deskHi: "#E4BF96", deskFront: "#9D744D", deskLeg: "#424854",
+        confTop: "#C29467", confFront: "#8C6440",
+        chair: "#234C6A", chairHi: "#3B749E", chairSh: "#163145",
+        rugA: "#1F547A", rugB: "#174160", rugTrim: "#F06E2B",
+        cabinet: "#E4E9F0", cabinetSh: "#B6C0CE", ao: "rgba(18,22,32,0.13)", sunBeam: "rgba(255,220,168,0.22)",
+        bubbleBg: "#FFFFFF", bubbleOut: "#8694A6", bubbleInk: "#121417"
+      }
+    : {
+        light: false, voidBg: "#050507", frameOut: "#14111D", carpetA: "#171A20", carpetB: "#14171D", carpetSeam: "#1E222B",
+        woodA: "#2D231E", woodB: "#261D19", woodC: "#342822", woodSeam: "#1A1411",
+        tileA: "#1B1D23", tileB: "#17191F", tileSeam: "#23262F",
+        wallCap: "#353744", wallUpper: "#22242E", wallWain: "#191B23", wallTrim: "#2E313E",
+        deskTop: "#44362D", deskHi: "#59473B", deskFront: "#2C221C", deskLeg: "#1C1E26",
+        confTop: "#3B2E26", confFront: "#261D18",
+        chair: "#1F547A", chairHi: "#3575A4", chairSh: "#12324A",
+        rugA: "#163852", rugB: "#112B40", rugTrim: "#F06E2B",
+        cabinet: "#282B36", cabinetSh: "#1B1D26", ao: "rgba(0,0,0,0.36)", sunBeam: "rgba(240,110,43,0.085)",
+        bubbleBg: "#121218", bubbleOut: "#46495A", bubbleInk: "#F2F3F7"
+      };
+}
+
+export function drawWall(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, hc: number, hf: number, p: WorldThemePalette) {
+  ctx.fillStyle = p.ao; ctx.fillRect(x, y + hc + hf, w, 5);
+  ctx.fillStyle = INK; ctx.fillRect(x, y, w, hc + hf);
+  ctx.fillStyle = p.wallCap; ctx.fillRect(x + 1, y + 1, w - 2, hc - 2);
+  if (hf > 4) {
+    ctx.fillStyle = p.wallUpper; ctx.fillRect(x + 1, y + hc, w - 2, hf - 1);
+    ctx.fillStyle = p.wallTrim; ctx.fillRect(x + 1, y + hc + Math.floor(hf * 0.55), w - 2, 1);
+    ctx.fillStyle = p.wallWain; ctx.fillRect(x + 1, y + hc + Math.floor(hf * 0.55) + 1, w - 2, hf - Math.floor(hf * 0.55) - 3);
+  }
+}
+
+/** Front-facing touching dual monitors (for North-facing bullpen crew whose backs face us). */
+export function drawTouchingDualMonitors(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  topY: number,
+  roleL: DeskStation["roleL"],
+  roleR: DeskStation["roleR"],
+  state: AgentState | "vacant",
+  tSec: number
+) {
+  ctx.fillStyle = "#2E3342"; ctx.fillRect(cx - 2, topY + 11, 4, 3);
+  ctx.fillStyle = "#485066"; ctx.fillRect(cx - 6, topY + 13, 12, 2);
+
+  const mw = 16;
+  const mh = 11;
+  const drawHalf = (mx: number, role: DeskStation["roleL"], isRight: boolean) => {
+    ctx.fillStyle = INK; ctx.fillRect(mx, topY, mw + (isRight ? 1 : 0), mh);
+    ctx.fillStyle = "#06080D"; ctx.fillRect(mx + 1, topY + 1, mw - 1 - (isRight ? 0 : 1), mh - 2);
+    ctx.fillStyle = "rgba(255,255,255,0.14)"; ctx.fillRect(mx + 1, topY + 1, 2, 1);
+    const iw = mw - 3;
+    if (state === "vacant") {
+      if (isRight && Math.floor(tSec * 1.2) % 2 === 0) {
+        ctx.fillStyle = "#1F547A"; ctx.fillRect(mx + mw - 3, topY + mh - 3, 1, 1);
+      }
+      return;
+    }
+    if (state === "sleeping") {
+      const bx = mx + 2 + Math.floor((Math.sin(tSec * 0.9 + (isRight ? 1 : 0)) * 0.5 + 0.5) * Math.max(1, iw - 4));
+      ctx.fillStyle = isRight ? "#F06E2B" : "#1F547A"; ctx.fillRect(bx, topY + 4, 4, 2);
+      return;
+    }
+    if (state === "alert") {
+      ctx.fillStyle = Math.floor(tSec * 2.5) % 2 ? "#FFC247" : "#D97706"; ctx.fillRect(mx + 2, topY + 2, iw, 2);
+      ctx.fillStyle = "#FF9254"; ctx.fillRect(mx + 2, topY + 5, iw - 3, 1);
+      ctx.fillStyle = "#74B8E8"; ctx.fillRect(mx + 2, topY + 7, iw - 5, 1);
+      return;
+    }
+    const ph = Math.floor(tSec * 2.6 + mx);
+    if (role === "radar") {
+      [3 + (ph % 4), 5 - (ph % 2), 4 + ((ph + 1) % 3), 2 + (ph % 3)].forEach((h, i) => {
+        ctx.fillStyle = ["#74B8E8", "#F06E2B", "#3DDC97", "#FFC247"][i];
+        ctx.fillRect(mx + 2 + i * 3, topY + mh - 2 - h, 2, h);
+      });
+    } else if (role === "diff") {
+      ctx.fillStyle = "#74B8E8"; ctx.fillRect(mx + 2, topY + 2, iw - 2, 1);
+      ctx.fillStyle = "#FF5C6C"; ctx.fillRect(mx + 2, topY + 4, iw - 4, 1);
+      ctx.fillStyle = "#3DDC97"; ctx.fillRect(mx + 2, topY + 6, iw - 1, 1);
+      ctx.fillStyle = "#3DDC97"; ctx.fillRect(mx + 2, topY + 8, 3 + (ph % Math.max(2, iw - 3)), 1);
+    } else if (role === "design") {
+      const g = ctx.createLinearGradient(mx + 2, topY + 2, mx + mw - 2, topY + 5);
+      g.addColorStop(0, "#1F547A"); g.addColorStop(1, "#F06E2B");
+      ctx.fillStyle = g; ctx.fillRect(mx + 2, topY + 2, iw, 3);
+      ctx.fillStyle = "#F2F3F7"; ctx.fillRect(mx + 2, topY + 6, 4, 2);
+      ctx.fillStyle = "#74B8E8"; ctx.fillRect(mx + 7, topY + 6, Math.max(2, iw - 5), 2);
+    } else {
+      ctx.fillStyle = "#F06E2B"; ctx.fillRect(mx + 2, topY + 2, 3, 1);
+      ctx.fillStyle = "#74B8E8"; ctx.fillRect(mx + 6, topY + 2, 3 + (ph % 5), 1);
+      ctx.fillStyle = "#3DDC97"; ctx.fillRect(mx + 3, topY + 4, 4 + ((ph + 2) % 6), 1);
+      ctx.fillStyle = "rgba(242,243,247,0.75)"; ctx.fillRect(mx + 3, topY + 6, 3 + ((ph + 4) % 5), 1);
+      if (Math.floor(tSec * 3.5) % 2 === 0) { ctx.fillStyle = "#FF9254"; ctx.fillRect(mx + 9, topY + 6, 1, 2); }
+      ctx.fillStyle = "#74B8E8"; ctx.fillRect(mx + 2, topY + 8, iw - 3, 1);
+    }
+  };
+  drawHalf(cx - mw, roleL, false);
+  drawHalf(cx, roleR, true);
+}
+
+/**
+ * Rear-facing touching dual monitors (for South-facing Director & Receptionist!).
+ * Because they face the camera, their monitors face AWAY from us — we see the anodized metallic
+ * rear shells, VESA mounting hubs, desk clamp arm, subtle rear accent LED, and soft screen spill behind.
+ */
+export function drawRearDualMonitors(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  topY: number,
+  active: boolean,
+  isLight: boolean,
+  tSec: number
+) {
+  // Soft screen glow spilling onto the rear desk surface toward the operator
+  if (active && !isLight) {
+    ctx.fillStyle = "rgba(116,184,232,0.16)";
+    ctx.fillRect(cx - 15, topY - 2, 30, 3);
+  }
+  // Central desk clamp + VESA column
+  ctx.fillStyle = INK; ctx.fillRect(cx - 4, topY + 10, 8, 4);
+  ctx.fillStyle = "#4A5268"; ctx.fillRect(cx - 3, topY + 11, 6, 2);
+  ctx.fillStyle = "#2E3444"; ctx.fillRect(cx - 2, topY + 6, 4, 5);
+
+  const mw = 15;
+  const mh = 10;
+  const drawRearShell = (mx: number, isRight: boolean) => {
+    const w = mw + (isRight ? 1 : 0);
+    ctx.fillStyle = INK; ctx.fillRect(mx, topY, w, mh);
+    // Anodized slate aluminum backplate
+    ctx.fillStyle = isLight ? "#444D5C" : "#282D3B";
+    ctx.fillRect(mx + 1, topY + 1, w - 2, mh - 2);
+    // Top brushed chamfer highlight
+    ctx.fillStyle = isLight ? "#6E7A8E" : "#495168";
+    ctx.fillRect(mx + 1, topY + 1, w - 2, 1);
+    // Recessed rear VESA hub plate & vent line
+    ctx.fillStyle = isLight ? "#323A47" : "#1C202B";
+    ctx.fillRect(mx + 4, topY + 3, w - 8, 4);
+    ctx.fillStyle = "#141720";
+    ctx.fillRect(mx + 5, topY + 4, w - 10, 1);
+    // Subtle rear Cyclorama badge / status LED
+    const pulse = Math.floor(tSec * 2.2) % 2 === 0;
+    ctx.fillStyle = active ? (isRight ? "#F06E2B" : pulse ? "#74B8E8" : "#3E88BA") : "#3A4052";
+    ctx.fillRect(mx + Math.floor(w / 2) - 1, topY + 7, 2, 1);
+  };
+  drawRearShell(cx - mw, false);
+  drawRearShell(cx, true);
+}
+
+export function drawDeskPhone(
+  ctx: CanvasRenderingContext2D,
+  px: number,
+  py: number,
+  ringing: boolean,
+  tSec: number,
+  multiLine = false
+) {
+  const j = ringing ? (Math.floor(tSec * 16) % 2 ? -1 : 1) : 0;
+  const w = multiLine ? 12 : 9;
+  ctx.fillStyle = INK; ctx.fillRect(px + j, py, w, 7);
+  ctx.fillStyle = ringing ? "#F06E2B" : "#2D3140"; ctx.fillRect(px + 1 + j, py + 1, w - 2, 5);
+  ctx.fillStyle = "#141620"; ctx.fillRect(px + 1 + j, py + 1, 2, 5);
+  ctx.fillStyle = ringing ? "#FFC247" : "#74B8E8"; ctx.fillRect(px + 4 + j, py + 1, multiLine ? 5 : 3, 2);
+  ctx.fillStyle = "#9BA4B0"; ctx.fillRect(px + 4 + j, py + 4, 1, 1); ctx.fillRect(px + 6 + j, py + 4, 1, 1);
+  if (multiLine) {
+    // Switchboard line LEDs (green/amber)
+    ctx.fillStyle = Math.floor(tSec * 2) % 2 ? "#3DDC97" : "#74B8E8";
+    ctx.fillRect(px + 9 + j, py + 2, 1, 1);
+    ctx.fillStyle = "#F06E2B";
+    ctx.fillRect(px + 9 + j, py + 4, 1, 1);
+  }
+  if (ringing) {
+    ctx.strokeStyle = "#FF9254"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(px + Math.floor(w / 2), py + 2, 5 + ((tSec * 16) % 7), -Math.PI * 0.85, -Math.PI * 0.15); ctx.stroke();
+  }
+}
+
+export function drawChairSeat(ctx: CanvasRenderingContext2D, cx: number, cy: number, p: WorldThemePalette) {
+  ctx.fillStyle = p.ao; ctx.fillRect(cx - 7, cy + 4, 14, 4);
+  ctx.fillStyle = "#242733"; ctx.fillRect(cx - 5, cy + 5, 10, 2); ctx.fillRect(cx - 2, cy + 6, 4, 2);
+  ctx.fillStyle = INK; ctx.fillRect(cx - 7, cy - 3, 14, 8);
+  ctx.fillStyle = p.chairSh; ctx.fillRect(cx - 6, cy - 2, 12, 6);
+  ctx.fillStyle = p.chair; ctx.fillRect(cx - 6, cy - 2, 12, 4);
+}
+
+export function drawChairBackrestInFront(ctx: CanvasRenderingContext2D, cx: number, cy: number, p: WorldThemePalette) {
+  ctx.fillStyle = INK; ctx.fillRect(cx - 8, cy - 3, 2, 7); ctx.fillRect(cx + 6, cy - 3, 2, 7);
+  ctx.fillStyle = INK; ctx.fillRect(cx - 7, cy - 2, 14, 10);
+  ctx.fillStyle = p.chair; ctx.fillRect(cx - 6, cy - 1, 12, 8);
+  ctx.fillStyle = p.chairHi; ctx.fillRect(cx - 6, cy - 1, 12, 2);
+  ctx.fillStyle = p.chairSh; ctx.fillRect(cx - 5, cy + 3, 10, 2);
+  ctx.fillStyle = "#393E4F"; ctx.fillRect(cx - 2, cy + 8, 4, 2);
+}
+
+export function drawExecChairBehind(ctx: CanvasRenderingContext2D, cx: number, cy: number, p: WorldThemePalette) {
+  ctx.fillStyle = INK; ctx.fillRect(cx - 8, cy - 14, 16, 16);
+  ctx.fillStyle = p.chairSh; ctx.fillRect(cx - 7, cy - 13, 14, 14);
+  ctx.fillStyle = p.chair; ctx.fillRect(cx - 6, cy - 12, 12, 10);
+  ctx.fillStyle = p.chairHi; ctx.fillRect(cx - 6, cy - 12, 12, 2);
+}
+
+/** Hand-crafted 18x26 potted Fiddle-Leaf Fig / Ficus office tree (replaces blocky green squares). */
+export function drawFicusTree(ctx: CanvasRenderingContext2D, px: number, py: number, p: WorldThemePalette, tSec: number) {
+  const sway = Math.floor(tSec * 0.9 + px * 0.1) % 4 === 0 ? 1 : 0;
+
+  // Floor contact shadow
+  ctx.fillStyle = p.ao;
+  ctx.fillRect(px - 6, py + 7, 13, 3);
+
+  // Tapered ceramic/terracotta planter with rim & shadow
+  ctx.fillStyle = INK;
+  ctx.fillRect(px - 5, py + 1, 10, 7);
+  ctx.fillRect(px - 6, py, 12, 3);
+  ctx.fillStyle = "#D46432"; // rim highlight
+  ctx.fillRect(px - 5, py + 1, 10, 1);
+  ctx.fillStyle = "#B84A20"; // pot body
+  ctx.fillRect(px - 4, py + 2, 8, 5);
+  ctx.fillStyle = "#823114"; // shaded right flank
+  ctx.fillRect(px + 1, py + 2, 3, 5);
+  ctx.fillStyle = "#2E1E16"; // potting soil
+  ctx.fillRect(px - 4, py + 1, 8, 1);
+
+  // Woody branching trunk
+  ctx.fillStyle = INK;
+  ctx.fillRect(px - 2, py - 5, 4, 6);
+  ctx.fillStyle = "#6B462B";
+  ctx.fillRect(px - 1, py - 5, 2, 6);
+  ctx.fillStyle = "#8C5F3C";
+  ctx.fillRect(px - 1, py - 4, 1, 4);
+
+  // Layered organic pixel foliage canopy (5 overlapping botanical clusters)
+  // Deep shadow base
+  ctx.fillStyle = INK;
+  ctx.fillRect(px - 7, py - 12, 14, 7);
+  ctx.fillRect(px - 8, py - 10, 16, 4);
+  ctx.fillRect(px - 6, py - 16, 12, 6);
+  ctx.fillRect(px - 4 + sway, py - 18, 8, 3);
+
+  // Deep pine canopy shadow
+  ctx.fillStyle = "#12422E";
+  ctx.fillRect(px - 7, py - 10, 14, 4);
+  ctx.fillRect(px - 6, py - 12, 12, 6);
+
+  // Rich mid foliage
+  ctx.fillStyle = "#1D6B4A";
+  ctx.fillRect(px - 6, py - 12, 11, 5);
+  ctx.fillRect(px - 5, py - 15, 10, 5);
+  ctx.fillRect(px - 7, py - 10, 5, 3);
+  ctx.fillRect(px + 2, py - 11, 5, 3);
+
+  // Sunlit bright leaves (top-left light source)
+  ctx.fillStyle = "#349E70";
+  ctx.fillRect(px - 5, py - 15, 7, 3);
+  ctx.fillRect(px - 6, py - 12, 4, 2);
+  ctx.fillRect(px + 1, py - 13, 4, 2);
+  ctx.fillRect(px - 3 + sway, py - 17, 6, 2);
+
+  // Specular leaf tips
+  ctx.fillStyle = "#63CF9E";
+  ctx.fillRect(px - 4, py - 15, 2, 1);
+  ctx.fillRect(px - 2 + sway, py - 17, 2, 1);
+  ctx.fillRect(px + 2, py - 13, 2, 1);
+  ctx.fillRect(px - 5, py - 11, 2, 1);
+}
+
+/** Realistic 18x28 office water cooler with transparent 5-gal aqua jug, water line, red/blue taps & cup tube. */
+export function drawWaterCooler(ctx: CanvasRenderingContext2D, x: number, y: number, p: WorldThemePalette, tSec: number) {
+  // Drop shadow
+  ctx.fillStyle = p.ao;
+  ctx.fillRect(x, y + 24, 18, 4);
+
+  // Side-mounted translucent cup dispenser tube (right flank)
+  ctx.fillStyle = INK;
+  ctx.fillRect(x + 14, y + 10, 4, 11);
+  ctx.fillStyle = "#C8D4E2";
+  ctx.fillRect(x + 15, y + 11, 2, 9);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.fillRect(x + 15, y + 12, 2, 2);
+  ctx.fillRect(x + 15, y + 15, 2, 2);
+
+  // Main dispenser cabinet (brushed white/steel)
+  ctx.fillStyle = INK;
+  ctx.fillRect(x + 1, y + 10, 14, 16);
+  ctx.fillStyle = "#DCE3EC";
+  ctx.fillRect(x + 2, y + 11, 12, 14);
+  ctx.fillStyle = "#F4F7FB"; // left edge highlight
+  ctx.fillRect(x + 2, y + 11, 3, 14);
+  ctx.fillStyle = "#A9B5C4"; // right edge shade
+  ctx.fillRect(x + 11, y + 11, 3, 14);
+
+  // Dark plinth base
+  ctx.fillStyle = "#2A303E";
+  ctx.fillRect(x + 2, y + 23, 12, 2);
+
+  // Recessed tap alcove
+  ctx.fillStyle = "#191E2A";
+  ctx.fillRect(x + 4, y + 13, 8, 6);
+  // Hot (red) & Cold (blue) spigots
+  ctx.fillStyle = "#E84855";
+  ctx.fillRect(x + 5, y + 14, 2, 2);
+  ctx.fillStyle = "#3B94E0";
+  ctx.fillRect(x + 9, y + 14, 2, 2);
+  // Chrome drip tray grate
+  ctx.fillStyle = "#7D8898";
+  ctx.fillRect(x + 4, y + 18, 8, 1);
+
+  // Neck collar
+  ctx.fillStyle = INK;
+  ctx.fillRect(x + 4, y + 8, 8, 3);
+  ctx.fillStyle = "#9BA8B8";
+  ctx.fillRect(x + 5, y + 9, 6, 1);
+
+  // 5-gallon clear polycarbonate water jug
+  ctx.fillStyle = INK;
+  ctx.fillRect(x + 3, y, 10, 9);
+  ctx.fillRect(x + 2, y + 2, 12, 6);
+  // Upper air space (pale glass)
+  ctx.fillStyle = "#C9E8FA";
+  ctx.fillRect(x + 4, y + 1, 8, 2);
+  // Aqua water body (70% full)
+  ctx.fillStyle = "#5DAEE0";
+  ctx.fillRect(x + 3, y + 3, 10, 5);
+  // Deeper bottom water tint & bottle ribs
+  ctx.fillStyle = "#327FB5";
+  ctx.fillRect(x + 3, y + 6, 10, 2);
+  ctx.fillStyle = "#4898CC";
+  ctx.fillRect(x + 3, y + 4, 10, 1);
+  // Meniscus highlight line
+  ctx.fillStyle = "#E8F7FF";
+  ctx.fillRect(x + 4, y + 3, 8, 1);
+  // Vertical glass specular streak
+  ctx.fillStyle = "rgba(255,255,255,0.78)";
+  ctx.fillRect(x + 4, y + 1, 2, 6);
+  // Occasional rising air bubble inside the jug
+  const bCycle = Math.floor(tSec * 2.4) % 9;
+  if (bCycle < 4) {
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(x + 9, y + 7 - bCycle, 1, 1);
+  }
+}
+
+export function drawBullpenDesk(
+  ctx: CanvasRenderingContext2D,
+  d: DeskStation,
+  occupant: FloorAgent | undefined,
+  isSeated: boolean,
+  ringing: boolean,
+  p: WorldThemePalette,
+  tSec: number
+) {
+  const st: AgentState | "vacant" = occupant ? (isSeated ? occupant.state : "idle") : "vacant";
+  const active = Boolean(occupant && isSeated && (st === "typing" || st === "alert"));
+  const { mx, my } = getMouseOffset(tSec, (occupant?.num ?? 1) * 1.1, active);
+  const hw = 28;
+  ctx.fillStyle = p.ao; ctx.fillRect(d.x - hw + 1, d.y + 8, hw * 2 + 1, 4);
+  ctx.fillStyle = INK; ctx.fillRect(d.x - hw, d.y - 10, hw * 2, 20);
+  ctx.fillStyle = p.deskTop; ctx.fillRect(d.x - hw + 1, d.y - 9, hw * 2 - 2, 13);
+  ctx.fillStyle = p.deskHi; ctx.fillRect(d.x - hw + 1, d.y - 9, hw * 2 - 2, 2);
+  ctx.fillStyle = p.deskFront; ctx.fillRect(d.x - hw + 1, d.y + 4, hw * 2 - 2, 5);
+
+  // Full-width dark desk mat
+  ctx.fillStyle = p.light ? "#353C4A" : "#181C26";
+  ctx.fillRect(d.x - 15, d.y - 5, 30, 8);
+
+  if (active && !p.light) {
+    ctx.fillStyle = st === "alert" ? "rgba(255,194,71,0.14)" : "rgba(116,184,232,0.14)";
+    ctx.fillRect(d.x - 16, d.y - 8, 32, 8);
+  }
+
+  // Touching dual monitors facing the seated operator (north)
+  drawTouchingDualMonitors(ctx, d.x, d.y - 17, d.roleL, d.roleR, st, tSec);
+
+  // Detailed mechanical keyboard (left-center of desk mat)
+  ctx.fillStyle = INK; ctx.fillRect(d.x - 12, d.y - 3, 16, 5);
+  ctx.fillStyle = "#2A3040"; ctx.fillRect(d.x - 11, d.y - 2, 14, 3);
+  ctx.fillStyle = active ? "#74B8E8" : "#586076";
+  ctx.fillRect(d.x - 10, d.y - 2, 12, 1);
+  ctx.fillStyle = "#8C95AA";
+  ctx.fillRect(d.x - 10, d.y, 9, 1);
+
+  // Mousepad + animated moving wireless mouse (right of keyboard)
+  ctx.fillStyle = "#12151E"; ctx.fillRect(d.x + 6, d.y - 4, 8, 6);
+  ctx.fillStyle = INK; ctx.fillRect(d.x + 8 + mx, d.y - 3 + my, 4, 5);
+  ctx.fillStyle = active ? "#DCE3EE" : "#7E869A";
+  ctx.fillRect(d.x + 9 + mx, d.y - 2 + my, 2, 3);
+
+  // Coffee mug (left edge)
+  ctx.fillStyle = INK; ctx.fillRect(d.x - hw + 3, d.y - 4, 5, 5);
+  ctx.fillStyle = "#E8ECF2"; ctx.fillRect(d.x - hw + 4, d.y - 3, 3, 3);
+  ctx.fillStyle = occupant && isSeated && st === "typing" ? "#8E4B22" : "#5A5D68";
+  ctx.fillRect(d.x - hw + 4, d.y - 3, 3, 1);
+
+  // VoIP desk phone (right edge)
+  drawDeskPhone(ctx, d.x + hw - 11, d.y - 4, ringing, tSec);
+}
+
+export function drawDirectorExecutiveDesk(
+  ctx: CanvasRenderingContext2D,
+  state: AgentState,
+  seated: boolean,
+  appearance: AgentAppearance | undefined,
+  ringing: boolean,
+  p: WorldThemePalette,
+  tSec: number
+) {
+  const x = 68;
+  const y = 72;
+  const hw = 30;
+  const active = seated && (state === "typing" || state === "alert");
+
+  ctx.fillStyle = p.ao; ctx.fillRect(x - hw + 1, y + 10, hw * 2 + 1, 5);
+  ctx.fillStyle = INK; ctx.fillRect(x - hw, y - 10, hw * 2, 22);
+  ctx.fillStyle = p.deskTop; ctx.fillRect(x - hw + 1, y - 9, hw * 2 - 2, 13);
+  ctx.fillStyle = p.deskHi; ctx.fillRect(x - hw + 1, y - 9, hw * 2 - 2, 2);
+  ctx.fillStyle = p.deskFront; ctx.fillRect(x - hw + 1, y + 4, hw * 2 - 2, 7);
+
+  // Executive leather desk blotter + keyboard/mouse along north edge
+  ctx.fillStyle = p.light ? "#2C3542" : "#181C26";
+  ctx.fillRect(x - 14, y - 8, 28, 8);
+  const { mx, my } = getMouseOffset(tSec, 0.3, active);
+  ctx.fillStyle = "#525B70"; ctx.fillRect(x - 6, y - 7, 11, 2);
+  ctx.fillStyle = "#C5CEDB"; ctx.fillRect(x - 12 + mx, y - 7 + my, 3, 2);
+
+  // Director's hands visible on keyboard & mouse behind the rear-facing monitors
+  if (seated && appearance) {
+    drawSouthDeskHands(ctx, x, y, appearance, state, 0.3, tSec);
+  }
+
+  // Brass/Beacon nameplate on front desk apron
+  ctx.fillStyle = "#F06E2B"; ctx.fillRect(x - 10, y + 6, 20, 3);
+  ctx.fillStyle = INK; ctx.fillRect(x - 8, y + 7, 16, 1);
+
+  // Rear-facing dual monitors (facing NORTH toward Director, so we see the metallic rear shells!)
+  drawRearDualMonitors(ctx, x + 10, y - 14, active, p.light, tSec);
+
+  // VoIP desk phone & ceramic mug
+  drawDeskPhone(ctx, x - hw + 3, y - 5, ringing, tSec);
+  ctx.fillStyle = INK; ctx.fillRect(x - hw + 14, y - 5, 5, 5);
+  ctx.fillStyle = "#F06E2B"; ctx.fillRect(x - hw + 15, y - 4, 3, 3);
+}
+
+/** Front-desk Reception counter with slatted architectural front, glow accent, rear monitors & switchboard phone. */
+export function drawReceptionDesk(
+  ctx: CanvasRenderingContext2D,
+  state: AgentState,
+  seated: boolean,
+  appearance: AgentAppearance | undefined,
+  ringing: boolean,
+  p: WorldThemePalette,
+  tSec: number
+) {
+  const x = 398;
+  const y = 214;
+  const hw = 37;
+  const active = seated && (state === "typing" || state === "alert");
+
+  // Drop shadow
+  ctx.fillStyle = p.ao; ctx.fillRect(x - hw + 2, y + 11, hw * 2, 5);
+
+  // Main L-stepped reception counter body
+  ctx.fillStyle = INK; ctx.fillRect(x - hw, y - 10, hw * 2, 22);
+  ctx.fillStyle = p.deskTop; ctx.fillRect(x - hw + 1, y - 9, hw * 2 - 2, 11);
+  ctx.fillStyle = p.deskHi; ctx.fillRect(x - hw + 1, y - 9, hw * 2 - 2, 2);
+
+  // Raised architectural front guest ledge + slatted wood front
+  ctx.fillStyle = p.deskFront; ctx.fillRect(x - hw + 1, y + 2, hw * 2 - 2, 9);
+  for (let sx = x - hw + 4; sx < x + hw - 3; sx += 4) {
+    ctx.fillStyle = p.light ? "rgba(60,40,22,0.22)" : "rgba(0,0,0,0.28)";
+    ctx.fillRect(sx, y + 3, 1, 7);
+  }
+  // Glowing Cyclorama reception under-ledge bar
+  const g = ctx.createLinearGradient(x - 18, y + 2, x + 18, y + 2);
+  g.addColorStop(0, "#1F547A");
+  g.addColorStop(1, "#F06E2B");
+  ctx.fillStyle = g;
+  ctx.fillRect(x - 18, y + 2, 36, 2);
+
+  // Desk blotter, keyboard & animated mouse along north lip
+  ctx.fillStyle = p.light ? "#2C3542" : "#181C26";
+  ctx.fillRect(x - 14, y - 8, 28, 7);
+  const { mx, my } = getMouseOffset(tSec, 7.2, active);
+  ctx.fillStyle = "#525B70"; ctx.fillRect(x - 5, y - 7, 11, 2);
+  ctx.fillStyle = "#C5CEDB"; ctx.fillRect(x - 11 + mx, y - 7 + my, 3, 2);
+
+  // Receptionist's hands on keyboard & mouse
+  if (seated && appearance) {
+    drawSouthDeskHands(ctx, x, y, appearance, state, 7.2, tSec);
+  }
+
+  // Rear-facing dual monitors (facing NORTH toward Receptionist!)
+  drawRearDualMonitors(ctx, x + 6, y - 14, active, p.light, tSec);
+
+  // Multi-line switchboard VoIP phone (left side)
+  drawDeskPhone(ctx, x - hw + 4, y - 6, ringing, tSec, true);
+
+  // Visitor sign-in clipboard / notepad (right guest ledge)
+  ctx.fillStyle = INK; ctx.fillRect(x + hw - 13, y - 4, 9, 7);
+  ctx.fillStyle = "#F5F7F9"; ctx.fillRect(x + hw - 12, y - 3, 7, 5);
+  ctx.fillStyle = "#1F547A"; ctx.fillRect(x + hw - 11, y - 2, 5, 1);
+  ctx.fillStyle = "#9AA5B4"; ctx.fillRect(x + hw - 11, y, 4, 1);
+}
+
+export function drawStaticRoomBase(
+  ctx: CanvasRenderingContext2D,
+  p: WorldThemePalette,
+  tSec: number,
+  whiteboardNotes: number,
+  espressoSteam: boolean,
+  extraProps: PlacedProp[]
+) {
+  ctx.fillStyle = p.voidBg; ctx.fillRect(0, 0, VW, VH);
+
+  // Bullpen woven acoustic carpet
+  for (let y = 32; y < VH - 10; y += 16) {
+    for (let x = 12; x < VW - 12; x += 16) {
+      ctx.fillStyle = (((x - 12) / 16 + (y - 32) / 16) & 1) ? p.carpetB : p.carpetA;
+      ctx.fillRect(x, y, 16, 16);
+      ctx.fillStyle = p.carpetSeam; ctx.fillRect(x, y, 16, 1); ctx.fillRect(x, y, 1, 16);
+    }
+  }
+  // Director staggered wood planks
+  for (let py = 32; py < 114; py += 6) {
+    const row = Math.floor((py - 32) / 6);
+    const ox = (row % 2) * 14;
+    for (let px = 12 - ox; px < 134; px += 28) {
+      const sx = Math.max(12, px);
+      const ex = Math.min(134, px + 28);
+      ctx.fillStyle = (row + Math.floor(px / 28)) % 3 === 0 ? p.woodC : (row % 2 === 0 ? p.woodA : p.woodB);
+      ctx.fillRect(sx, py, ex - sx, 5);
+      ctx.fillStyle = p.woodSeam; ctx.fillRect(sx, py + 5, ex - sx, 1);
+    }
+  }
+  // Right wing (Server Ops, Break Nook & Front Lobby) ceramic tile
+  for (let ty = 32; ty < VH - 10; ty += 12) {
+    for (let tx = 332; tx < VW - 12; tx += 12) {
+      ctx.fillStyle = (((tx - 332) / 12 + (ty - 32) / 12) & 1) ? p.tileB : p.tileA;
+      ctx.fillRect(tx, ty, 12, 12);
+      ctx.fillStyle = p.tileSeam; ctx.fillRect(tx, ty + 11, 12, 1); ctx.fillRect(tx + 11, ty, 1, 12);
+    }
+  }
+  // Area rugs (Director suite + Conference room)
+  [[34, 48, 76, 48], [156, 46, 152, 56]].forEach(([x, y, w, h]) => {
+    ctx.fillStyle = p.rugA; ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = p.rugB; ctx.fillRect(x + 3, y + 3, w - 6, h - 6);
+    ctx.strokeStyle = p.rugTrim; ctx.lineWidth = 1; ctx.strokeRect(x + 2.5, y + 2.5, w - 5, h - 5);
+  });
+
+  // Subtle ambient warm architectural light pools in Dark mode (adds studio depth)
+  if (!p.light) {
+    [
+      { x: 68, y: 70, r: 44, col: "rgba(240,110,43,0.065)" },
+      { x: 232, y: 72, r: 58, col: "rgba(116,184,232,0.055)" },
+      { x: 152, y: 185, r: 74, col: "rgba(116,184,232,0.045)" },
+      { x: 398, y: 214, r: 50, col: "rgba(240,110,43,0.065)" }
+    ].forEach((lp) => {
+      const rg = ctx.createRadialGradient(lp.x, lp.y, 4, lp.x, lp.y, lp.r);
+      rg.addColorStop(0, lp.col);
+      rg.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = rg;
+      ctx.fillRect(lp.x - lp.r, lp.y - lp.r, lp.r * 2, lp.r * 2);
+    });
+  }
+
+  // Front Entrance Welcome Mat & Glass Double Entry Doors (bottom-right lobby)
+  ctx.fillStyle = p.rugA; ctx.fillRect(374, 240, 48, 16);
+  ctx.fillStyle = p.rugB; ctx.fillRect(376, 242, 44, 12);
+  ctx.strokeStyle = p.rugTrim; ctx.lineWidth = 1; ctx.strokeRect(375.5, 241.5, 45, 13);
+  // Glass double doors set in the south lobby wall
+  ctx.fillStyle = INK; ctx.fillRect(372, 256, 52, 8);
+  ctx.fillStyle = p.light ? "#88B9DB" : "#214A6B"; ctx.fillRect(374, 258, 23, 5);
+  ctx.fillStyle = p.light ? "#9AC8E8" : "#27577D"; ctx.fillRect(399, 258, 23, 5);
+  ctx.fillStyle = "#E8EEF5"; ctx.fillRect(396, 257, 4, 6); // brushed aluminum center mullions
+  ctx.fillStyle = "#F06E2B"; ctx.fillRect(394, 259, 1, 2); ctx.fillRect(401, 259, 1, 2); // door handles
+
+  // Doorway threshold strips & architectural brushed-metal door jambs
+  ctx.fillStyle = p.light ? "#9BA4B0" : "#2F3342";
+  ctx.fillRect(54, 114, 42, 2); ctx.fillRect(208, 114, 42, 2); ctx.fillRect(330, 120, 3, 56);
+  const drawJamb = (jx: number, jy: number, w: number, h: number) => {
+    ctx.fillStyle = INK; ctx.fillRect(jx, jy, w, h);
+    ctx.fillStyle = p.light ? "#7C8898" : "#5A6276"; ctx.fillRect(jx + 1, jy + 1, Math.max(1, w - 2), Math.max(1, h - 2));
+  };
+  // Director doorway jambs + Conference doorway jambs + Hallway jambs
+  drawJamb(52, 108, 3, 20); drawJamb(95, 108, 3, 20);
+  drawJamb(206, 108, 3, 20); drawJamb(249, 108, 3, 20);
+  drawJamb(328, 118, 10, 3); drawJamb(328, 174, 10, 3);
+
+  // Back wall + Cyclorama sunrise windows (strictly inside room bounds — zero wall overlap)
+  drawWall(ctx, 10, 8, VW - 20, 6, 22, p);
+  const windows: Array<{ x: number; w: number; roomMinX: number; roomMaxX: number }> = [
+    { x: 158, w: 40, roomMinX: 142, roomMaxX: 328 },
+    { x: 214, w: 40, roomMinX: 142, roomMaxX: 328 },
+    { x: 270, w: 40, roomMinX: 142, roomMaxX: 328 },
+    { x: 362, w: 64, roomMinX: 338, roomMaxX: 468 }
+  ];
+  windows.forEach((win) => {
+    const { x: wx, w: ww, roomMinX, roomMaxX } = win;
+    ctx.fillStyle = INK; ctx.fillRect(wx - 1, 14, ww + 2, 18);
+    const g = ctx.createLinearGradient(wx, 15, wx + ww, 31);
+    g.addColorStop(0, p.light ? "#5DA2D6" : "#123450");
+    g.addColorStop(0.62, p.light ? "#A6D5F4" : "#1F547A");
+    g.addColorStop(1, p.light ? "#F7A168" : "#F06E2B");
+    ctx.fillStyle = g; ctx.fillRect(wx, 15, ww, 16);
+    ctx.fillStyle = p.wallCap; ctx.fillRect(wx + Math.floor(ww / 2), 15, 2, 16); ctx.fillRect(wx - 2, 31, ww + 4, 2);
+
+    // Soft floor sunbeam clipped strictly inside this room's walls (and drawn BEFORE walls/furniture!)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(roomMinX, 36, roomMaxX - roomMinX, 26);
+    ctx.clip();
+    const bg = ctx.createLinearGradient(wx, 36, wx, 62);
+    bg.addColorStop(0, p.sunBeam);
+    bg.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.moveTo(wx, 36);
+    ctx.lineTo(wx + ww, 36);
+    ctx.lineTo(wx + ww + 7, 62);
+    ctx.lineTo(wx + 5, 62);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  });
+
+  // Director bookcase, framed art, sweeping wall clock
+  ctx.fillStyle = INK; ctx.fillRect(20, 16, 32, 20); ctx.fillStyle = p.confFront; ctx.fillRect(21, 17, 30, 18);
+  ["#74B8E8", "#F06E2B", "#3DDC97", "#E5E7EB", "#FFC247", "#1F547A"].forEach((c, i) => {
+    ctx.fillStyle = c; ctx.fillRect(23 + i * 4, 19, 3, 6); ctx.fillRect(23 + ((i + 2) % 6) * 4, 27, 3, 6);
+  });
+  ctx.fillStyle = INK; ctx.fillRect(62, 16, 24, 13); ctx.fillStyle = p.wallCap; ctx.fillRect(63, 17, 22, 11);
+  const ag = ctx.createLinearGradient(65, 19, 83, 26); ag.addColorStop(0, "#1F547A"); ag.addColorStop(1, "#F06E2B");
+  ctx.fillStyle = ag; ctx.fillRect(65, 19, 18, 7);
+  ctx.fillStyle = INK; ctx.fillRect(98, 16, 10, 10); ctx.fillStyle = "#F06E2B"; ctx.fillRect(99, 17, 8, 8); ctx.fillStyle = "#FFF"; ctx.fillRect(100, 18, 6, 6);
+  ctx.fillStyle = INK; ctx.fillRect(102, 19, 1, 2); ctx.fillRect(102, 21, Math.floor(tSec) % 2 ? 3 : 2, 1);
+
+  // Partition walls + whiteboard + pinboard
+  WALLS.filter((w) => w.draw).forEach((w) => drawWall(ctx, w.x, w.y, w.w, w.hc ?? 5, w.hf ?? 15, p));
+  ctx.fillStyle = INK; ctx.fillRect(114, 113, 56, 13); ctx.fillStyle = "#F5F7F9"; ctx.fillRect(115, 114, 54, 11);
+  ctx.fillStyle = "#C4CDD8"; ctx.fillRect(115, 124, 54, 1); // marker tray
+  ["#F06E2B", "#FFC247", "#3DDC97", "#74B8E8", "#FF5C6C"].slice(0, whiteboardNotes).forEach((c, i) => {
+    ctx.fillStyle = c; ctx.fillRect(119 + i * 8, 117, 5, 5);
+  });
+  ctx.fillStyle = INK; ctx.fillRect(266, 114, 36, 11); ctx.fillStyle = "#9C734C"; ctx.fillRect(267, 115, 34, 9);
+  ctx.fillStyle = "#F5F7F9"; ctx.fillRect(270, 117, 8, 5); ctx.fillStyle = "#FF9254"; ctx.fillRect(281, 117, 7, 5);
+
+  // Server racks (top-right ops zone)
+  [350, 378, 406].forEach((rx, idx) => {
+    ctx.fillStyle = p.ao; ctx.fillRect(rx + 1, 68, 22, 4);
+    ctx.fillStyle = INK; ctx.fillRect(rx, 34, 22, 36); ctx.fillStyle = "#1B1E28"; ctx.fillRect(rx + 1, 35, 20, 34);
+    for (let u = 0; u < 6; u++) {
+      ctx.fillStyle = "#0B0C11"; ctx.fillRect(rx + 3, 40 + u * 5, 16, 4);
+      ctx.fillStyle = u === 0 ? "#F06E2B" : (Math.floor(tSec * 1.8 + idx + u) % 3 ? "#3DDC97" : "#1F547A");
+      ctx.fillRect(rx + 4, 41 + u * 5, 2, 2);
+      ctx.fillStyle = "#74B8E8"; ctx.fillRect(rx + 9, 41 + u * 5, 8, 1);
+    }
+  });
+
+  // Realistic Water Cooler (top-right beside server racks)
+  drawWaterCooler(ctx, 442, 40, p, tSec);
+
+  // Compact Commercial Espresso & Break Nook (mid-right wall, above Lobby)
+  ctx.fillStyle = p.ao; ctx.fillRect(423, 146, 42, 4);
+  ctx.fillStyle = INK; ctx.fillRect(422, 116, 44, 32);
+  ctx.fillStyle = p.cabinet; ctx.fillRect(423, 117, 42, 17);
+  ctx.fillStyle = p.deskHi; ctx.fillRect(423, 117, 42, 2);
+  ctx.fillStyle = p.cabinetSh; ctx.fillRect(423, 134, 42, 13);
+  // Cabinet door seam + warm under-counter accent strip
+  ctx.fillStyle = "rgba(0,0,0,0.22)"; ctx.fillRect(444, 135, 1, 11);
+  ctx.fillStyle = "rgba(240,110,43,0.45)"; ctx.fillRect(425, 134, 38, 1);
+  // Two-group stainless espresso machine + bean hopper + gauge + cups
+  ctx.fillStyle = INK; ctx.fillRect(426, 107, 22, 19);
+  ctx.fillStyle = "#677086"; ctx.fillRect(427, 110, 20, 15);
+  ctx.fillStyle = "#9BA5BA"; ctx.fillRect(427, 110, 20, 3); // brushed cup warmer top
+  // Bean hopper on top-left
+  ctx.fillStyle = INK; ctx.fillRect(428, 105, 6, 5);
+  ctx.fillStyle = "#4A2E1B"; ctx.fillRect(429, 106, 4, 3);
+  // Cup stack on top-right
+  ctx.fillStyle = "#FFFFFF"; ctx.fillRect(439, 108, 3, 2); ctx.fillRect(443, 108, 3, 2);
+  // Brew bay + portafilter + pressure gauge + mug
+  ctx.fillStyle = "#181C26"; ctx.fillRect(429, 117, 16, 7);
+  ctx.fillStyle = "#F06E2B"; ctx.fillRect(429, 114, 3, 2); // power LED
+  ctx.fillStyle = "#74B8E8"; ctx.fillRect(434, 114, 3, 2); // pressure gauge
+  ctx.fillStyle = "#D4DCE6"; ctx.fillRect(432, 117, 4, 2); ctx.fillRect(439, 117, 4, 2); // dual groupheads
+  ctx.fillStyle = "#FFFFFF"; ctx.fillRect(433, 120, 3, 3); // espresso cup
+  // Frothing milk pitcher + ceramic mugs on counter
+  ctx.fillStyle = "#C8D2DE"; ctx.fillRect(451, 120, 4, 5);
+  ctx.fillStyle = "#74B8E8"; ctx.fillRect(457, 121, 4, 4);
+  if (espressoSteam) {
+    const sp = Math.floor(tSec * 3.5) % 3;
+    ctx.fillStyle = "rgba(255,255,255,0.78)";
+    ctx.fillRect(434, 103 - sp * 2, 2, 2);
+    ctx.fillRect(437, 101 - sp * 2, 2, 2);
+  }
+
+  // Studio Lobby Sign Plaque (mounted cleanly on partition wall facing Front Reception)
+  ctx.fillStyle = INK; ctx.fillRect(339, 182, 5, 22);
+  const sg = ctx.createLinearGradient(340, 183, 340, 203);
+  sg.addColorStop(0, "#1F547A"); sg.addColorStop(1, "#F06E2B");
+  ctx.fillStyle = sg; ctx.fillRect(340, 183, 3, 20);
+
+  // Detailed Multifunction Network Copier / Printer (bullpen east side)
+  ctx.fillStyle = p.ao; ctx.fillRect(290, 214, 26, 4);
+  ctx.fillStyle = INK; ctx.fillRect(288, 192, 28, 23);
+  ctx.fillStyle = p.cabinet; ctx.fillRect(289, 193, 26, 21);
+  // Top dark glass ADF scanner lid
+  ctx.fillStyle = "#2A303E"; ctx.fillRect(289, 193, 26, 6);
+  ctx.fillStyle = "#485168"; ctx.fillRect(290, 194, 24, 2);
+  // Control panel + backlit cyan LCD + status LED
+  ctx.fillStyle = "#181C26"; ctx.fillRect(304, 199, 10, 4);
+  ctx.fillStyle = "#74B8E8"; ctx.fillRect(305, 200, 5, 2);
+  ctx.fillStyle = Math.floor(tSec * 2.0) % 4 === 0 ? "#F06E2B" : "#3DDC97";
+  ctx.fillRect(311, 200, 2, 2);
+  // Recessed output tray + periodic printed sheet sliding out
+  ctx.fillStyle = "#1B1E28"; ctx.fillRect(290, 200, 12, 5);
+  const printSlide = Math.floor(tSec * 1.4) % 8 < 3 ? 2 : 0;
+  ctx.fillStyle = "#FFFFFF"; ctx.fillRect(292 - printSlide, 201, 8, 3);
+  // Two lower paper cassettes with drawer handles
+  ctx.fillStyle = p.cabinetSh; ctx.fillRect(290, 206, 24, 7);
+  ctx.fillStyle = INK; ctx.fillRect(290, 209, 24, 1);
+  ctx.fillStyle = "#7D8898"; ctx.fillRect(299, 207, 6, 1); ctx.fillRect(299, 211, 6, 1);
+
+  // Hand-crafted Potted Ficus Trees (zero blocky squares!)
+  [[120, 44], [316, 44], [22, 248], [314, 248], [452, 242]].forEach(([x, y]) => drawFicusTree(ctx, x, y, p, tSec));
+
+  // Conference room chairs + polished wood table + AV hub + mini tabletop plant
+  for (let cx = 194; cx <= 270; cx += 22) drawChairSeat(ctx, cx, 53, p);
+  drawChairSeat(ctx, 173, 72, p); drawChairSeat(ctx, 291, 72, p);
+  ctx.fillStyle = p.ao; ctx.fillRect(182, 86, 104, 5);
+  ctx.fillStyle = INK; ctx.fillRect(180, 56, 104, 30);
+  ctx.fillStyle = p.confTop; ctx.fillRect(181, 57, 102, 23);
+  ctx.fillStyle = p.deskHi; ctx.fillRect(181, 57, 102, 2);
+  ctx.fillStyle = p.confFront; ctx.fillRect(181, 80, 102, 5);
+  // Open laptop + conference speakerphone puck + miniature succulent bowl
+  ctx.fillStyle = "#1E222E"; ctx.fillRect(194, 63, 12, 8); ctx.fillStyle = "#74B8E8"; ctx.fillRect(196, 64, 8, 4);
+  ctx.fillStyle = "#1B1E28"; ctx.fillRect(228, 66, 8, 6); ctx.fillStyle = "#3DDC97"; ctx.fillRect(231, 68, 2, 2);
+  ctx.fillStyle = "#B84A20"; ctx.fillRect(256, 67, 6, 4);
+  ctx.fillStyle = "#29845E"; ctx.fillRect(255, 64, 8, 3);
+  ctx.fillStyle = "#63CF9E"; ctx.fillRect(257, 63, 4, 2);
+  for (let cx = 194; cx <= 270; cx += 22) drawChairBackrestInFront(ctx, cx, 89, p);
+
+  // User-placed World Editor props
+  extraProps.forEach((pr) => {
+    if (pr.type === "plant") drawFicusTree(ctx, pr.x, pr.y, p, tSec);
+    else if (pr.type === "rack") {
+      ctx.fillStyle = INK; ctx.fillRect(pr.x - 11, pr.y - 18, 22, 36);
+      ctx.fillStyle = "#1B1E28"; ctx.fillRect(pr.x - 10, pr.y - 17, 20, 34);
+      ctx.fillStyle = "#F06E2B"; ctx.fillRect(pr.x - 7, pr.y - 12, 3, 2);
+      ctx.fillStyle = "#3DDC97"; ctx.fillRect(pr.x - 7, pr.y - 6, 3, 2);
+    } else {
+      drawBullpenDesk(ctx, { id: "ed", agentId: null, x: pr.x, y: pr.y, seatX: pr.x, seatY: pr.y + 11, exitX: pr.x, exitY: pr.y + 24, roleL: "code", roleR: "code" }, undefined, false, false, p, tSec);
+    }
+  });
+}
+
+export { DESKS };

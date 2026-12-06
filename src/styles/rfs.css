@@ -1,0 +1,355 @@
+/* ==========================================================================
+   Real-Fruit-Snacks — Cyclorama Dawn v2.5.0 Core Tokens & Hardware Primitives
+   LX 263 Beacon Horizon (Dark Default, #050507) · LX 512 Alabaster Day (Light Opt-In)
+   Strict neutral matte darks · Cartesian `in oklab` gradients · Zero CDN fonts
+   ========================================================================== */
+
+:root {
+  --rfs-font-display: "Big Shoulders Stencil", "Bahnschrift Condensed", "Arial Narrow", "Impact", sans-serif;
+  --rfs-font-sans: "Albert Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --rfs-font-mono: "Azeret Mono", "Cascadia Mono", "Consolas", ui-monospace, monospace;
+
+  --rfs-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --rfs-ease-detent: linear(0, 0.35 12%, 0.78 28%, 1.015 48%, 1.035 58%, 1.01 76%, 1);
+  --rfs-dur-fast: 150ms;
+  --rfs-dur-base: 240ms;
+  --rfs-dur-detent: 340ms;
+
+  /* LX 263 Beacon Horizon (Dark Default) */
+  --rfs-bg: #050507;
+  --rfs-rail: #0B0B0E;
+  --rfs-surface: #111115;
+  --rfs-surface-2: #18181E;
+  --rfs-code-bg: #08080B;
+  --rfs-line: #23232B;
+  --rfs-line-strong: #393946;
+  --rfs-text: #F2F3F7;
+  --rfs-mute: #9B9DA8;
+  --rfs-subtle: #6A6C78;
+
+  /* Chromatic Poles */
+  --rfs-steel: #1F547A;
+  --rfs-steel-fill: #18496B;
+  --rfs-steel-ink: #74B8E8;
+  --rfs-steel-wash: rgba(31, 84, 122, 0.22);
+
+  --rfs-beacon: #F06E2B;
+  --rfs-beacon-fill: #D85A1B;
+  --rfs-beacon-ink: #FF9254;
+  --rfs-beacon-wash: rgba(240, 110, 43, 0.18);
+
+  /* Semantic Status (always paired with words) */
+  --rfs-ok: #3DDC97;
+  --rfs-ok-wash: rgba(61, 220, 151, 0.14);
+  --rfs-warn: #FFC247;
+  --rfs-warn-wash: rgba(255, 194, 71, 0.15);
+  --rfs-fail: #FF5C6C;
+  --rfs-fail-fill: #C92438;
+  --rfs-fail-wash: rgba(255, 92, 108, 0.16);
+
+  /* Data Viz Series */
+  --rfs-viz-1: #74B8E8;
+  --rfs-viz-2: #FF9254;
+  --rfs-viz-3: #3DDC97;
+  --rfs-viz-4: #FFC247;
+  --rfs-viz-5: #FF5C6C;
+  --rfs-viz-6: #B3B5C0;
+
+  /* Strictly Cartesian `in oklab` Gradients */
+  --rfs-horizon-rule: linear-gradient(90deg in oklab, #1F547A 0%, #F06E2B 100%);
+  --rfs-horizon-btn: linear-gradient(135deg in oklab, #18496B 0%, #D85A1B 100%);
+  --rfs-stage-mat: #0E0E12;
+  --rfs-canvas-bezel: #393946;
+  --rfs-canvas-bg: #050507;
+  --rfs-shadow-pop: 0 20px 56px rgba(0, 0, 0, 0.72);
+  --rfs-shadow-card: 0 2px 10px rgba(0, 0, 0, 0.34);
+}
+
+html[data-rfs-theme="light"] {
+  --rfs-bg: #EEF2F6;
+  --rfs-rail: #F9FBFD;
+  --rfs-surface: #FFFFFF;
+  --rfs-surface-2: #E8EEF4;
+  --rfs-code-bg: #F2F5F9;
+  --rfs-line: #CFD8E3;
+  --rfs-line-strong: #9AA8B8;
+  --rfs-text: #121417;
+  --rfs-mute: #434C59;
+  --rfs-subtle: #5D6777;
+
+  --rfs-steel-ink: #164669;
+  --rfs-steel-wash: rgba(31, 84, 122, 0.12);
+  --rfs-beacon-fill: #C84D12;
+  --rfs-beacon-ink: #AD3D0A;
+  --rfs-beacon-wash: rgba(240, 110, 43, 0.13);
+
+  --rfs-ok: #127247;
+  --rfs-ok-wash: rgba(18, 114, 71, 0.12);
+  --rfs-warn: #885800;
+  --rfs-warn-wash: rgba(136, 88, 0, 0.12);
+  --rfs-fail: #B91C2E;
+  --rfs-fail-fill: #B91C2E;
+  --rfs-fail-wash: rgba(185, 28, 46, 0.12);
+
+  --rfs-viz-1: #164669;
+  --rfs-viz-2: #AD3D0A;
+  --rfs-viz-3: #127247;
+  --rfs-viz-4: #885800;
+  --rfs-viz-5: #B91C2E;
+  --rfs-viz-6: #474D59;
+
+  --rfs-stage-mat: #E9EFF5;
+  --rfs-canvas-bezel: #B8C5D4;
+  --rfs-canvas-bg: #DCE3EC;
+  --rfs-shadow-pop: 0 18px 44px rgba(18, 26, 38, 0.16);
+  --rfs-shadow-card: 0 2px 10px rgba(18, 26, 38, 0.07);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--rfs-bg);
+  color: var(--rfs-text);
+  font-family: var(--rfs-font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Branded slim scrollbars (zero chunky OS bars) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--rfs-line-strong) transparent;
+}
+*::-webkit-scrollbar { width: 7px; height: 7px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background: var(--rfs-line-strong);
+  border-radius: 4px;
+}
+*::-webkit-scrollbar-thumb:hover { background: var(--rfs-steel-ink); }
+
+/* App-Shell Scroll Isolation ([dwg] rfs-05) */
+.rfs-app-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--rfs-bg);
+  color: var(--rfs-text);
+}
+
+.rfs-shell-header {
+  flex: 0 0 auto;
+  min-height: 48px;
+  background: var(--rfs-rail);
+  border-bottom: 1px solid var(--rfs-line);
+  position: relative;
+  z-index: 30;
+}
+.rfs-shell-header::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--rfs-horizon-rule);
+}
+
+.rfs-scroll-region {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--rfs-line-strong) transparent;
+}
+
+/* D · Terminal Token Badges (4px radius, zero pills, zero status dots) */
+.rfs-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--rfs-code-bg);
+  border: 1px solid var(--rfs-line);
+  font-family: var(--rfs-font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  color: var(--rfs-text);
+  white-space: nowrap;
+}
+.rfs-badge .k { font-weight: 700; }
+.b-steel .k { color: var(--rfs-steel-ink); }
+.b-beacon .k { color: var(--rfs-beacon-ink); }
+.b-ok .k { color: var(--rfs-ok); }
+.b-warn .k { color: var(--rfs-warn); }
+.b-fail .k { color: var(--rfs-fail); }
+
+/* Precision Silkscreen Icon (24x24, 1.75px square/miter) */
+.rfs-icon {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+  flex-shrink: 0;
+}
+
+/* Hardware Detent Buttons */
+.rfs-btn {
+  appearance: none;
+  border: 1px solid var(--rfs-line-strong);
+  background: var(--rfs-surface);
+  color: var(--rfs-text);
+  font-family: var(--rfs-font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  transition: background var(--rfs-dur-fast) var(--rfs-ease), border-color var(--rfs-dur-fast) var(--rfs-ease), transform var(--rfs-dur-detent) var(--rfs-ease-detent);
+}
+.rfs-btn:hover { background: var(--rfs-surface-2); border-color: var(--rfs-steel-ink); }
+.rfs-btn:active { transform: translateY(1px); }
+.rfs-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.rfs-btn:focus-visible, .rfs-seg-btn:focus-visible, .rfs-nav-btn:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--rfs-beacon);
+  outline-offset: 2px;
+}
+.rfs-btn-horizon { background: var(--rfs-horizon-btn); border-color: rgba(255,255,255,0.18); color: #FFFFFF; }
+.rfs-btn-horizon:hover { filter: brightness(1.08); background: var(--rfs-horizon-btn); }
+.rfs-btn-steel { background: var(--rfs-steel-fill); border-color: var(--rfs-steel); color: #FFFFFF; }
+.rfs-btn-steel:hover { filter: brightness(1.1); background: var(--rfs-steel-fill); }
+.rfs-btn-beacon { background: var(--rfs-beacon-fill); border-color: var(--rfs-beacon); color: #FFFFFF; }
+.rfs-btn-fault { background: var(--rfs-fail-fill); border-color: var(--rfs-fail-fill); color: #FFFFFF; }
+.rfs-btn-outline { background: transparent; }
+
+.rfs-seg {
+  display: inline-flex;
+  align-items: center;
+  background: var(--rfs-code-bg);
+  border: 1px solid var(--rfs-line);
+  border-radius: 5px;
+  padding: 2px;
+  gap: 2px;
+}
+.rfs-seg-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--rfs-mute);
+  font-family: var(--rfs-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rfs-seg-btn:hover { color: var(--rfs-text); }
+.rfs-seg-btn[aria-selected="true"] {
+  background: var(--rfs-surface-2);
+  color: var(--rfs-text);
+  border-color: var(--rfs-line-strong);
+  box-shadow: inset 0 -2px 0 var(--rfs-beacon);
+}
+
+html[data-rfs-theme="light"] .rfs-seg-btn[aria-selected="true"] {
+  background: #FFFFFF;
+  box-shadow: inset 0 -2px 0 var(--rfs-beacon), 0 1px 2px rgba(18, 26, 38, 0.08);
+}
+
+.rfs-input, .rfs-select {
+  background: var(--rfs-code-bg);
+  color: var(--rfs-text);
+  border: 1px solid var(--rfs-line-strong);
+  border-radius: 5px;
+  padding: 6px 9px;
+  font-family: var(--rfs-font-mono);
+  font-size: 12px;
+}
+
+/* Hardware Breaker Switch */
+.rfs-switch {
+  appearance: none;
+  width: 40px;
+  height: 22px;
+  background: var(--rfs-surface-2);
+  border: 1px solid var(--rfs-line-strong);
+  border-radius: 4px;
+  position: relative;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.rfs-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--rfs-mute);
+  transition: transform var(--rfs-dur-detent) var(--rfs-ease-detent), background var(--rfs-dur-fast) var(--rfs-ease);
+}
+.rfs-switch:checked { background: var(--rfs-steel-wash); border-color: var(--rfs-steel-ink); }
+.rfs-switch:checked::after { transform: translateX(18px); background: var(--rfs-beacon); }
+
+/* 20-Cell Patch-Bay LED Ladder */
+.rfs-led-ladder {
+  display: grid;
+  grid-template-columns: repeat(20, 1fr);
+  gap: 2px;
+  height: 11px;
+  padding: 2px;
+  background: var(--rfs-surface);
+  border: 1px solid var(--rfs-line);
+  border-radius: 3px;
+}
+.rfs-led-ladder i { border-radius: 1px; background: var(--rfs-line); }
+.rfs-led-ladder i.s { background: var(--rfs-steel-ink); }
+.rfs-led-ladder i.b { background: var(--rfs-beacon); }
+.rfs-led-ladder i.w { background: var(--rfs-warn); }
+.rfs-led-ladder i.f { background: var(--rfs-fail); }
+.rfs-led-ladder i.ok { background: var(--rfs-ok); }
+
+/* Branded Native Dialog (Zero window.alert / confirm / prompt) */
+dialog.rfs-dialog {
+  padding: 0;
+  border: 1px solid var(--rfs-line-strong);
+  border-radius: 8px;
+  background: var(--rfs-surface);
+  color: var(--rfs-text);
+  width: min(460px, calc(100vw - 32px));
+  box-shadow: var(--rfs-shadow-pop);
+}
+dialog.rfs-dialog::backdrop { background: rgba(5, 5, 7, 0.74); }
+.rfs-dialog-bar { height: 4px; background: var(--rfs-horizon-rule); }
+dialog.rfs-dialog.is-destructive .rfs-dialog-bar { background: var(--rfs-fail-fill); }
+.rfs-dialog-body { padding: 18px; display: grid; gap: 12px; }
+.rfs-dialog-title {
+  margin: 0;
+  font-family: var(--rfs-font-display);
+  font-weight: 800;
+  font-size: 22px;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+}
+.rfs-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }

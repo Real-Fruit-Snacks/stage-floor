@@ -1,0 +1,388 @@
+import { useState } from "react";
+import type { ApprovalGate, Checkpoint, FloorAgent, ThreadTurn } from "../transport/types";
+
+interface ThreadProps {
+  agent: FloorAgent;
+  turns: ThreadTurn[];
+  checkpoints: Checkpoint[];
+  pendingGates: ApprovalGate[];
+  onSendTurn: (text: string) => void;
+  onInterrupt: () => void;
+  onRunInTerminal: (cmd: string) => void;
+  onResolveGate: (gateId: string, decision: "approved" | "denied", always?: boolean) => void;
+  onRequestRollback: (ckpt: Checkpoint) => void;
+  onOpenDiffs: () => void;
+}
+
+export function ThreadTimelineView({
+  agent,
+  turns,
+  checkpoints,
+  pendingGates,
+  onSendTurn,
+  onInterrupt,
+  onRunInTerminal,
+  onResolveGate,
+  onRequestRollback,
+  onOpenDiffs
+}: ThreadProps) {
+  const [reply, setReply] = useState("");
+  const agentTurns = turns.filter((t) => t.agentId === agent.id);
+  const agentCkpts = checkpoints.filter((c) => c.agentId === agent.id);
+  const activeGate = pendingGates.find((g) => g.agentId === agent.id && g.status === "pending");
+
+  return (
+    <div className="page-wrap">
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.55fr) minmax(260px, 310px)", gap: 14, alignItems: "start" }}>
+        <div style={{ display: "grid", gap: 12 }}>
+          <div className="rfs-card">
+            <div className="rfs-card-head">
+              <div className="row">
+                <span className="rfs-badge b-beacon">
+                  <span className="k">[{agent.state}]</span> {agent.name} · {agent.id}
+                </span>
+                <span className="rfs-badge b-steel">
+                  <span className="k">[{agent.cli}]</span> {agent.model}
+                </span>
+                <span className="rfs-badge">
+                  <span className="k t-ok">[wt]</span> {agent.worktree}
+                </span>
+              </div>
+              <div className="row">
+                <button className="rfs-btn" type="button" onClick={onOpenDiffs}>
+                  View Diffs
+                </button>
+                <button className="rfs-btn rfs-btn-outline" type="button" onClick={onInterrupt}>
+                  Interrupt Turn
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {agentTurns.length === 0 ? (
+            <div className="rfs-card">
+              <div className="rfs-card-body mono mute">
+                [empty] 0 turns recorded for {agent.name} yet — send a turn below to start.
+              </div>
+            </div>
+          ) : (
+            agentTurns.map((t) => (
+              <article
+                key={t.id}
+                className="rfs-card"
+                style={{
+                  borderLeft: `3px solid ${t.role === "operator" ? "var(--rfs-steel-ink)" : "var(--rfs-beacon)"}`
+                }}
+              >
+                <div className="rfs-card-body" style={{ display: "grid", gap: 10 }}>
+                  <div className="row" style={{ justifyContent: "space-between" }}>
+                    <span className={`rfs-badge ${t.role === "operator" ? "b-steel" : "b-beacon"}`}>
+                      <span className="k">[{t.role}]</span> {t.timestamp}
+                    </span>
+                  </div>
+                  <div>{t.text}</div>
+
+                  {t.thinking && (
+                    <details style={{ background: "var(--rfs-code-bg)", border: "1px solid var(--rfs-line)", borderRadius: 5 }}>
+                      <summary style={{ padding: "6px 10px", cursor: "pointer", fontFamily: "var(--rfs-font-mono)", fontSize: 11 }}>
+                        <strong className="t-steel">[thinking]</strong> inspect reasoning trace
+                      </summary>
+                      <div className="mono mute" style={{ padding: "8px 10px", borderTop: "1px solid var(--rfs-line)", fontSize: 12 }}>
+                        {t.thinking}
+                      </div>
+                    </details>
+                  )}
+
+                  {t.tools?.map((tool, i) => (
+                    <details key={i} open style={{ background: "var(--rfs-code-bg)", border: "1px solid var(--rfs-line)", borderRadius: 5 }}>
+                      <summary
+                        style={{
+                          padding: "6px 10px",
+                          cursor: "pointer",
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          fontFamily: "var(--rfs-font-mono)",
+                          fontSize: 11
+                        }}
+                      >
+                        <span>
+                          <strong className={tool.kind === "edit" ? "t-beacon" : "t-steel"}>[{tool.kind}]</strong> {tool.label}
+                        </span>
+                        <span className="row">
+                          <span className="t-ok">{tool.summary}</span>
+                          {tool.runnable && (
+                            <button
+                              className="rfs-btn"
+                              type="button"
+                              style={{ padding: "2px 7px", fontSize: 11 }}
+                              onClick={(e) => {
+                                e.preventDefault();
+                                onRunInTerminal(tool.runnable!);
+                              }}
+                            >
+                              Run in Terminal
+                            </button>
+                          )}
+                        </span>
+                      </summary>
+                      <pre
+                        className="mono"
+                        style={{
+                          margin: 0,
+                          padding: "8px 10px",
+                          borderTop: "1px solid var(--rfs-line)",
+                          fontSize: 12,
+                          whiteSpace: "pre-wrap"
+                        }}
+                      >
+                        {tool.body}
+                      </pre>
+                    </details>
+                  ))}
+                </div>
+              </article>
+            ))
+          )}
+
+          {activeGate && (
+            <div className="rfs-card" style={{ borderLeft: "3px solid var(--rfs-warn)", background: "var(--rfs-warn-wash)" }}>
+              <div className="rfs-card-body" style={{ display: "grid", gap: 9 }}>
+                <span className="rfs-badge b-warn" style={{ justifySelf: "start" }}>
+                  <span className="k">[!]</span> approval required · {activeGate.scope}
+                </span>
+                <strong>{activeGate.title}</strong>
+                <div className="mono t-beacon" style={{ padding: "7px 9px", background: "var(--rfs-code-bg)", border: "1px solid var(--rfs-line)", borderRadius: 4 }}>
+                  {activeGate.command}
+                </div>
+                <div className="row">
+                  <button className="rfs-btn rfs-btn-steel" type="button" onClick={() => onResolveGate(activeGate.id, "approved", false)}>
+                    Approve Once
+                  </button>
+                  <button className="rfs-btn" type="button" onClick={() => onResolveGate(activeGate.id, "approved", true)}>
+                    Always Allow in Thread
+                  </button>
+                  <button className="rfs-btn rfs-btn-outline" type="button" onClick={() => onResolveGate(activeGate.id, "denied")}>
+                    Deny
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <form
+            className="rfs-card"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const v = reply.trim();
+              if (!v) return;
+              onSendTurn(v);
+              setReply("");
+            }}
+          >
+            <div className="rfs-card-body row">
+              <input
+                className="rfs-input"
+                style={{ flex: 1 }}
+                value={reply}
+                onChange={(e) => setReply(e.target.value)}
+                placeholder={`Reply to ${agent.name} via t3code RPC...`}
+              />
+              <button className="rfs-btn rfs-btn-horizon" type="submit">
+                Send Turn -&gt;
+              </button>
+            </div>
+          </form>
+        </div>
+
+        {/* Durable Checkpoints Rail */}
+        <aside className="rfs-card">
+          <div className="rfs-card-head">
+            <h2 className="rfs-card-title">CHECKPOINTS</h2>
+            <span className="rfs-badge b-steel">
+              <span className="k">[git]</span> durable
+            </span>
+          </div>
+          <div className="rfs-card-body" style={{ display: "grid", gap: 8 }}>
+            {(agentCkpts.length ? agentCkpts : checkpoints).map((c) => (
+              <div
+                key={c.id}
+                style={{
+                  background: "var(--rfs-code-bg)",
+                  border: `1px solid ${c.isHead ? "var(--rfs-beacon)" : "var(--rfs-line)"}`,
+                  borderRadius: 5,
+                  padding: "9px 10px",
+                  display: "grid",
+                  gap: 5
+                }}
+              >
+                <div className="row" style={{ justifyContent: "space-between" }}>
+                  <strong className="mono">#{c.num} · {c.time}</strong>
+                  {c.isHead ? (
+                    <span className="rfs-badge b-beacon">
+                      <span className="k">[head]</span>
+                    </span>
+                  ) : (
+                    <button className="rfs-btn" type="button" style={{ padding: "2px 7px", fontSize: 11 }} onClick={() => onRequestRollback(c)}>
+                      Rollback...
+                    </button>
+                  )}
+                </div>
+                <div className="mute" style={{ fontSize: 12 }}>{c.summary}</div>
+                <div className="mono mute" style={{ fontSize: 11 }}>{c.stats}</div>
+              </div>
+            ))}
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+interface DiffProps {
+  agent: FloorAgent;
+  onToast: (msg: string) => void;
+  onRequestDropWorktree: () => void;
+}
+
+const SAMPLE_DIFFS: Record<
+  string,
+  { name: string; stats: string; rows: Array<{ type: "hunk" | "ctx" | "add" | "del"; l?: number; r?: number; old?: string; neu?: string; text?: string }> }
+> = {
+  pkce: {
+    name: "src/auth/pkce.rs",
+    stats: "+38 -9",
+    rows: [
+      { type: "hunk", text: "@@ -39,7 +39,12 @@ pub fn validate_verifier(v: &str) -> Result<(), AuthError> {" },
+      { type: "ctx", l: 39, r: 39, old: "pub fn validate_verifier(v: &str) -> Result<(), AuthError> {", neu: "pub fn validate_verifier(v: &str) -> Result<(), AuthError> {" },
+      { type: "del", l: 40, old: "    if v.is_empty() { return Err(AuthError::InvalidVerifier); }" },
+      { type: "add", r: 40, neu: "    if !(43..=128).contains(&v.len()) {" },
+      { type: "add", r: 41, neu: "        return Err(AuthError::VerifierLengthOutOfBounds);" },
+      { type: "add", r: 42, neu: "    }" },
+      { type: "add", r: 43, neu: "    ensure_rfc7636_unreserved(v)?;" },
+      { type: "ctx", l: 41, r: 44, old: "    Ok(())", neu: "    Ok(())" }
+    ]
+  },
+  refresh: {
+    name: "src/auth/refresh.rs",
+    stats: "+64 -5",
+    rows: [
+      { type: "hunk", text: "@@ -82,4 +82,9 @@ pub async fn rotate_token(db: &Pool, id: Uuid) -> Result<Token> {" },
+      { type: "ctx", l: 82, r: 82, old: "    let row = fetch_token(db, id).await?;", neu: "    let row = fetch_token(db, id).await?;" },
+      { type: "add", r: 83, neu: "    if row.revoked_at.is_some() {" },
+      { type: "add", r: 84, neu: "        revoke_family(db, row.family_id).await?;" },
+      { type: "add", r: 85, neu: "        return Err(AuthError::RefreshReplayDetected);" },
+      { type: "add", r: 86, neu: "    }" }
+    ]
+  }
+};
+
+export function DiffViewer({ agent, onToast, onRequestDropWorktree }: DiffProps) {
+  const [fileKey, setFileKey] = useState("pkce");
+  const [split, setSplit] = useState(false);
+  const current = SAMPLE_DIFFS[fileKey];
+
+  return (
+    <div className="page-wrap">
+      <div className="rfs-card">
+        <div className="rfs-card-head">
+          <div className="row">
+            <span className="rfs-badge b-beacon">
+              <span className="k">[wt]</span> {agent.worktree}
+            </span>
+            <span className="rfs-badge b-ok">
+              <span className="k">[ok]</span> 0 merge conflicts vs main
+            </span>
+          </div>
+          <div className="row">
+            <div className="rfs-seg">
+              <button className="rfs-seg-btn" aria-selected={!split} type="button" onClick={() => setSplit(false)}>
+                Unified
+              </button>
+              <button className="rfs-seg-btn" aria-selected={split} type="button" onClick={() => setSplit(true)}>
+                Side-by-Side
+              </button>
+            </div>
+            <button className="rfs-btn rfs-btn-steel" type="button" onClick={() => onToast(`[git] committed & pushed ${agent.worktree}`)}>
+              Commit &amp; Push
+            </button>
+            <button className="rfs-btn rfs-btn-horizon" type="button" onClick={() => onToast(`[git] opened draft PR for ${agent.worktree}`)}>
+              Open PR
+            </button>
+            <button className="rfs-btn rfs-btn-fault" type="button" onClick={onRequestDropWorktree}>
+              Drop Worktree...
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "240px minmax(0, 1fr)", gap: 12, alignItems: "start" }}>
+        <div className="rfs-card">
+          <div className="rfs-card-head">
+            <h2 className="rfs-card-title">CHANGED FILES</h2>
+          </div>
+          <div>
+            {Object.entries(SAMPLE_DIFFS).map(([k, f]) => (
+              <button
+                key={k}
+                type="button"
+                className="rfs-nav-btn"
+                aria-current={k === fileKey ? "page" : undefined}
+                style={{ borderRadius: 0, borderBottom: "1px solid var(--rfs-line)", justifyContent: "space-between", fontFamily: "var(--rfs-font-mono)", fontSize: 12 }}
+                onClick={() => setFileKey(k)}
+              >
+                <span>{f.name}</span>
+                <span className="t-ok">{f.stats}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="rfs-card">
+          <div className="rfs-card-head">
+            <span className="mono">{current.name}</span>
+            <span className="rfs-badge b-steel">
+              <span className="k">[rust]</span> UTF-8
+            </span>
+          </div>
+          <div style={{ overflowX: "auto" }}>
+            <table className="diff-table">
+              <tbody>
+                {current.rows.map((r, i) => {
+                  if (r.type === "hunk") {
+                    return (
+                      <tr key={i}>
+                        <td colSpan={split ? 4 : 3} className="diff-hunk">
+                          {r.text}
+                        </td>
+                      </tr>
+                    );
+                  }
+                  if (!split) {
+                    const cls = r.type === "add" ? "diff-add" : r.type === "del" ? "diff-del" : "";
+                    const pfx = r.type === "add" ? "+" : r.type === "del" ? "-" : " ";
+                    return (
+                      <tr key={i} className={cls}>
+                        <td className="diff-ln">{r.l ?? ""}</td>
+                        <td className="diff-ln">{r.r ?? ""}</td>
+                        <td>{`${pfx} ${r.type === "del" ? r.old : r.neu}`}</td>
+                      </tr>
+                    );
+                  }
+                  return (
+                    <tr key={i}>
+                      <td className={`diff-ln ${r.type === "del" ? "diff-del" : ""}`}>{r.l ?? ""}</td>
+                      <td className={r.type === "del" ? "diff-del" : ""} style={{ width: "46%" }}>{r.old ?? ""}</td>
+                      <td className={`diff-ln ${r.type === "add" ? "diff-add" : ""}`}>{r.r ?? ""}</td>
+                      <td className={r.type === "add" ? "diff-add" : ""} style={{ width: "46%" }}>{r.neu ?? ""}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

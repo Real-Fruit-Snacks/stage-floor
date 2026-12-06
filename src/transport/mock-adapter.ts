@@ -1,0 +1,518 @@
+import type {
+  AutomationItem,
+  BlackboardFact,
+  Checkpoint,
+  FloorAgent,
+  ApprovalGate,
+  KanbanTask,
+  McpServerItem,
+  PermissionMode,
+  ProviderQuota,
+  RoleTier,
+  StageTransport,
+  ThreadTurn,
+  TransportEvent
+} from "./types";
+
+export const INITIAL_AGENTS: FloorAgent[] = [
+  {
+    id: "ORCH-01",
+    num: 1,
+    ext: "100",
+    name: "Director",
+    title: "Floor Director",
+    tier: "[orch]",
+    repo: "stage-floor",
+    providerId: "claude",
+    cli: "claude-code",
+    model: "Opus 4.6",
+    worktree: "main (ro)",
+    permissionMode: "supervised",
+    ctxPct: 24,
+    uptime: "42m",
+    shipped: "4 trees · 0 conf",
+    bio: "Decomposes briefs across isolated worktrees and reroutes around 429 cooldowns.",
+    perk: "Fuel: Black Drip",
+    state: "typing",
+    bubble: "routing 4 trees",
+    seatType: "behind-desk",
+    seatX: 68,
+    seatY: 56,
+    exitX: 32,
+    exitY: 88,
+    homeFace: "down",
+    appearance: {
+      hairStyle: "part",
+      hair: "#3A241B",
+      hairHi: "#664232",
+      hairSh: "#241510",
+      skin: "#F4C9A4",
+      skinHi: "#FFE0C4",
+      skinSh: "#D49E74",
+      shirt: "#1F547A",
+      shirtHi: "#3579A8",
+      shirtSh: "#133650",
+      accent: "#F06E2B",
+      pants: "#1F2430",
+      glasses: true,
+      headset: false
+    },
+    ptyLog: [
+      "[t3code] subscribed to orchestration.subscribeShell (*)",
+      "[orch] decomposed brief into 4 isolated worktrees across 2 projects",
+      "[ok] blackboard WAL synced · 0 merge conflicts predicted"
+    ]
+  },
+  {
+    id: "CLAUDE-A",
+    num: 2,
+    ext: "101",
+    name: "Architect",
+    title: "Auth & Core Lead",
+    tier: "[tier-1]",
+    repo: "stage-floor",
+    providerId: "claude",
+    cli: "claude-code",
+    model: "Opus 4.6",
+    worktree: "wt/auth-pkce",
+    permissionMode: "supervised",
+    ctxPct: 36,
+    uptime: "30m",
+    shipped: "+142 -18 · 2 PR",
+    bio: "Specialty: Rust auth, RFC 7636 PKCE bounds, and zero-regression refactors.",
+    perk: "Fuel: Double Espresso",
+    state: "typing",
+    bubble: "editing pkce.rs",
+    seatType: "bullpen",
+    deskId: "bay-arch",
+    seatX: 68,
+    seatY: 169,
+    exitX: 68,
+    exitY: 188,
+    homeFace: "up",
+    appearance: {
+      hairStyle: "bob",
+      hair: "#261C2C",
+      hairHi: "#4D3B59",
+      hairSh: "#15101A",
+      skin: "#DCA078",
+      skinHi: "#F0BA95",
+      skinSh: "#B57952",
+      shirt: "#C84D12",
+      shirtHi: "#F06E2B",
+      shirtSh: "#8E3308",
+      accent: "#F2F3F7",
+      pants: "#222633",
+      glasses: false,
+      headset: true
+    },
+    ptyLog: [
+      "$ claude --worktree auth-pkce",
+      "> Edit src/auth/pkce.rs: enforce S256 length bounds (43..=128)",
+      "> cargo test auth::pkce",
+      "test auth::pkce::rejects_short_verifier ... ok",
+      "test auth::pkce::verifies_s256_rfc_vector ... ok"
+    ]
+  },
+  {
+    id: "CODEX-B",
+    num: 3,
+    ext: "102",
+    name: "Verifier",
+    title: "QA & Test Runner",
+    tier: "[tier-2]",
+    repo: "stage-floor",
+    providerId: "codex",
+    cli: "codex-cli",
+    model: "GPT-5.4",
+    worktree: "wt/test-suite",
+    permissionMode: "approval-required",
+    ctxPct: 26,
+    uptime: "27m",
+    shipped: "18 tests · 1 gate",
+    bio: "Writes replay tests and routes privileged commands to the Approval Inbox.",
+    perk: "Fuel: Cold Brew",
+    state: "alert",
+    bubble: "$ cargo test (!)",
+    seatType: "bullpen",
+    deskId: "bay-ver",
+    seatX: 152,
+    seatY: 169,
+    exitX: 152,
+    exitY: 188,
+    homeFace: "up",
+    appearance: {
+      hairStyle: "curly",
+      hair: "#1D1B22",
+      hairHi: "#3E3A47",
+      hairSh: "#111015",
+      skin: "#F6D4B8",
+      skinHi: "#FFE7D2",
+      skinSh: "#D6A885",
+      shirt: "#2C3E52",
+      shirtHi: "#486482",
+      shirtSh: "#1B2836",
+      accent: "#FFC247",
+      pants: "#181C24",
+      glasses: true,
+      headset: false
+    },
+    ptyLog: [
+      "$ codex exec --sandbox workspace-write",
+      "> Created tests/pkce_flow_integration.rs",
+      "[!] APPROVAL REQUIRED: cargo test --workspace -- --nocapture",
+      "Scope: AuthTerminalOperateScope (queued in Approval Inbox)"
+    ]
+  },
+  {
+    id: "GEMINI-C",
+    num: 4,
+    ext: "103",
+    name: "Designer",
+    title: "Brand & UI Lead",
+    tier: "[tier-2]",
+    repo: "stage-floor",
+    providerId: "gemini",
+    cli: "antigravity",
+    model: "Gemini Pro",
+    worktree: "wt/ui-tokens",
+    permissionMode: "supervised",
+    ctxPct: 14,
+    uptime: "26m",
+    shipped: "0 oklch · 9.8:1",
+    bio: "Audits Cyclorama Dawn contrast across LX 263 Dark, LX 512 Light, and 390px Mobile.",
+    perk: "Fuel: Matcha Latte",
+    state: "typing",
+    bubble: "auditing LX 512",
+    seatType: "bullpen",
+    deskId: "bay-des",
+    seatX: 236,
+    seatY: 169,
+    exitX: 236,
+    exitY: 188,
+    homeFace: "up",
+    appearance: {
+      hairStyle: "pony",
+      hair: "#823D22",
+      hairHi: "#B55D3A",
+      hairSh: "#522412",
+      skin: "#EEC2A0",
+      skinHi: "#FFD9BC",
+      skinSh: "#C9936D",
+      shirt: "#1B6B4F",
+      shirtHi: "#2F9672",
+      shirtSh: "#114634",
+      accent: "#74B8E8",
+      pants: "#1E252B",
+      glasses: false,
+      headset: false
+    },
+    ptyLog: [
+      "$ python verify-brand.py --repo .",
+      "[ok] 0 polar oklch gradients · 0 native popups",
+      "[ok] LX 512 --rfs-steel-ink contrast = 9.8:1"
+    ]
+  },
+  {
+    id: "WRITER-E",
+    num: 5,
+    ext: "104",
+    name: "Scribe",
+    title: "Docs & Release",
+    tier: "[tier-2]",
+    repo: "t3-mcp-hive",
+    providerId: "claude",
+    cli: "claude-code",
+    model: "Sonnet 4.6",
+    worktree: "wt/docs-sync",
+    permissionMode: "supervised",
+    ctxPct: 19,
+    uptime: "18m",
+    shipped: "48L README",
+    bio: "Keeps documentation concise inside the 40-60 line RFS budget with zero hype.",
+    perk: "Fuel: Earl Grey",
+    state: "sleeping",
+    bubble: "zZ · idle",
+    seatType: "bullpen",
+    deskId: "bay-scr",
+    seatX: 152,
+    seatY: 233,
+    exitX: 152,
+    exitY: 252,
+    homeFace: "up",
+    appearance: {
+      hairStyle: "messy",
+      hair: "#584A3D",
+      hairHi: "#84715E",
+      hairSh: "#382E25",
+      skin: "#F1CAA9",
+      skinHi: "#FFE0C6",
+      skinSh: "#CE9D78",
+      shirt: "#5E2D3D",
+      shirtHi: "#8A445B",
+      shirtSh: "#3D1B26",
+      accent: "#FF9254",
+      pants: "#1E202B",
+      glasses: true,
+      headset: false
+    },
+    ptyLog: [
+      "$ claude --worktree docs-sync",
+      "[ok] README.md verified at 48 lines (0 banned hype words)",
+      "[idle] awaiting next release note diff"
+    ]
+  },
+  {
+    id: "LOCAL-D",
+    num: 6,
+    ext: "105",
+    name: "Archivist",
+    title: "Local Memory Ops",
+    tier: "[tier-3]",
+    repo: "t3-mcp-hive",
+    providerId: "ollama",
+    cli: "opencode",
+    model: "Qwen3 30B",
+    worktree: "wt/memory-db",
+    permissionMode: "full-access",
+    ctxPct: 8,
+    uptime: "1h 12m",
+    shipped: "42 facts · $0",
+    bio: "Runs on local GPU to compact hive memory, run nightly audits, and save cloud quota.",
+    perk: "Fuel: 45W GPU",
+    state: "idle",
+    bubble: "checking racks",
+    seatType: "standing",
+    seatX: 388,
+    seatY: 84,
+    exitX: 388,
+    exitY: 84,
+    homeFace: "up",
+    appearance: {
+      hairStyle: "cap",
+      hair: "#1F547A",
+      hairHi: "#74B8E8",
+      hairSh: "#12344D",
+      skin: "#A8704E",
+      skinHi: "#C78B67",
+      skinSh: "#7F5135",
+      shirt: "#3A3F50",
+      shirtHi: "#575F78",
+      shirtSh: "#242834",
+      accent: "#3DDC97",
+      pants: "#1A1D25",
+      glasses: false,
+      headset: true
+    },
+    ptyLog: [
+      "$ opencode --provider ollama://127.0.0.1:11434",
+      "[ok] compacted 42 hive events into blackboard.db",
+      "[ok] 0 cloud tokens spent"
+    ]
+  },
+  {
+    id: "FRONT-01",
+    num: 7,
+    ext: "000",
+    name: "Reception",
+    title: "Front Desk & Intake",
+    tier: "[intake]",
+    repo: "stage-floor",
+    providerId: "ollama",
+    cli: "claude-code",
+    model: "Haiku 4.5",
+    worktree: "intake (ro)",
+    permissionMode: "supervised",
+    ctxPct: 11,
+    uptime: "2h 04m",
+    shipped: "18 calls · 9 PRs",
+    bio: "Answers the lobby switchboard, triages incoming webhooks/emails, and greets visitors.",
+    perk: "Fuel: Jasmine Tea",
+    state: "typing",
+    bubble: "triaging inbox",
+    seatType: "behind-desk",
+    seatX: 398,
+    seatY: 196,
+    exitX: 348,
+    exitY: 204,
+    homeFace: "down",
+    appearance: {
+      hairStyle: "bob",
+      hair: "#2E1C18",
+      hairHi: "#5A3930",
+      hairSh: "#190E0C",
+      skin: "#ECC09E",
+      skinHi: "#FFD8BC",
+      skinSh: "#C6906B",
+      shirt: "#2B5B7E",
+      shirtHi: "#4886B4",
+      shirtSh: "#1B3B54",
+      accent: "#F06E2B",
+      pants: "#1F232E",
+      glasses: false,
+      headset: true
+    },
+    ptyLog: [
+      "[intake] lobby switchboard Ext 000 online",
+      "[mail] triaged GitHub PR #42 -> routed to Director (ORCH-01)",
+      "[ok] visitor log synced · 0 missed calls"
+    ]
+  }
+];
+
+export const INITIAL_GATES: ApprovalGate[] = [
+  {
+    id: "gate-1",
+    agentId: "CODEX-B",
+    agentName: "Verifier · CODEX-B",
+    worktree: "wt/test-suite",
+    scope: "AuthTerminalOperateScope",
+    title: "Run integration test suite against local Postgres container?",
+    command: "cargo test --workspace -- --nocapture",
+    age: "18s ago",
+    status: "pending"
+  },
+  {
+    id: "gate-2",
+    agentId: "CLAUDE-A",
+    agentName: "Architect · CLAUDE-A",
+    worktree: "wt/auth-pkce",
+    scope: "AuthSourceControlWriteScope",
+    title: "Stage 4 modified auth files and run local SQLite migration?",
+    command: "git add src/auth/* && sqlx migrate run",
+    age: "44s ago",
+    status: "pending"
+  }
+];
+
+export const INITIAL_TURNS: ThreadTurn[] = [
+  {
+    id: "turn-1",
+    agentId: "CLAUDE-A",
+    role: "operator",
+    timestamp: "10:18:02",
+    text: "Enforce RFC 7636 PKCE S256 verifier length bounds (43-128 chars) and add replay protection tests for refresh token rotation."
+  },
+  {
+    id: "turn-2",
+    agentId: "CLAUDE-A",
+    role: "agent",
+    timestamp: "10:18:09",
+    text: "Updated `validate_verifier` in `src/auth/pkce.rs` to enforce RFC 7636 length and unreserved charset rules, and added unit coverage.",
+    thinking: "Checked src/auth/pkce.rs line 41: current validator only checks is_empty(). Need (43..=128) byte bounds plus unreserved charset validation.",
+    tools: [
+      {
+        kind: "edit",
+        label: "src/auth/pkce.rs",
+        summary: "+9 -2",
+        body: "- if v.is_empty() { return Err(AuthError::InvalidVerifier); }\n+ if !(43..=128).contains(&v.len()) {\n+     return Err(AuthError::VerifierLengthOutOfBounds);\n+ }\n+ ensure_rfc7636_unreserved(v)?;"
+      },
+      {
+        kind: "bash",
+        label: "cargo test auth::pkce",
+        summary: "[0] 2 passed",
+        body: "running 2 tests\ntest auth::pkce::rejects_short_verifier ... ok\ntest auth::pkce::verifies_s256_rfc_vector ... ok\ntest result: ok. 2 passed; 0 failed in 0.14s",
+        runnable: "cargo test auth::pkce"
+      }
+    ]
+  }
+];
+
+export const INITIAL_CHECKPOINTS: Checkpoint[] = [
+  { id: "ckpt-3", num: 3, agentId: "CLAUDE-A", time: "10:19", summary: "Added RFC 7636 verifier bounds + 2 unit tests", stats: "+142 -18 · 3 files", isHead: true },
+  { id: "ckpt-2", num: 2, agentId: "CLAUDE-A", time: "10:11", summary: "Scaffolded refresh token replay table", stats: "+64 -5 · 2 files", isHead: false },
+  { id: "ckpt-1", num: 1, agentId: "CLAUDE-A", time: "09:58", summary: "Created wt/auth-pkce from main@a88cac3", stats: "base", isHead: false }
+];
+
+export const INITIAL_PROVIDERS: ProviderQuota[] = [
+  { id: "claude", name: "Claude Code", models: "Opus 4.6 / Sonnet 4.6", usedPct: 62, softCap: 80, rateLimited: false, local: false },
+  { id: "codex", name: "Codex CLI", models: "GPT-5.4 / Mini", usedPct: 34, softCap: 85, rateLimited: false, local: false },
+  { id: "gemini", name: "Antigravity", models: "Gemini Pro / Flash", usedPct: 18, softCap: 85, rateLimited: false, local: false },
+  { id: "ollama", name: "Ollama Local", models: "qwen3-coder:30b (GPU)", usedPct: 12, softCap: 100, rateLimited: false, local: true }
+];
+
+export const INITIAL_TIERS: RoleTier[] = [
+  { id: "t1", tag: "[tier-1]", name: "Architect / Heavy", desc: "Auth, security, complex refactors, planning", primary: "claude", fallback1: "codex", fallback2: "gemini" },
+  { id: "t2", tag: "[tier-2]", name: "Builder / Daily", desc: "Features, UI audits, integration tests", primary: "codex", fallback1: "gemini", fallback2: "claude" },
+  { id: "t3", tag: "[tier-3]", name: "Local / Zero-Cost", desc: "Memory compaction, changelogs, nightly audits", primary: "ollama", fallback1: "gemini", fallback2: "codex" }
+];
+
+export const INITIAL_TASKS: KanbanTask[] = [
+  { id: "tsk-1", col: 0, title: "Wire Tauri v2 global hotkey Ctrl+Shift+Space", tag: "capture" },
+  { id: "tsk-2", col: 0, title: "Add NetBird token header helper in Connect screen", tag: "net" },
+  { id: "tsk-3", col: 1, title: "Harden RFC 7636 PKCE verifier bounds", tag: "wt/auth-pkce", agentId: "CLAUDE-A" },
+  { id: "tsk-4", col: 1, title: "Integration suite for refresh replay", tag: "wt/test-suite", agentId: "CODEX-B" },
+  { id: "tsk-5", col: 2, title: "Compact 42 hive events into SQLite WAL", tag: "ready", agentId: "LOCAL-D" }
+];
+
+export const INITIAL_FACTS: BlackboardFact[] = [
+  { id: "f-14", author: "ORCH-01", text: "t3code server owns all PTYs, worktrees, and credentials; stage-floor remains a thin /ws client.", timestamp: "10:14" },
+  { id: "f-13", author: "CLAUDE-A", text: "RFC 7636 PKCE verifier length must enforce 43..=128 unreserved characters.", timestamp: "10:18" },
+  { id: "f-12", author: "GEMINI-C", text: "All Cyclorama Dawn gradients strictly use Cartesian `in oklab` with zero blue-slate tint.", timestamp: "10:21" }
+];
+
+export const INITIAL_MCPS: McpServerItem[] = [
+  { id: "m-1", name: "stagefloor-hive", transport: "stdio · 6 tools", desc: "Floor status, shared blackboard memory, cross-thread dispatch", enabled: true },
+  { id: "m-2", name: "git-worktree", transport: "stdio · 8 tools", desc: "Isolated worktree lifecycle, dry-run merges, diff streaming", enabled: true },
+  { id: "m-3", name: "sqlite-blackboard", transport: "FTS5 + WAL", desc: "Persistent local memory searchable by every t3code agent", enabled: true },
+  { id: "m-4", name: "chrome-devtools", transport: "standby", desc: "Automated Desktop 1440px & Mobile 390px visual QA", enabled: false }
+];
+
+export const INITIAL_AUTOMATIONS: AutomationItem[] = [
+  { id: "au-1", name: "nightly-brand-audit", trigger: "0 3 * * *", route: "LOCAL-D (ollama · $0)", enabled: true },
+  { id: "au-2", name: "pr-webhook-triage", trigger: "webhook:/hooks/github", route: "ORCH-01 -> CODEX-B", enabled: true },
+  { id: "au-3", name: "memory-compactor", trigger: "*/30 * * * *", route: "LOCAL-D (sqlite WAL)", enabled: true }
+];
+
+/**
+ * Local Demo Transport — lets stage-floor run fully interactively before or without
+ * a live t3code server, while keeping the exact same interface as T3CodeTransport.
+ */
+export class MockTransport implements StageTransport {
+  readonly mode = "demo" as const;
+  private listeners = new Set<(ev: TransportEvent) => void>();
+
+  onEvent(listener: (ev: TransportEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private emit(ev: TransportEvent) {
+    this.listeners.forEach((fn) => fn(ev));
+  }
+
+  async connect(_url?: string, _token?: string): Promise<void> {
+    this.emit({ type: "status", status: "demo", detail: "Local Demo Mode" });
+  }
+
+  disconnect(): void {
+    this.emit({ type: "status", status: "disconnected" });
+  }
+
+  async sendTurn(agentId: string, text: string, _opts?: { permissionMode?: PermissionMode; worktree?: boolean }): Promise<void> {
+    const now = new Date().toTimeString().slice(0, 8);
+    this.emit({
+      type: "turn_added",
+      turn: { id: `turn-${Date.now()}`, agentId, role: "operator", timestamp: now, text }
+    });
+    this.emit({ type: "agent_bubble", agentId, bubble: text.slice(0, 22), state: "typing" });
+    this.emit({ type: "pty_chunk", agentId, chunk: `\r\n$ ${text}\r\n[ok] queued in ${agentId}\r\n` });
+  }
+
+  async resolveGate(gateId: string, decision: "approved" | "denied"): Promise<void> {
+    this.emit({ type: "gate_resolved", gateId, status: decision });
+  }
+
+  async interruptTurn(agentId: string): Promise<void> {
+    this.emit({ type: "agent_bubble", agentId, bubble: "interrupted", state: "idle" });
+    this.emit({ type: "toast", message: `[ok] interrupted active turn on ${agentId}` });
+  }
+
+  async rollbackCheckpoint(agentId: string, checkpointId: string): Promise<void> {
+    this.emit({ type: "toast", message: `[ok] rolled back ${agentId} to ${checkpointId}` });
+  }
+
+  async sendTerminalInput(agentId: string, data: string): Promise<void> {
+    this.emit({ type: "pty_chunk", agentId, chunk: `${data}\r\n[ok] exit 0\r\n` });
+  }
+}

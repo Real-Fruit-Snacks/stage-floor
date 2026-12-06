@@ -1,0 +1,171 @@
+export type ConnectionStatus = "demo" | "connecting" | "connected" | "disconnected";
+export type PermissionMode = "supervised" | "approval-required" | "full-access";
+export type AgentState = "typing" | "walking" | "idle" | "alert" | "sleeping";
+export type FacingDir = "down" | "up" | "left" | "right";
+export type HairStyle = "part" | "bob" | "curly" | "pony" | "cap" | "messy";
+export type WorldId = "studio" | "bridge" | "bunker" | "loft";
+
+export interface ServerProfile {
+  id: string;
+  label: string;
+  url: string;
+  token?: string;
+}
+
+export interface AgentAppearance {
+  hairStyle: HairStyle;
+  hair: string;
+  hairHi: string;
+  hairSh: string;
+  skin: string;
+  skinHi: string;
+  skinSh: string;
+  shirt: string;
+  shirtHi: string;
+  shirtSh: string;
+  accent: string;
+  pants: string;
+  glasses: boolean;
+  headset: boolean;
+}
+
+export interface FloorAgent {
+  id: string;
+  num: number;
+  ext: string;
+  name: string;
+  title: string;
+  tier: "[orch]" | "[tier-1]" | "[tier-2]" | "[tier-3]" | "[intake]";
+  repo: string;
+  providerId: string;
+  cli: string;
+  model: string;
+  worktree: string;
+  permissionMode: PermissionMode;
+  ctxPct: number;
+  uptime: string;
+  shipped: string;
+  bio: string;
+  perk: string;
+  state: AgentState;
+  bubble: string;
+  seatType: "behind-desk" | "bullpen" | "standing";
+  deskId?: string;
+  seatX: number;
+  seatY: number;
+  exitX: number;
+  exitY: number;
+  homeFace: FacingDir;
+  appearance: AgentAppearance;
+  ptyLog: string[];
+}
+
+export interface ApprovalGate {
+  id: string;
+  agentId: string;
+  agentName: string;
+  worktree: string;
+  scope: string;
+  title: string;
+  command: string;
+  age: string;
+  status: "pending" | "approved" | "denied";
+}
+
+export interface ThreadTurn {
+  id: string;
+  agentId: string;
+  role: "operator" | "agent";
+  timestamp: string;
+  text: string;
+  thinking?: string;
+  tools?: Array<{
+    kind: "read" | "edit" | "bash";
+    label: string;
+    summary: string;
+    body: string;
+    runnable?: string;
+  }>;
+}
+
+export interface Checkpoint {
+  id: string;
+  num: number;
+  agentId: string;
+  time: string;
+  summary: string;
+  stats: string;
+  isHead: boolean;
+}
+
+export interface ProviderQuota {
+  id: string;
+  name: string;
+  models: string;
+  usedPct: number;
+  softCap: number;
+  rateLimited: boolean;
+  local: boolean;
+}
+
+export interface RoleTier {
+  id: string;
+  tag: string;
+  name: string;
+  desc: string;
+  primary: string;
+  fallback1: string;
+  fallback2: string;
+}
+
+export interface KanbanTask {
+  id: string;
+  col: 0 | 1 | 2;
+  title: string;
+  tag: string;
+  agentId?: string;
+}
+
+export interface BlackboardFact {
+  id: string;
+  author: string;
+  text: string;
+  timestamp: string;
+}
+
+export interface McpServerItem {
+  id: string;
+  name: string;
+  transport: string;
+  desc: string;
+  enabled: boolean;
+}
+
+export interface AutomationItem {
+  id: string;
+  name: string;
+  trigger: string;
+  route: string;
+  enabled: boolean;
+}
+
+export interface StageTransport {
+  readonly mode: "t3code" | "demo";
+  connect(url: string, token?: string): Promise<void>;
+  disconnect(): void;
+  sendTurn(agentId: string, text: string, opts?: { permissionMode?: PermissionMode; worktree?: boolean }): Promise<void>;
+  resolveGate(gateId: string, decision: "approved" | "denied", always?: boolean): Promise<void>;
+  interruptTurn(agentId: string): Promise<void>;
+  rollbackCheckpoint(agentId: string, checkpointId: string): Promise<void>;
+  sendTerminalInput(agentId: string, data: string): Promise<void>;
+  onEvent(listener: (ev: TransportEvent) => void): () => void;
+}
+
+export type TransportEvent =
+  | { type: "status"; status: ConnectionStatus; detail?: string }
+  | { type: "agent_bubble"; agentId: string; bubble: string; state?: AgentState }
+  | { type: "pty_chunk"; agentId: string; chunk: string }
+  | { type: "gate_added"; gate: ApprovalGate }
+  | { type: "gate_resolved"; gateId: string; status: "approved" | "denied" }
+  | { type: "turn_added"; turn: ThreadTurn }
+  | { type: "toast"; message: string };
