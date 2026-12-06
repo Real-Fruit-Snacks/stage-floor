@@ -31,79 +31,107 @@ function XtermPane({
 
   const onSendRef = useRef(onSendCommand);
   onSendRef.current = onSendCommand;
+  const latestAgentRef = useRef(agent);
+  latestAgentRef.current = agent;
+  const isLightRef = useRef(isLight);
+  isLightRef.current = isLight;
   const lineBufRef = useRef("");
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
     let disposed = false;
-    const term = new Terminal({
-      cursorBlink: true,
-      fontSize: 12,
-      fontFamily: '"Azeret Mono", "Cascadia Mono", Consolas, monospace',
-      theme: isLight
-        ? { background: "#F2F5F9", foreground: "#121417", cursor: "#F06E2B", selectionBackground: "rgba(31,84,122,0.2)" }
-        : { background: "#08080B", foreground: "#F2F3F7", cursor: "#F06E2B", selectionBackground: "rgba(116,184,232,0.25)" }
-    });
-    const fit = new FitAddon();
-    term.loadAddon(fit);
-    term.open(host);
-    lineBufRef.current = "";
-    agent.ptyLog.forEach((line) => term.writeln(line));
-    lastLogLen.current = Math.max(agent.ptyTotal ?? 0, agent.ptyLog.length);
-    termRef.current = term;
-
-    const dataSub = term.onData((chunk) => {
-      const prevBuf = lineBufRef.current;
-      const parsed = processTerminalChunk(prevBuf, chunk);
-      if (parsed.submitted.length === 0) {
-        lineBufRef.current = parsed.nextBuf;
-        if (parsed.echo) term.write(parsed.echo);
-        return;
-      }
-      if (parsed.submitted.length === 1 && !parsed.nextBuf) {
-        const line = parsed.submitted[0];
-        void onSendRef.current(line).then((ok) => {
-          if (disposed || !ok) return;
-          // Erase local echo line before transport appends canonical `$ <line>` output (prevents double-echo)
-          if (prevBuf.length > 0) term.write("\r\x1b[2K");
-          if (lineBufRef.current === prevBuf) lineBufRef.current = "";
-        });
-        return;
-      }
-      void (async () => {
-        let anySent = false;
-        for (const line of parsed.submitted) {
-          const ok = await onSendRef.current(line);
-          if (ok) anySent = true;
-        }
-        if (disposed || !anySent) return;
-        if (prevBuf.length > 0) term.write("\r\x1b[2K");
-        lineBufRef.current = parsed.nextBuf;
-        if (parsed.nextBuf) term.write(parsed.nextBuf);
-      })();
-    });
+    let term: Terminal | null = null;
+    let fit: FitAddon | null = null;
+    let dataSub: { dispose: () => void } | null = null;
+    let ro: ResizeObserver | null = null;
+    let fitRafId = 0;
 
     const safeFit = () => {
-      if (disposed || !host || host.clientWidth === 0 || host.clientHeight === 0) return;
+      if (disposed || !fit || !host || host.clientWidth === 0 || host.clientHeight === 0) return;
       try {
         fit.fit();
       } catch {
         /* xterm renderer dimensions not ready yet */
       }
     };
-    const rafId = window.requestAnimationFrame(safeFit);
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(safeFit) : null;
-    ro?.observe(host);
-    window.addEventListener("resize", safeFit);
+
+    // Defer Terminal construction & open by 1 rAF so React StrictMode probe unmount cancels before xterm schedules internal Viewport timers
+    const openRafId = window.requestAnimationFrame(() => {
+      if (disposed || !hostRef.current) return;
+      const curAgent = latestAgentRef.current;
+      const curLight = isLightRef.current;
+      const t = new Terminal({
+        cursorBlink: true,
+        fontSize: 12,
+        fontFamily: '"Azeret Mono", "Cascadia Mono", Consolas, monospace',
+        theme: curLight
+          ? { background: "#F2F5F9", foreground: "#121417", cursor: "#F06E2B", selectionBackground: "rgba(31,84,122,0.2)" }
+          : { background: "#08080B", foreground: "#F2F3F7", cursor: "#F06E2B", selectionBackground: "rgba(116,184,232,0.25)" }
+      });
+      const f = new FitAddon();
+      t.loadAddon(f);
+      t.open(host);
+      lineBufRef.current = "";
+      curAgent.ptyLog.forEach((line) => t.writeln(line));
+      lastLogLen.current = Math.max(curAgent.ptyTotal ?? 0, curAgent.ptyLog.length);
+      term = t;
+      fit = f;
+      termRef.current = t;
+
+      dataSub = t.onData((chunk) => {
+        const prevBuf = lineBufRef.current;
+        const parsed = processTerminalChunk(prevBuf, chunk);
+        if (parsed.submitted.length === 0) {
+          lineBufRef.current = parsed.nextBuf;
+          if (parsed.echo) t.write(parsed.echo);
+          return;
+        }
+        // Erase local echo synchronously before transport appends canonical `$ <line>` output (prevents `cmd$ cmd` double-echo);
+        // restore buffer if transport returns false (disconnected) so no user input is lost.
+        if (prevBuf.length > 0) t.write("\r\x1b[2K");
+        lineBufRef.current = "";
+        if (parsed.submitted.length === 1 && !parsed.nextBuf) {
+          const line = parsed.submitted[0];
+          void onSendRef.current(line).then((ok) => {
+            if (disposed || ok) return;
+            lineBufRef.current = prevBuf;
+            if (prevBuf) t.write(prevBuf);
+          });
+          return;
+        }
+        void (async () => {
+          let anySent = false;
+          for (const line of parsed.submitted) {
+            const ok = await onSendRef.current(line);
+            if (ok) anySent = true;
+          }
+          if (disposed) return;
+          if (!anySent) {
+            lineBufRef.current = prevBuf;
+            if (prevBuf) t.write(prevBuf);
+            return;
+          }
+          lineBufRef.current = parsed.nextBuf;
+          if (parsed.nextBuf) t.write(parsed.nextBuf);
+        })();
+      });
+
+      fitRafId = window.requestAnimationFrame(safeFit);
+      ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(safeFit) : null;
+      ro?.observe(host);
+      window.addEventListener("resize", safeFit);
+    });
+
     return () => {
       disposed = true;
-      window.cancelAnimationFrame(rafId);
+      window.cancelAnimationFrame(openRafId);
+      if (fitRafId) window.cancelAnimationFrame(fitRafId);
       ro?.disconnect();
       window.removeEventListener("resize", safeFit);
-      dataSub.dispose();
+      dataSub?.dispose();
       termRef.current = null;
-      term.dispose();
+      term?.dispose();
     };
   }, [agent.id]);
 
