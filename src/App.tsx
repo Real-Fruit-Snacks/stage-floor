@@ -30,7 +30,6 @@ import {
   MockTransport
 } from "./transport/mock-adapter";
 import { T3CodeTransport } from "./transport/t3code-adapter";
-import type { PlacedProp } from "./engine/collision";
 import { playStudioTone } from "./engine/audio";
 import { resolveGlobalShortcut } from "./engine/shortcuts";
 import { StudioFloorCanvas, type StudioFloorHandle } from "./components/StudioFloorCanvas";
@@ -85,10 +84,6 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [worldId, setWorldId] = useState<WorldId>("studio");
   const [soundOn, setSoundOn] = useState(false);
-  const [showDebug, setShowDebug] = useState(false);
-  const [editMode, setEditMode] = useState(false);
-  const [editorBrush, setEditorBrush] = useState<"desk" | "plant" | "rack" | "erase">("desk");
-  const [extraProps, setExtraProps] = useState<PlacedProp[]>([]);
 
   const [connStatus, setConnStatus] = useState<ConnectionStatus>("demo");
   const [connDetail, setConnDetail] = useState("Local Studio Sandbox");
@@ -335,10 +330,9 @@ export default function App() {
       { id: "p-split", tag: "[layout]", label: `Switch to ${layout === "studio" ? "Classic Split" : "Studio"} layout`, hint: "Layout", run: () => setLayout((l) => (l === "studio" ? "split" : "studio")) },
       { id: "p-theme", tag: "[theme]", label: `Switch to ${isLight ? "LX 263 Dark" : "LX 512 Light"}`, hint: "Theme", run: () => setTheme((t) => (t === "light" ? "dark" : "light")) },
       { id: "p-sound", tag: "[audio]", label: soundOn ? "Mute Studio Sound Cues" : "Enable Studio Sound Cues", hint: "Audio", run: () => setSoundOn((s) => !s) },
-      { id: "p-editor", tag: "[world]", label: editMode ? "Close Floor Layout Editor" : "Open Floor Layout Editor", hint: "Floor", run: () => { setLayout("studio"); setPage("floor"); setEditMode((e) => !e); } },
       { id: "p-connect", tag: "[rpc]", label: "Connect to Live t3code Server (/ws)", hint: "Server", run: () => setConnectOpen(true) }
     ],
-    [agents, pendingCount, layout, isLight, editMode, soundOn, worldId]
+    [agents, pendingCount, layout, isLight, soundOn, worldId]
   );
 
   const repos = useMemo(() => [...new Set(agents.map((a) => a.repo))], [agents]);
@@ -390,18 +384,6 @@ export default function App() {
                 <option key={w.id} value={w.id}>{w.name}</option>
               ))}
             </select>
-            <button
-              className="rfs-btn mob-hide"
-              type="button"
-              aria-pressed={editMode}
-              onClick={() => {
-                setLayout("studio");
-                setPage("floor");
-                setEditMode((e) => !e);
-              }}
-            >
-              {editMode ? "Done Editing" : "Edit Floor"}
-            </button>
             <button className="rfs-btn rfs-btn-horizon" type="button" aria-pressed={captureOpen} onClick={() => setCaptureOpen((o) => !o)}>
               Capture
             </button>
@@ -575,44 +557,6 @@ export default function App() {
             <main className="stage-main rfs-scroll-region">
               {page === "floor" && (
                 <>
-                  {/* World Editor Controls (shown only when Edit Floor is active) */}
-                  {editMode && (
-                    <div className="rfs-card choreo-card">
-                      <div className="rfs-card-body row" style={{ justifyContent: "space-between", background: "var(--rfs-beacon-wash)" }}>
-                        <div className="row">
-                          <span className="rfs-badge b-beacon"><span className="k">[editor]</span> click floor to place</span>
-                          <div className="rfs-seg" role="group" aria-label="Floor editor brush">
-                            {(["desk", "plant", "rack", "erase"] as const).map((br) => (
-                              <button key={br} className="rfs-seg-btn" aria-pressed={editorBrush === br} type="button" onClick={() => setEditorBrush(br)}>
-                                {br}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                        <div className="row">
-                          <button className="rfs-btn" type="button" aria-pressed={showDebug} onClick={() => setShowDebug((d) => !d)}>
-                            A* Grid
-                          </button>
-                          <button className="rfs-btn" type="button" onClick={() => setExtraProps((p) => p.slice(0, -1))}>Undo</button>
-                          <button
-                            className="rfs-btn rfs-btn-steel"
-                            type="button"
-                            onClick={() => {
-                              const json = floorRef.current?.exportWorldJson() ?? "{}";
-                              navigator.clipboard?.writeText(json).catch(() => {});
-                              showToast(`[ok] copied world JSON (${extraProps.length} custom props)`);
-                            }}
-                          >
-                            Copy World JSON
-                          </button>
-                          <button className="rfs-btn rfs-btn-outline" type="button" onClick={() => setEditMode(false)}>
-                            Done
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
                   {/* PERFECTED 2D STUDIO FLOOR CANVAS */}
                   <StudioFloorCanvas
                     ref={floorRef}
@@ -622,11 +566,6 @@ export default function App() {
                     worldId={worldId}
                     isLight={isLight}
                     soundOn={soundOn}
-                    showDebug={showDebug}
-                    editMode={editMode}
-                    editorBrush={editorBrush}
-                    extraProps={extraProps}
-                    onChangeProps={setExtraProps}
                     onSelectAgent={setSelectedId}
                     onResolveGate={(id, d, always) => handleResolveGate(id, d, always)}
                     onOpenInbox={() => setPage("inbox")}
@@ -829,11 +768,6 @@ export default function App() {
                 worldId={worldId}
                 isLight={isLight}
                 soundOn={soundOn}
-                showDebug={showDebug}
-                editMode={editMode}
-                editorBrush={editorBrush}
-                extraProps={extraProps}
-                onChangeProps={setExtraProps}
                 onSelectAgent={setSelectedId}
                 onResolveGate={(id, d, always) => handleResolveGate(id, d, always)}
                 onOpenInbox={() => {

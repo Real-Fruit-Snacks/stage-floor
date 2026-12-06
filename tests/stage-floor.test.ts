@@ -7,7 +7,6 @@ import {
   CELL,
   DESKS,
   findAStar,
-  isValidEditorPropPlacement,
   SOLID_PROPS,
   WALLS
 } from "../src/engine/collision.ts";
@@ -127,16 +126,6 @@ test("Vertical partition walls close the Conference Room gap and stay inside out
   assert.ok(dirWall.y + dirWall.h >= 108, "Director-Conference vertical wall must meet horizontal partition at y=108");
   const lowerLobbyWall = WALLS.find((w) => w.x === 328 && w.y === 176)!;
   assert.ok(lowerLobbyWall.y + lowerLobbyWall.h <= 260, "Lower right vertical wall must stay inside y=260 outer border");
-});
-
-test("World Editor rejects prop placement on doorways, desks, bullpen exits, occupied agents, and existing props", () => {
-  assert.equal(isValidEditorPropPlacement(72, 118, "rack", []), false, "Cannot block Director doorway");
-  assert.equal(isValidEditorPropPlacement(228, 118, "desk", []), false, "Cannot block Conference doorway");
-  assert.equal(isValidEditorPropPlacement(68, 158, "plant", []), false, "Cannot overlap Architect desk");
-  assert.equal(isValidEditorPropPlacement(68, 192, "plant", []), false, "Cannot block Architect bullpen exitX/exitY");
-  assert.equal(isValidEditorPropPlacement(180, 192, "plant", [{ x: 180, y: 192 }]), false, "Cannot overlap standing agent");
-  assert.equal(isValidEditorPropPlacement(192, 196, "plant", [], [{ type: "plant", x: 192, y: 196 }]), false, "Cannot stack duplicate custom prop");
-  assert.equal(isValidEditorPropPlacement(192, 196, "plant", [], []), true, "Open bullpen aisle is valid");
 });
 
 test("Global keyboard shortcuts block Alt+Enter, 1-9, and modal-stacking Ctrl+K/Ctrl+Shift+Space behind dialogs", () => {

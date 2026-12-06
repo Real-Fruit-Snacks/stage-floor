@@ -36,12 +36,6 @@ export interface DeskStation {
   roleR: "code" | "diff" | "design" | "radar";
 }
 
-export interface PlacedProp {
-  type: "desk" | "plant" | "rack";
-  x: number;
-  y: number;
-}
-
 export const WALLS: WallRect[] = [
   { x: 0, y: 0, w: VW, h: 32, draw: false },
   { x: 0, y: 260, w: VW, h: 12, draw: false },
@@ -75,44 +69,6 @@ export const SOLID_PROPS: SolidRect[] = [
   { id: "p5", x: 444, y: 230, w: 16, h: 20 }
 ];
 
-/** Doorway & critical transit zones that World Editor props cannot block. */
-export const PROTECTED_ZONES: SolidRect[] = [
-  { id: "door-dir", x: 48, y: 98, w: 54, h: 36 },
-  { id: "door-conf", x: 200, y: 94, w: 58, h: 40 },
-  { id: "door-hall", x: 318, y: 116, w: 30, h: 64 },
-  { id: "dir-exit", x: 18, y: 48, w: 24, h: 52 },
-  { id: "rec-exit", x: 338, y: 186, w: 24, h: 36 }
-];
-
-export function isValidEditorPropPlacement(
-  x: number,
-  y: number,
-  type: PlacedProp["type"],
-  occupiedPoints: Point2D[] = [],
-  existingProps: PlacedProp[] = []
-): boolean {
-  const hw = type === "desk" ? 26 : type === "rack" ? 12 : 8;
-  const hh = type === "desk" ? 13 : type === "rack" ? 18 : 10;
-  if (x - hw < 14 || x + hw > VW - 14 || y - hh < 36 || y + hh > VH - 14) return false;
-  const overlaps = (r: { x: number; y: number; w: number; h: number }) =>
-    x + hw > r.x && x - hw < r.x + r.w && y + hh > r.y && y - hh < r.y + r.h;
-  if (WALLS.some(overlaps) || SOLID_PROPS.some(overlaps) || PROTECTED_ZONES.some(overlaps)) return false;
-  // Cover desk footprint AND chair + bullpen exitX/exitY (y-12 .. y+32) so placed props cannot trap seated crew
-  if (DESKS.some((d) => overlaps({ x: d.x - 28, y: d.y - 12, w: 56, h: 46 }))) return false;
-  // Prevent stacking or overlapping already-placed custom World Editor props
-  if (
-    existingProps.some((pr) => {
-      const phw = pr.type === "desk" ? 26 : pr.type === "rack" ? 12 : 8;
-      const phh = pr.type === "desk" ? 13 : pr.type === "rack" ? 18 : 10;
-      return overlaps({ x: pr.x - phw, y: pr.y - phh, w: phw * 2, h: phh * 2 });
-    })
-  ) {
-    return false;
-  }
-  if (occupiedPoints.some((pt) => Math.hypot(pt.x - x, pt.y - y) < Math.max(hw, hh) + 10)) return false;
-  return true;
-}
-
 export const DESKS: DeskStation[] = [
   { id: "bay-arch", agentId: "CLAUDE-A", x: 68, y: 158, seatX: 68, seatY: 169, exitX: 68, exitY: 188, roleL: "code", roleR: "diff" },
   { id: "bay-ver", agentId: "CODEX-B", x: 152, y: 158, seatX: 152, seatY: 169, exitX: 152, exitY: 188, roleL: "code", roleR: "diff" },
@@ -122,7 +78,7 @@ export const DESKS: DeskStation[] = [
   { id: "bay-vac2", agentId: null, x: 236, y: 222, seatX: 236, seatY: 233, exitX: 236, exitY: 248, roleL: "code", roleR: "code" }
 ];
 
-export function buildCollisionGrid(extraProps: PlacedProp[] = []): Uint8Array[] {
+export function buildCollisionGrid(): Uint8Array[] {
   const grid = Array.from({ length: ROWS }, () => new Uint8Array(COLS));
   const markRect = (rx: number, ry: number, rw: number, rh: number, pad = 2) => {
     const c0 = Math.max(0, Math.floor((rx - pad) / CELL));
@@ -137,11 +93,6 @@ export function buildCollisionGrid(extraProps: PlacedProp[] = []): Uint8Array[] 
   WALLS.forEach((w) => markRect(w.x, w.y, w.w, w.h, 1));
   SOLID_PROPS.forEach((p) => markRect(p.x, p.y, p.w, p.h, 2));
   DESKS.forEach((d) => markRect(d.x - 28, d.y - 12, 56, 26, 1));
-  extraProps.forEach((pr) => {
-    if (pr.type === "desk") markRect(pr.x - 24, pr.y - 10, 48, 22, 1);
-    else if (pr.type === "rack") markRect(pr.x - 11, pr.y - 18, 22, 36, 1);
-    else markRect(pr.x - 7, pr.y - 8, 14, 16, 1);
-  });
   return grid;
 }
 

@@ -2,20 +2,14 @@ import { useEffect, useImperativeHandle, useRef, useState, forwardRef } from "re
 import type { AgentState, ApprovalGate, FacingDir, FloorAgent, WorldId } from "../transport/types";
 import {
   buildCollisionGrid,
-  CELL,
-  COLS,
   DESKS,
   findAStar,
-  isValidEditorPropPlacement,
-  ROWS,
   VH,
   VW,
-  type PlacedProp,
   type Point2D
 } from "../engine/collision";
 import {
   buildReturnToSeatPath,
-  invalidateJobPathIfSafe,
   isGoHomePathBlocked
 } from "../engine/sim-helpers";
 import { drawBullpenDeskHands, drawTallCrewSprite } from "../engine/sprites-tall";
@@ -26,7 +20,6 @@ import {
   drawConferenceRoomSuite,
   drawCopier,
   drawDirectorExecutiveDesk,
-  drawEditorProp,
   drawEspressoNook,
   drawExecChairBehind,
   drawFicusTree,
@@ -97,7 +90,6 @@ export interface StudioFloorHandle {
   returnAllHome: () => void;
   sayTransient: (agentId: string, text: string, durSec?: number) => void;
   spawnFx: (agentId: string, kind: "ok" | "gear" | "fail" | "confetti") => void;
-  exportWorldJson: () => string;
 }
 
 interface Props {
@@ -107,11 +99,6 @@ interface Props {
   worldId: WorldId;
   isLight: boolean;
   soundOn: boolean;
-  showDebug: boolean;
-  editMode: boolean;
-  editorBrush: "desk" | "plant" | "rack" | "erase";
-  extraProps: PlacedProp[];
-  onChangeProps: (next: PlacedProp[]) => void;
   onSelectAgent: (id: string) => void;
   onResolveGate?: (gateId: string, decision: "approved" | "denied", always?: boolean) => Promise<boolean> | boolean | void;
   onOpenInbox?: () => void;
@@ -137,11 +124,6 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     worldId,
     isLight,
     soundOn,
-    showDebug,
-    editMode,
-    editorBrush,
-    extraProps,
-    onChangeProps,
     onSelectAgent,
     onResolveGate,
     onOpenInbox,
@@ -161,7 +143,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
   agentsRef.current = agents;
 
   const simMapRef = useRef<Map<string, AgentSim>>(new Map());
-  const gridRef = useRef<Uint8Array[]>(buildCollisionGrid(extraProps));
+  const gridRef = useRef<Uint8Array[]>(buildCollisionGrid());
   const fxRef = useRef<{
     ringing: Record<string, number>;
     callArc: { x0: number; y0: number; x1: number; y1: number; until: number } | null;
@@ -189,14 +171,6 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
   const [compactCanvas, setCompactCanvas] = useState(false);
   const hoveredIdRef = useRef<string | null>(null);
 
-  // Sync collision grid & recompute active A* paths safely (never clobbering mid-returnPts behind a desk)
-  useEffect(() => {
-    gridRef.current = buildCollisionGrid(extraProps);
-    simMapRef.current.forEach((sim) => {
-      sim.jobs.forEach((job) => invalidateJobPathIfSafe(job));
-    });
-  }, [extraProps]);
-
   // Cache display canvas dimensions via ResizeObserver (zero per-frame getBoundingClientRect calls)
   useEffect(() => {
     const dst = canvasRef.current;
@@ -217,16 +191,12 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     };
   }, []);
 
-  // Close inline gate popover if the gate was resolved or World Editor opens
+  // Close inline gate popover if the gate was resolved
   useEffect(() => {
-    if (editMode) {
-      setActiveGatePopover(null);
-      return;
-    }
     if (!activeGatePopover) return;
     const stillPending = pendingGates.some((g) => g.id === activeGatePopover.gate.id && g.status === "pending");
     if (!stillPending) setActiveGatePopover(null);
-  }, [pendingGates, activeGatePopover, editMode]);
+  }, [pendingGates, activeGatePopover]);
 
   // Move focus into .gate-pop ONLY when a new gate popover opens, and restore canvas focus on Escape
   const openGateId = activeGatePopover?.gate.id ?? null;
@@ -382,8 +352,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         fxRef.current.badges.push({ x: sim.x, y: sim.y, start: t, dur: 2.4, kind });
         playStudioTone(soundOn, kind === "ok" ? "ok" : kind === "fail" ? "fail" : "click");
       }
-    },
-    exportWorldJson: () => JSON.stringify({ worldId, grid: "60x34", customProps: extraProps }, null, 2)
+    }
   }));
 
   // Main animation loop (wall-clock delta-time synced for 60Hz–240Hz)
@@ -417,7 +386,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       const fx = fxRef.current;
 
       // 0. Autonomous Studio Life Scheduler (calm, organic office movement & interactions)
-      if (!editMode && tSec >= autoLifeRef.current.nextAt) {
+      if (tSec >= autoLifeRef.current.nextAt) {
         const stepIdx = autoLifeRef.current.cursor % 6;
         autoLifeRef.current.cursor += 1;
         autoLifeRef.current.nextAt = tSec + 10.0 + (stepIdx % 3) * 2.4;
@@ -730,14 +699,6 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         });
       });
 
-      // World Editor custom props (Y-sorted so agents walk cleanly behind/in front of placed props!)
-      extraProps.forEach((pr) => {
-        renderables.push({
-          y: pr.type === "plant" ? pr.y + 6 : pr.y,
-          draw: () => drawEditorProp(ctx, pr, p, tSec)
-        });
-      });
-
       // Bullpen Desks (including any newly spawned agents assigned to vacant desks!)
       DESKS.forEach((d) => {
         const occ =
@@ -825,31 +786,6 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         );
         ctx.stroke();
         ctx.restore();
-      }
-
-      // Collision debug overlay or World Editor grid
-      if (showDebug || editMode) {
-        for (let r = 0; r < ROWS; r++) {
-          for (let c = 0; c < COLS; c++) {
-            if (grid[r][c] === 1) {
-              ctx.fillStyle = "rgba(255,92,108,0.22)";
-              ctx.fillRect(c * CELL, r * CELL, CELL, CELL);
-            } else {
-              ctx.strokeStyle = editMode ? "rgba(240,110,43,0.22)" : "rgba(116,184,232,0.14)";
-              ctx.strokeRect(c * CELL + 0.5, r * CELL + 0.5, CELL - 1, CELL - 1);
-            }
-          }
-        }
-        simMapRef.current.forEach((sim) => {
-          if (sim.lastPath.length > 1) {
-            ctx.strokeStyle = "#3DDC97";
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(sim.lastPath[0].x + 0.5, sim.lastPath[0].y + 0.5);
-            sim.lastPath.slice(1).forEach((pt) => ctx.lineTo(pt.x + 0.5, pt.y + 0.5));
-            ctx.stroke();
-          }
-        });
       }
 
       // Crisp 1px pixel-aligned selection/hover brackets (zero blurry half-alpha strokes!)
@@ -1041,7 +977,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
 
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [worldId, isLight, selectedId, showDebug, editMode, extraProps]);
+  }, [worldId, isLight, selectedId]);
 
   const hitTestAgent = (vx: number, vy: number): FloorAgent | null => {
     let hit: FloorAgent | null = null;
@@ -1089,24 +1025,6 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     if (rect.width === 0 || rect.height === 0) return;
     const vx = Math.round(((e.clientX - rect.left) / rect.width) * VW);
     const vy = Math.round(((e.clientY - rect.top) / rect.height) * VH);
-
-    if (editMode) {
-      if (editorBrush === "erase") {
-        onChangeProps(extraProps.filter((pr) => Math.hypot(pr.x - vx, pr.y - vy) > 18));
-        onToast("[editor] removed custom prop");
-      } else {
-        const gx = Math.round(vx / 8) * 8;
-        const gy = Math.round(vy / 8) * 8;
-        const occupied = [...simMapRef.current.values()].map((s) => ({ x: s.x, y: s.y }));
-        if (!isValidEditorPropPlacement(gx, gy, editorBrush, occupied, extraProps)) {
-          onToast("[!] cannot place prop on a wall, doorway, desk, agent, or existing prop");
-          return;
-        }
-        onChangeProps([...extraProps, { type: editorBrush, x: gx, y: gy }]);
-        onToast(`[editor] placed ${editorBrush} at (${gx}, ${gy})`);
-      }
-      return;
-    }
 
     // Direct coordinate hit-test (works on touch/mobile AND moving agents!)
     const hit = hitTestAgent(vx, vy);
@@ -1158,7 +1076,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
           ref={canvasRef}
           className="studio-canvas"
           tabIndex={0}
-          style={{ cursor: editMode ? "crosshair" : hoveredAgent ? "pointer" : "default" }}
+          style={{ cursor: hoveredAgent ? "pointer" : "default" }}
           onMouseMove={handleMouseMove}
           onMouseLeave={() => {
             hoveredIdRef.current = null;
@@ -1169,7 +1087,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
           aria-label="stage-floor interactive studio floor — use Left/Right arrows to focus crew members, Enter to inspect pending approval gate"
         />
 
-        {hoveredAgent && !editMode && !activeGatePopover && canvasSizeRef.current.height >= 280 && (
+        {hoveredAgent && !activeGatePopover && canvasSizeRef.current.height >= 280 && (
           <aside
             className="bball-card"
             style={{ left: cardPos.left, top: cardPos.top }}
@@ -1229,7 +1147,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       </div>
 
       {/* Rendered outside overflow:hidden .canvas-box so multi-line commands & Approve/Deny never clip on 390px mobile */}
-      {activeGatePopover && !editMode && (
+      {activeGatePopover && (
         <div
           ref={gatePopRef}
           className="gate-pop"

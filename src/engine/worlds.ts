@@ -1,5 +1,5 @@
 import type { AgentAppearance, AgentState, FloorAgent, WorldId } from "../transport/types";
-import { DESKS, WALLS, VW, VH, type DeskStation, type PlacedProp } from "./collision";
+import { DESKS, WALLS, VW, VH, type DeskStation } from "./collision";
 import { drawSouthDeskHands, getMouseOffset } from "./sprites-tall";
 
 const INK = "#14111D";
@@ -773,13 +773,136 @@ export function drawStaticRoomBase(
   drawJamb(52, 108, 3, 20); drawJamb(95, 108, 3, 20);
   drawJamb(206, 108, 3, 20); drawJamb(249, 108, 3, 20);
   drawJamb(328, 127, 10, 3); drawJamb(328, 175, 10, 3);
-  ctx.fillStyle = INK; ctx.fillRect(114, 113, 56, 13); ctx.fillStyle = "#F5F7F9"; ctx.fillRect(115, 114, 54, 11);
-  ctx.fillStyle = "#C4CDD8"; ctx.fillRect(115, 124, 54, 1); // marker tray
-  ["#F06E2B", "#FFC247", "#3DDC97", "#74B8E8", "#FF5C6C"].slice(0, whiteboardNotes).forEach((c, i) => {
-    ctx.fillStyle = c; ctx.fillRect(119 + i * 8, 117, 5, 5);
+
+  // Architectural wall-mounted porcelain whiteboard (x=112..180, y=113..126)
+  ctx.fillStyle = p.ao;
+  ctx.fillRect(113, 126, 68, 2); // subtle cast wall shadow
+  // Anodized aluminum bezel + corner mounting pins
+  ctx.fillStyle = INK;
+  ctx.fillRect(112, 113, 68, 13);
+  ctx.fillStyle = "#9BA6B6"; // top/left brushed silver rim
+  ctx.fillRect(113, 114, 66, 10);
+  ctx.fillStyle = "#6F7A8C"; // bottom/right beveled frame shade
+  ctx.fillRect(113, 123, 66, 1);
+  ctx.fillRect(178, 114, 1, 10);
+  ctx.fillStyle = "#475264"; // 4 anodized corner brackets
+  ctx.fillRect(113, 114, 1, 1);
+  ctx.fillRect(178, 114, 1, 1);
+  ctx.fillRect(113, 123, 1, 1);
+  ctx.fillRect(178, 123, 1, 1);
+
+  // Porcelain-enamel dry-erase surface + subtle diagonal glass sheen
+  ctx.fillStyle = "#F2F6FA";
+  ctx.fillRect(114, 115, 64, 8);
+  ctx.fillStyle = "#E4ECF4";
+  ctx.fillRect(114, 122, 64, 1);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.fillRect(116, 115, 6, 1);
+  ctx.fillRect(115, 116, 4, 1);
+  ctx.fillRect(160, 115, 5, 1);
+  ctx.fillRect(159, 116, 3, 1);
+
+  // Left half: crisp mini architecture flow diagram + dry-erase spec notes
+  ctx.fillStyle = "#1F547A"; // node 1 (steel)
+  ctx.fillRect(117, 116, 6, 3);
+  ctx.fillStyle = "#DCEAF7";
+  ctx.fillRect(118, 117, 4, 1);
+  ctx.fillStyle = "#475569"; // connector 1 -> 2
+  ctx.fillRect(123, 117, 3, 1);
+  ctx.fillStyle = "#F06E2B"; // node 2 (beacon)
+  ctx.fillRect(126, 116, 6, 3);
+  ctx.fillStyle = "#FFE6D6";
+  ctx.fillRect(127, 117, 4, 1);
+  ctx.fillStyle = "#475569"; // connector 2 -> 3
+  ctx.fillRect(132, 117, 3, 1);
+  ctx.fillStyle = "#228E66"; // node 3 (emerald)
+  ctx.fillRect(135, 116, 6, 3);
+  ctx.fillStyle = "#D4F7E7";
+  ctx.fillRect(136, 117, 4, 1);
+  // Handwritten dry-erase caption lines under flow diagram
+  ctx.fillStyle = "#64748B";
+  ctx.fillRect(117, 120, 10, 1);
+  ctx.fillRect(129, 120, 12, 1);
+  ctx.fillStyle = "#94A3B8";
+  ctx.fillRect(119, 121, 16, 1);
+
+  // Vertical dry-erase section divider
+  ctx.fillStyle = "#CBD5E1";
+  ctx.fillRect(145, 115, 1, 8);
+
+  // Right half: neat staggered 2-row sprint sticky-note cluster (4x3 cards with cast shadow + header + ink line)
+  const noteColors = ["#F06E2B", "#FFC247", "#3DDC97", "#74B8E8", "#FF6B7A"];
+  const noteCoords: Array<[number, number]> = [
+    [149, 116],
+    [158, 116],
+    [167, 116],
+    [153, 119],
+    [162, 119]
+  ];
+  noteColors.slice(0, whiteboardNotes).forEach((c, i) => {
+    const [colX, rowY] = noteCoords[i];
+    ctx.fillStyle = "rgba(15,23,42,0.18)";
+    ctx.fillRect(colX + 1, rowY + 3, 4, 1);
+    ctx.fillStyle = c;
+    ctx.fillRect(colX, rowY, 4, 3);
+    ctx.fillStyle = "rgba(255,255,255,0.45)";
+    ctx.fillRect(colX, rowY, 4, 1);
+    ctx.fillStyle = "rgba(15,23,42,0.28)";
+    ctx.fillRect(colX + 1, rowY + 1, 2, 1);
   });
-  ctx.fillStyle = INK; ctx.fillRect(266, 114, 36, 11); ctx.fillStyle = "#9C734C"; ctx.fillRect(267, 115, 34, 9);
-  ctx.fillStyle = "#F5F7F9"; ctx.fillRect(270, 117, 8, 5); ctx.fillStyle = "#FF9254"; ctx.fillRect(281, 117, 7, 5);
+
+  // Full-width anodized aluminum marker tray + felt eraser + 3 dry-erase markers
+  ctx.fillStyle = "#B8C3D2";
+  ctx.fillRect(114, 124, 64, 1);
+  ctx.fillStyle = "#788496";
+  ctx.fillRect(114, 125, 64, 1);
+  // Felt whiteboard eraser
+  ctx.fillStyle = "#1E2430";
+  ctx.fillRect(118, 123, 6, 2);
+  ctx.fillStyle = "#5C6678";
+  ctx.fillRect(119, 124, 4, 1);
+  // Dry-erase markers (orange, steel, ink caps on white barrels)
+  ctx.fillStyle = "#FFFFFF";
+  ctx.fillRect(130, 124, 5, 1);
+  ctx.fillRect(138, 124, 5, 1);
+  ctx.fillRect(146, 124, 5, 1);
+  ctx.fillStyle = "#F06E2B"; ctx.fillRect(130, 124, 2, 1);
+  ctx.fillStyle = "#1F547A"; ctx.fillRect(138, 124, 2, 1);
+  ctx.fillStyle = "#1E293B"; ctx.fillRect(146, 124, 2, 1);
+
+  // Matching oak-framed woven studio cork pinboard (x=264..308, y=114..125)
+  ctx.fillStyle = p.ao;
+  ctx.fillRect(265, 125, 44, 2);
+  ctx.fillStyle = INK;
+  ctx.fillRect(264, 114, 44, 11);
+  ctx.fillStyle = "#8C6442"; // warm oak wood frame highlight
+  ctx.fillRect(265, 115, 42, 9);
+  ctx.fillStyle = "#6B492D"; // frame lower/right shade
+  ctx.fillRect(265, 123, 42, 1);
+  ctx.fillRect(306, 115, 1, 9);
+  ctx.fillStyle = "#B58657"; // woven cork field
+  ctx.fillRect(266, 116, 40, 7);
+  ctx.fillStyle = "#A27448"; // subtle cork grain texture
+  for (let cx = 268; cx < 305; cx += 5) {
+    ctx.fillRect(cx, 117 + ((cx / 5) % 2), 1, 1);
+    ctx.fillRect(cx + 2, 121 - ((cx / 5) % 2), 1, 1);
+  }
+  // Pinned architectural blueprint card + red pushpin
+  ctx.fillStyle = "rgba(0,0,0,0.22)"; ctx.fillRect(270, 122, 10, 1);
+  ctx.fillStyle = "#DCEAF7"; ctx.fillRect(269, 117, 10, 5);
+  ctx.fillStyle = "#3B7AA8"; ctx.fillRect(270, 119, 8, 1); ctx.fillRect(270, 121, 5, 1);
+  ctx.fillStyle = "#E5484D"; ctx.fillRect(273, 117, 2, 1);
+  // Pinned sprint spec sheet + beacon pushpin
+  ctx.fillStyle = "rgba(0,0,0,0.22)"; ctx.fillRect(283, 122, 10, 1);
+  ctx.fillStyle = "#F8FAFC"; ctx.fillRect(282, 117, 10, 5);
+  ctx.fillStyle = "#334155"; ctx.fillRect(283, 118, 8, 1);
+  ctx.fillStyle = "#94A3B8"; ctx.fillRect(283, 120, 6, 1);
+  ctx.fillStyle = "#F06E2B"; ctx.fillRect(286, 117, 2, 1);
+  // Pinned studio memo + emerald pushpin
+  ctx.fillStyle = "rgba(0,0,0,0.22)"; ctx.fillRect(296, 122, 7, 1);
+  ctx.fillStyle = "#FFE082"; ctx.fillRect(295, 117, 7, 5);
+  ctx.fillStyle = "#8C6D1F"; ctx.fillRect(296, 119, 5, 1);
+  ctx.fillStyle = "#3DDC97"; ctx.fillRect(298, 117, 2, 1);
 
   // Server rack chassis (top-right ops zone; LEDs animated in drawStaticRoomAnimations)
   [350, 378, 406].forEach((rx) => {
@@ -903,17 +1026,5 @@ export const STATIC_PLANTS: Array<[number, number]> = [
   [314, 248],
   [452, 238]
 ];
-
-export function drawEditorProp(ctx: CanvasRenderingContext2D, pr: PlacedProp, p: WorldThemePalette, tSec: number) {
-  if (pr.type === "plant") drawFicusTree(ctx, pr.x, pr.y, p, tSec);
-  else if (pr.type === "rack") {
-    ctx.fillStyle = INK; ctx.fillRect(pr.x - 11, pr.y - 18, 22, 36);
-    ctx.fillStyle = "#1B1E28"; ctx.fillRect(pr.x - 10, pr.y - 17, 20, 34);
-    ctx.fillStyle = "#F06E2B"; ctx.fillRect(pr.x - 7, pr.y - 12, 3, 2);
-    ctx.fillStyle = "#3DDC97"; ctx.fillRect(pr.x - 7, pr.y - 6, 3, 2);
-  } else {
-    drawBullpenDesk(ctx, { id: "ed", agentId: null, x: pr.x, y: pr.y, seatX: pr.x, seatY: pr.y + 11, exitX: pr.x, exitY: pr.y + 24, roleL: "code", roleR: "code" }, undefined, false, false, p, tSec);
-  }
-}
 
 export { DESKS };
