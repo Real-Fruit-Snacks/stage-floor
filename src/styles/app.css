@@ -830,12 +830,16 @@
 @media (max-width: 720px) { .studio-ticker { display: none; } }
 
 /* Mobile bottom bar (<= 720px for Android PWA / phone over NetBird) */
+.rfs-shell-header {
+  padding-top: env(safe-area-inset-top, 0px);
+}
 .mobile-nav {
   display: none;
   flex: 0 0 auto;
   grid-template-columns: repeat(5, 1fr);
   background: var(--rfs-rail);
   border-top: 1px solid var(--rfs-line);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 .mobile-nav button {
   min-height: 48px;
