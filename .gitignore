@@ -3,6 +3,7 @@ dist/
 .vite/
 src-tauri/target/
 src-tauri/gen/
+release-artifacts/
 *.local
 .DS_Store
 Thumbs.db

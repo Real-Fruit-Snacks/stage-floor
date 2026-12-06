@@ -1,32 +1,32 @@
 use serde::Serialize;
+
+#[cfg(desktop)]
 use std::net::{SocketAddr, TcpStream};
+#[cfg(desktop)]
 use std::path::{Path, PathBuf};
+#[cfg(desktop)]
 use std::process::{Child, Command, Stdio};
+#[cfg(desktop)]
 use std::sync::Mutex;
+#[cfg(desktop)]
 use std::time::Duration;
+#[cfg(desktop)]
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+#[cfg(desktop)]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+#[cfg(desktop)]
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
+#[cfg(desktop)]
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
-#[cfg(target_os = "windows")]
+#[cfg(all(desktop, target_os = "windows"))]
 use std::os::windows::process::CommandExt;
 
-#[cfg(target_os = "windows")]
+#[cfg(all(desktop, target_os = "windows"))]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const T3_PORT: u16 = 3773;
 const HIVE_PORT: u16 = 3774;
-
-#[derive(Default)]
-pub struct BackendState {
-    t3_child: Option<Child>,
-    hive_child: Option<Child>,
-    t3_source: String,
-    hive_source: String,
-}
-
-pub struct ManagedBackends(pub Mutex<BackendState>);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,11 +40,25 @@ pub struct DesktopBackendStatus {
     pub hive_port: u16,
 }
 
+#[cfg(desktop)]
+#[derive(Default)]
+pub struct BackendState {
+    t3_child: Option<Child>,
+    hive_child: Option<Child>,
+    t3_source: String,
+    hive_source: String,
+}
+
+#[cfg(desktop)]
+pub struct ManagedBackends(pub Mutex<BackendState>);
+
+#[cfg(desktop)]
 fn is_port_open(port: u16) -> bool {
     let addr: SocketAddr = ([127, 0, 0, 1], port).into();
     TcpStream::connect_timeout(&addr, Duration::from_millis(220)).is_ok()
 }
 
+#[cfg(desktop)]
 fn find_installed_t3_headless() -> Option<(PathBuf, PathBuf)> {
     let mut roots: Vec<PathBuf> = Vec::new();
     if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
@@ -75,6 +89,7 @@ fn find_installed_t3_headless() -> Option<(PathBuf, PathBuf)> {
     None
 }
 
+#[cfg(desktop)]
 fn find_hive_entry(app: &AppHandle) -> Option<PathBuf> {
     if let Ok(env_path) = std::env::var("STAGEFLOOR_HIVE_ENTRY") {
         let p = PathBuf::from(env_path);
@@ -82,8 +97,10 @@ fn find_hive_entry(app: &AppHandle) -> Option<PathBuf> {
             return Some(p);
         }
     }
-    // Dev / repo checkout relative paths
     let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(res_dir) = app.path().resource_dir() {
+        candidates.push(res_dir.join("server").join("hive-mcp").join("index.mjs"));
+    }
     if let Ok(cwd) = std::env::current_dir() {
         candidates.push(cwd.join("server").join("hive-mcp").join("index.mjs"));
         if let Some(parent) = cwd.parent() {
@@ -95,12 +112,10 @@ fn find_hive_entry(app: &AppHandle) -> Option<PathBuf> {
             candidates.push(dir.join("server").join("hive-mcp").join("index.mjs"));
         }
     }
-    if let Ok(res_dir) = app.path().resource_dir() {
-        candidates.push(res_dir.join("server").join("hive-mcp").join("index.mjs"));
-    }
     candidates.into_iter().find(|p| p.exists())
 }
 
+#[cfg(desktop)]
 fn configure_hidden(cmd: &mut Command) {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -111,6 +126,7 @@ fn configure_hidden(cmd: &mut Command) {
     }
 }
 
+#[cfg(desktop)]
 fn spawn_headless_t3(exe: &Path, bin_mjs: &Path, lan_mode: bool) -> Result<Child, String> {
     let mut cmd = Command::new(exe);
     cmd.env("ELECTRON_RUN_AS_NODE", "1")
@@ -128,6 +144,7 @@ fn spawn_headless_t3(exe: &Path, bin_mjs: &Path, lan_mode: bool) -> Result<Child
         .map_err(|e| format!("failed to spawn headless t3code: {e}"))
 }
 
+#[cfg(desktop)]
 fn spawn_hive_http(entry: &Path) -> Result<Child, String> {
     let mut cmd = Command::new("node");
     cmd.arg(entry)
@@ -139,6 +156,7 @@ fn spawn_hive_http(entry: &Path) -> Result<Child, String> {
         .map_err(|e| format!("failed to spawn stagefloor-hive: {e}"))
 }
 
+#[cfg(desktop)]
 fn reap_exited(slot: &mut Option<Child>) {
     if let Some(child) = slot.as_mut() {
         if let Ok(Some(_)) = child.try_wait() {
@@ -147,12 +165,12 @@ fn reap_exited(slot: &mut Option<Child>) {
     }
 }
 
+#[cfg(desktop)]
 fn ensure_backends_inner(app: &AppHandle, state: &Mutex<BackendState>, lan_mode: bool) -> DesktopBackendStatus {
     let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
     reap_exited(&mut guard.t3_child);
     reap_exited(&mut guard.hive_child);
 
-    // 1. T3 Code headless backend (:3773)
     if is_port_open(T3_PORT) {
         if guard.t3_child.is_none() {
             guard.t3_source = "external".to_string();
@@ -173,7 +191,6 @@ fn ensure_backends_inner(app: &AppHandle, state: &Mutex<BackendState>, lan_mode:
         }
     }
 
-    // 2. stagefloor-hive SQLite FTS5 HTTP API (:3774)
     if is_port_open(HIVE_PORT) {
         if guard.hive_child.is_none() {
             guard.hive_source = "external".to_string();
@@ -205,6 +222,7 @@ fn ensure_backends_inner(app: &AppHandle, state: &Mutex<BackendState>, lan_mode:
     }
 }
 
+#[cfg(desktop)]
 fn shutdown_managed_inner(state: &Mutex<BackendState>) {
     let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(mut child) = guard.t3_child.take() {
@@ -217,6 +235,7 @@ fn shutdown_managed_inner(state: &Mutex<BackendState>) {
     }
 }
 
+#[cfg(desktop)]
 fn show_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
@@ -225,6 +244,7 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 fn get_desktop_backend_status(backends: State<'_, ManagedBackends>) -> DesktopBackendStatus {
     let mut guard = backends.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -249,6 +269,7 @@ fn get_desktop_backend_status(backends: State<'_, ManagedBackends>) -> DesktopBa
     }
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 fn ensure_headless_backends(
     app: AppHandle,
@@ -258,12 +279,40 @@ fn ensure_headless_backends(
     ensure_backends_inner(&app, &backends.0, lan_mode.unwrap_or(false))
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 fn stop_managed_backends(backends: State<'_, ManagedBackends>) -> DesktopBackendStatus {
     shutdown_managed_inner(&backends.0);
     get_desktop_backend_status(backends)
 }
 
+#[cfg(mobile)]
+#[tauri::command]
+fn get_desktop_backend_status() -> DesktopBackendStatus {
+    DesktopBackendStatus {
+        is_desktop: false,
+        t3_running: false,
+        t3_source: "mobile-remote".into(),
+        t3_port: T3_PORT,
+        hive_running: false,
+        hive_source: "mobile-remote".into(),
+        hive_port: HIVE_PORT,
+    }
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn ensure_headless_backends(_lan_mode: Option<bool>) -> DesktopBackendStatus {
+    get_desktop_backend_status()
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn stop_managed_backends() -> DesktopBackendStatus {
+    get_desktop_backend_status()
+}
+
+#[cfg(desktop)]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -289,11 +338,9 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
 
-            // 1. Register global Ctrl+Shift+Space capture hotkey (graceful if occupied)
             let capture_hotkey = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space);
             let _ = app.global_shortcut().register(capture_hotkey);
 
-            // 2. Build Windows System Tray menu
             let item_show = MenuItem::with_id(app, "show", "Show Stage-Floor", true, None::<&str>)?;
             let item_capture = MenuItem::with_id(app, "capture", "Quick Capture (Ctrl+Shift+Space)", true, None::<&str>)?;
             let item_backends = MenuItem::with_id(app, "backends", "Ensure Headless Backends", true, None::<&str>)?;
@@ -338,7 +385,6 @@ pub fn run() {
             }
             tray_builder.build(app)?;
 
-            // 3. Auto-launch headless t3code (:3773) and stagefloor-hive (:3774) if not already listening
             let bg_handle = handle.clone();
             std::thread::spawn(move || {
                 let managed = bg_handle.state::<ManagedBackends>();
@@ -349,14 +395,13 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Closing the window hides cleanly to Windows System Tray so headless servers stay alive
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
             }
         })
         .build(tauri::generate_context!())
-        .expect("error while building Stage-Floor Tauri application");
+        .expect("error while building Stage-Floor desktop application");
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
@@ -364,4 +409,18 @@ pub fn run() {
             shutdown_managed_inner(&managed.0);
         }
     });
+}
+
+#[cfg(mobile)]
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
+        .invoke_handler(tauri::generate_handler![
+            get_desktop_backend_status,
+            ensure_headless_backends,
+            stop_managed_backends
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Stage-Floor mobile application");
 }

@@ -15,8 +15,10 @@
     "hive:mcp": "node server/hive-mcp/index.mjs --stdio",
     "hive:configs": "node server/hive-mcp/index.mjs --print-configs",
     "studio": "node scripts/launch-studio.mjs",
+    "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:build": "tauri build",
+    "tauri:android": "tauri android build --apk --target aarch64"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
