@@ -723,61 +723,47 @@ export default function App() {
             <strong style={{ fontFamily: "var(--rfs-font-display)", fontSize: 19, letterSpacing: "0.06em" }}>
               STAGE-FLOOR
             </strong>
-            <RfsSelect
-              className="mob-hide"
-              compact
-              style={{ maxWidth: 230 }}
-              value={activeProfile}
-              ariaLabel="Server profile"
-              options={settings.serverProfiles.map((p) => ({ value: p.id, label: p.label }))}
-              onChange={(val) => {
-                const prof = settings.serverProfiles.find((p) => p.id === val);
-                if (prof) handleSelectProfile(prof);
-              }}
-            />
-            <button className="rfs-btn" type="button" style={{ padding: "3px 8px", fontSize: 11 }} onClick={() => setConnectOpen(true)}>
-              <span className={connStatus === "disconnected" ? "t-fail mono" : "t-ok mono"}>
-                [{connStatus === "connected" ? "ws" : connStatus}]
+            <button
+              className="rfs-btn"
+              type="button"
+              style={{ padding: "3px 9px", fontSize: 11 }}
+              title="Switch or pair T3 Code server"
+              onClick={() => setConnectOpen(true)}
+            >
+              <span
+                className={
+                  connStatus === "connected"
+                    ? "t-ok mono"
+                    : connStatus === "disconnected"
+                      ? "t-fail mono"
+                      : connStatus === "connecting"
+                        ? "t-warn mono"
+                        : "t-steel mono"
+                }
+              >
+                {connStatus === "connected"
+                  ? "[live]"
+                  : connStatus === "connecting"
+                    ? "[sync]"
+                    : "[offline]"}
               </span>
-              Server
+              {connStatus === "connected"
+                ? (settings.serverProfiles.find((p) => p.id === activeProfile && p.id !== "demo")?.label ??
+                  lastServerUrl.replace(/^wss?:\/\//, "").replace(/\/ws$/, ""))
+                : connStatus === "connecting"
+                  ? "Connecting..."
+                  : connStatus === "disconnected"
+                    ? "Reconnect"
+                    : "Sandbox"}
             </button>
           </div>
 
           <div className="row">
-            <RfsSelect
-              className="mob-hide"
-              compact
-              align="end"
-              value={worldId}
-              ariaLabel="Studio world theme"
-              options={WORLDS.map((w) => ({ value: w.id, label: w.name }))}
-              onChange={(val) => setWorldId(val as WorldId)}
-            />
             <button className="rfs-btn rfs-btn-horizon" type="button" aria-pressed={captureOpen} onClick={() => setCaptureOpen((o) => !o)}>
               Capture
             </button>
             <button className="rfs-btn" type="button" onClick={() => setPaletteOpen(true)}>
               Ctrl+K
-            </button>
-            <button
-              className="rfs-btn mob-hide"
-              type="button"
-              aria-pressed={soundOn}
-              onClick={() => {
-                const next = !soundOn;
-                setSoundOn(next);
-                if (next) playStudioTone(true, "ok");
-              }}
-            >
-              {soundOn ? "Sound: On" : "Sound: Off"}
-            </button>
-            <button
-              className="rfs-btn"
-              type="button"
-              aria-pressed={isLight}
-              onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
-            >
-              {isLight ? "LX 512 Light" : "LX 263 Dark"}
             </button>
             <div className="rfs-seg mob-hide" role="tablist" aria-label="Workspace layout">
               <button className="rfs-seg-btn" role="tab" aria-selected={layout === "split"} type="button" onClick={() => setLayout("split")}>
@@ -800,7 +786,7 @@ export default function App() {
           </div>
           <div className="row">
             <button className="rfs-btn" type="button" onClick={() => setConnectOpen(true)}>Reconnect...</button>
-            <button className="rfs-btn rfs-btn-outline" type="button" onClick={switchToDemo}>Use Local Demo</button>
+            <button className="rfs-btn rfs-btn-outline" type="button" onClick={switchToDemo}>Offline Sandbox</button>
           </div>
         </div>
       )}
@@ -1743,7 +1729,7 @@ export default function App() {
             ["inbox", `Inbox (${pendingCount})`],
             ["thread", "Thread"],
             ["pty", "PTY"],
-            ["routing", "Route"]
+            ["settings", "Settings"]
           ] as Array<[PageId, string]>
         ).map(([pid, lbl]) => (
           <button
@@ -1789,6 +1775,9 @@ export default function App() {
       <ConnectModal
         open={connectOpen}
         defaultUrl={lastServerUrl}
+        profiles={settings.serverProfiles}
+        activeProfileId={activeProfile}
+        onSelectProfile={handleSelectProfile}
         onClose={() => setConnectOpen(false)}
         onConnectLive={(url, token) => void connectLiveServer(url, token)}
         onUseDemo={switchToDemo}

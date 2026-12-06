@@ -14,9 +14,9 @@ import type {
 export const STORAGE_KEY = "stage-floor:workspace:v1";
 
 export const DEFAULT_SERVER_PROFILES: ServerProfile[] = [
-  { id: "demo", label: "[demo] Local Studio Sandbox", url: "demo://local" },
-  { id: "local", label: "[local] t3code · 127.0.0.1:3773", url: "ws://127.0.0.1:3773/ws" },
-  { id: "netbird", label: "[net] OMEN NetBird · 10.10.14.5:3773", url: "ws://10.10.14.5:3773/ws" }
+  { id: "demo", label: "Offline Sandbox", url: "demo://local" },
+  { id: "local", label: "Local Host · 127.0.0.1:3773", url: "ws://127.0.0.1:3773/ws" },
+  { id: "netbird", label: "OMEN NetBird · 10.10.14.5:3773", url: "ws://10.10.14.5:3773/ws" }
 ];
 
 export const DEFAULT_SETTINGS: StudioSettings = {

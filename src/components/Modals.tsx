@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { AgentAppearance, FloorAgent, HairStyle, PermissionMode } from "../transport/types";
+import type { AgentAppearance, FloorAgent, HairStyle, PermissionMode, ServerProfile } from "../transport/types";
 import { extractPairingInput, probeT3Server, type T3ServerProbeResult } from "../transport/t3code-adapter";
 import { DESKS } from "../engine/collision";
 import { AgentPortrait } from "./AgentPortrait";
@@ -434,12 +434,18 @@ export function NewAgentModal({
 export function ConnectModal({
   open,
   defaultUrl,
+  profiles = [],
+  activeProfileId,
+  onSelectProfile,
   onClose,
   onConnectLive,
   onUseDemo
 }: {
   open: boolean;
   defaultUrl: string;
+  profiles?: ServerProfile[];
+  activeProfileId?: string;
+  onSelectProfile?: (profile: ServerProfile) => void;
   onClose: () => void;
   onConnectLive: (url: string, token?: string) => void;
   onUseDemo: () => void;
@@ -504,6 +510,34 @@ export function ConnectModal({
         </div>
         <h2 className="rfs-dialog-title">CONNECT TO T3CODE SERVER</h2>
 
+        {profiles.filter((p) => p.id !== "demo").length > 0 && (
+          <div style={{ display: "grid", gap: 5 }}>
+            <span className="mono mute" style={{ fontSize: 10 }}>SAVED HOSTS</span>
+            <div className="row" style={{ gap: 6 }}>
+              {profiles
+                .filter((p) => p.id !== "demo")
+                .map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`rfs-btn ${activeProfileId === p.id ? "rfs-btn-steel" : "rfs-btn-outline"}`}
+                    style={{ padding: "3px 8px", fontSize: 11 }}
+                    onClick={() => {
+                      setUrl(p.url);
+                      void runProbe(p.url);
+                      if (p.token && onSelectProfile) {
+                        onSelectProfile(p);
+                        onClose();
+                      }
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+            </div>
+          </div>
+        )}
+
         {probe && (
           <div
             className="breaker-row"
@@ -558,7 +592,7 @@ export function ConnectModal({
               onClose();
             }}
           >
-            Stay in Local Demo
+            Offline Sandbox
           </button>
           <button className="rfs-btn rfs-btn-horizon" type="submit">
             Connect Live -&gt;

@@ -205,13 +205,13 @@ export function SettingsView({
 
             <div className="breaker-row">
               <div>
-                <div style={{ fontWeight: 600, fontSize: 13 }}>Default Studio World</div>
-                <div className="mute" style={{ fontSize: 11 }}>Loaded automatically on startup</div>
+                <div style={{ fontWeight: 600, fontSize: 13 }}>Studio World Theme</div>
+                <div className="mute" style={{ fontSize: 11 }}>Floor art style — applies immediately and on startup</div>
               </div>
               <RfsSelect
                 align="end"
                 style={{ minWidth: 168 }}
-                ariaLabel="Default Studio World"
+                ariaLabel="Studio World Theme"
                 value={settings.defaultWorldId}
                 options={WORLD_OPTS.map((w) => ({ value: w.id, label: w.name }))}
                 onChange={(val) => onUpdateSettings({ ...settings, defaultWorldId: val })}
