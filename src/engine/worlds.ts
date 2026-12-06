@@ -556,7 +556,7 @@ export function drawDirectorExecutiveDesk(
   ctx.fillStyle = p.deskFront; ctx.fillRect(x - hw + 1, y + 4, hw * 2 - 2, 7);
 
   // Executive leather desk blotter, keyboard & animated mouse cleanly unobstructed on the LEFT of monitors!
-  const matX = x - 14;
+  const matX = x - 16;
   ctx.fillStyle = p.light ? "#2C3542" : "#181C26";
   ctx.fillRect(matX, y - 8, 18, 8);
   const { mx, my } = getMouseOffset(tSec, 0.3, active);

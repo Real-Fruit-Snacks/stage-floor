@@ -78,6 +78,9 @@ export class T3CodeTransport implements StageTransport {
               status: "disconnected",
               detail: `Timed out connecting to ${url}`
             });
+            if (!this.manualClose) {
+              this.scheduleReconnect();
+            }
             doneReject(new Error(`Timed out connecting to ${url}`));
           }
         }, 4500);
@@ -228,14 +231,14 @@ export class T3CodeTransport implements StageTransport {
     agentId: string,
     text: string,
     opts?: { permissionMode?: PermissionMode; worktree?: boolean }
-  ): Promise<void> {
+  ): Promise<boolean> {
     const sent = this.sendRpc("orchestration.sendTurn", {
       threadId: agentId,
       input: text,
       permissionMode: opts?.permissionMode ?? "supervised",
       isolatedWorktree: opts?.worktree ?? true
     });
-    if (!sent) return;
+    if (!sent) return false;
     const now = new Date().toTimeString().slice(0, 8);
     this.emit({
       type: "turn_added",
@@ -243,37 +246,42 @@ export class T3CodeTransport implements StageTransport {
     });
     this.emit({ type: "agent_bubble", agentId, bubble: text.slice(0, 24), state: "typing" });
     this.emit({ type: "pty_chunk", agentId, chunk: `\r\n$ ${text}\r\n[t3code] turn dispatched\r\n` });
+    return true;
   }
 
   async resolveGate(
     gateId: string,
     decision: "approved" | "denied",
     always = false
-  ): Promise<void> {
+  ): Promise<boolean> {
     const sent = this.sendRpc("orchestration.resolveApproval", {
       approvalId: gateId,
       decision,
       scope: always ? "thread" : "once"
     });
-    if (!sent) return;
+    if (!sent) return false;
     this.emit({ type: "gate_resolved", gateId, status: decision });
+    return true;
   }
 
-  async interruptTurn(agentId: string): Promise<void> {
+  async interruptTurn(agentId: string): Promise<boolean> {
     const sent = this.sendRpc("orchestration.interruptTurn", { threadId: agentId });
-    if (!sent) return;
+    if (!sent) return false;
     this.emit({ type: "agent_bubble", agentId, bubble: "interrupted", state: "idle" });
+    return true;
   }
 
-  async rollbackCheckpoint(agentId: string, checkpointId: string): Promise<void> {
+  async rollbackCheckpoint(agentId: string, checkpointId: string): Promise<boolean> {
     const sent = this.sendRpc("git.rollbackCheckpoint", { threadId: agentId, checkpointId });
-    if (!sent) return;
+    if (!sent) return false;
     this.emit({ type: "toast", message: `[ok] rolled back ${agentId} to ${checkpointId}` });
+    return true;
   }
 
-  async sendTerminalInput(agentId: string, data: string): Promise<void> {
+  async sendTerminalInput(agentId: string, data: string): Promise<boolean> {
     const sent = this.sendRpc("terminal.write", { threadId: agentId, data });
-    if (!sent) return;
-    this.emit({ type: "pty_chunk", agentId, chunk: data });
+    if (!sent) return false;
+    this.emit({ type: "pty_chunk", agentId, chunk: `$ ${data}\r\n` });
+    return true;
   }
 }

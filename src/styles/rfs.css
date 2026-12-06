@@ -57,7 +57,7 @@
 
   /* Strictly Cartesian `in oklab` Gradients */
   --rfs-horizon-rule: linear-gradient(90deg in oklab, #1F547A 0%, #F06E2B 100%);
-  --rfs-horizon-btn: linear-gradient(135deg in oklab, #18496B 0%, #D85A1B 100%);
+  --rfs-horizon-btn: linear-gradient(135deg in oklab, #18496B 0%, #B8420B 100%);
   --rfs-stage-mat: #0E0E12;
   --rfs-canvas-bezel: #393946;
   --rfs-canvas-bg: #050507;

@@ -59,6 +59,7 @@ export interface FloorAgent {
   homeFace: FacingDir;
   appearance: AgentAppearance;
   ptyLog: string[];
+  ptyTotal?: number;
 }
 
 export interface ApprovalGate {
@@ -154,11 +155,11 @@ export interface StageTransport {
   readonly mode: "t3code" | "demo";
   connect(url: string, token?: string): Promise<void>;
   disconnect(): void;
-  sendTurn(agentId: string, text: string, opts?: { permissionMode?: PermissionMode; worktree?: boolean }): Promise<void>;
-  resolveGate(gateId: string, decision: "approved" | "denied", always?: boolean): Promise<void>;
-  interruptTurn(agentId: string): Promise<void>;
-  rollbackCheckpoint(agentId: string, checkpointId: string): Promise<void>;
-  sendTerminalInput(agentId: string, data: string): Promise<void>;
+  sendTurn(agentId: string, text: string, opts?: { permissionMode?: PermissionMode; worktree?: boolean }): Promise<boolean>;
+  resolveGate(gateId: string, decision: "approved" | "denied", always?: boolean): Promise<boolean>;
+  interruptTurn(agentId: string): Promise<boolean>;
+  rollbackCheckpoint(agentId: string, checkpointId: string): Promise<boolean>;
+  sendTerminalInput(agentId: string, data: string): Promise<boolean>;
   onEvent(listener: (ev: TransportEvent) => void): () => void;
 }
 

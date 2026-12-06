@@ -3,6 +3,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import type { FloorAgent } from "../transport/types";
+import { getPendingPtyLines } from "../engine/shortcuts";
 
 interface Props {
   agents: FloorAgent[];
@@ -48,23 +49,28 @@ function XtermPane({
     term.loadAddon(fit);
     term.open(host);
     agent.ptyLog.forEach((line) => term.writeln(line));
-    lastLogLen.current = agent.ptyLog.length;
+    lastLogLen.current = Math.max(agent.ptyTotal ?? 0, agent.ptyLog.length);
     termRef.current = term;
 
     const dataSub = term.onData((chunk) => {
-      if (chunk === "\r") {
-        const line = lineBufRef.current.trim();
-        lineBufRef.current = "";
-        term.write("\r\n");
-        if (line) onSendRef.current(line);
-      } else if (chunk === "\x7f") {
-        if (lineBufRef.current.length > 0) {
-          lineBufRef.current = lineBufRef.current.slice(0, -1);
-          term.write("\b \b");
+      for (const ch of chunk) {
+        if (ch === "\r" || ch === "\n") {
+          const line = lineBufRef.current.trim();
+          // Erase local echo line before transport appends canonical `$ <line>` output (prevents double-echo)
+          if (lineBufRef.current.length > 0) {
+            term.write("\r\x1b[2K");
+          }
+          lineBufRef.current = "";
+          if (line) onSendRef.current(line);
+        } else if (ch === "\x7f") {
+          if (lineBufRef.current.length > 0) {
+            lineBufRef.current = lineBufRef.current.slice(0, -1);
+            term.write("\b \b");
+          }
+        } else if (ch >= " ") {
+          lineBufRef.current += ch;
+          term.write(ch);
         }
-      } else if (chunk >= " ") {
-        lineBufRef.current += chunk;
-        term.write(chunk);
       }
     });
 
@@ -103,13 +109,16 @@ function XtermPane({
   useEffect(() => {
     const term = termRef.current;
     if (!term) return;
-    if (agent.ptyLog.length > lastLogLen.current) {
-      for (let i = lastLogLen.current; i < agent.ptyLog.length; i++) {
-        term.writeln(agent.ptyLog[i]);
-      }
-      lastLogLen.current = agent.ptyLog.length;
+    const { lines, nextSeenTotal } = getPendingPtyLines(
+      agent.ptyLog,
+      agent.ptyTotal ?? agent.ptyLog.length,
+      lastLogLen.current
+    );
+    if (lines.length > 0) {
+      lines.forEach((line) => term.writeln(line));
+      lastLogLen.current = nextSeenTotal;
     }
-  }, [agent.ptyLog]);
+  }, [agent.ptyLog, agent.ptyTotal]);
 
   return (
     <div className="rfs-card" style={{ display: "flex", flexDirection: "column" }}>

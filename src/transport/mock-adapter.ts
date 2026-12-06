@@ -491,7 +491,7 @@ export class MockTransport implements StageTransport {
     this.emit({ type: "status", status: "disconnected" });
   }
 
-  async sendTurn(agentId: string, text: string, _opts?: { permissionMode?: PermissionMode; worktree?: boolean }): Promise<void> {
+  async sendTurn(agentId: string, text: string, _opts?: { permissionMode?: PermissionMode; worktree?: boolean }): Promise<boolean> {
     const now = new Date().toTimeString().slice(0, 8);
     this.emit({
       type: "turn_added",
@@ -499,22 +499,27 @@ export class MockTransport implements StageTransport {
     });
     this.emit({ type: "agent_bubble", agentId, bubble: text.slice(0, 22), state: "typing" });
     this.emit({ type: "pty_chunk", agentId, chunk: `\r\n$ ${text}\r\n[ok] queued in ${agentId}\r\n` });
+    return true;
   }
 
-  async resolveGate(gateId: string, decision: "approved" | "denied"): Promise<void> {
+  async resolveGate(gateId: string, decision: "approved" | "denied"): Promise<boolean> {
     this.emit({ type: "gate_resolved", gateId, status: decision });
+    return true;
   }
 
-  async interruptTurn(agentId: string): Promise<void> {
+  async interruptTurn(agentId: string): Promise<boolean> {
     this.emit({ type: "agent_bubble", agentId, bubble: "interrupted", state: "idle" });
     this.emit({ type: "toast", message: `[ok] interrupted active turn on ${agentId}` });
+    return true;
   }
 
-  async rollbackCheckpoint(agentId: string, checkpointId: string): Promise<void> {
+  async rollbackCheckpoint(agentId: string, checkpointId: string): Promise<boolean> {
     this.emit({ type: "toast", message: `[ok] rolled back ${agentId} to ${checkpointId}` });
+    return true;
   }
 
-  async sendTerminalInput(agentId: string, data: string): Promise<void> {
-    this.emit({ type: "pty_chunk", agentId, chunk: `${data}\r\n[ok] exit 0\r\n` });
+  async sendTerminalInput(agentId: string, data: string): Promise<boolean> {
+    this.emit({ type: "pty_chunk", agentId, chunk: `$ ${data}\r\n[ok] exit 0\r\n` });
+    return true;
   }
 }

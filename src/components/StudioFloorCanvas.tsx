@@ -13,6 +13,11 @@ import {
   type PlacedProp,
   type Point2D
 } from "../engine/collision";
+import {
+  buildReturnToSeatPath,
+  invalidateJobPathIfSafe,
+  isGoHomePathBlocked
+} from "../engine/sim-helpers";
 import { drawBullpenDeskHands, drawTallCrewSprite } from "../engine/sprites-tall";
 import {
   drawBullpenDesk,
@@ -183,16 +188,11 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
   const [activeGatePopover, setActiveGatePopover] = useState<{ gate: ApprovalGate; left: number; top: number } | null>(null);
   const hoveredIdRef = useRef<string | null>(null);
 
-  // Sync collision grid & recompute any active A* paths whenever World Editor props change
+  // Sync collision grid & recompute active A* paths safely (never clobbering mid-returnPts behind a desk)
   useEffect(() => {
     gridRef.current = buildCollisionGrid(extraProps);
     simMapRef.current.forEach((sim) => {
-      sim.jobs.forEach((job) => {
-        if (job.type === "astar" || job.type === "go-home") {
-          job.pts = undefined;
-          job.idx = 0;
-        }
-      });
+      sim.jobs.forEach((job) => invalidateJobPathIfSafe(job));
     });
   }, [extraProps]);
 
@@ -214,24 +214,28 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     };
   }, []);
 
-  // Close inline gate popover if gate resolved, and handle Escape + initial focus
+  // Close inline gate popover if the gate was resolved
   useEffect(() => {
     if (!activeGatePopover) return;
     const stillPending = pendingGates.some((g) => g.id === activeGatePopover.gate.id && g.status === "pending");
-    if (!stillPending) {
-      setActiveGatePopover(null);
-      return;
-    }
+    if (!stillPending) setActiveGatePopover(null);
+  }, [pendingGates, activeGatePopover]);
+
+  // Move focus into .gate-pop ONLY when a new gate popover opens, and restore canvas focus on Escape
+  const openGateId = activeGatePopover?.gate.id ?? null;
+  useEffect(() => {
+    if (!openGateId) return;
     gatePopRef.current?.focus();
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
         setActiveGatePopover(null);
+        canvasRef.current?.focus();
       }
     };
     window.addEventListener("keydown", onEsc);
     return () => window.removeEventListener("keydown", onEsc);
-  }, [pendingGates, activeGatePopover]);
+  }, [openGateId]);
 
   // Sync agent list into sim states without losing active walking positions
   useEffect(() => {
@@ -547,15 +551,15 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
             job.idx = 0;
             sim.lastPath = job.pts;
           }
-          if (!job.pts.length) {
+          if (isGoHomePathBlocked(job.pts)) {
             // Unreachable home exit (e.g. blocked doorway): stay put rather than clipping walls!
             sim.state = "idle";
             sim.lastPath = [];
             sim.jobs.shift();
             return;
           }
-          if ((job.idx ?? 0) < job.pts.length) {
-            const pt = job.pts[job.idx ?? 0];
+          if ((job.idx ?? 0) < (job.pts?.length ?? 0)) {
+            const pt = job.pts![job.idx ?? 0];
             const dx = pt.x - sim.x;
             const dy = pt.y - sim.y;
             const d = Math.hypot(dx, dy);
@@ -572,10 +576,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
           } else {
             // Reverse the safe exitPath back to the seat so behind-desk seats never cross their desk!
             if (!job.returnPts) {
-              const rev = meta.exitPath && meta.exitPath.length > 0
-                ? [...meta.exitPath].reverse().slice(1)
-                : [];
-              job.returnPts = [...rev, { x: meta.seatX, y: meta.seatY }];
+              job.returnPts = buildReturnToSeatPath(meta.seatX, meta.seatY, meta.exitPath);
               job.returnIdx = 0;
             }
             const rIdx = job.returnIdx ?? 0;
@@ -624,11 +625,11 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       // 3. Full Y-sorted render queue (ALL furniture, desks, suites, plants, editor props & walking agents!)
       const renderables: Array<{ y: number; draw: () => void }> = [];
 
-      // Director Executive Suite (Y-sorted at y=72 so walking south passes in front and north passes behind!)
+      // Director Executive Chair (y=54 behind walking/seated Director) & Executive Desk (y=72 in front!)
       const dirMeta = agentsRef.current.find((a) => a.id === "ORCH-01");
       const dirSim = simMapRef.current.get("ORCH-01");
       renderables.push({
-        y: 72,
+        y: 54,
         draw: () => {
           drawExecChairBehind(ctx, 68, 62, p);
           if (dirMeta && dirSim && dirSim.seated) {
@@ -643,6 +644,11 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               tSec
             });
           }
+        }
+      });
+      renderables.push({
+        y: 72,
+        draw: () => {
           drawDirectorExecutiveDesk(
             ctx,
             dirSim?.seated ? dirSim.state : "idle",
@@ -673,11 +679,11 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         draw: () => drawCopier(ctx, p, tSec)
       });
 
-      // Front Reception Suite (Y-sorted at y=214)
+      // Front Reception Chair (y=196 behind walking/seated Receptionist) & Counter (y=214 in front!)
       const recMeta = agentsRef.current.find((a) => a.id === "FRONT-01");
       const recSim = simMapRef.current.get("FRONT-01");
       renderables.push({
-        y: 214,
+        y: 196,
         draw: () => {
           drawExecChairBehind(ctx, 398, 204, p);
           if (recMeta && recSim && recSim.seated) {
@@ -692,6 +698,11 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               tSec
             });
           }
+        }
+      });
+      renderables.push({
+        y: 214,
+        draw: () => {
           drawReceptionDesk(
             ctx,
             recSim?.seated ? recSim.state : "idle",
@@ -1080,8 +1091,8 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         const gx = Math.round(vx / 8) * 8;
         const gy = Math.round(vy / 8) * 8;
         const occupied = [...simMapRef.current.values()].map((s) => ({ x: s.x, y: s.y }));
-        if (!isValidEditorPropPlacement(gx, gy, editorBrush, occupied)) {
-          onToast("[!] cannot place prop on a wall, doorway, desk, or agent");
+        if (!isValidEditorPropPlacement(gx, gy, editorBrush, occupied, extraProps)) {
+          onToast("[!] cannot place prop on a wall, doorway, desk, or existing prop");
           return;
         }
         onChangeProps([...extraProps, { type: editorBrush, x: gx, y: gy }]);
@@ -1208,102 +1219,110 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
             </div>
           </aside>
         )}
+      </div>
 
-        {activeGatePopover && !editMode && (
-          <div
-            ref={gatePopRef}
-            className="gate-pop"
-            role="dialog"
-            aria-modal="false"
-            aria-label={`Approval gate for ${activeGatePopover.gate.agentName}`}
-            tabIndex={-1}
-            style={{ left: activeGatePopover.left, top: activeGatePopover.top }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ height: 3, background: "var(--rfs-warn)" }} />
-            <div style={{ padding: "10px 11px", display: "grid", gap: 7 }}>
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <span className="rfs-badge b-warn"><span className="k">[gate]</span> {activeGatePopover.gate.agentName}</span>
-                <button
-                  className="rfs-btn"
-                  type="button"
-                  style={{ padding: "1px 6px" }}
-                  aria-label="Close approval popover"
-                  onClick={() => setActiveGatePopover(null)}
-                >
-                  x
-                </button>
-              </div>
-              <div style={{ fontSize: 12, fontWeight: 600 }}>{activeGatePopover.gate.title}</div>
-              <div className="mono mute" style={{ fontSize: 10 }}>Scope: {activeGatePopover.gate.scope}</div>
-              <div
-                className="mono"
-                style={{
-                  fontSize: 11,
-                  background: "var(--rfs-code-bg)",
-                  border: "1px solid var(--rfs-line)",
-                  borderRadius: 4,
-                  padding: "6px 7px",
-                  whiteSpace: "pre-wrap",
-                  wordBreak: "break-word",
-                  maxHeight: 84,
-                  overflowY: "auto"
+      {/* Rendered outside overflow:hidden .canvas-box so multi-line commands & Approve/Deny never clip on 390px mobile */}
+      {activeGatePopover && !editMode && (
+        <div
+          ref={gatePopRef}
+          className="gate-pop"
+          role="dialog"
+          aria-modal="false"
+          aria-label={`Approval gate for ${activeGatePopover.gate.agentName}`}
+          tabIndex={-1}
+          style={
+            canvasSizeRef.current.width > 0 && canvasSizeRef.current.width < 520
+              ? { left: "50%", top: 8, transform: "translateX(-50%)" }
+              : { left: activeGatePopover.left + 6, top: activeGatePopover.top + 6 }
+          }
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div style={{ height: 3, background: "var(--rfs-warn)" }} />
+          <div style={{ padding: "10px 11px", display: "grid", gap: 7 }}>
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <span className="rfs-badge b-warn"><span className="k">[gate]</span> {activeGatePopover.gate.agentName}</span>
+              <button
+                className="rfs-btn"
+                type="button"
+                style={{ padding: "1px 6px" }}
+                aria-label="Close approval popover"
+                onClick={() => {
+                  setActiveGatePopover(null);
+                  canvasRef.current?.focus();
                 }}
               >
-                $ {activeGatePopover.gate.command}
-              </div>
-              <div className="row" style={{ gap: 5 }}>
+                x
+              </button>
+            </div>
+            <div style={{ fontSize: 12, fontWeight: 600 }}>{activeGatePopover.gate.title}</div>
+            <div className="mono mute" style={{ fontSize: 10 }}>Scope: {activeGatePopover.gate.scope}</div>
+            <div
+              className="mono"
+              style={{
+                fontSize: 11,
+                background: "var(--rfs-code-bg)",
+                border: "1px solid var(--rfs-line)",
+                borderRadius: 4,
+                padding: "6px 7px",
+                whiteSpace: "pre-wrap",
+                wordBreak: "break-word",
+                maxHeight: 84,
+                overflowY: "auto"
+              }}
+            >
+              $ {activeGatePopover.gate.command}
+            </div>
+            <div className="row" style={{ gap: 5 }}>
+              <button
+                className="rfs-btn rfs-btn-steel"
+                type="button"
+                style={{ padding: "4px 8px", fontSize: 11 }}
+                onClick={() => {
+                  onResolveGate?.(activeGatePopover.gate.id, "approved", false);
+                  setActiveGatePopover(null);
+                }}
+              >
+                Approve
+              </button>
+              <button
+                className="rfs-btn"
+                type="button"
+                style={{ padding: "4px 7px", fontSize: 11 }}
+                onClick={() => {
+                  onResolveGate?.(activeGatePopover.gate.id, "approved", true);
+                  setActiveGatePopover(null);
+                }}
+              >
+                Always (Thread)
+              </button>
+              <button
+                className="rfs-btn rfs-btn-fault"
+                type="button"
+                style={{ padding: "4px 8px", fontSize: 11 }}
+                onClick={() => {
+                  onResolveGate?.(activeGatePopover.gate.id, "denied", false);
+                  setActiveGatePopover(null);
+                }}
+              >
+                Deny
+              </button>
+              {onOpenInbox && (
                 <button
-                  className="rfs-btn rfs-btn-steel"
+                  className="rfs-btn rfs-btn-outline"
                   type="button"
-                  style={{ padding: "4px 8px", fontSize: 11 }}
+                  style={{ marginLeft: "auto", padding: "4px 6px", fontSize: 10 }}
                   onClick={() => {
-                    onResolveGate?.(activeGatePopover.gate.id, "approved", false);
                     setActiveGatePopover(null);
+                    onOpenInbox();
                   }}
                 >
-                  Approve
+                  Inbox -&gt;
                 </button>
-                <button
-                  className="rfs-btn"
-                  type="button"
-                  style={{ padding: "4px 7px", fontSize: 11 }}
-                  onClick={() => {
-                    onResolveGate?.(activeGatePopover.gate.id, "approved", true);
-                    setActiveGatePopover(null);
-                  }}
-                >
-                  Always (Thread)
-                </button>
-                <button
-                  className="rfs-btn rfs-btn-fault"
-                  type="button"
-                  style={{ padding: "4px 8px", fontSize: 11 }}
-                  onClick={() => {
-                    onResolveGate?.(activeGatePopover.gate.id, "denied", false);
-                    setActiveGatePopover(null);
-                  }}
-                >
-                  Deny
-                </button>
-                {onOpenInbox && (
-                  <button
-                    className="rfs-btn rfs-btn-outline"
-                    type="button"
-                    style={{ marginLeft: "auto", padding: "4px 6px", fontSize: 10 }}
-                    onClick={() => {
-                      setActiveGatePopover(null);
-                      onOpenInbox();
-                    }}
-                  >
-                    Inbox -&gt;
-                  </button>
-                )}
-              </div>
+              )}
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 });

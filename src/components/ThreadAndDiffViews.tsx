@@ -6,7 +6,7 @@ interface ThreadProps {
   turns: ThreadTurn[];
   checkpoints: Checkpoint[];
   pendingGates: ApprovalGate[];
-  onSendTurn: (text: string) => void;
+  onSendTurn: (text: string) => Promise<boolean> | boolean;
   onInterrupt: () => void;
   onRunInTerminal: (cmd: string) => void;
   onResolveGate: (gateId: string, decision: "approved" | "denied", always?: boolean) => void;
@@ -172,12 +172,12 @@ export function ThreadTimelineView({
 
           <form
             className="rfs-card"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
               const v = reply.trim();
               if (!v) return;
-              onSendTurn(v);
-              setReply("");
+              const ok = await onSendTurn(v);
+              if (ok) setReply("");
             }}
           >
             <div className="rfs-card-body row">
@@ -286,6 +286,7 @@ const SAMPLE_DIFFS: Record<
 export function DiffViewer({ agent, onToast, onRequestDropWorktree }: DiffProps) {
   const [fileKey, setFileKey] = useState("pkce");
   const [split, setSplit] = useState(false);
+  const hasDiffs = agent.id === "CLAUDE-A" || agent.id === "CODEX-B";
   const current = SAMPLE_DIFFS[fileKey];
 
   return (
@@ -297,22 +298,24 @@ export function DiffViewer({ agent, onToast, onRequestDropWorktree }: DiffProps)
               <span className="k">[wt]</span> {agent.worktree}
             </span>
             <span className="rfs-badge b-ok">
-              <span className="k">[ok]</span> 0 merge conflicts vs main
+              <span className="k">[ok]</span> {hasDiffs ? "0 merge conflicts vs main" : "clean working tree"}
             </span>
           </div>
           <div className="row">
-            <div className="rfs-seg" role="group" aria-label="Diff view mode">
-              <button className="rfs-seg-btn" aria-pressed={!split} type="button" onClick={() => setSplit(false)}>
-                Unified
-              </button>
-              <button className="rfs-seg-btn" aria-pressed={split} type="button" onClick={() => setSplit(true)}>
-                Side-by-Side
-              </button>
-            </div>
-            <button className="rfs-btn rfs-btn-steel" type="button" onClick={() => onToast(`[git] committed & pushed ${agent.worktree}`)}>
+            {hasDiffs && (
+              <div className="rfs-seg" role="group" aria-label="Diff view mode">
+                <button className="rfs-seg-btn" aria-pressed={!split} type="button" onClick={() => setSplit(false)}>
+                  Unified
+                </button>
+                <button className="rfs-seg-btn" aria-pressed={split} type="button" onClick={() => setSplit(true)}>
+                  Side-by-Side
+                </button>
+              </div>
+            )}
+            <button className="rfs-btn rfs-btn-steel" type="button" disabled={!hasDiffs} onClick={() => onToast(`[git] committed & pushed ${agent.worktree}`)}>
               Commit &amp; Push
             </button>
-            <button className="rfs-btn rfs-btn-horizon" type="button" onClick={() => onToast(`[git] opened draft PR for ${agent.worktree}`)}>
+            <button className="rfs-btn rfs-btn-horizon" type="button" disabled={!hasDiffs} onClick={() => onToast(`[git] opened draft PR for ${agent.worktree}`)}>
               Open PR
             </button>
             <button className="rfs-btn rfs-btn-fault" type="button" onClick={onRequestDropWorktree}>
@@ -322,6 +325,14 @@ export function DiffViewer({ agent, onToast, onRequestDropWorktree }: DiffProps)
         </div>
       </div>
 
+      {!hasDiffs ? (
+        <div className="rfs-card">
+          <div className="rfs-card-body mono mute" style={{ textAlign: "center", padding: 28 }}>
+            <span className="rfs-badge b-ok"><span className="k">[clean]</span> 0 modified files</span>
+            <div style={{ marginTop: 8 }}>No uncommitted hunks in {agent.name}&apos;s worktree ({agent.worktree}).</div>
+          </div>
+        </div>
+      ) : (
       <div className="diff-split">
         <div className="rfs-card">
           <div className="rfs-card-head">
@@ -389,6 +400,7 @@ export function DiffViewer({ agent, onToast, onRequestDropWorktree }: DiffProps)
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 }

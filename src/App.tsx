@@ -32,6 +32,7 @@ import {
 import { T3CodeTransport } from "./transport/t3code-adapter";
 import type { PlacedProp } from "./engine/collision";
 import { playStudioTone } from "./engine/audio";
+import { resolveGlobalShortcut } from "./engine/shortcuts";
 import { StudioFloorCanvas, type StudioFloorHandle } from "./components/StudioFloorCanvas";
 import { AgentPortrait } from "./components/AgentPortrait";
 import { TerminalDeck } from "./components/TerminalDeck";
@@ -166,13 +167,20 @@ export default function App() {
           prev.map((a) => (a.id === ev.agentId ? { ...a, bubble: ev.bubble, state: ev.state ?? a.state } : a))
         );
       } else if (ev.type === "pty_chunk") {
-        setAgents((prev) =>
-          prev.map((a) =>
-            a.id === ev.agentId
-              ? { ...a, ptyLog: [...a.ptyLog, ...ev.chunk.split(/\r?\n/).filter(Boolean)].slice(-400) }
-              : a
-          )
-        );
+        const lines = ev.chunk.split(/\r?\n/).filter(Boolean);
+        if (lines.length > 0) {
+          setAgents((prev) =>
+            prev.map((a) =>
+              a.id === ev.agentId
+                ? {
+                    ...a,
+                    ptyLog: [...a.ptyLog, ...lines].slice(-400),
+                    ptyTotal: Math.max(a.ptyTotal ?? a.ptyLog.length, a.ptyLog.length) + lines.length
+                  }
+                : a
+            )
+          );
+        }
       } else if (ev.type === "turn_added") {
         setTurns((prev) => [...prev, ev.turn]);
       } else if (ev.type === "gate_added") {
@@ -225,7 +233,8 @@ export default function App() {
 
   const handleResolveGate = async (gateId: string, decision: "approved" | "denied", always = false) => {
     const gate = gates.find((g) => g.id === gateId);
-    await transportRef.current.resolveGate(gateId, decision, always);
+    const ok = await transportRef.current.resolveGate(gateId, decision, always);
+    if (!ok) return;
     if (gate) {
       setAgents((prev) =>
         prev.map((a) =>
@@ -244,31 +253,46 @@ export default function App() {
   // Global keyboard shortcuts (Ctrl+K, Ctrl+Shift+Space, 1-9 focus bay, Alt+Enter approve top gate outside inputs/dialogs)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const inEditable =
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        Boolean((e.target as HTMLElement | null)?.isContentEditable);
+      const modalOpen =
+        Boolean(document.querySelector('dialog[open], [role="dialog"]')) ||
+        paletteOpen ||
+        captureOpen ||
+        newAgentOpen ||
+        connectOpen ||
+        Boolean(destructive);
+
+      const action = resolveGlobalShortcut({
+        key: e.key,
+        code: e.code,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        altKey: e.altKey,
+        shiftKey: e.shiftKey,
+        inEditable,
+        modalOpen
+      });
+      if (!action) return;
+
+      if (action.type === "palette") {
         e.preventDefault();
         setPaletteOpen(true);
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === "Space") {
+      } else if (action.type === "capture") {
         e.preventDefault();
         setCaptureOpen((o) => !o);
-        return;
-      }
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      const inEditable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean((e.target as HTMLElement | null)?.isContentEditable);
-      const modalOpen = Boolean(document.querySelector("dialog[open]")) || paletteOpen || newAgentOpen || connectOpen || Boolean(destructive);
-      if (inEditable || modalOpen) return;
-
-      if (e.altKey && e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
+      } else if (action.type === "approve-top-gate") {
         const topGate = gates.find((g) => g.status === "pending");
         if (topGate) {
           e.preventDefault();
           void handleResolveGate(topGate.id, "approved", false);
         }
-        return;
-      }
-      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key >= "1" && e.key <= "9") {
-        const target = agents[Number(e.key) - 1];
+      } else if (action.type === "focus-bay") {
+        const target = agents[action.index];
         if (target) {
           setSelectedId(target.id);
           playStudioTone(soundOn, "click");
@@ -277,7 +301,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [agents, gates, soundOn, paletteOpen, newAgentOpen, connectOpen, destructive]);
+  }, [agents, gates, soundOn, paletteOpen, captureOpen, newAgentOpen, connectOpen, destructive]);
 
   const paletteActions: PaletteAction[] = useMemo(
     () => [
@@ -298,13 +322,20 @@ export default function App() {
       { id: "p-memory", tag: "[view]", label: "Open Hive Memory & Project Instructions", hint: "Nav", run: () => { setLayout("studio"); setPage("memory"); } },
       { id: "p-mcp", tag: "[view]", label: "Open MCP Servers & Cron Automations", hint: "Nav", run: () => { setLayout("studio"); setPage("mcp"); } },
       { id: "p-spawn", tag: "[new]", label: "Spawn New Agent & Worktree...", hint: "Agent", run: () => setNewAgentOpen(true) },
+      ...WORLDS.map((w) => ({
+        id: `world-${w.id}`,
+        tag: "[world]",
+        label: `Switch Studio World: ${w.name}`,
+        hint: worldId === w.id ? "Active" : "World",
+        run: () => { setLayout("studio"); setPage("floor"); setWorldId(w.id); }
+      })),
       { id: "p-split", tag: "[layout]", label: `Switch to ${layout === "studio" ? "Classic Split" : "Studio"} layout`, hint: "Layout", run: () => setLayout((l) => (l === "studio" ? "split" : "studio")) },
       { id: "p-theme", tag: "[theme]", label: `Switch to ${isLight ? "LX 263 Dark" : "LX 512 Light"}`, hint: "Theme", run: () => setTheme((t) => (t === "light" ? "dark" : "light")) },
       { id: "p-sound", tag: "[audio]", label: soundOn ? "Mute Studio Sound Cues" : "Enable Studio Sound Cues", hint: "Audio", run: () => setSoundOn((s) => !s) },
       { id: "p-editor", tag: "[world]", label: editMode ? "Close Floor Layout Editor" : "Open Floor Layout Editor", hint: "Floor", run: () => { setLayout("studio"); setPage("floor"); setEditMode((e) => !e); } },
       { id: "p-connect", tag: "[rpc]", label: "Connect to Live t3code Server (/ws)", hint: "Server", run: () => setConnectOpen(true) }
     ],
-    [agents, pendingCount, layout, isLight, editMode, soundOn]
+    [agents, pendingCount, layout, isLight, editMode, soundOn, worldId]
   );
 
   const repos = useMemo(() => [...new Set(agents.map((a) => a.repo))], [agents]);
@@ -607,10 +638,11 @@ export default function App() {
                       e.preventDefault();
                       const v = composerText.trim();
                       if (!v) return;
-                      await transportRef.current.sendTurn(selectedAgent.id, v, {
+                      const ok = await transportRef.current.sendTurn(selectedAgent.id, v, {
                         permissionMode: composerPerm,
                         worktree: composerWt
                       });
+                      if (!ok) return;
                       floorRef.current?.spawnFx(selectedAgent.id, "gear");
                       floorRef.current?.sayTransient(selectedAgent.id, v.slice(0, 24), 3.6);
                       pushTicker(`Dispatched turn to ${selectedAgent.name}: "${v.slice(0, 48)}"`);
@@ -679,7 +711,7 @@ export default function App() {
                   turns={turns}
                   checkpoints={checkpoints}
                   pendingGates={gates}
-                  onSendTurn={(text) => void transportRef.current.sendTurn(selectedAgent.id, text)}
+                  onSendTurn={(text) => transportRef.current.sendTurn(selectedAgent.id, text)}
                   onInterrupt={() => void transportRef.current.interruptTurn(selectedAgent.id)}
                   onRunInTerminal={(cmd) => {
                     void transportRef.current.sendTerminalInput(selectedAgent.id, cmd);
@@ -846,7 +878,7 @@ export default function App() {
             <aside className="cmd-center">
               <div className="rfs-card-head">
                 <div className="row">
-                  <AgentPortrait appearance={selectedAgent.appearance} size={30} isLight={isLight} />
+                  <AgentPortrait appearance={selectedAgent.appearance} size={32} isLight={isLight} />
                   <div>
                     <div style={{ fontFamily: "var(--rfs-font-display)", fontWeight: 800, fontSize: 16, letterSpacing: "0.06em" }}>
                       COMMAND CENTER
@@ -864,9 +896,11 @@ export default function App() {
                       body: `Sends SIGTERM to ${selectedAgent.name}'s active PTY in ${selectedAgent.worktree}. Uncommitted files remain on disk.`,
                       confirmLabel: "Terminate Bay",
                       onConfirm: () => {
-                        void transportRef.current.interruptTurn(selectedAgent.id);
-                        setAgents((prev) => prev.map((a) => (a.id === selectedAgent.id ? { ...a, state: "idle", bubble: "stopped" } : a)));
-                        showToast(`[ok] terminated ${selectedAgent.id}`);
+                        void transportRef.current.interruptTurn(selectedAgent.id).then((ok) => {
+                          if (!ok) return;
+                          setAgents((prev) => prev.map((a) => (a.id === selectedAgent.id ? { ...a, state: "idle", bubble: "stopped" } : a)));
+                          showToast(`[ok] terminated ${selectedAgent.id}`);
+                        });
                       }
                     })
                   }
@@ -953,11 +987,12 @@ export default function App() {
               </div>
               <form
                 style={{ padding: 10, borderTop: "1px solid var(--rfs-line)", display: "grid", gap: 7 }}
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
                   const v = composerText.trim();
                   if (!v) return;
-                  void transportRef.current.sendTurn(selectedAgent.id, v);
+                  const ok = await transportRef.current.sendTurn(selectedAgent.id, v);
+                  if (!ok) return;
                   floorRef.current?.spawnFx(selectedAgent.id, "gear");
                   floorRef.current?.sayTransient(selectedAgent.id, v.slice(0, 24), 3.6);
                   pushTicker(`Dispatched turn to ${selectedAgent.name}: "${v.slice(0, 48)}"`);
@@ -1047,9 +1082,11 @@ export default function App() {
         open={captureOpen}
         onClose={() => setCaptureOpen(false)}
         onRouteCapture={(text) => {
-          void transportRef.current.sendTurn("ORCH-01", text);
-          floorRef.current?.triggerBrief();
-          showToast("[ok] field capture routed to Director (ORCH-01)");
+          void transportRef.current.sendTurn("ORCH-01", text).then((ok) => {
+            if (!ok) return;
+            floorRef.current?.triggerBrief();
+            showToast("[ok] field capture routed to Director (ORCH-01)");
+          });
         }}
       />
 

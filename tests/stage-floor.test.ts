@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import {
   buildCollisionGrid,
   CELL,
@@ -9,6 +11,12 @@ import {
   SOLID_PROPS,
   WALLS
 } from "../src/engine/collision.ts";
+import { getPendingPtyLines, resolveGlobalShortcut } from "../src/engine/shortcuts.ts";
+import {
+  buildReturnToSeatPath,
+  invalidateJobPathIfSafe,
+  isGoHomePathBlocked
+} from "../src/engine/sim-helpers.ts";
 import { drawBullpenDeskHands, drawTallCrewSprite } from "../src/engine/sprites-tall.ts";
 import { INITIAL_AGENTS } from "../src/transport/mock-adapter.ts";
 import { T3CodeTransport } from "../src/transport/t3code-adapter.ts";
@@ -45,7 +53,7 @@ test("Conference Room doorway connects cleanly to open interior row r=12", () =>
   }
 });
 
-test("Director and Receptionist exitPath never intersect their own desks", () => {
+test("Director and Receptionist exitPath and reverse returnPts never intersect their own desks", () => {
   const dirDesk = SOLID_PROPS.find((p) => p.id === "dir-desk")!;
   const recDesk = SOLID_PROPS.find((p) => p.id === "reception-desk")!;
   const dir = INITIAL_AGENTS.find((a) => a.id === "ORCH-01")!;
@@ -63,6 +71,32 @@ test("Director and Receptionist exitPath never intersect their own desks", () =>
   };
   checkLegs({ x: dir.seatX, y: dir.seatY }, dir.exitPath, dirDesk);
   checkLegs({ x: rec.seatX, y: rec.seatY }, rec.exitPath, recDesk);
+
+  // Also test reverse return path used during go-home re-seating
+  const dirReturn = buildReturnToSeatPath(dir.seatX, dir.seatY, dir.exitPath);
+  const recReturn = buildReturnToSeatPath(rec.seatX, rec.seatY, rec.exitPath);
+  checkLegs({ x: dir.exitX, y: dir.exitY }, dirReturn, dirDesk);
+  checkLegs({ x: rec.exitX, y: rec.exitY }, recReturn, recDesk);
+});
+
+test("Blocked go-home path aborts safely and prop edits never clobber mid-returnPts behind desks", () => {
+  assert.equal(isGoHomePathBlocked([]), true, "Empty A* path must abort go-home safely");
+  assert.equal(isGoHomePathBlocked(undefined), true, "Undefined A* path must abort go-home safely");
+  assert.equal(isGoHomePathBlocked([{ x: 28, y: 92 }]), false, "Valid A* path proceeds");
+
+  const midReturn = {
+    type: "go-home",
+    pts: [{ x: 28, y: 92 }],
+    idx: 1,
+    returnPts: [{ x: 28, y: 58 }, { x: 68, y: 58 }],
+    returnIdx: 1
+  };
+  invalidateJobPathIfSafe(midReturn);
+  assert.ok(midReturn.pts && midReturn.pts.length === 1, "go-home already in returnPts must NOT reset A* pts");
+
+  const activeWalk = { type: "go-home", pts: [{ x: 100, y: 150 }], idx: 0 };
+  invalidateJobPathIfSafe(activeWalk);
+  assert.equal(activeWalk.pts, undefined, "go-home still in A* phase must invalidate pts on prop edit");
 });
 
 test("Seated Director & Receptionist cells are solid so walkers route around them", () => {
@@ -95,12 +129,38 @@ test("Vertical partition walls close the Conference Room gap and stay inside out
   assert.ok(lowerLobbyWall.y + lowerLobbyWall.h <= 260, "Lower right vertical wall must stay inside y=260 outer border");
 });
 
-test("World Editor rejects prop placement on doorways, walls, desks, or occupied agents", () => {
+test("World Editor rejects prop placement on doorways, desks, bullpen exits, occupied agents, and existing props", () => {
   assert.equal(isValidEditorPropPlacement(72, 118, "rack", []), false, "Cannot block Director doorway");
   assert.equal(isValidEditorPropPlacement(228, 118, "desk", []), false, "Cannot block Conference doorway");
   assert.equal(isValidEditorPropPlacement(68, 158, "plant", []), false, "Cannot overlap Architect desk");
+  assert.equal(isValidEditorPropPlacement(68, 192, "plant", []), false, "Cannot block Architect bullpen exitX/exitY");
   assert.equal(isValidEditorPropPlacement(180, 192, "plant", [{ x: 180, y: 192 }]), false, "Cannot overlap standing agent");
-  assert.equal(isValidEditorPropPlacement(192, 196, "plant", []), true, "Open bullpen aisle is valid");
+  assert.equal(isValidEditorPropPlacement(192, 196, "plant", [], [{ type: "plant", x: 192, y: 196 }]), false, "Cannot stack duplicate custom prop");
+  assert.equal(isValidEditorPropPlacement(192, 196, "plant", [], []), true, "Open bullpen aisle is valid");
+});
+
+test("Global keyboard shortcuts block Alt+Enter and 1-9 inside inputs, modals/role=dialog, and Ctrl+1..9", () => {
+  const base = { key: "Enter", code: "Enter", ctrlKey: false, metaKey: false, altKey: true, shiftKey: false, inEditable: false, modalOpen: false };
+  assert.deepEqual(resolveGlobalShortcut(base), { type: "approve-top-gate" });
+  assert.equal(resolveGlobalShortcut({ ...base, inEditable: true }), null, "Alt+Enter must not approve inside inputs");
+  assert.equal(resolveGlobalShortcut({ ...base, modalOpen: true }), null, "Alt+Enter must not approve while dialog/popover is open");
+  assert.deepEqual(resolveGlobalShortcut({ ...base, key: "2", code: "Digit2", altKey: false }), { type: "focus-bay", index: 1 });
+  assert.equal(resolveGlobalShortcut({ ...base, key: "2", code: "Digit2", altKey: false, ctrlKey: true }), null, "Ctrl+2 must not hijack browser tab switch");
+  assert.equal(resolveGlobalShortcut({ ...base, key: "2", code: "Digit2", altKey: false, modalOpen: true }), null, "1-9 must not switch bays behind open dialog");
+});
+
+test("Monotonic PTY total counter never freezes TerminalDeck output after 400-line rolling cap", () => {
+  const log400 = Array.from({ length: 400 }, (_, i) => `line-${i + 1}`);
+  const first = getPendingPtyLines(log400, 400, 398);
+  assert.deepEqual(first.lines, ["line-399", "line-400"]);
+  assert.equal(first.nextSeenTotal, 400);
+
+  // Append 2 more lines while rolling cap keeps ptyLog.length === 400
+  const rolled = [...log400.slice(2), "line-401", "line-402"];
+  assert.equal(rolled.length, 400);
+  const next = getPendingPtyLines(rolled, 402, first.nextSeenTotal);
+  assert.deepEqual(next.lines, ["line-401", "line-402"], "Rolling 400-line cap must still emit new lines");
+  assert.equal(next.nextSeenTotal, 402);
 });
 
 test("Standing Tall Studio Crew sprites align feet consistently across all 4 directions", () => {
@@ -111,7 +171,6 @@ test("Standing Tall Studio Crew sprites align feet consistently across all 4 dir
     const mockCtx = {
       fillStyle: "",
       fillRect: (_x: number, y: number, _w: number, h: number) => {
-        // Ignore the ground shadow rect (y === 108)
         if (y < 108) maxY = Math.max(maxY, y + h);
       }
     } as unknown as CanvasRenderingContext2D;
@@ -146,7 +205,7 @@ test("Sleeping bullpen agents do not draw upright hovering desk hands", () => {
   assert.ok(rects > 0, "Typing agent must draw desk hands");
 });
 
-test("T3CodeTransport refuses false-positive mutations when disconnected, authenticates post-open, and handles gate_added", async () => {
+test("T3CodeTransport returns false when disconnected, authenticates post-open, caps backoff at 5, and retries after timeout", async () => {
   class FakeWebSocket {
     static OPEN = 1;
     static CLOSED = 3;
@@ -172,9 +231,23 @@ test("T3CodeTransport refuses false-positive mutations when disconnected, authen
     }
   }
 
+  const scheduledTimers: Array<{ id: number; delay: number; fn: () => void; cleared: boolean }> = [];
+  let nextTimerId = 1;
+  const fakeWindow = {
+    setTimeout: (fn: () => void, delay = 0) => {
+      const rec = { id: nextTimerId++, delay, fn, cleared: false };
+      scheduledTimers.push(rec);
+      return rec.id;
+    },
+    clearTimeout: (id: number) => {
+      const rec = scheduledTimers.find((t) => t.id === id);
+      if (rec) rec.cleared = true;
+    }
+  };
+
   const prevWindow = (globalThis as Record<string, unknown>).window;
   const prevWS = (globalThis as Record<string, unknown>).WebSocket;
-  (globalThis as Record<string, unknown>).window = globalThis;
+  (globalThis as Record<string, unknown>).window = fakeWindow;
   (globalThis as Record<string, unknown>).WebSocket = FakeWebSocket;
 
   try {
@@ -182,9 +255,10 @@ test("T3CodeTransport refuses false-positive mutations when disconnected, authen
     const events: TransportEvent[] = [];
     tr.onEvent((e) => events.push(e));
 
-    // Disconnected mutations must NOT emit false-positive gate_resolved or turn_added
-    await tr.sendTurn("CLAUDE-A", "test");
-    await tr.resolveGate("g-1", "approved");
+    // Disconnected mutations MUST return false and emit NO false-positive turn_added/gate_resolved
+    assert.equal(await tr.sendTurn("CLAUDE-A", "test"), false);
+    assert.equal(await tr.resolveGate("g-1", "approved"), false);
+    assert.equal(await tr.interruptTurn("CLAUDE-A"), false);
     assert.equal(events.some((e) => e.type === "turn_added" || e.type === "gate_resolved"), false);
     assert.ok(events.some((e) => e.type === "toast" && e.message.includes("not connected")));
 
@@ -196,6 +270,7 @@ test("T3CodeTransport refuses false-positive mutations when disconnected, authen
     ws1.onopen?.();
     await p1;
     assert.ok(ws1.sent.some((s) => s.includes("server.authenticate") && s.includes("secret-tok-123")));
+    assert.equal(await tr.resolveGate("g-1", "approved"), true);
 
     // Incoming approval frame emits gate_added; missing threadId does not misroute
     events.length = 0;
@@ -204,13 +279,24 @@ test("T3CodeTransport refuses false-positive mutations when disconnected, authen
     assert.equal(events.filter((e) => e.type === "gate_added").length, 1);
     assert.equal(events.filter((e) => e.type === "pty_chunk").length, 0);
 
-    // Reconnecting closes previous socket cleanly
-    const p2 = tr.connect("ws://127.0.0.1:3773/ws");
-    assert.equal(ws1.closed, true, "Previous socket must be closed on reconnect");
-    const ws2 = FakeWebSocket.instances[1];
-    ws2.readyState = FakeWebSocket.OPEN;
-    ws2.onopen?.();
-    await p2;
+    // Simulate close -> timeout -> exponential backoff capped cleanly at 5 attempts!
+    scheduledTimers.length = 0;
+    ws1.onclose?.();
+    const backoffDelays: number[] = [];
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const retryTimer = scheduledTimers.find((t) => !t.cleared && t.delay !== 4500);
+      if (!retryTimer) break;
+      backoffDelays.push(retryTimer.delay);
+      retryTimer.cleared = true;
+      retryTimer.fn();
+      // Trigger the 4500ms connect timeout on the newly spawned socket
+      const timeoutTimer = scheduledTimers.find((t) => !t.cleared && t.delay === 4500);
+      assert.ok(timeoutTimer, `Attempt ${attempt + 1} should arm 4500ms connect timeout`);
+      timeoutTimer!.cleared = true;
+      timeoutTimer!.fn();
+    }
+    assert.equal(backoffDelays.length, 5, `Reconnect backoff must stop after 5 attempts, got ${backoffDelays.length}`);
+    assert.deepEqual(backoffDelays, [3000, 6000, 12000, 24000, 30000]);
     tr.disconnect();
   } finally {
     (globalThis as Record<string, unknown>).window = prevWindow;
@@ -218,10 +304,20 @@ test("T3CodeTransport refuses false-positive mutations when disconnected, authen
   }
 });
 
-test("Vacant bullpen desks exist for spawned agents and WCAG nameplate contrast >= 4.5:1", () => {
+test("Vacant bullpen desks exist and real CSS/canvas contrast tokens meet WCAG AA >= 4.5:1", () => {
   const taken = new Set(INITIAL_AGENTS.map((a) => a.deskId).filter(Boolean));
   const vacant = DESKS.filter((d) => !taken.has(d.id));
   assert.equal(vacant.length, 2, "2 vacant bullpen desks should be ready for spawned agents");
+
+  const rfsCss = fs.readFileSync(path.resolve("src/styles/rfs.css"), "utf8");
+  const canvasTsx = fs.readFileSync(path.resolve("src/components/StudioFloorCanvas.tsx"), "utf8");
+
+  const beaconFillMatch = rfsCss.match(/--rfs-beacon-fill:\s*(#[0-9A-Fa-f]{6})/);
+  assert.ok(beaconFillMatch, "rfs.css must define --rfs-beacon-fill");
+  const horizonEndMatch = rfsCss.match(/--rfs-horizon-btn:[^;]+(#[0-9A-Fa-f]{6})\s*100%/);
+  assert.ok(horizonEndMatch, "rfs.css must define --rfs-horizon-btn 100% stop");
+  const nameplateInkMatch = canvasTsx.match(/dc\.fillStyle\s*=\s*isSelected\s*\|\|\s*isAlert\s*\?\s*"(#[0-9A-Fa-f]{6})"/);
+  assert.ok(nameplateInkMatch, "StudioFloorCanvas.tsx must define selected/alert nameplate ink color");
 
   const lum = (hex: string) => {
     const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -232,7 +328,9 @@ test("Vacant bullpen desks exist for spawned agents and WCAG nameplate contrast 
     const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
     return (hi + 0.05) / (lo + 0.05);
   };
-  assert.ok(ratio("#121417", "#F06E2B") >= 4.5, "Selected nameplate ink on beacon must meet WCAG AA >= 4.5:1");
-  assert.ok(ratio("#121417", "#FFC247") >= 4.5, "Alert nameplate ink on warn must meet WCAG AA >= 4.5:1");
-  assert.ok(ratio("#FFFFFF", "#B8420B") >= 4.5, "White on dark beacon fill must meet WCAG AA >= 4.5:1");
+
+  assert.ok(ratio("#FFFFFF", beaconFillMatch[1]) >= 4.5, `--rfs-beacon-fill (${beaconFillMatch[1]}) must meet AA >= 4.5:1`);
+  assert.ok(ratio("#FFFFFF", horizonEndMatch[1]) >= 4.5, `--rfs-horizon-btn 100% stop (${horizonEndMatch[1]}) must meet AA >= 4.5:1`);
+  assert.ok(ratio(nameplateInkMatch[1], "#F06E2B") >= 4.5, `Selected nameplate ink (${nameplateInkMatch[1]}) on #F06E2B must meet AA >= 4.5:1`);
+  assert.ok(ratio(nameplateInkMatch[1], "#FFC247") >= 4.5, `Alert nameplate ink (${nameplateInkMatch[1]}) on #FFC247 must meet AA >= 4.5:1`);
 });

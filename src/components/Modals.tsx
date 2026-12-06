@@ -88,8 +88,13 @@ export function CommandPalette({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement | null>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [q, setQ] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
+
+  useEffect(() => {
+    itemRefs.current[activeIdx]?.scrollIntoView({ block: "nearest" });
+  }, [activeIdx]);
 
   useEffect(() => {
     const dlg = ref.current;
@@ -153,6 +158,9 @@ export function CommandPalette({
         {filtered.map((a, idx) => (
           <button
             key={a.id}
+            ref={(el) => {
+              itemRefs.current[idx] = el;
+            }}
             type="button"
             className="rfs-nav-btn"
             style={{
@@ -426,9 +434,13 @@ export function ConnectModal({
   useEffect(() => {
     const dlg = ref.current;
     if (!dlg) return;
-    if (open && !dlg.open) dlg.showModal();
-    if (!open && dlg.open) dlg.close();
-  }, [open]);
+    if (open) {
+      setUrl(defaultUrl);
+      if (!dlg.open) dlg.showModal();
+    } else if (dlg.open) {
+      dlg.close();
+    }
+  }, [open, defaultUrl]);
 
   return (
     <dialog

@@ -330,14 +330,14 @@ export function drawBullpenDeskHands(
   ctx.fillRect(lx, ly, 2, 1);
 
   // Right arm seamlessly connecting seated shoulder (deskX + 6, deskY + 11) forward onto wireless mouse
-  const rx = Math.round(deskX + 8 + mx);
+  const rx = Math.round(deskX + 6 + mx);
   const ry = Math.round(deskY - 1 + my);
   ctx.fillStyle = INK;
-  ctx.fillRect(rx - 1, ry + 2, 5, 10);
+  ctx.fillRect(rx - 1, ry + 2, 5, 11);
   ctx.fillStyle = appearance.shirt;
-  ctx.fillRect(rx, ry + 3, 3, 9);
+  ctx.fillRect(rx, ry + 3, 3, 10);
   ctx.fillStyle = appearance.shirtHi;
-  ctx.fillRect(rx + 2, ry + 3, 1, 8);
+  ctx.fillRect(rx + 2, ry + 3, 1, 9);
   // Hand resting atop the moving wireless mouse
   ctx.fillStyle = INK;
   ctx.fillRect(rx - 1, ry - 1, 5, 4);

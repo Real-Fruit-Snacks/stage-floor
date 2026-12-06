@@ -88,7 +88,8 @@ export function isValidEditorPropPlacement(
   x: number,
   y: number,
   type: PlacedProp["type"],
-  occupiedPoints: Point2D[] = []
+  occupiedPoints: Point2D[] = [],
+  existingProps: PlacedProp[] = []
 ): boolean {
   const hw = type === "desk" ? 26 : type === "rack" ? 12 : 8;
   const hh = type === "desk" ? 13 : type === "rack" ? 18 : 10;
@@ -96,7 +97,18 @@ export function isValidEditorPropPlacement(
   const overlaps = (r: { x: number; y: number; w: number; h: number }) =>
     x + hw > r.x && x - hw < r.x + r.w && y + hh > r.y && y - hh < r.y + r.h;
   if (WALLS.some(overlaps) || SOLID_PROPS.some(overlaps) || PROTECTED_ZONES.some(overlaps)) return false;
-  if (DESKS.some((d) => overlaps({ x: d.x - 28, y: d.y - 12, w: 56, h: 28 }))) return false;
+  // Cover desk footprint AND chair + bullpen exitX/exitY (y-12 .. y+32) so placed props cannot trap seated crew
+  if (DESKS.some((d) => overlaps({ x: d.x - 28, y: d.y - 12, w: 56, h: 46 }))) return false;
+  // Prevent stacking or overlapping already-placed custom World Editor props
+  if (
+    existingProps.some((pr) => {
+      const phw = pr.type === "desk" ? 26 : pr.type === "rack" ? 12 : 8;
+      const phh = pr.type === "desk" ? 13 : pr.type === "rack" ? 18 : 10;
+      return overlaps({ x: pr.x - phw, y: pr.y - phh, w: phw * 2, h: phh * 2 });
+    })
+  ) {
+    return false;
+  }
   if (occupiedPoints.some((pt) => Math.hypot(pt.x - x, pt.y - y) < Math.max(hw, hh) + 10)) return false;
   return true;
 }
