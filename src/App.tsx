@@ -35,6 +35,7 @@ import { planDirectorTurn } from "./engine/director-brain";
 import { resolveGlobalShortcut } from "./engine/shortcuts";
 import { StudioFloorCanvas, type StudioFloorHandle } from "./components/StudioFloorCanvas";
 import { AgentPortrait } from "./components/AgentPortrait";
+import { NavIcon } from "./components/NavIcon";
 import { TerminalDeck } from "./components/TerminalDeck";
 import { DiffViewer, ThreadTimelineView } from "./components/ThreadAndDiffViews";
 import {
@@ -575,10 +576,12 @@ export default function App() {
                     key={pid}
                     type="button"
                     className="rfs-nav-btn"
+                    title={sidebarCollapsed ? label : undefined}
+                    aria-label={sidebarCollapsed ? label : undefined}
                     aria-current={page === pid ? "page" : undefined}
                     onClick={() => setPage(pid)}
                   >
-                    <span className="mono t-steel" style={{ fontSize: 11 }}>[{pid.slice(0, 2)}]</span>
+                    <NavIcon page={pid} size={16} />
                     <span className="sb-hide">{label}</span>
                     {pid === "inbox" && pendingCount > 0 && <span className="nav-count sb-hide">{pendingCount}</span>}
                   </button>
