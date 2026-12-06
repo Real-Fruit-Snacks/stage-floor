@@ -631,6 +631,15 @@
   color: var(--rfs-text);
   font-weight: 700;
 }
+.repo-suite-chev {
+  flex: 0 0 auto;
+  color: var(--rfs-subtle);
+  transition: transform var(--rfs-dur-fast) var(--rfs-ease), color var(--rfs-dur-fast) var(--rfs-ease);
+}
+.repo-suite-chev.is-open {
+  transform: rotate(90deg);
+  color: var(--rfs-mute);
+}
 .composer-input {
   width: 100%;
   min-height: 36px;

@@ -141,6 +141,7 @@ export default function App() {
   });
   const [selectedId, setSelectedId] = useState("CLAUDE-A");
   const [searchRoster, setSearchRoster] = useState("");
+  const [collapsedFloors, setCollapsedFloors] = useState<Record<string, boolean>>({});
   const [gates, setGates] = useState<ApprovalGate[]>(INITIAL_GATES);
   const [turns, setTurns] = useState<ThreadTurn[]>(INITIAL_TURNS);
   const [checkpoints] = useState<Checkpoint[]>(INITIAL_CHECKPOINTS);
@@ -881,19 +882,39 @@ export default function App() {
                     if (!list.length) return null;
                     const repoGates = suite.pendingGates.length;
                     const isSuiteActive = activeRepo === repo;
+                    const isCollapsed = Boolean(collapsedFloors[repo]) && !q;
                     return (
                       <div key={repo}>
                         <button
                           type="button"
                           className={`repo-suite-btn ${isSuiteActive ? "is-active" : ""}`}
                           style={isSuiteActive ? { borderColor: suite.theme.accent } : undefined}
-                          title={isSuiteActive ? "Click to return to F1 Building Directory HQ" : `Enter ${suite.theme.floorLabel} ${repo} Suite`}
-                          onClick={() => {
-                            if (isSuiteActive) setActiveRepo("all");
-                            else enterRepoSuite(repo);
-                          }}
+                          aria-expanded={!isCollapsed}
+                          title={isCollapsed ? `Expand ${suite.theme.floorLabel} · ${repo}` : `Collapse ${suite.theme.floorLabel} · ${repo}`}
+                          onClick={() =>
+                            setCollapsedFloors((prev) => ({
+                              ...prev,
+                              [repo]: !prev[repo]
+                            }))
+                          }
                         >
                           <span style={{ display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0 }}>
+                            <svg
+                              className={`repo-suite-chev ${isCollapsed ? "" : "is-open"}`}
+                              viewBox="0 0 12 12"
+                              width="10"
+                              height="10"
+                              aria-hidden="true"
+                            >
+                              <path
+                                d="M4.25 2.5L7.75 6L4.25 9.5"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="1.75"
+                                strokeLinecap="square"
+                                strokeLinejoin="miter"
+                              />
+                            </svg>
                             <span
                               aria-hidden="true"
                               style={{
@@ -914,35 +935,41 @@ export default function App() {
                             <span className="mute">{isSuiteActive ? "open" : "suite"}</span>
                           )}
                         </button>
-                        {list.map((a) => (
-                          <button
-                            key={a.id}
-                            type="button"
-                            className={`roster-row ${a.id === selectedId ? "is-active" : ""}`}
-                            onClick={() => setSelectedId(a.id)}
-                          >
-                            <AgentPortrait appearance={a.appearance} size={24} isLight={isLight} />
-                            <div style={{ minWidth: 0 }}>
-                              <div className="row" style={{ justifyContent: "space-between", gap: 4 }}>
-                                <strong style={{ fontSize: 12 }}>{a.name}</strong>
-                                <span
-                                  className={`rfs-badge ${a.state === "alert" ? "b-warn" : a.state === "typing" ? "b-beacon" : "b-steel"}`}
-                                  style={{ padding: "0 4px", fontSize: 10 }}
-                                >
-                                  <span className="k">
-                                    [{a.state === "alert" ? "gate" : a.state === "typing" ? "run" : a.state === "sleeping" ? "zzz" : "idle"}]
+                        {!isCollapsed &&
+                          list.map((a) => (
+                            <button
+                              key={a.id}
+                              type="button"
+                              className={`roster-row ${a.id === selectedId ? "is-active" : ""}`}
+                              onClick={() => {
+                                setSelectedId(a.id);
+                                if (activeRepo !== "all" && activeRepo !== a.repo) {
+                                  setActiveRepo(a.repo);
+                                }
+                              }}
+                            >
+                              <AgentPortrait appearance={a.appearance} size={24} isLight={isLight} />
+                              <div style={{ minWidth: 0 }}>
+                                <div className="row" style={{ justifyContent: "space-between", gap: 4 }}>
+                                  <strong style={{ fontSize: 12 }}>{a.name}</strong>
+                                  <span
+                                    className={`rfs-badge ${a.state === "alert" ? "b-warn" : a.state === "typing" ? "b-beacon" : "b-steel"}`}
+                                    style={{ padding: "0 4px", fontSize: 10 }}
+                                  >
+                                    <span className="k">
+                                      [{a.state === "alert" ? "gate" : a.state === "typing" ? "run" : a.state === "sleeping" ? "zzz" : "idle"}]
+                                    </span>
                                   </span>
-                                </span>
+                                </div>
+                                <div className="mono mute" style={{ fontSize: 10 }}>
+                                  {a.model} · {a.ctxPct}%
+                                </div>
+                                <div className="ctx-track">
+                                  <div className="ctx-fill" style={{ width: `${a.ctxPct}%` }} />
+                                </div>
                               </div>
-                              <div className="mono mute" style={{ fontSize: 10 }}>
-                                {a.model} · {a.ctxPct}%
-                              </div>
-                              <div className="ctx-track">
-                                <div className="ctx-fill" style={{ width: `${a.ctxPct}%` }} />
-                              </div>
-                            </div>
-                          </button>
-                        ))}
+                            </button>
+                          ))}
                       </div>
                     );
                   })}
