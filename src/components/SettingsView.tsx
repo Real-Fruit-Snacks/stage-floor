@@ -6,12 +6,16 @@ import type {
   StudioSettings,
   WorldId
 } from "../transport/types";
+import type { DesktopBackendStatus } from "../engine/desktop-bridge";
 
 interface Props {
   settings: StudioSettings;
   repos: string[];
   providers: ProviderQuota[];
   isLight: boolean;
+  desktopBackends?: DesktopBackendStatus | null;
+  onEnsureDesktopBackends?: (lanMode: boolean) => void;
+  onStopManagedBackends?: () => void;
   onUpdateSettings: (next: StudioSettings) => void;
   onToggleTheme: (nextLight: boolean) => void;
   onConnectProfile: (profile: ServerProfile) => void;
@@ -30,6 +34,9 @@ export function SettingsView({
   repos,
   providers,
   isLight,
+  desktopBackends,
+  onEnsureDesktopBackends,
+  onStopManagedBackends,
   onUpdateSettings,
   onToggleTheme,
   onConnectProfile,
@@ -58,6 +65,49 @@ export function SettingsView({
 
   return (
     <div className="page-wrap">
+      {desktopBackends?.isDesktop && (
+        <section className="rfs-card" style={{ marginBottom: 14 }}>
+          <div className="rfs-card-head">
+            <h2 className="rfs-card-title">DESKTOP HEADLESS BACKENDS (TAURI V2)</h2>
+            <span className="rfs-badge b-ok"><span className="k">[tray]</span> Windows native shell</span>
+          </div>
+          <div className="rfs-card-body" style={{ display: "grid", gap: 10 }}>
+            <div className="two-col">
+              <div className="breaker-row">
+                <div>
+                  <div className="row" style={{ gap: 6 }}>
+                    <span className={`rfs-badge ${desktopBackends.t3Running ? "b-ok" : "b-warn"}`}>
+                      <span className="k">[{desktopBackends.t3Running ? "up" : "down"}]</span> T3 Code :{desktopBackends.t3Port}
+                    </span>
+                    <span className="mono mute" style={{ fontSize: 11 }}>{desktopBackends.t3Source}</span>
+                  </div>
+                </div>
+              </div>
+              <div className="breaker-row">
+                <div>
+                  <div className="row" style={{ gap: 6 }}>
+                    <span className={`rfs-badge ${desktopBackends.hiveRunning ? "b-ok" : "b-warn"}`}>
+                      <span className="k">[{desktopBackends.hiveRunning ? "up" : "down"}]</span> stagefloor-hive :{desktopBackends.hivePort}
+                    </span>
+                    <span className="mono mute" style={{ fontSize: 11 }}>{desktopBackends.hiveSource}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <button type="button" className="rfs-btn rfs-btn-steel" onClick={() => onEnsureDesktopBackends?.(false)}>
+                Ensure Headless (Loopback)
+              </button>
+              <button type="button" className="rfs-btn rfs-btn-outline" onClick={() => onEnsureDesktopBackends?.(true)}>
+                Ensure Headless (--lan / NetBird)
+              </button>
+              <button type="button" className="rfs-btn rfs-btn-outline" onClick={() => onStopManagedBackends?.()}>
+                Stop Managed Children
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
       <div className="two-col">
         {/* Saved Server Profiles */}
         <section className="rfs-card">

@@ -50,6 +50,14 @@ import {
   type HiveHandoff
 } from "./transport/hive-client";
 import { playStudioTone } from "./engine/audio";
+import {
+  ensureDesktopBackends,
+  getDesktopBackendStatus,
+  listenDesktopEvents,
+  sendDesktopGateNotification,
+  stopManagedDesktopBackends,
+  type DesktopBackendStatus
+} from "./engine/desktop-bridge";
 import { planDirectorTurn, type StudioPageId } from "./engine/director-brain";
 import {
   clearPersistedWorkspace,
@@ -146,6 +154,7 @@ export default function App() {
   const [hiveHandoffs, setHiveHandoffs] = useState<HiveHandoff[]>([]);
   const [hiveCronRuns, setHiveCronRuns] = useState<HiveCronRun[]>([]);
   const [hiveCliConfigs, setHiveCliConfigs] = useState<HiveCliConfig[]>(DEFAULT_CLI_CONFIGS);
+  const [desktopBackends, setDesktopBackends] = useState<DesktopBackendStatus | null>(null);
 
   const [composerText, setComposerText] = useState("");
   const [composerAtts, setComposerAtts] = useState<TurnAttachment[]>([]);
@@ -287,6 +296,12 @@ export default function App() {
         setAgents((prev) =>
           prev.map((a) => (a.id === ev.gate.agentId ? { ...a, state: "alert", bubble: `$ ${ev.gate.command.slice(0, 18)} (!)` } : a))
         );
+        if (settings.desktopGateNotifications) {
+          void sendDesktopGateNotification(
+            `Stage-Floor Gate: ${ev.gate.agentName}`,
+            `${ev.gate.title} — $ ${ev.gate.command}`
+          );
+        }
       } else if (ev.type === "gate_resolved") {
         setGates((prev) => prev.map((g) => (g.id === ev.gateId ? { ...g, status: ev.status } : g)));
       } else if (ev.type === "toast") {
@@ -361,6 +376,26 @@ export default function App() {
     return () => {
       alive = false;
       es?.close();
+    };
+  }, []);
+
+  // Desktop Tauri v2 bridge: global Ctrl+Shift+Space capture + headless backend supervisor status
+  useEffect(() => {
+    let cleanup: (() => void) | undefined;
+    void getDesktopBackendStatus().then((st) => {
+      if (st) setDesktopBackends(st);
+    });
+    void listenDesktopEvents({
+      onOpenCapture: () => setCaptureOpen(true),
+      onBackendsUpdated: (st) => {
+        setDesktopBackends(st);
+        if (st.hiveRunning) void syncFromHive(true);
+      }
+    }).then((unlisten) => {
+      cleanup = unlisten;
+    });
+    return () => {
+      cleanup?.();
     };
   }, []);
 
@@ -1340,6 +1375,21 @@ export default function App() {
                   repos={repos}
                   providers={providers}
                   isLight={isLight}
+                  desktopBackends={desktopBackends}
+                  onEnsureDesktopBackends={(lan) => {
+                    void ensureDesktopBackends(lan).then((st) => {
+                      if (!st) return;
+                      setDesktopBackends(st);
+                      if (st.hiveRunning) void syncFromHive(true);
+                      showToast(`[ok] backends checked — t3code (${st.t3Source}), hive (${st.hiveSource})`);
+                    });
+                  }}
+                  onStopManagedBackends={() => {
+                    void stopManagedDesktopBackends().then((st) => {
+                      if (st) setDesktopBackends(st);
+                      showToast("[ok] stopped managed headless child servers");
+                    });
+                  }}
                   onUpdateSettings={(next) => {
                     setSettings(next);
                     setSoundOn(next.soundCuesEnabled);
