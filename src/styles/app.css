@@ -308,16 +308,45 @@
 .bball-name {
   font-family: var(--rfs-font-display);
   font-weight: 800;
-  font-size: 19px;
-  line-height: 0.95;
-  letter-spacing: 0.055em;
+  font-size: 18px;
+  line-height: 1.02;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bball-sub {
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bball-status {
+  justify-self: start;
+  max-width: 100%;
+  padding: 0 5px;
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-block;
 }
 .bball-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; padding: 8px 9px; }
-.bball-stat { background: var(--rfs-code-bg); border: 1px solid var(--rfs-line); border-radius: 4px; padding: 4px 6px; }
+.bball-stat { background: var(--rfs-code-bg); border: 1px solid var(--rfs-line); border-radius: 4px; padding: 4px 6px; min-width: 0; }
 .bball-stat-k { font-family: var(--rfs-font-mono); font-size: 9px; color: var(--rfs-mute); text-transform: uppercase; }
 .bball-stat-v { font-family: var(--rfs-font-mono); font-size: 11px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bball-bio { padding: 0 9px 8px; font-size: 11px; color: var(--rfs-mute); line-height: 1.38; }
+.bball-bio {
+  padding: 0 9px 8px;
+  font-size: 11px;
+  color: var(--rfs-mute);
+  line-height: 1.38;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
 .bball-foot {
   padding: 5px 9px;
   background: var(--rfs-rail);

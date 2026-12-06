@@ -384,6 +384,22 @@ function mapThreadStatusToAgentState(thread: T3ThreadShell): AgentState {
   return "idle";
 }
 
+/** Compact, human-readable display ID for long T3 Code thread/delegated-task IDs. */
+export function formatShortAgentId(id: string): string {
+  const clean = String(id ?? "").trim();
+  if (clean.length <= 14) return clean;
+  const decoded = (() => {
+    try {
+      return decodeURIComponent(clean);
+    } catch {
+      return clean;
+    }
+  })();
+  const tail = decoded.replace(/[^a-zA-Z0-9]/g, "").slice(-6).toLowerCase() || clean.slice(-6);
+  const prefix = decoded.includes("delegated") || decoded.includes("task") ? "task" : "th";
+  return `${prefix}#${tail}`;
+}
+
 export function mapT3ThreadToFloorAgent(
   thread: T3ThreadShell,
   project: T3ProjectShell | undefined,
@@ -410,6 +426,7 @@ export function mapT3ThreadToFloorAgent(
         ? "approval-required"
         : "supervised";
 
+  const shortId = formatShortAgentId(thread.id);
   const agent: FloorAgent = {
     id: thread.id,
     num: slotIndex + 2,
@@ -426,7 +443,7 @@ export function mapT3ThreadToFloorAgent(
     ctxPct: state === "typing" ? 32 : 14,
     uptime: "live",
     shipped: rawBranch,
-    bio: `Live t3code thread (${thread.id}) on ${repo}${thread.worktreePath ? ` · ${thread.worktreePath}` : ""}.`,
+    bio: `Live t3code thread (${shortId}) on ${repo} · ${rawBranch}.`,
     perk: `Provider: ${prov.providerId}`,
     state,
     bubble,
@@ -439,7 +456,7 @@ export function mapT3ThreadToFloorAgent(
     homeFace: "up",
     appearance: buildAppearanceForThread(thread.id, prov.providerId),
     ptyLog: [
-      `[t3code] live thread ${thread.id} attached (${repo} · ${rawBranch})`,
+      `[t3code] live thread ${shortId} attached (${repo} · ${rawBranch})`,
       latestText ? `> ${latestText.slice(0, 140)}` : `[status] ${thread.status ?? "ready"}`
     ]
   };

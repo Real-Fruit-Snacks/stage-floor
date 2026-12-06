@@ -47,6 +47,7 @@ import {
   exchangeBearerForWsTicket,
   exchangePairingCredentialForBearer,
   extractPairingInput,
+  formatShortAgentId,
   mapT3ThreadToFloorAgent,
   mapUsageSummaryToQuotas,
   probeT3Server,
@@ -517,7 +518,12 @@ test("T3CodeTransport speaks Effect-RPC v2, exchanges bearer for wsTicket, hydra
     assert.equal(usageEv.quotas.find((q) => q.providerId === "claude")?.rateLimited, true);
     assert.equal(usageEv.quotas.find((q) => q.providerId === "codex")?.usedPct, 30);
 
-    // Pure mapper unit checks
+    // Pure mapper & short ID unit checks
+    assert.equal(formatShortAgentId("CLAUDE-A"), "CLAUDE-A");
+    assert.equal(
+      formatShortAgentId("thread:delegated-task:command%3Amcp%3A911ba8b8-cef0-46ba-ab72-c90fba1cf1d0%3Adelegate-task%3Afdf387d1-85f4-4ed8-9598-c3fa1f1bc72d"),
+      "task#1bc72d"
+    );
     const mapped = mapT3ThreadToFloorAgent({ id: "th-x", projectId: "p", title: "Docs", status: "settled" }, undefined, 0);
     assert.equal(mapped.agent.state, "sleeping");
     assert.equal(mapUsageSummaryToQuotas({ buckets: [{ provider: "ollama", totals: { totalTokens: 1_000_000 } }] })[0].usedPct, 10);

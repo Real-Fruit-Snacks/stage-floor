@@ -32,6 +32,7 @@ import {
   type SuiteRenderOptions
 } from "../engine/worlds";
 import { isPointInElevator, type SuiteVisualTheme } from "../engine/suites";
+import { formatShortAgentId } from "../transport/t3code-adapter";
 import { playStudioTone } from "../engine/audio";
 import { AgentPortrait } from "./AgentPortrait";
 
@@ -453,15 +454,21 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
           });
           floorEventRef.current?.("Scribe stepped over to the Espresso Nook");
         } else if (stepIdx === 2 && isFree("ORCH-01")) {
-          // Director steps behind desk -> doorway -> Architect; Architect turns right ON ARRIVAL
-          walkAgentTo("ORCH-01", 96, 188, "left", "checking pkce.rs", 2.8, () => {
-            const arch = simMapRef.current.get("CLAUDE-A");
-            if (arch && arch.jobs.length === 0) {
-              arch.faceOverride = "right";
-              arch.faceOverrideUntil = timeRef.current + 2.8;
-            }
-          });
-          floorEventRef.current?.("Director checking in with Architect on wt/auth-pkce");
+          // Director steps behind desk -> doorway -> check in with first bullpen crew member on this floor
+          const targetCrew =
+            agentsRef.current.find((a) => a.id === "CLAUDE-A") ??
+            agentsRef.current.find((a) => a.seatType === "bullpen");
+          if (targetCrew) {
+            const checkBubble = targetCrew.id === "CLAUDE-A" ? "checking pkce.rs" : `syncing ${targetCrew.worktree.slice(0, 14)}`;
+            walkAgentTo("ORCH-01", 96, 188, "left", checkBubble, 2.8, () => {
+              const peer = simMapRef.current.get(targetCrew.id);
+              if (peer && peer.jobs.length === 0) {
+                peer.faceOverride = "right";
+                peer.faceOverrideUntil = timeRef.current + 2.8;
+              }
+            });
+            floorEventRef.current?.(`Director checking in with ${targetCrew.name} on ${targetCrew.worktree}`);
+          }
         } else if (stepIdx === 3 && isFree("LOCAL-D")) {
           // Directly in front of the water cooler spigots (x=450, y=84)
           walkAgentTo("LOCAL-D", 450, 84, "up", "refilling cup", 2.4);
@@ -1249,12 +1256,11 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               <AgentPortrait appearance={hoveredAgent.appearance} size={58} isLight={isLight} />
               <div style={{ minWidth: 0, display: "grid", gap: 3 }}>
                 <div className="bball-name">{hoveredAgent.name}</div>
-                <div className="mono mute" style={{ fontSize: 10 }}>
-                  {hoveredAgent.id} · {hoveredAgent.title}
+                <div className="bball-sub mono mute">
+                  {formatShortAgentId(hoveredAgent.id)} · {hoveredAgent.title}
                 </div>
                 <span
-                  className={`rfs-badge ${hoveredAgent.state === "alert" ? "b-warn" : hoveredAgent.state === "typing" ? "b-beacon" : "b-steel"}`}
-                  style={{ justifySelf: "start", padding: "0 5px", fontSize: 10 }}
+                  className={`rfs-badge bball-status ${hoveredAgent.state === "alert" ? "b-warn" : hoveredAgent.state === "typing" ? "b-beacon" : "b-steel"}`}
                 >
                   <span className="k">[{hoveredAgent.state}]</span> {hoveredAgent.bubble}
                 </span>

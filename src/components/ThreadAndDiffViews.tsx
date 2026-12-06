@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ApprovalGate, Checkpoint, FloorAgent, ThreadTurn, TurnAttachment } from "../transport/types";
+import { formatShortAgentId } from "../transport/t3code-adapter";
 import { AttachButton, AttachmentTray, handleClipboardFiles } from "./AttachmentStrip";
 import { readFilesAsAttachments } from "../engine/persistence";
 
@@ -44,8 +45,8 @@ export function ThreadTimelineView({
           <div className="rfs-card">
             <div className="rfs-card-head">
               <div className="row">
-                <span className="rfs-badge b-beacon">
-                  <span className="k">[{agent.state}]</span> {agent.name} · {agent.id}
+                <span className="rfs-badge b-beacon" title={agent.id}>
+                  <span className="k">[{agent.state}]</span> {agent.name} · {formatShortAgentId(agent.id)}
                 </span>
                 <span className="rfs-badge b-steel">
                   <span className="k">[{agent.cli}]</span> {agent.model}

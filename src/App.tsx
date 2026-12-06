@@ -31,7 +31,7 @@ import {
   INITIAL_TURNS,
   MockTransport
 } from "./transport/mock-adapter";
-import { T3CodeTransport } from "./transport/t3code-adapter";
+import { formatShortAgentId, T3CodeTransport } from "./transport/t3code-adapter";
 import {
   DEFAULT_CLI_CONFIGS,
   DEFAULT_HIVE_URL,
@@ -558,7 +558,7 @@ export default function App() {
       ...agents.map((a) => ({
         id: `focus-${a.id}`,
         tag: `[bay ${a.num}]`,
-        label: `Focus ${a.name} (${a.id} · ${a.worktree})`,
+        label: `Focus ${a.name} (${formatShortAgentId(a.id)} · ${a.worktree})`,
         hint: "Agent",
         run: () => setSelectedId(a.id)
       })),
@@ -1013,7 +1013,9 @@ export default function App() {
                     <div className="row" style={{ fontSize: 12 }}>
                       <span className="mute">Target</span>
                       <AgentPortrait appearance={selectedAgent.appearance} size={22} isLight={isLight} />
-                      <strong>{selectedAgent.name} ({selectedAgent.id})</strong>
+                      <strong title={selectedAgent.id}>
+                        {selectedAgent.name} ({formatShortAgentId(selectedAgent.id)})
+                      </strong>
                       <span className="rfs-badge b-steel"><span className="k">[{selectedAgent.cli}]</span> {selectedAgent.model}</span>
                       <select
                         className="rfs-select"
@@ -1461,7 +1463,7 @@ export default function App() {
                   style={{ padding: "3px 8px" }}
                   onClick={() =>
                     setDestructive({
-                      title: `TERMINATE ${selectedAgent.id}?`,
+                      title: `TERMINATE ${formatShortAgentId(selectedAgent.id)}?`,
                       body: `Sends SIGTERM to ${selectedAgent.name}'s active PTY in ${selectedAgent.worktree}. Uncommitted files remain on disk.`,
                       confirmLabel: "Terminate Bay",
                       onConfirm: () => {
