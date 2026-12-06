@@ -1,6 +1,6 @@
 import type { AgentAppearance, AgentState, FloorAgent, WorldId } from "../transport/types";
 import { DESKS, WALLS, VW, VH, type DeskStation } from "./collision.ts";
-import { drawSouthDeskHands, getMouseOffset } from "./sprites-tall.ts";
+import { drawBullpenDeskHands, drawSouthDeskHands, drawTallCrewSprite, getMouseOffset } from "./sprites-tall.ts";
 import type { RepoSuiteSummary } from "./suites";
 
 export interface SuiteRenderOptions {
@@ -1169,8 +1169,9 @@ export function drawSuiteBranchConsole(
 }
 
 /**
- * Crisp 240x126 miniature pixel-art suite cutaway for the Building Directory HQ cards.
- * Uses the active Studio World palette (Cyclorama / Starbridge / Broadcast / Loft) & Dark/Light mode!
+ * Pixel-accurate 480x272 live miniature preview for each Building Directory repo suite card.
+ * Reuses the exact studio floor, furniture, suite accents, whiteboard task count, and Tall Crew sprites
+ * so every directory card matches its actual suite floor 1:1 with zero phantom staff or fake notes.
  */
 export function drawMiniSuiteCutaway(
   ctx: CanvasRenderingContext2D,
@@ -1182,231 +1183,202 @@ export function drawMiniSuiteCutaway(
   tSec: number
 ) {
   const p = getWorldPalette(worldId, isLight);
-  const rugA = isLight ? summary.theme.rugALight : summary.theme.rugADark;
-  const rugB = isLight ? summary.theme.rugBLight : summary.theme.rugBDark;
-  const accent = summary.theme.accent;
-  const winHor = isLight ? summary.theme.windowHorizonLight : summary.theme.windowHorizonDark;
+  const dirMeta = summary.agents.find((a) => a.id === "ORCH-01");
+  const recMeta = summary.agents.find((a) => a.id === "FRONT-01");
 
-  ctx.imageSmoothingEnabled = false;
-  ctx.fillStyle = p.voidBg;
-  ctx.fillRect(0, 0, w, h);
-
-  // Inner floor perimeter (6,16)..(w-6,h-6)
-  const fx = 6;
-  const fy = 16;
-  const fw = w - 12;
-  const fh = h - 22;
-
-  // Bullpen carpet checkerboard
-  for (let y = fy; y < fy + fh; y += 8) {
-    for (let x = fx; x < fx + fw; x += 8) {
-      ctx.fillStyle = (((x - fx) / 8 + (y - fy) / 8) & 1) ? p.carpetB : p.carpetA;
-      ctx.fillRect(x, y, 8, 8);
-    }
-  }
-  // Director wood planks (top-left)
-  for (let y = fy; y < 56; y += 3) {
-    ctx.fillStyle = (Math.floor(y / 3) & 1) ? p.woodA : p.woodB;
-    ctx.fillRect(fx, y, 60, 2);
-    ctx.fillStyle = p.woodSeam;
-    ctx.fillRect(fx, y + 2, 60, 1);
-  }
-  // Right-wing ceramic tile (server ops & elevator lobby)
-  for (let y = fy; y < fy + fh; y += 6) {
-    for (let x = 164; x < fx + fw; x += 6) {
-      ctx.fillStyle = (((x - 164) / 6 + (y - fy) / 6) & 1) ? p.tileB : p.tileA;
-      ctx.fillRect(x, y, 6, 6);
-    }
-  }
-
-  // Suite-accent area rugs (Director + Conference)
-  [[16, 22, 40, 26], [78, 22, 74, 28]].forEach(([rx, ry, rw, rh]) => {
-    ctx.fillStyle = rugA; ctx.fillRect(rx, ry, rw, rh);
-    ctx.fillStyle = rugB; ctx.fillRect(rx + 2, ry + 2, rw - 4, rh - 4);
-    ctx.fillStyle = accent;
-    ctx.fillRect(rx + 1, ry + 1, rw - 2, 1);
-    ctx.fillRect(rx + 1, ry + rh - 2, rw - 2, 1);
-    ctx.fillRect(rx + 1, ry + 1, 1, rh - 2);
-    ctx.fillRect(rx + rw - 2, ry + 1, 1, rh - 2);
-  });
-
-  // North back wall + suite-tinted sunrise windows
-  ctx.fillStyle = INK; ctx.fillRect(5, 4, w - 10, 14);
-  ctx.fillStyle = p.wallCap; ctx.fillRect(6, 5, w - 12, 3);
-  ctx.fillStyle = p.wallUpper; ctx.fillRect(6, 8, w - 12, 9);
-  [79, 107, 135, 178].forEach((wx, idx) => {
-    const ww = idx === 3 ? 34 : 20;
-    ctx.fillStyle = INK; ctx.fillRect(wx - 1, 7, ww + 2, 9);
-    const g = ctx.createLinearGradient(wx, 8, wx + ww, 15);
-    g.addColorStop(0, isLight ? "#5DA2D6" : "#123450");
-    g.addColorStop(0.6, isLight ? "#A6D5F4" : "#1F547A");
-    g.addColorStop(1, winHor);
-    ctx.fillStyle = g; ctx.fillRect(wx, 8, ww, 7);
-    ctx.fillStyle = p.wallCap; ctx.fillRect(wx + Math.floor(ww / 2), 8, 1, 7);
-  });
-  // Mini bookcase + framed print in Director suite
-  ctx.fillStyle = INK; ctx.fillRect(10, 7, 18, 11);
-  ctx.fillStyle = p.deskTop; ctx.fillRect(11, 8, 16, 9);
-  ctx.fillStyle = "#1F547A"; ctx.fillRect(12, 9, 3, 3);
-  ctx.fillStyle = accent; ctx.fillRect(16, 9, 3, 3);
-  ctx.fillStyle = "#3DDC97"; ctx.fillRect(20, 9, 3, 3);
-  ctx.fillStyle = INK; ctx.fillRect(32, 8, 14, 7);
-  ctx.fillStyle = "#E8EDF3"; ctx.fillRect(33, 9, 12, 5);
-  ctx.fillStyle = accent; ctx.fillRect(34, 10, 10, 3);
-
-  // Director desk + mini Director sprite
-  ctx.fillStyle = INK; ctx.fillRect(32, 26, 8, 8);
-  ctx.fillStyle = "#F4C9A4"; ctx.fillRect(34, 28, 4, 3);
-  ctx.fillStyle = "#1F547A"; ctx.fillRect(34, 31, 4, 2);
-  ctx.fillStyle = INK; ctx.fillRect(21, 33, 30, 11);
-  ctx.fillStyle = p.deskTop; ctx.fillRect(22, 34, 28, 6);
-  ctx.fillStyle = p.deskFront; ctx.fillRect(22, 40, 28, 3);
-  ctx.fillStyle = accent; ctx.fillRect(31, 41, 10, 1);
-
-  // Conference table
-  ctx.fillStyle = INK; ctx.fillRect(90, 27, 50, 14);
-  ctx.fillStyle = p.confTop; ctx.fillRect(91, 28, 48, 9);
-  ctx.fillStyle = p.confFront; ctx.fillRect(91, 37, 48, 3);
-  ctx.fillStyle = "#3DDC97"; ctx.fillRect(114, 32, 2, 2);
-
-  // Partition walls
-  const drawMiniHWall = (wx: number, wy: number, ww: number) => {
-    ctx.fillStyle = INK; ctx.fillRect(wx, wy, ww, 9);
-    ctx.fillStyle = p.wallCap; ctx.fillRect(wx + 1, wy + 1, ww - 2, 2);
-    ctx.fillStyle = p.wallUpper; ctx.fillRect(wx + 1, wy + 3, ww - 2, 5);
+  const suiteOpts: SuiteRenderOptions = {
+    repo: summary.repo,
+    floorLabel: summary.theme.floorLabel,
+    accent: summary.theme.accent,
+    rugA: isLight ? summary.theme.rugALight : summary.theme.rugADark,
+    rugB: isLight ? summary.theme.rugBLight : summary.theme.rugBDark,
+    rugTrim: summary.theme.rugTrim,
+    windowHorizon: isLight ? summary.theme.windowHorizonLight : summary.theme.windowHorizonDark,
+    primaryBranch: summary.primaryBranch,
+    hasReceptionist: Boolean(recMeta)
   };
-  ctx.fillStyle = INK; ctx.fillRect(66, 17, 5, 38);
-  ctx.fillStyle = p.wallCap; ctx.fillRect(67, 18, 3, 36);
-  ctx.fillStyle = INK; ctx.fillRect(163, 17, 5, 48);
-  ctx.fillStyle = p.wallCap; ctx.fillRect(164, 18, 3, 46);
-  ctx.fillStyle = INK; ctx.fillRect(163, 84, 5, 36);
-  ctx.fillStyle = p.wallCap; ctx.fillRect(164, 85, 3, 34);
-  drawMiniHWall(6, 52, 22);
-  drawMiniHWall(48, 52, 56);
-  drawMiniHWall(124, 52, 42);
 
-  // Mini Whiteboard reflecting THIS repo's live open Kanban task count!
-  ctx.fillStyle = INK; ctx.fillRect(56, 54, 36, 7);
-  ctx.fillStyle = "#F2F6FA"; ctx.fillRect(57, 55, 34, 5);
-  ctx.fillStyle = "#1F547A"; ctx.fillRect(59, 56, 4, 2);
-  ctx.fillStyle = accent; ctx.fillRect(65, 56, 4, 2);
-  const notePalette = [accent, "#FFC247", "#3DDC97", "#74B8E8", "#FF6B7A"];
-  const noteCount = Math.min(5, Math.max(1, summary.openTasks));
-  for (let i = 0; i < noteCount; i++) {
-    ctx.fillStyle = notePalette[i];
-    ctx.fillRect(74 + (i % 3) * 5, i >= 3 ? 58 : 56, 3, 2);
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  if (w !== VW || h !== VH) {
+    ctx.scale(w / VW, h / VH);
   }
 
-  // Server racks (top-right) with blinking suite-accent LEDs
-  [174, 188, 202].forEach((rx, rIdx) => {
-    ctx.fillStyle = INK; ctx.fillRect(rx, 18, 11, 18);
-    ctx.fillStyle = "#1B1E28"; ctx.fillRect(rx + 1, 19, 9, 16);
-    for (let u = 0; u < 4; u++) {
-      ctx.fillStyle = u === 0 ? accent : (Math.floor(tSec * 1.6 + rIdx + u) % 3 ? "#3DDC97" : "#1F547A");
-      ctx.fillRect(rx + 2, 21 + u * 3, 2, 2);
-      ctx.fillStyle = "#74B8E8";
-      ctx.fillRect(rx + 5, 21 + u * 3, 4, 1);
+  // 1. Exact studio floor, rugs, windows, bookcase, whiteboard (exact openTasks!), server racks, elevator
+  drawStaticRoomBase(ctx, p, Math.min(5, summary.openTasks), suiteOpts);
+  drawStaticRoomAnimations(ctx, p, tSec, suiteOpts);
+
+  // 2. Y-sorted furniture & real crew sprites for THIS repo suite only
+  const renderables: Array<{ y: number; draw: () => void }> = [];
+
+  // Executive office desk — Director sprite drawn ONLY if Director actually belongs to this suite
+  renderables.push({
+    y: 58,
+    draw: () => {
+      drawExecChairBehind(ctx, 68, 62, p);
+      if (dirMeta) {
+        drawTallCrewSprite(ctx, {
+          x: dirMeta.seatX,
+          y: dirMeta.seatY,
+          dir: dirMeta.homeFace,
+          state: dirMeta.state,
+          seated: true,
+          seed: 1.1,
+          appearance: dirMeta.appearance,
+          tSec
+        });
+      }
     }
   });
-  // Water cooler
-  ctx.fillStyle = INK; ctx.fillRect(219, 22, 7, 12);
-  ctx.fillStyle = "#74B8E8"; ctx.fillRect(220, 23, 5, 4);
-  ctx.fillStyle = "#DCE3EC"; ctx.fillRect(220, 27, 5, 6);
+  renderables.push({
+    y: 72,
+    draw: () => {
+      drawDirectorExecutiveDesk(
+        ctx,
+        dirMeta?.state ?? "idle",
+        Boolean(dirMeta),
+        dirMeta?.appearance,
+        false,
+        p,
+        tSec
+      );
+    }
+  });
 
-  // 6 Mini Bullpen Desks (2 rows x 3 cols) mapped directly to this repo's live agents!
-  const miniDesks: Array<{ id: string; x: number; y: number }> = [
-    { id: "bay-arch", x: 34, y: 76 },
-    { id: "bay-ver", x: 76, y: 76 },
-    { id: "bay-des", x: 118, y: 76 },
-    { id: "bay-vac-1", x: 34, y: 104 },
-    { id: "bay-scr", x: 76, y: 104 },
-    { id: "bay-vac-2", x: 118, y: 104 }
-  ];
+  // Conference room, espresso nook, copier, and plants
+  renderables.push({ y: 76, draw: () => drawConferenceRoomSuite(ctx, p) });
+  renderables.push({ y: 136, draw: () => drawEspressoNook(ctx, p, tSec, summary.runningCount > 0) });
+  renderables.push({ y: 204, draw: () => drawCopier(ctx, p, tSec) });
+  STATIC_PLANTS.forEach(([px, py]) => {
+    renderables.push({ y: py + 6, draw: () => drawFicusTree(ctx, px, py, p, tSec) });
+  });
+
+  // Reception desk ONLY when Receptionist is in this suite; otherwise Suite Branch Console
+  if (recMeta) {
+    renderables.push({
+      y: 196,
+      draw: () => {
+        drawExecChairBehind(ctx, 391, 204, p);
+        drawTallCrewSprite(ctx, {
+          x: recMeta.seatX,
+          y: recMeta.seatY,
+          dir: recMeta.homeFace,
+          state: recMeta.state,
+          seated: true,
+          seed: 7.2,
+          appearance: recMeta.appearance,
+          tSec
+        });
+      }
+    });
+    renderables.push({
+      y: 214,
+      draw: () => drawReceptionDesk(ctx, recMeta.state, true, recMeta.appearance, false, p, tSec)
+    });
+  } else {
+    renderables.push({
+      y: 214,
+      draw: () => drawSuiteBranchConsole(ctx, p, suiteOpts, tSec)
+    });
+  }
+
+  // Bullpen desks mapped 1:1 to this suite's bullpen agents
   const bullpenCrew = summary.agents.filter(
     (a) => a.id !== "ORCH-01" && a.id !== "FRONT-01" && a.seatType !== "standing"
   );
-  const slotOwner = new Map<number, FloorAgent>();
+  const deskOwner = new Map<string, FloorAgent>();
   const unassigned: FloorAgent[] = [];
   bullpenCrew.forEach((a) => {
-    const idx = miniDesks.findIndex((d) => d.id === a.deskId);
-    if (idx >= 0 && !slotOwner.has(idx)) slotOwner.set(idx, a);
+    const match = DESKS.find((d) => d.id === a.deskId || d.agentId === a.id);
+    if (match && !deskOwner.has(match.id)) deskOwner.set(match.id, a);
     else unassigned.push(a);
   });
   unassigned.forEach((a) => {
-    const freeIdx = miniDesks.findIndex((_, idx) => !slotOwner.has(idx));
-    if (freeIdx >= 0) slotOwner.set(freeIdx, a);
+    const free = DESKS.find((d) => !deskOwner.has(d.id));
+    if (free) deskOwner.set(free.id, a);
   });
 
-  miniDesks.forEach((d, idx) => {
-    const occ = slotOwner.get(idx);
-    // Desk body
-    ctx.fillStyle = INK; ctx.fillRect(d.x - 14, d.y - 5, 28, 10);
-    ctx.fillStyle = p.deskTop; ctx.fillRect(d.x - 13, d.y - 4, 26, 6);
-    ctx.fillStyle = p.deskFront; ctx.fillRect(d.x - 13, d.y + 2, 26, 2);
-    // Dual monitors
-    ctx.fillStyle = INK; ctx.fillRect(d.x - 9, d.y - 9, 18, 7);
-    ctx.fillStyle = occ ? "#141D28" : "#0D1016";
-    ctx.fillRect(d.x - 8, d.y - 8, 7, 5);
-    ctx.fillRect(d.x + 1, d.y - 8, 7, 5);
-    if (occ) {
-      if (occ.state === "alert") {
-        ctx.fillStyle = Math.floor(tSec * 2.5) % 2 === 0 ? "#FFC247" : "#D97706";
-        ctx.fillRect(d.x - 7, d.y - 7, 5, 2);
-        ctx.fillRect(d.x + 2, d.y - 7, 5, 2);
-      } else if (occ.state === "sleeping") {
-        ctx.fillStyle = "#1F547A";
-        ctx.fillRect(d.x - 6, d.y - 6, 3, 1);
-      } else {
-        ctx.fillStyle = accent; ctx.fillRect(d.x - 7, d.y - 7, 4, 1);
-        ctx.fillStyle = "#3DDC97"; ctx.fillRect(d.x + 2, d.y - 6, 5, 1);
-        ctx.fillStyle = "#74B8E8"; ctx.fillRect(d.x - 7, d.y - 5, 5, 1);
+  DESKS.forEach((d) => {
+    const occ = deskOwner.get(d.id);
+    renderables.push({
+      y: d.y,
+      draw: () => {
+        drawBullpenDesk(ctx, d, occ, Boolean(occ), false, p, tSec);
+        if (occ) {
+          drawBullpenDeskHands(ctx, d.x, d.y, occ.appearance, occ.state, occ.num * 1.1, tSec);
+        }
+        drawChairSeat(ctx, d.seatX, d.seatY + 3, p);
+        if (occ) {
+          drawTallCrewSprite(ctx, {
+            x: d.seatX,
+            y: d.seatY,
+            dir: "up",
+            state: occ.state,
+            seated: true,
+            seed: occ.num * 1.1,
+            appearance: occ.appearance,
+            tSec
+          });
+        }
+        drawChairBackrestInFront(ctx, d.seatX, d.seatY + 3, p);
       }
-      // Seated crew back sprite
-      ctx.fillStyle = INK; ctx.fillRect(d.x - 4, d.y, 8, 8);
-      ctx.fillStyle = occ.appearance.hair; ctx.fillRect(d.x - 3, d.y + 1, 6, 4);
-      ctx.fillStyle = occ.appearance.shirt; ctx.fillRect(d.x - 3, d.y + 5, 6, 2);
-      // Pulsing amber alert beacon above gated agent
-      if (occ.state === "alert") {
-        ctx.fillStyle = INK; ctx.fillRect(d.x - 5, d.y - 16, 10, 6);
-        ctx.fillStyle = Math.floor(tSec * 2.4) % 2 === 0 ? "#FFC247" : "#F06E2B";
-        ctx.fillRect(d.x - 4, d.y - 15, 8, 4);
-        ctx.fillStyle = "#14111D";
-        ctx.fillRect(d.x - 1, d.y - 14, 2, 2);
-      }
+    });
+  });
+
+  // Standing crew (e.g. Archivist by server racks)
+  summary.agents
+    .filter((a) => a.seatType === "standing")
+    .forEach((stander) => {
+      renderables.push({
+        y: stander.seatY,
+        draw: () =>
+          drawTallCrewSprite(ctx, {
+            x: stander.seatX,
+            y: stander.seatY,
+            dir: stander.homeFace,
+            state: stander.state,
+            seated: false,
+            seed: stander.num * 1.1,
+            appearance: stander.appearance,
+            tSec
+          })
+      });
+    });
+
+  renderables.sort((a, b) => a.y - b.y);
+  renderables.forEach((r) => r.draw());
+
+  // 3. Crisp at-a-glance status beacons above gated ([!]) or sleeping (zZ) agents
+  summary.agents.forEach((a) => {
+    const assignedDesk = DESKS.find((d) => deskOwner.get(d.id)?.id === a.id);
+    const ax = assignedDesk ? assignedDesk.seatX : a.seatX;
+    const ay = assignedDesk ? assignedDesk.seatY : a.seatY;
+    if (a.state === "alert") {
+      const pulse = Math.floor(tSec * 2.4) % 2 === 0;
+      ctx.fillStyle = INK;
+      ctx.fillRect(ax - 11, ay - 30, 22, 11);
+      ctx.fillStyle = pulse ? "#FFC247" : "#F06E2B";
+      ctx.fillRect(ax - 10, ay - 29, 20, 9);
+      ctx.fillStyle = "#14111D";
+      ctx.fillRect(ax - 1, ay - 28, 2, 4);
+      ctx.fillRect(ax - 1, ay - 23, 2, 2);
+    } else if (a.state === "sleeping") {
+      const bob = Math.floor(tSec * 1.5) % 2;
+      ctx.fillStyle = INK;
+      ctx.fillRect(ax + 7, ay - 25 - bob, 13, 9);
+      ctx.fillStyle = "#1F547A";
+      ctx.fillRect(ax + 8, ay - 24 - bob, 11, 7);
+      ctx.fillStyle = "#E8EEF5";
+      ctx.fillRect(ax + 10, ay - 23 - bob, 3, 1);
+      ctx.fillRect(ax + 11, ay - 22 - bob, 1, 1);
+      ctx.fillRect(ax + 10, ay - 21 - bob, 3, 1);
+      ctx.fillRect(ax + 14, ay - 22 - bob, 3, 1);
+      ctx.fillRect(ax + 15, ay - 21 - bob, 1, 1);
+      ctx.fillRect(ax + 14, ay - 20 - bob, 3, 1);
     }
-    // Chair back
-    ctx.fillStyle = INK; ctx.fillRect(d.x - 4, d.y + 6, 8, 4);
-    ctx.fillStyle = p.chair; ctx.fillRect(d.x - 3, d.y + 7, 6, 2);
   });
 
-  // Standing server-ops agent (e.g. Archivist in t3-mcp-hive)
-  const stander = summary.agents.find((a) => a.seatType === "standing");
-  if (stander) {
-    ctx.fillStyle = INK; ctx.fillRect(191, 40, 8, 10);
-    ctx.fillStyle = stander.appearance.hair; ctx.fillRect(192, 41, 6, 4);
-    ctx.fillStyle = stander.appearance.shirt; ctx.fillRect(192, 45, 6, 4);
-  }
-
-  // Right lobby accent plaque + Suite Kiosk + Brushed-Steel Elevator Bay
-  ctx.fillStyle = INK; ctx.fillRect(168, 88, 3, 12);
-  ctx.fillStyle = accent; ctx.fillRect(169, 89, 1, 10);
-  ctx.fillStyle = INK; ctx.fillRect(182, 92, 34, 10);
-  ctx.fillStyle = p.cabinet; ctx.fillRect(183, 93, 32, 5);
-  ctx.fillStyle = accent; ctx.fillRect(184, 98, 30, 1);
-  // Elevator landing mat + brushed-steel doors
-  ctx.fillStyle = rugA; ctx.fillRect(184, 107, 30, 9);
-  ctx.fillStyle = accent;
-  ctx.fillRect(184, 107, 30, 1);
-  ctx.fillRect(184, 115, 30, 1);
-  ctx.fillStyle = INK; ctx.fillRect(183, 117, 32, 6);
-  ctx.fillStyle = "#6F7B8E"; ctx.fillRect(184, 118, 14, 4);
-  ctx.fillStyle = "#8895A8"; ctx.fillRect(200, 118, 14, 4);
-  ctx.fillStyle = accent; ctx.fillRect(196, 116, 6, 2);
-
-  // Outer architectural frame
-  ctx.strokeStyle = p.frameOut;
-  ctx.lineWidth = 2;
-  ctx.strokeRect(5, 4, w - 10, h - 8);
+  ctx.restore();
 }
 
 /** Y-sortable Commercial Espresso & Break Nook (so walking north at y=100 passes behind bean hopper!). */

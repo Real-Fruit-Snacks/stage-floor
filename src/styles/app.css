@@ -568,7 +568,7 @@
   display: block;
   width: 100%;
   height: auto;
-  aspect-ratio: 240 / 126;
+  aspect-ratio: 480 / 272;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
 }

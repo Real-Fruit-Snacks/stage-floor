@@ -41,8 +41,8 @@ function MiniSuiteCanvas({ summary, worldId, isLight }: MiniCanvasProps) {
   return (
     <canvas
       ref={ref}
-      width={240}
-      height={126}
+      width={480}
+      height={272}
       className="hq-mini-canvas"
       aria-hidden="true"
     />
@@ -112,27 +112,35 @@ export function BuildingDirectoryView({
         </div>
       </div>
 
-      {/* HQ Executive & Intake Command Strip */}
+      {/* Command Staff Quick-Jump Strip */}
       {hqStaff.length > 0 && (
         <div className="hq-cmd-strip">
           <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
             <span className="mono mute" style={{ fontSize: 10, letterSpacing: "0.06em" }}>
-              F1 COMMAND
+              COMMAND
             </span>
-            {hqStaff.map((staff) => (
-              <button
-                key={staff.id}
-                type="button"
-                className={`hq-staff-pill ${selectedId === staff.id ? "is-selected" : ""}`}
-                onClick={() => onSelectAgent(staff.id)}
-              >
-                <AgentPortrait appearance={staff.appearance} size={20} isLight={isLight} />
-                <strong style={{ fontSize: 11 }}>{staff.name}</strong>
-                <span className="mono mute" style={{ fontSize: 10 }}>
-                  {staff.bubble}
-                </span>
-              </button>
-            ))}
+            {hqStaff.map((staff) => {
+              const staffFloor = suites.find((s) => s.repo === staff.repo)?.theme.floorLabel;
+              return (
+                <button
+                  key={staff.id}
+                  type="button"
+                  className={`hq-staff-pill ${selectedId === staff.id ? "is-selected" : ""}`}
+                  onClick={() => onSelectAgent(staff.id)}
+                >
+                  <AgentPortrait appearance={staff.appearance} size={20} isLight={isLight} />
+                  <strong style={{ fontSize: 11 }}>{staff.name}</strong>
+                  {staffFloor && (
+                    <span className="mono mute" style={{ fontSize: 9 }}>
+                      [{staffFloor}]
+                    </span>
+                  )}
+                  <span className="mono mute" style={{ fontSize: 10 }}>
+                    {staff.bubble}
+                  </span>
+                </button>
+              );
+            })}
           </div>
           <button
             type="button"
@@ -195,7 +203,9 @@ export function BuildingDirectoryView({
                     {overflow > 0 && <span className="mono mute" style={{ fontSize: 10 }}>+{overflow}</span>}
                   </div>
                   <span className="mono mute" style={{ fontSize: 10 }}>
-                    {suite.activeCount}/{suite.crewCount} active · {suite.openTasks} task{suite.openTasks === 1 ? "" : "s"}
+                    {suite.runningCount}/{suite.crewCount} running
+                    {suite.gatedCount > 0 ? ` · ${suite.gatedCount} gated` : ""}
+                    {` · ${suite.openTasks} task${suite.openTasks === 1 ? "" : "s"}`}
                   </span>
                 </div>
                 <span className="hq-enter-cta">Enter Suite -&gt;</span>

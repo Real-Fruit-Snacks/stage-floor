@@ -731,24 +731,48 @@ test("Building Directory groups repo suites with distinct themes, live gates, el
   assert.equal(isPointInElevator(152, 169), false, "Bullpen desk must not trigger Elevator Bay");
 
   // Mini suite cutaway smoke test across Dark and Light worlds
+  assert.equal(summaries[0].runningCount, 4, "stage-floor must count only typing agents as running (excluding gated)");
+  assert.equal(summaries[0].gatedCount, 1, "stage-floor must report 1 gated agent separately");
+  assert.equal(summaries[1].runningCount, 0);
+  assert.equal(summaries[1].openTasks, 0);
+
   let draws = 0;
   const grad = { addColorStop: () => {} };
   const mockCtx = {
-    imageSmoothingEnabled: true,
+    imageSmoothingEnabled: false,
     fillStyle: "",
     strokeStyle: "",
+    font: "",
+    textAlign: "left",
+    textBaseline: "alphabetic",
     lineWidth: 1,
+    save: () => {},
+    restore: () => {},
+    scale: () => {},
+    beginPath: () => {},
+    rect: () => {},
+    clip: () => {},
+    moveTo: () => {},
+    lineTo: () => {},
+    closePath: () => {},
+    fill: () => {
+      draws++;
+    },
     fillRect: () => {
       draws++;
     },
     strokeRect: () => {
       draws++;
     },
-    createLinearGradient: () => grad
+    fillText: () => {
+      draws++;
+    },
+    createLinearGradient: () => grad,
+    createRadialGradient: () => grad
   } as unknown as CanvasRenderingContext2D;
-  drawMiniSuiteCutaway(mockCtx, 240, 126, "studio", false, summaries[0], 1.2);
-  drawMiniSuiteCutaway(mockCtx, 240, 126, "bridge", true, summaries[1], 2.4);
-  assert.ok(draws > 120, `Mini cutaway renderer must draw detailed pixel primitives, got ${draws}`);
+  drawMiniSuiteCutaway(mockCtx, 480, 272, "studio", false, summaries[0], 1.2);
+  drawMiniSuiteCutaway(mockCtx, 480, 272, "bridge", true, summaries[1], 2.4);
+  assert.ok(draws > 400, `Full-fidelity 480x272 cutaway renderer must draw real studio primitives, got ${draws}`);
 });
 
 test("stagefloor-hive SQLite FTS5 DB, Stdio MCP JSON-RPC, 4-CLI configs, and local HTTP API work end-to-end", async () => {

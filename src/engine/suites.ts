@@ -20,6 +20,8 @@ export interface RepoSuiteSummary {
   agents: FloorAgent[];
   crewCount: number;
   activeCount: number;
+  runningCount: number;
+  gatedCount: number;
   pendingGates: ApprovalGate[];
   openTasks: number;
   doneTasks: number;
@@ -142,7 +144,9 @@ export function buildRepoDirectorySummaries(
     const repoTasks = tasks.filter((t) => !t.archived && t.repo === repo);
     const openTasks = repoTasks.filter((t) => t.col < 2).length;
     const doneTasks = repoTasks.filter((t) => t.col === 2).length;
-    const activeCount = repoAgents.filter((a) => a.state === "typing" || a.state === "alert").length;
+    const runningCount = repoAgents.filter((a) => a.state === "typing").length;
+    const gatedCount = repoAgents.filter((a) => a.state === "alert").length;
+    const activeCount = runningCount;
     const primaryWorktreeAgent =
       repoAgents.find((a) => a.worktree && !a.worktree.includes("(ro)")) ?? repoAgents[0];
 
@@ -152,6 +156,8 @@ export function buildRepoDirectorySummaries(
       agents: repoAgents,
       crewCount: repoAgents.length,
       activeCount,
+      runningCount,
+      gatedCount,
       pendingGates,
       openTasks,
       doneTasks,
