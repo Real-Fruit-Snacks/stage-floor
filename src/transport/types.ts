@@ -74,12 +74,21 @@ export interface ApprovalGate {
   status: "pending" | "approved" | "denied";
 }
 
+export interface TurnAttachment {
+  id: string;
+  name: string;
+  mime: string;
+  sizeBytes: number;
+  dataUrl?: string;
+}
+
 export interface ThreadTurn {
   id: string;
   agentId: string;
   role: "operator" | "agent";
   timestamp: string;
   text: string;
+  attachments?: TurnAttachment[];
   thinking?: string;
   tools?: Array<{
     kind: "read" | "edit" | "bash";
@@ -126,6 +135,20 @@ export interface KanbanTask {
   title: string;
   tag: string;
   agentId?: string;
+  repo?: string;
+  priority?: "p0" | "p1" | "p2";
+  archived?: boolean;
+}
+
+export interface StudioSettings {
+  defaultPermissionMode: PermissionMode;
+  defaultWorktreeIsolated: boolean;
+  defaultWorldId: WorldId;
+  soundCuesEnabled: boolean;
+  desktopGateNotifications: boolean;
+  whisperModelPath: string;
+  repoDefaultProviders: Record<string, string>;
+  serverProfiles: ServerProfile[];
 }
 
 export interface BlackboardFact {
@@ -155,7 +178,11 @@ export interface StageTransport {
   readonly mode: "t3code" | "demo";
   connect(url: string, token?: string): Promise<void>;
   disconnect(): void;
-  sendTurn(agentId: string, text: string, opts?: { permissionMode?: PermissionMode; worktree?: boolean }): Promise<boolean>;
+  sendTurn(
+    agentId: string,
+    text: string,
+    opts?: { permissionMode?: PermissionMode; worktree?: boolean; attachments?: TurnAttachment[] }
+  ): Promise<boolean>;
   resolveGate(gateId: string, decision: "approved" | "denied", always?: boolean): Promise<boolean>;
   interruptTurn(agentId: string): Promise<boolean>;
   rollbackCheckpoint(agentId: string, checkpointId: string): Promise<boolean>;

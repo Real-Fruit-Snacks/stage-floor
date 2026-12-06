@@ -13,7 +13,9 @@ import type {
   RoleTier,
   ServerProfile,
   StageTransport,
+  StudioSettings,
   ThreadTurn,
+  TurnAttachment,
   WorldId
 } from "./transport/types";
 import {
@@ -31,11 +33,20 @@ import {
 } from "./transport/mock-adapter";
 import { T3CodeTransport } from "./transport/t3code-adapter";
 import { playStudioTone } from "./engine/audio";
-import { planDirectorTurn } from "./engine/director-brain";
+import { planDirectorTurn, type StudioPageId } from "./engine/director-brain";
+import {
+  clearPersistedWorkspace,
+  DEFAULT_SETTINGS,
+  loadPersistedWorkspace,
+  readFilesAsAttachments,
+  savePersistedWorkspace
+} from "./engine/persistence";
 import { resolveGlobalShortcut } from "./engine/shortcuts";
 import { StudioFloorCanvas, type StudioFloorHandle } from "./components/StudioFloorCanvas";
 import { AgentPortrait } from "./components/AgentPortrait";
+import { AttachButton, AttachmentTray, handleClipboardFiles } from "./components/AttachmentStrip";
 import { NavIcon } from "./components/NavIcon";
+import { SettingsView } from "./components/SettingsView";
 import { TerminalDeck } from "./components/TerminalDeck";
 import { DiffViewer, ThreadTimelineView } from "./components/ThreadAndDiffViews";
 import {
@@ -55,14 +66,8 @@ import {
   type PaletteAction
 } from "./components/Modals";
 
-type PageId = "floor" | "thread" | "pty" | "diffs" | "inbox" | "routing" | "tasks" | "memory" | "mcp";
+type PageId = StudioPageId;
 type LayoutMode = "studio" | "split";
-
-const SERVER_PROFILES: ServerProfile[] = [
-  { id: "demo", label: "[demo] Local Studio Sandbox", url: "demo://local" },
-  { id: "local", label: "[local] t3code · 127.0.0.1:3773", url: "ws://127.0.0.1:3773/ws" },
-  { id: "netbird", label: "[net] OMEN NetBird · 10.10.14.5:3773", url: "ws://10.10.14.5:3773/ws" }
-];
 
 const WORLDS: Array<{ id: WorldId; name: string }> = [
   { id: "studio", name: "Cyclorama Studio" },
@@ -71,7 +76,15 @@ const WORLDS: Array<{ id: WorldId; name: string }> = [
   { id: "loft", name: "Alabaster Loft" }
 ];
 
+const BASE_AGENT_IDS = new Set(INITIAL_AGENTS.map((a) => a.id));
+
 export default function App() {
+  const persistedRef = useRef<ReturnType<typeof loadPersistedWorkspace> | undefined>(undefined);
+  if (persistedRef.current === undefined) {
+    persistedRef.current = loadPersistedWorkspace();
+  }
+  const initialSaved = persistedRef.current;
+
   const [theme, setTheme] = useState<"dark" | "light">(() => {
     try {
       return localStorage.getItem("rfs-theme") === "light" ? "light" : "dark";
@@ -81,33 +94,40 @@ export default function App() {
   });
   const isLight = theme === "light";
 
+  const [settings, setSettings] = useState<StudioSettings>(() => initialSaved?.settings ?? DEFAULT_SETTINGS);
   const [layout, setLayout] = useState<LayoutMode>("studio");
   const [page, setPage] = useState<PageId>("floor");
+  const [activeRepo, setActiveRepo] = useState<string | "all">("all");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [worldId, setWorldId] = useState<WorldId>("studio");
-  const [soundOn, setSoundOn] = useState(false);
+  const [worldId, setWorldId] = useState<WorldId>(() => initialSaved?.settings?.defaultWorldId ?? "studio");
+  const [soundOn, setSoundOn] = useState(() => initialSaved?.settings?.soundCuesEnabled ?? false);
 
   const [connStatus, setConnStatus] = useState<ConnectionStatus>("demo");
   const [connDetail, setConnDetail] = useState("Local Studio Sandbox");
   const [activeProfile, setActiveProfile] = useState("demo");
   const [lastServerUrl, setLastServerUrl] = useState("ws://127.0.0.1:3773/ws");
 
-  const [agents, setAgents] = useState<FloorAgent[]>(INITIAL_AGENTS);
+  const [agents, setAgents] = useState<FloorAgent[]>(() => {
+    const extra = (initialSaved?.spawnedAgents ?? []).filter((a) => !BASE_AGENT_IDS.has(a.id));
+    return [...INITIAL_AGENTS, ...extra];
+  });
   const [selectedId, setSelectedId] = useState("CLAUDE-A");
   const [searchRoster, setSearchRoster] = useState("");
   const [gates, setGates] = useState<ApprovalGate[]>(INITIAL_GATES);
   const [turns, setTurns] = useState<ThreadTurn[]>(INITIAL_TURNS);
   const [checkpoints] = useState<Checkpoint[]>(INITIAL_CHECKPOINTS);
-  const [providers, setProviders] = useState<ProviderQuota[]>(INITIAL_PROVIDERS);
-  const [tiers, setTiers] = useState<RoleTier[]>(INITIAL_TIERS);
-  const [tasks, setTasks] = useState<KanbanTask[]>(INITIAL_TASKS);
-  const [facts, setFacts] = useState<BlackboardFact[]>(INITIAL_FACTS);
-  const [mcps, setMcps] = useState<McpServerItem[]>(INITIAL_MCPS);
-  const [automations, setAutomations] = useState<AutomationItem[]>(INITIAL_AUTOMATIONS);
+  const [providers, setProviders] = useState<ProviderQuota[]>(() => initialSaved?.providers ?? INITIAL_PROVIDERS);
+  const [tiers, setTiers] = useState<RoleTier[]>(() => initialSaved?.tiers ?? INITIAL_TIERS);
+  const [tasks, setTasks] = useState<KanbanTask[]>(() => initialSaved?.tasks ?? INITIAL_TASKS);
+  const [facts, setFacts] = useState<BlackboardFact[]>(() => initialSaved?.facts ?? INITIAL_FACTS);
+  const [mcps, setMcps] = useState<McpServerItem[]>(() => initialSaved?.mcps ?? INITIAL_MCPS);
+  const [automations, setAutomations] = useState<AutomationItem[]>(() => initialSaved?.automations ?? INITIAL_AUTOMATIONS);
 
   const [composerText, setComposerText] = useState("");
-  const [composerPerm, setComposerPerm] = useState<PermissionMode>("supervised");
-  const [composerWt, setComposerWt] = useState(true);
+  const [composerAtts, setComposerAtts] = useState<TurnAttachment[]>([]);
+  const [composerDrag, setComposerDrag] = useState(false);
+  const [composerPerm, setComposerPerm] = useState<PermissionMode>(() => initialSaved?.settings?.defaultPermissionMode ?? "supervised");
+  const [composerWt, setComposerWt] = useState(() => initialSaved?.settings?.defaultWorktreeIsolated ?? true);
   const [splitTab, setSplitTab] = useState<"pty" | "turns" | "diff" | "inbox">("pty");
   const [splitFontPx, setSplitFontPx] = useState(12);
 
@@ -252,7 +272,7 @@ export default function App() {
   const sendAgentTurn = async (
     agentId: string,
     text: string,
-    opts?: { permissionMode?: PermissionMode; worktree?: boolean; stayOnPage?: boolean }
+    opts?: { permissionMode?: PermissionMode; worktree?: boolean; attachments?: TurnAttachment[]; stayOnPage?: boolean }
   ): Promise<boolean> => {
     const ok = await transportRef.current.sendTurn(agentId, text, opts);
     if (!ok) return false;
@@ -295,7 +315,9 @@ export default function App() {
               col: eff.col,
               title: eff.title,
               tag: eff.tag,
-              agentId: eff.agentId
+              agentId: eff.agentId,
+              repo: activeRepo === "all" ? "stage-floor" : activeRepo,
+              priority: "p1"
             },
             ...prev
           ]);
@@ -399,6 +421,8 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [agents, gates, soundOn, paletteOpen, captureOpen, newAgentOpen, connectOpen, destructive]);
 
+  const repos = useMemo(() => [...new Set(agents.map((a) => a.repo))], [agents]);
+
   const paletteActions: PaletteAction[] = useMemo(
     () => [
       ...agents.map((a) => ({
@@ -417,6 +441,15 @@ export default function App() {
       { id: "p-tasks", tag: "[view]", label: "Open Tasks Kanban", hint: "Nav", run: () => { setLayout("studio"); setPage("tasks"); } },
       { id: "p-memory", tag: "[view]", label: "Open Hive Memory & Project Instructions", hint: "Nav", run: () => { setLayout("studio"); setPage("memory"); } },
       { id: "p-mcp", tag: "[view]", label: "Open MCP Servers & Cron Automations", hint: "Nav", run: () => { setLayout("studio"); setPage("mcp"); } },
+      { id: "p-settings", tag: "[view]", label: "Open Studio Settings & Saved Servers", hint: "Nav", run: () => { setLayout("studio"); setPage("settings"); } },
+      { id: "p-suite-hq", tag: "[suite]", label: "Switch Floor Scope: Studio HQ (All Repos)", hint: activeRepo === "all" ? "Active" : "HQ", run: () => setActiveRepo("all") },
+      ...repos.map((r) => ({
+        id: `suite-${r}`,
+        tag: "[suite]",
+        label: `Open Repo Suite: ${r}`,
+        hint: activeRepo === r ? "Active" : "Suite",
+        run: () => setActiveRepo(r)
+      })),
       { id: "p-spawn", tag: "[new]", label: "Spawn New Agent & Worktree...", hint: "Agent", run: () => setNewAgentOpen(true) },
       ...WORLDS.map((w) => ({
         id: `world-${w.id}`,
@@ -432,10 +465,61 @@ export default function App() {
       { id: "p-sound", tag: "[audio]", label: soundOn ? "Mute Studio Sound Cues" : "Enable Studio Sound Cues", hint: "Audio", run: () => setSoundOn((s) => !s) },
       { id: "p-connect", tag: "[rpc]", label: "Connect to Live t3code Server (/ws)", hint: "Server", run: () => setConnectOpen(true) }
     ],
-    [agents, pendingCount, layout, isLight, soundOn, worldId, tasks, gates, providers, tiers, facts, mcps, automations]
+    [agents, pendingCount, layout, isLight, soundOn, worldId, activeRepo, tasks, gates, providers, tiers, facts, mcps, automations]
   );
 
-  const repos = useMemo(() => [...new Set(agents.map((a) => a.repo))], [agents]);
+  // Auto-persist workspace state (Kanban, Hive Memory, Providers/Tiers, MCP/Cron, Spawned Agents & Settings)
+  useEffect(() => {
+    const spawnedAgents = agents.filter((a) => !BASE_AGENT_IDS.has(a.id));
+    savePersistedWorkspace({
+      tasks,
+      facts,
+      providers,
+      tiers,
+      mcps,
+      automations,
+      spawnedAgents,
+      settings
+    });
+  }, [tasks, facts, providers, tiers, mcps, automations, agents, settings]);
+
+  const floorAgents = useMemo(() => {
+    if (activeRepo === "all") return agents;
+    return agents.filter((a) => a.repo === activeRepo || a.id === "ORCH-01" || a.id === "FRONT-01");
+  }, [agents, activeRepo]);
+
+  const otherRepoGateCount = useMemo(() => {
+    if (activeRepo === "all") return 0;
+    const visibleIds = new Set(floorAgents.map((a) => a.id));
+    return gates.filter((g) => g.status === "pending" && !visibleIds.has(g.agentId)).length;
+  }, [activeRepo, floorAgents, gates]);
+
+  const handleSelectProfile = (prof: ServerProfile) => {
+    setActiveProfile(prof.id);
+    if (prof.id === "demo") switchToDemo();
+    else void connectLiveServer(prof.url);
+  };
+
+  const resetDemoWorkspace = () => {
+    clearPersistedWorkspace();
+    setSettings(DEFAULT_SETTINGS);
+    setWorldId(DEFAULT_SETTINGS.defaultWorldId);
+    setSoundOn(DEFAULT_SETTINGS.soundCuesEnabled);
+    setComposerPerm(DEFAULT_SETTINGS.defaultPermissionMode);
+    setComposerWt(DEFAULT_SETTINGS.defaultWorktreeIsolated);
+    setAgents(INITIAL_AGENTS);
+    setSelectedId("CLAUDE-A");
+    setActiveRepo("all");
+    setProviders(INITIAL_PROVIDERS);
+    setTiers(INITIAL_TIERS);
+    setTasks(INITIAL_TASKS);
+    setFacts(INITIAL_FACTS);
+    setMcps(INITIAL_MCPS);
+    setAutomations(INITIAL_AUTOMATIONS);
+    setGates(INITIAL_GATES);
+    setTurns(INITIAL_TURNS);
+    showToast("[ok] workspace reset to studio defaults");
+  };
 
   return (
     <div className="rfs-app-shell">
@@ -453,14 +537,11 @@ export default function App() {
               value={activeProfile}
               aria-label="Server profile"
               onChange={(e) => {
-                const prof = SERVER_PROFILES.find((p) => p.id === e.target.value);
-                setActiveProfile(e.target.value);
-                if (!prof) return;
-                if (prof.id === "demo") switchToDemo();
-                else void connectLiveServer(prof.url);
+                const prof = settings.serverProfiles.find((p) => p.id === e.target.value);
+                if (prof) handleSelectProfile(prof);
               }}
             >
-              {SERVER_PROFILES.map((p) => (
+              {settings.serverProfiles.map((p) => (
                 <option key={p.id} value={p.id}>{p.label}</option>
               ))}
             </select>
@@ -569,7 +650,8 @@ export default function App() {
                     ["routing", "Director Routing"],
                     ["tasks", "Tasks Kanban"],
                     ["memory", "Hive Memory"],
-                    ["mcp", "MCP & Cron"]
+                    ["mcp", "MCP & Cron"],
+                    ["settings", "Settings"]
                   ] as Array<[PageId, string]>
                 ).map(([pid, label]) => (
                   <button
@@ -601,6 +683,17 @@ export default function App() {
                   placeholder="Filter agents & worktrees..."
                 />
                 <div className="sb-hide">
+                  {activeRepo !== "all" && (
+                    <button
+                      type="button"
+                      className="repo-suite-btn"
+                      style={{ marginBottom: 4, borderColor: "var(--rfs-line)" }}
+                      onClick={() => setActiveRepo("all")}
+                    >
+                      <span>&lt;- Studio HQ (All Repos)</span>
+                      <span className="t-steel">{agents.length}</span>
+                    </button>
+                  )}
                   {repos.map((repo) => {
                     const q = searchRoster.trim().toLowerCase();
                     const list = agents.filter(
@@ -609,11 +702,25 @@ export default function App() {
                         (!q || a.name.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || a.worktree.toLowerCase().includes(q))
                     );
                     if (!list.length) return null;
+                    const repoGates = gates.filter(
+                      (g) => g.status === "pending" && list.some((a) => a.id === g.agentId)
+                    ).length;
+                    const isSuiteActive = activeRepo === repo;
                     return (
                       <div key={repo}>
-                        <div className="mono mute" style={{ fontSize: 10, padding: "4px 5px" }}>
-                          v {repo} ({list.length})
-                        </div>
+                        <button
+                          type="button"
+                          className={`repo-suite-btn ${isSuiteActive ? "is-active" : ""}`}
+                          title={isSuiteActive ? "Click to return to HQ (All Repos)" : `Open dedicated ${repo} Suite`}
+                          onClick={() => setActiveRepo((cur) => (cur === repo ? "all" : repo))}
+                        >
+                          <span>{isSuiteActive ? "● " : "v "}{repo} ({list.length})</span>
+                          {repoGates > 0 ? (
+                            <span className="t-warn">[!] {repoGates}</span>
+                          ) : (
+                            <span className="mute">{isSuiteActive ? "suite" : "hq"}</span>
+                          )}
+                        </button>
                         {list.map((a) => (
                           <button
                             key={a.id}
@@ -662,13 +769,16 @@ export default function App() {
                   {/* PERFECTED 2D STUDIO FLOOR CANVAS */}
                   <StudioFloorCanvas
                     ref={floorRef}
-                    agents={agents}
+                    agents={floorAgents}
                     pendingGates={gates}
                     selectedId={selectedId}
+                    activeRepo={activeRepo}
+                    otherRepoGateCount={otherRepoGateCount}
                     worldId={worldId}
                     isLight={isLight}
                     soundOn={soundOn}
                     onSelectAgent={setSelectedId}
+                    onSwitchToHq={() => setActiveRepo("all")}
                     onResolveGate={(id, d, always) => handleResolveGate(id, d, always)}
                     onOpenInbox={() => setPage("inbox")}
                     onFloorEvent={pushTicker}
@@ -677,17 +787,32 @@ export default function App() {
 
                   {/* FLOATING T3CODE COMPOSER */}
                   <form
-                    className="composer-card"
+                    className={`composer-card ${composerDrag ? "is-drop-active" : ""}`}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setComposerDrag(true);
+                    }}
+                    onDragLeave={() => setComposerDrag(false)}
+                    onDrop={async (e) => {
+                      e.preventDefault();
+                      setComposerDrag(false);
+                      if (!e.dataTransfer.files?.length) return;
+                      const { attachments, rejected } = await readFilesAsAttachments(e.dataTransfer.files, composerAtts.length);
+                      if (attachments.length > 0) setComposerAtts((prev) => [...prev, ...attachments]);
+                      if (rejected.length > 0) showToast(`[!] skipped: ${rejected.join(", ")}`);
+                    }}
                     onSubmit={async (e) => {
                       e.preventDefault();
                       const v = composerText.trim();
-                      if (!v) return;
-                      const ok = await sendAgentTurn(selectedAgent.id, v, {
+                      if (!v && composerAtts.length === 0) return;
+                      const ok = await sendAgentTurn(selectedAgent.id, v || `Attached ${composerAtts.length} file(s)`, {
                         permissionMode: composerPerm,
-                        worktree: composerWt
+                        worktree: composerWt,
+                        attachments: composerAtts
                       });
                       if (!ok) return;
                       setComposerText("");
+                      setComposerAtts([]);
                     }}
                   >
                     <div className="row" style={{ fontSize: 12 }}>
@@ -716,15 +841,32 @@ export default function App() {
                         {composerWt ? "[wt] isolated" : "[wt] shared"}
                       </button>
                       <span className="spacer" />
+                      <AttachButton
+                        currentCount={composerAtts.length}
+                        onAdd={(items) => setComposerAtts((prev) => [...prev, ...items])}
+                        onToast={showToast}
+                      />
                       <button className="rfs-btn" type="button" style={{ padding: "3px 8px", fontSize: 11 }} onClick={() => setPage("thread")}>
                         Open Thread -&gt;
                       </button>
                     </div>
+                    <AttachmentTray
+                      attachments={composerAtts}
+                      onRemove={(id) => setComposerAtts((prev) => prev.filter((a) => a.id !== id))}
+                    />
                     <textarea
                       className="composer-input"
                       rows={2}
                       value={composerText}
                       onChange={(e) => setComposerText(e.target.value)}
+                      onPaste={(e) =>
+                        void handleClipboardFiles(
+                          e,
+                          composerAtts.length,
+                          (items) => setComposerAtts((prev) => [...prev, ...items]),
+                          showToast
+                        )
+                      }
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
                           e.preventDefault();
@@ -733,8 +875,8 @@ export default function App() {
                       }}
                       placeholder={
                         selectedAgent.id === "ORCH-01"
-                          ? 'Ask Director (ORCH-01) — e.g. "triage kanban", "add task: ...", "pin fact: ...", "check approvals", "check quotas", or "help"...'
-                          : `Send turn to ${selectedAgent.name} via t3code RPC...`
+                          ? 'Ask Director (ORCH-01) — e.g. "triage kanban", "add task: ...", "pin fact: ...", "check approvals", or Ctrl+V paste a screenshot...'
+                          : `Send turn to ${selectedAgent.name} via t3code RPC (Ctrl+V to paste screenshot or drop files)...`
                       }
                     />
                     <div className="row" style={{ justifyContent: "space-between", paddingTop: 6, borderTop: "1px solid var(--rfs-line)" }}>
@@ -756,7 +898,8 @@ export default function App() {
                   turns={turns}
                   checkpoints={checkpoints}
                   pendingGates={gates}
-                  onSendTurn={(text) => sendAgentTurn(selectedAgent.id, text, { stayOnPage: true })}
+                  onSendTurn={(text, attachments) => sendAgentTurn(selectedAgent.id, text, { stayOnPage: true, attachments })}
+                  onToast={showToast}
                   onInterrupt={() => void transportRef.current.interruptTurn(selectedAgent.id)}
                   onRunInTerminal={(cmd) => {
                     void transportRef.current.sendTerminalInput(selectedAgent.id, cmd).then((ok) => {
@@ -835,9 +978,42 @@ export default function App() {
                 <TasksKanbanView
                   tasks={tasks}
                   agents={agents}
-                  onAddTask={(title) => {
-                    setTasks((prev) => [{ id: `tsk-${prev.length + 1}-${Date.now().toString().slice(-3)}`, col: 0, title, tag: "queued" }, ...prev]);
-                    pushTicker(`Added Kanban task: "${title}"`);
+                  activeRepo={activeRepo}
+                  onClearRepoScope={() => setActiveRepo("all")}
+                  onAddTask={(title, priority) => {
+                    setTasks((prev) => [
+                      {
+                        id: `tsk-${prev.length + 1}-${Date.now().toString().slice(-3)}`,
+                        col: 0,
+                        title,
+                        tag: "queued",
+                        repo: activeRepo === "all" ? "stage-floor" : activeRepo,
+                        priority
+                      },
+                      ...prev
+                    ]);
+                    pushTicker(`Added Kanban task [${priority}]: "${title}"`);
+                  }}
+                  onEditTask={(id, title) => {
+                    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, title } : t)));
+                    showToast(`[ok] updated ${id}`);
+                  }}
+                  onCyclePriority={(id) => {
+                    const order: Array<"p0" | "p1" | "p2"> = ["p0", "p1", "p2"];
+                    setTasks((prev) =>
+                      prev.map((t) => {
+                        if (t.id !== id) return t;
+                        const next = order[(order.indexOf(t.priority ?? "p1") + 1) % order.length];
+                        return { ...t, priority: next };
+                      })
+                    );
+                  }}
+                  onDeleteTask={(id) => {
+                    setTasks((prev) => prev.filter((t) => t.id !== id));
+                    showToast(`[ok] removed ${id}`);
+                  }}
+                  onToggleArchiveTask={(id) => {
+                    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, archived: !t.archived } : t)));
                   }}
                   onAdvanceTask={(id) =>
                     setTasks((prev) =>
@@ -862,6 +1038,14 @@ export default function App() {
                   }}
                   onDirectorAssignTask={(task) => {
                     void sendAgentTurn("ORCH-01", `move task ${task.id} to worktree`, { stayOnPage: true });
+                  }}
+                  onJumpToThread={(agentId) => {
+                    setSelectedId(agentId);
+                    setPage("thread");
+                  }}
+                  onJumpToDiff={(agentId) => {
+                    setSelectedId(agentId);
+                    setPage("diffs");
                   }}
                 />
               )}
@@ -889,6 +1073,32 @@ export default function App() {
                   onRunAutomation={(a) => showToast(`[ok] triggered ${a.name} -> ${a.route}`)}
                 />
               )}
+
+              {page === "settings" && (
+                <SettingsView
+                  settings={settings}
+                  repos={repos}
+                  providers={providers}
+                  isLight={isLight}
+                  onUpdateSettings={(next) => {
+                    setSettings(next);
+                    setSoundOn(next.soundCuesEnabled);
+                    setWorldId(next.defaultWorldId);
+                    setComposerPerm(next.defaultPermissionMode);
+                    setComposerWt(next.defaultWorktreeIsolated);
+                  }}
+                  onToggleTheme={(nextLight) => setTheme(nextLight ? "light" : "dark")}
+                  onConnectProfile={(prof) => handleSelectProfile(prof)}
+                  onRequestResetWorkspace={() =>
+                    setDestructive({
+                      title: "RESET LOCAL WORKSPACE STATE?",
+                      body: "Clears persisted Kanban tasks, Hive Memory facts, custom server profiles, spawned bays, and Settings back to studio defaults.",
+                      confirmLabel: "Reset Workspace",
+                      onConfirm: resetDemoWorkspace
+                    })
+                  }
+                />
+              )}
             </main>
           </>
         ) : (
@@ -897,13 +1107,16 @@ export default function App() {
             <div className="split-left">
               <StudioFloorCanvas
                 ref={floorRef}
-                agents={agents}
+                agents={floorAgents}
                 pendingGates={gates}
                 selectedId={selectedId}
+                activeRepo={activeRepo}
+                otherRepoGateCount={otherRepoGateCount}
                 worldId={worldId}
                 isLight={isLight}
                 soundOn={soundOn}
                 onSelectAgent={setSelectedId}
+                onSwitchToHq={() => setActiveRepo("all")}
                 onResolveGate={(id, d, always) => handleResolveGate(id, d, always)}
                 onOpenInbox={() => {
                   setLayout("studio");
@@ -1014,6 +1227,11 @@ export default function App() {
                               <span className="mute">{t.timestamp}</span>
                             </div>
                             <div style={{ whiteSpace: "pre-line" }}>{t.text}</div>
+                            {t.attachments && t.attachments.length > 0 && (
+                              <div style={{ marginTop: 6 }}>
+                                <AttachmentTray attachments={t.attachments} />
+                              </div>
+                            )}
                           </div>
                         ))
                       )}
@@ -1059,32 +1277,69 @@ export default function App() {
                 )}
               </div>
               <form
+                className={composerDrag ? "is-drop-active" : undefined}
                 style={{ padding: 10, borderTop: "1px solid var(--rfs-line)", display: "grid", gap: 7 }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setComposerDrag(true);
+                }}
+                onDragLeave={() => setComposerDrag(false)}
+                onDrop={async (e) => {
+                  e.preventDefault();
+                  setComposerDrag(false);
+                  if (!e.dataTransfer.files?.length) return;
+                  const { attachments, rejected } = await readFilesAsAttachments(e.dataTransfer.files, composerAtts.length);
+                  if (attachments.length > 0) setComposerAtts((prev) => [...prev, ...attachments]);
+                  if (rejected.length > 0) showToast(`[!] skipped: ${rejected.join(", ")}`);
+                }}
                 onSubmit={async (e) => {
                   e.preventDefault();
                   const v = composerText.trim();
-                  if (!v) return;
-                  const ok = await sendAgentTurn(selectedAgent.id, v, { stayOnPage: true });
+                  if (!v && composerAtts.length === 0) return;
+                  const ok = await sendAgentTurn(selectedAgent.id, v || `Attached ${composerAtts.length} file(s)`, {
+                    stayOnPage: true,
+                    attachments: composerAtts
+                  });
                   if (!ok) return;
                   setComposerText("");
+                  setComposerAtts([]);
                 }}
               >
+                <AttachmentTray
+                  attachments={composerAtts}
+                  onRemove={(id) => setComposerAtts((prev) => prev.filter((a) => a.id !== id))}
+                />
                 <textarea
                   className="rfs-input"
                   rows={2}
                   value={composerText}
                   onChange={(e) => setComposerText(e.target.value)}
+                  onPaste={(e) =>
+                    void handleClipboardFiles(
+                      e,
+                      composerAtts.length,
+                      (items) => setComposerAtts((prev) => [...prev, ...items]),
+                      showToast
+                    )
+                  }
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
                       e.preventDefault();
                       e.currentTarget.form?.requestSubmit();
                     }
                   }}
-                  placeholder={`Queue message for ${selectedAgent.name}...`}
+                  placeholder={`Queue message for ${selectedAgent.name} (Ctrl+V to paste screenshot)...`}
                 />
                 <div className="row" style={{ justifyContent: "space-between" }}>
                   <span className="mono mute" style={{ fontSize: 11 }}>ctx {selectedAgent.ctxPct}%</span>
-                  <button className="rfs-btn rfs-btn-beacon" type="submit">Send -&gt;</button>
+                  <div className="row" style={{ gap: 6 }}>
+                    <AttachButton
+                      currentCount={composerAtts.length}
+                      onAdd={(items) => setComposerAtts((prev) => [...prev, ...items])}
+                      onToast={showToast}
+                    />
+                    <button className="rfs-btn rfs-btn-beacon" type="submit">Send -&gt;</button>
+                  </div>
                 </div>
               </form>
             </aside>

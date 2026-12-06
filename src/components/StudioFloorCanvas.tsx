@@ -96,10 +96,13 @@ interface Props {
   agents: FloorAgent[];
   pendingGates?: ApprovalGate[];
   selectedId: string;
+  activeRepo?: string | "all";
+  otherRepoGateCount?: number;
   worldId: WorldId;
   isLight: boolean;
   soundOn: boolean;
   onSelectAgent: (id: string) => void;
+  onSwitchToHq?: () => void;
   onResolveGate?: (gateId: string, decision: "approved" | "denied", always?: boolean) => Promise<boolean> | boolean | void;
   onOpenInbox?: () => void;
   onFloorEvent?: (text: string) => void;
@@ -121,10 +124,13 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     agents,
     pendingGates = [],
     selectedId,
+    activeRepo = "all",
+    otherRepoGateCount = 0,
     worldId,
     isLight,
     soundOn,
     onSelectAgent,
+    onSwitchToHq,
     onResolveGate,
     onOpenInbox,
     onFloorEvent,
@@ -607,7 +613,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       renderables.push({
         y: 54,
         draw: () => {
-          drawExecChairBehind(ctx, 62, 62, p);
+          drawExecChairBehind(ctx, 68, 62, p);
           if (dirMeta && dirSim && dirSim.seated) {
             drawTallCrewSprite(ctx, {
               x: dirSim.x,
@@ -1071,6 +1077,33 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
 
   return (
     <div className="floor-bezel">
+      {activeRepo !== "all" && (
+        <div className="suite-bar">
+          <div className="row" style={{ gap: 7 }}>
+            <span className="rfs-badge b-beacon"><span className="k">[suite]</span> {activeRepo}</span>
+            <span className="mono mute" style={{ fontSize: 11 }}>
+              Scoped floor · {agents.length} active bay{agents.length === 1 ? "" : "s"}
+            </span>
+          </div>
+          <div className="row" style={{ gap: 6 }}>
+            {otherRepoGateCount > 0 && (
+              <button
+                type="button"
+                className="rfs-btn"
+                style={{ padding: "2px 7px", fontSize: 10, borderColor: "var(--rfs-warn)", color: "var(--rfs-warn)" }}
+                onClick={onOpenInbox}
+              >
+                [!] {otherRepoGateCount} gate{otherRepoGateCount > 1 ? "s" : ""} in other repos
+              </button>
+            )}
+            {onSwitchToHq && (
+              <button type="button" className="rfs-btn rfs-btn-outline" style={{ padding: "2px 8px", fontSize: 11 }} onClick={onSwitchToHq}>
+                &lt;- HQ (All Repos)
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       <div className="canvas-box">
         <canvas
           ref={canvasRef}

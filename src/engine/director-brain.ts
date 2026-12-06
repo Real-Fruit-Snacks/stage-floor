@@ -19,7 +19,8 @@ export type StudioPageId =
   | "routing"
   | "tasks"
   | "memory"
-  | "mcp";
+  | "mcp"
+  | "settings";
 
 export interface StudioSnapshot {
   agents: FloorAgent[];

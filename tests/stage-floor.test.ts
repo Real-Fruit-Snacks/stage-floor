@@ -28,6 +28,14 @@ import {
   INITIAL_TIERS
 } from "../src/transport/mock-adapter.ts";
 import { planDirectorTurn, resolveProviderForTier } from "../src/engine/director-brain.ts";
+import {
+  clearPersistedWorkspace,
+  DEFAULT_SETTINGS,
+  formatBytes,
+  loadPersistedWorkspace,
+  readFilesAsAttachments,
+  savePersistedWorkspace
+} from "../src/engine/persistence.ts";
 import { T3CodeTransport } from "../src/transport/t3code-adapter.ts";
 import type { TransportEvent } from "../src/transport/types.ts";
 
@@ -433,4 +441,49 @@ test("Director brain operates Kanban, Routing failover, Hive Memory, Approvals t
   assert.ok(diffs.effects.some((e) => e.type === "navigate" && e.page === "diffs"));
   const sitrep = planDirectorTurn("studio status standup", snap);
   assert.ok(sitrep.effects.some((e) => e.type === "floor_action" && e.kind === "huddle"));
+});
+
+test("Workspace persistence round-trips tasks, facts, settings & attachments enforce size/count limits", async () => {
+  const map = new Map<string, string>();
+  const memStorage = {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      map.set(k, v);
+    },
+    removeItem: (k: string) => {
+      map.delete(k);
+    }
+  };
+
+  assert.equal(loadPersistedWorkspace(memStorage), null);
+  const saved = savePersistedWorkspace(
+    {
+      tasks: INITIAL_TASKS,
+      facts: INITIAL_FACTS,
+      settings: { ...DEFAULT_SETTINGS, defaultWorldId: "bridge", soundCuesEnabled: true }
+    },
+    memStorage
+  );
+  assert.equal(saved, true);
+
+  const loaded = loadPersistedWorkspace(memStorage);
+  assert.ok(loaded);
+  assert.equal(loaded!.tasks?.length, INITIAL_TASKS.length);
+  assert.equal(loaded!.settings?.defaultWorldId, "bridge");
+  assert.equal(loaded!.settings?.soundCuesEnabled, true);
+
+  clearPersistedWorkspace(memStorage);
+  assert.equal(loadPersistedWorkspace(memStorage), null);
+
+  assert.equal(formatBytes(512), "512 B");
+  assert.equal(formatBytes(2048), "2.0 KB");
+  assert.equal(formatBytes(2 * 1024 * 1024), "2.0 MB");
+
+  // Attachment helper enforces maxFiles and maxBytes cleanly
+  const fSmall = { name: "screen.png", type: "image/png", size: 1200 } as unknown as File;
+  const fHuge = { name: "huge.bin", type: "application/octet-stream", size: 10 * 1024 * 1024 } as unknown as File;
+  const res = await readFilesAsAttachments([fSmall, fHuge, fSmall, fSmall], 2, 4, 4 * 1024 * 1024);
+  assert.equal(res.attachments.length, 2, "Must stop at maxFiles=4 when existingCount=2");
+  assert.ok(res.rejected.some((r) => r.includes("huge.bin")), "Must reject oversized file");
+  assert.ok(res.rejected.some((r) => r.includes("max 4")), "Must reject files past max count");
 });

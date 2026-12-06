@@ -11,7 +11,8 @@ import type {
   RoleTier,
   StageTransport,
   ThreadTurn,
-  TransportEvent
+  TransportEvent,
+  TurnAttachment
 } from "./types";
 
 export const INITIAL_AGENTS: FloorAgent[] = [
@@ -36,7 +37,7 @@ export const INITIAL_AGENTS: FloorAgent[] = [
     state: "typing",
     bubble: "routing 4 trees",
     seatType: "behind-desk",
-    seatX: 62,
+    seatX: 68,
     seatY: 58,
     exitX: 28,
     exitY: 92,
@@ -469,11 +470,11 @@ export const INITIAL_TIERS: RoleTier[] = [
 ];
 
 export const INITIAL_TASKS: KanbanTask[] = [
-  { id: "tsk-1", col: 0, title: "Wire Tauri v2 global hotkey Ctrl+Shift+Space", tag: "capture" },
-  { id: "tsk-2", col: 0, title: "Add NetBird token header helper in Connect screen", tag: "net" },
-  { id: "tsk-3", col: 1, title: "Harden RFC 7636 PKCE verifier bounds", tag: "wt/auth-pkce", agentId: "CLAUDE-A" },
-  { id: "tsk-4", col: 1, title: "Integration suite for refresh replay", tag: "wt/test-suite", agentId: "CODEX-B" },
-  { id: "tsk-5", col: 2, title: "Compact 42 hive events into SQLite WAL", tag: "ready", agentId: "LOCAL-D" }
+  { id: "tsk-1", col: 0, title: "Wire Tauri v2 global hotkey Ctrl+Shift+Space", tag: "capture", repo: "stage-floor", priority: "p1" },
+  { id: "tsk-2", col: 0, title: "Add NetBird token header helper in Connect screen", tag: "net", repo: "stage-floor", priority: "p1" },
+  { id: "tsk-3", col: 1, title: "Harden RFC 7636 PKCE verifier bounds", tag: "wt/auth-pkce", agentId: "CLAUDE-A", repo: "stage-floor", priority: "p0" },
+  { id: "tsk-4", col: 1, title: "Integration suite for refresh replay", tag: "wt/test-suite", agentId: "CODEX-B", repo: "stage-floor", priority: "p1" },
+  { id: "tsk-5", col: 2, title: "Compact 42 hive events into SQLite WAL", tag: "ready", agentId: "LOCAL-D", repo: "t3-mcp-hive", priority: "p2" }
 ];
 
 export const INITIAL_FACTS: BlackboardFact[] = [
@@ -520,14 +521,20 @@ export class MockTransport implements StageTransport {
     this.emit({ type: "status", status: "disconnected" });
   }
 
-  async sendTurn(agentId: string, text: string, _opts?: { permissionMode?: PermissionMode; worktree?: boolean }): Promise<boolean> {
+  async sendTurn(
+    agentId: string,
+    text: string,
+    opts?: { permissionMode?: PermissionMode; worktree?: boolean; attachments?: TurnAttachment[] }
+  ): Promise<boolean> {
     const now = new Date().toTimeString().slice(0, 8);
+    const attachments = opts?.attachments && opts.attachments.length > 0 ? opts.attachments : undefined;
     this.emit({
       type: "turn_added",
-      turn: { id: `turn-${Date.now()}`, agentId, role: "operator", timestamp: now, text }
+      turn: { id: `turn-${Date.now()}`, agentId, role: "operator", timestamp: now, text, attachments }
     });
     this.emit({ type: "agent_bubble", agentId, bubble: text.slice(0, 22), state: "typing" });
-    this.emit({ type: "pty_chunk", agentId, chunk: `\r\n$ ${text}\r\n[ok] queued in ${agentId}\r\n` });
+    const attNote = attachments ? ` [+${attachments.length} file${attachments.length > 1 ? "s" : ""}]` : "";
+    this.emit({ type: "pty_chunk", agentId, chunk: `\r\n$ ${text}${attNote}\r\n[ok] queued in ${agentId}\r\n` });
     return true;
   }
 

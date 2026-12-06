@@ -1,17 +1,20 @@
 import { useState } from "react";
-import type { ApprovalGate, Checkpoint, FloorAgent, ThreadTurn } from "../transport/types";
+import type { ApprovalGate, Checkpoint, FloorAgent, ThreadTurn, TurnAttachment } from "../transport/types";
+import { AttachButton, AttachmentTray, handleClipboardFiles } from "./AttachmentStrip";
+import { readFilesAsAttachments } from "../engine/persistence";
 
 interface ThreadProps {
   agent: FloorAgent;
   turns: ThreadTurn[];
   checkpoints: Checkpoint[];
   pendingGates: ApprovalGate[];
-  onSendTurn: (text: string) => Promise<boolean> | boolean;
+  onSendTurn: (text: string, attachments?: TurnAttachment[]) => Promise<boolean> | boolean;
   onInterrupt: () => void;
   onRunInTerminal: (cmd: string) => void;
   onResolveGate: (gateId: string, decision: "approved" | "denied", always?: boolean) => void;
   onRequestRollback: (ckpt: Checkpoint) => void;
   onOpenDiffs: () => void;
+  onToast?: (msg: string) => void;
 }
 
 export function ThreadTimelineView({
@@ -24,9 +27,12 @@ export function ThreadTimelineView({
   onRunInTerminal,
   onResolveGate,
   onRequestRollback,
-  onOpenDiffs
+  onOpenDiffs,
+  onToast
 }: ThreadProps) {
   const [reply, setReply] = useState("");
+  const [replyAtts, setReplyAtts] = useState<TurnAttachment[]>([]);
+  const [dragOver, setDragOver] = useState(false);
   const agentTurns = turns.filter((t) => t.agentId === agent.id);
   const agentCkpts = checkpoints.filter((c) => c.agentId === agent.id);
   const activeGate = pendingGates.find((g) => g.agentId === agent.id && g.status === "pending");
@@ -81,6 +87,9 @@ export function ThreadTimelineView({
                     </span>
                   </div>
                   <div style={{ whiteSpace: "pre-line" }}>{t.text}</div>
+                  {t.attachments && t.attachments.length > 0 && (
+                    <AttachmentTray attachments={t.attachments} />
+                  )}
 
                   {t.thinking && (
                     <details style={{ background: "var(--rfs-code-bg)", border: "1px solid var(--rfs-line)", borderRadius: 5 }}>
@@ -171,26 +180,47 @@ export function ThreadTimelineView({
           )}
 
           <form
-            className="rfs-card"
+            className={`rfs-card ${dragOver ? "is-drop-active" : ""}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={async (e) => {
+              e.preventDefault();
+              setDragOver(false);
+              if (!e.dataTransfer.files?.length) return;
+              const { attachments, rejected } = await readFilesAsAttachments(e.dataTransfer.files, replyAtts.length);
+              if (attachments.length > 0) setReplyAtts((prev) => [...prev, ...attachments]);
+              if (rejected.length > 0) onToast?.(`[!] skipped: ${rejected.join(", ")}`);
+            }}
             onSubmit={async (e) => {
               e.preventDefault();
               const v = reply.trim();
-              if (!v) return;
-              const ok = await onSendTurn(v);
-              if (ok) setReply("");
+              if (!v && replyAtts.length === 0) return;
+              const ok = await onSendTurn(v || `Attached ${replyAtts.length} file(s)`, replyAtts);
+              if (ok) {
+                setReply("");
+                setReplyAtts([]);
+              }
             }}
           >
-            <div className="rfs-card-body row">
-              <input
-                className="rfs-input"
-                style={{ flex: 1 }}
-                value={reply}
-                onChange={(e) => setReply(e.target.value)}
-                placeholder={`Reply to ${agent.name} via t3code RPC...`}
-              />
-              <button className="rfs-btn rfs-btn-horizon" type="submit">
-                Send Turn -&gt;
-              </button>
+            <div className="rfs-card-body" style={{ display: "grid", gap: 8 }}>
+              <AttachmentTray attachments={replyAtts} onRemove={(id) => setReplyAtts((prev) => prev.filter((a) => a.id !== id))} />
+              <div className="row">
+                <input
+                  className="rfs-input"
+                  style={{ flex: 1 }}
+                  value={reply}
+                  onChange={(e) => setReply(e.target.value)}
+                  onPaste={(e) => void handleClipboardFiles(e, replyAtts.length, (items) => setReplyAtts((prev) => [...prev, ...items]), onToast)}
+                  placeholder={`Reply to ${agent.name} (Ctrl+V to paste screenshot, or drop files)...`}
+                />
+                <AttachButton currentCount={replyAtts.length} onAdd={(items) => setReplyAtts((prev) => [...prev, ...items])} onToast={onToast} />
+                <button className="rfs-btn rfs-btn-horizon" type="submit">
+                  Send Turn -&gt;
+                </button>
+              </div>
             </div>
           </form>
         </div>

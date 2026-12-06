@@ -1,4 +1,4 @@
-import type { PermissionMode, StageTransport, TransportEvent } from "./types";
+import type { PermissionMode, StageTransport, TransportEvent, TurnAttachment } from "./types";
 
 /**
  * Isolated WebSocket RPC transport adapter for a local or remote `t3code` server.
@@ -238,22 +238,30 @@ export class T3CodeTransport implements StageTransport {
   async sendTurn(
     agentId: string,
     text: string,
-    opts?: { permissionMode?: PermissionMode; worktree?: boolean }
+    opts?: { permissionMode?: PermissionMode; worktree?: boolean; attachments?: TurnAttachment[] }
   ): Promise<boolean> {
+    const attachments = opts?.attachments && opts.attachments.length > 0 ? opts.attachments : undefined;
     const sent = this.sendRpc("orchestration.sendTurn", {
       threadId: agentId,
       input: text,
       permissionMode: opts?.permissionMode ?? "supervised",
-      isolatedWorktree: opts?.worktree ?? true
+      isolatedWorktree: opts?.worktree ?? true,
+      attachments: attachments?.map((a) => ({
+        name: a.name,
+        mime: a.mime,
+        sizeBytes: a.sizeBytes,
+        dataUrl: a.dataUrl
+      }))
     });
     if (!sent) return false;
     const now = new Date().toTimeString().slice(0, 8);
     this.emit({
       type: "turn_added",
-      turn: { id: `turn-${Date.now()}`, agentId, role: "operator", timestamp: now, text }
+      turn: { id: `turn-${Date.now()}`, agentId, role: "operator", timestamp: now, text, attachments }
     });
     this.emit({ type: "agent_bubble", agentId, bubble: text.slice(0, 24), state: "typing" });
-    this.emit({ type: "pty_chunk", agentId, chunk: `\r\n$ ${text}\r\n[t3code] turn dispatched\r\n` });
+    const attNote = attachments ? ` [+${attachments.length} file${attachments.length > 1 ? "s" : ""}]` : "";
+    this.emit({ type: "pty_chunk", agentId, chunk: `\r\n$ ${text}${attNote}\r\n[t3code] turn dispatched\r\n` });
     return true;
   }
 

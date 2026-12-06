@@ -555,30 +555,50 @@ export function drawDirectorExecutiveDesk(
   ctx.fillStyle = p.deskHi; ctx.fillRect(x - hw + 1, y - 9, hw * 2 - 2, 2);
   ctx.fillStyle = p.deskFront; ctx.fillRect(x - hw + 1, y + 4, hw * 2 - 2, 7);
 
-  // Executive leather desk blotter, keyboard & animated mouse centered directly in front of Director (seatX=62)
-  const matX = x - 15;
+  // Executive leather desk blotter, keyboard & animated mouse centered directly in front of Director (seatX=68)
+  const matX = x - 9;
   ctx.fillStyle = p.light ? "#2C3542" : "#181C26";
-  ctx.fillRect(matX, y - 8, 17, 8);
+  ctx.fillRect(matX, y - 9, 18, 6);
   const { mx, my } = getMouseOffset(tSec, 0.3, active);
-  ctx.fillStyle = "#525B70"; ctx.fillRect(matX + 7, y - 5, 9, 2);
-  ctx.fillStyle = "#C5CEDB"; ctx.fillRect(matX + 2 + mx, y - 5 + my, 3, 2);
+  ctx.fillStyle = "#525B70"; ctx.fillRect(matX + 8, y - 7, 9, 2);
+  ctx.fillStyle = "#C5CEDB"; ctx.fillRect(matX + 2 + mx, y - 7 + my, 3, 2);
+
+  // Director's shoulder-connected arms resting cleanly on the rear blotter (above the low-profile monitors!)
+  if (seated && appearance) {
+    drawSouthDeskHands(ctx, matX, y - 1, appearance, state, 0.3, tSec);
+  }
+
+  // Centered low-profile rear-facing dual monitors on the front-center of the executive desk (y=67..74, clears face & hands!)
+  const monY = y - 5;
+  ctx.fillStyle = p.ao;
+  ctx.fillRect(x - 13, monY + 6, 27, 2);
+  // Dual VESA stand base
+  ctx.fillStyle = INK; ctx.fillRect(x - 4, monY + 5, 8, 3);
+  ctx.fillStyle = "#485266"; ctx.fillRect(x - 3, monY + 6, 6, 1);
+  // Left & Right low-profile aluminum monitor backs (13x6 each, centered at x=68)
+  const drawLowRearMon = (mx0: number, led: string) => {
+    ctx.fillStyle = INK; ctx.fillRect(mx0, monY, 13, 6);
+    ctx.fillStyle = p.light ? "#465162" : "#282E3C"; ctx.fillRect(mx0 + 1, monY + 1, 11, 4);
+    ctx.fillStyle = p.light ? "#697588" : "#454F64"; ctx.fillRect(mx0 + 1, monY + 1, 11, 1);
+    ctx.fillStyle = p.light ? "#303846" : "#1B202B"; ctx.fillRect(mx0 + 4, monY + 2, 5, 2);
+    ctx.fillStyle = active ? led : "#4A5163"; ctx.fillRect(mx0 + 6, monY + 3, 2, 1);
+  };
+  drawLowRearMon(x - 14, "#74B8E8");
+  drawLowRearMon(x + 1, "#F06E2B");
+  if (active) {
+    ctx.fillStyle = p.light ? "rgba(116,184,232,0.14)" : "rgba(116,184,232,0.16)";
+    ctx.fillRect(x - 13, monY - 1, 26, 1);
+  }
 
   // Brass/Beacon nameplate on front desk apron
   ctx.fillStyle = "#F06E2B"; ctx.fillRect(x - 10, y + 6, 20, 3);
   ctx.fillStyle = INK; ctx.fillRect(x - 8, y + 7, 16, 1);
 
-  // Rear-facing dual monitors on the right half (clears seated Director & blotter cleanly)
-  drawRearDualMonitors(ctx, x + 15, y - 13, active, p.light, tSec);
-
-  // Director's shoulder-connected arms resting cleanly on the blotter
-  if (seated && appearance) {
-    drawSouthDeskHands(ctx, matX, y, appearance, state, 0.3, tSec);
-  }
-
-  // VoIP desk phone & ceramic mug
+  // VoIP desk phone (left wing) & Beacon ceramic coffee mug (right wing)
   drawDeskPhone(ctx, x - hw + 2, y - 5, ringing, tSec);
-  ctx.fillStyle = INK; ctx.fillRect(x - hw + 11, y - 2, 4, 4);
-  ctx.fillStyle = "#F06E2B"; ctx.fillRect(x - hw + 12, y - 1, 2, 2);
+  ctx.fillStyle = INK; ctx.fillRect(x + hw - 7, y - 5, 5, 5);
+  ctx.fillStyle = "#E8ECF2"; ctx.fillRect(x + hw - 6, y - 4, 3, 3);
+  ctx.fillStyle = active ? "#F06E2B" : "#5A5D68"; ctx.fillRect(x + hw - 6, y - 4, 3, 1);
 }
 
 /** Front-desk Reception counter with slatted architectural front, glow accent, rear monitors & switchboard phone. */
