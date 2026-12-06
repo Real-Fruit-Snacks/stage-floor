@@ -573,16 +573,16 @@ export function drawDirectorExecutiveDesk(
   ctx.fillStyle = p.light ? "#2C3542" : "#181C26";
   ctx.fillRect(matX, y - 9, 18, 6);
   const { mx, my } = getMouseOffset(tSec, 0.3, active);
-  ctx.fillStyle = "#525B70"; ctx.fillRect(matX + 8, y - 7, 9, 2);
-  ctx.fillStyle = "#C5CEDB"; ctx.fillRect(matX + 2 + mx, y - 7 + my, 3, 2);
+  ctx.fillStyle = "#525B70"; ctx.fillRect(x - 1, y - 7, 9, 2);
+  ctx.fillStyle = "#C5CEDB"; ctx.fillRect(x - 5 + mx, y - 7 + my, 3, 2);
 
-  // Director's shoulder-connected arms resting cleanly on the rear blotter (above the low-profile monitors!)
+  // Director's bent-elbow shoulder-connected arms resting cleanly on the rear blotter (above the low-profile monitors!)
   if (seated && appearance) {
-    drawSouthDeskHands(ctx, matX, y - 1, appearance, state, 0.3, tSec);
+    drawSouthDeskHands(ctx, x, y, appearance, state, 0.3, tSec, -1);
   }
 
-  // Centered low-profile rear-facing dual monitors on the front-center of the executive desk (y=67..74, clears face & hands!)
-  const monY = y - 5;
+  // Centered low-profile rear-facing dual monitors on the front-center of the executive desk (y=68..74, clears face & hands!)
+  const monY = y - 4;
   ctx.fillStyle = p.ao;
   ctx.fillRect(x - 13, monY + 6, 27, 2);
   // Dual VESA stand base
@@ -651,19 +651,20 @@ export function drawReceptionDesk(
   ctx.fillRect(x - 18, y + 2, 36, 2);
 
   // Desk blotter, keyboard & animated mouse centered directly in front of Receptionist (seatX=391)
-  const matX = x - 16;
+  const seatX = 391;
+  const matX = seatX - 9;
   ctx.fillStyle = p.light ? "#2C3542" : "#181C26";
-  ctx.fillRect(matX, y - 8, 17, 7);
+  ctx.fillRect(matX, y - 8, 18, 7);
   const { mx, my } = getMouseOffset(tSec, 7.2, active);
-  ctx.fillStyle = "#525B70"; ctx.fillRect(matX + 7, y - 5, 9, 2);
-  ctx.fillStyle = "#C5CEDB"; ctx.fillRect(matX + 2 + mx, y - 5 + my, 3, 2);
+  ctx.fillStyle = "#525B70"; ctx.fillRect(seatX - 1, y - 5, 9, 2);
+  ctx.fillStyle = "#C5CEDB"; ctx.fillRect(seatX - 5 + mx, y - 5 + my, 3, 2);
 
   // Rear-facing dual monitors cleanly positioned on the right half (no overlap over hands!)
   drawRearDualMonitors(ctx, x + 17, y - 13, active, p.light, tSec);
 
-  // Receptionist's hands on keyboard & mouse cleanly unobstructed
+  // Receptionist's bent-elbow shoulder-connected arms resting cleanly on mouse & keyboard
   if (seated && appearance) {
-    drawSouthDeskHands(ctx, matX, y, appearance, state, 7.2, tSec);
+    drawSouthDeskHands(ctx, seatX, y, appearance, state, 7.2, tSec, 0);
   }
 
   // Multi-line switchboard VoIP phone (far left)
