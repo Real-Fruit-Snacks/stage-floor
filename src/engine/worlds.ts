@@ -753,15 +753,100 @@ export function drawStaticRoomBase(
     ctx.restore();
   });
 
-  // Director bookcase, framed art, wall clock housing
-  ctx.fillStyle = INK; ctx.fillRect(20, 16, 32, 20); ctx.fillStyle = p.confFront; ctx.fillRect(21, 17, 30, 18);
-  ["#74B8E8", "#F06E2B", "#3DDC97", "#E5E7EB", "#FFC247", "#1F547A"].forEach((c, i) => {
-    ctx.fillStyle = c; ctx.fillRect(23 + i * 4, 19, 3, 6); ctx.fillRect(23 + ((i + 2) % 6) * 4, 27, 3, 6);
-  });
-  ctx.fillStyle = INK; ctx.fillRect(62, 16, 24, 13); ctx.fillStyle = p.wallCap; ctx.fillRect(63, 17, 22, 11);
-  const ag = ctx.createLinearGradient(65, 19, 83, 26); ag.addColorStop(0, "#1F547A"); ag.addColorStop(1, "#F06E2B");
-  ctx.fillStyle = ag; ctx.fillRect(65, 19, 18, 7);
-  ctx.fillStyle = INK; ctx.fillRect(98, 16, 10, 10); ctx.fillStyle = "#F06E2B"; ctx.fillRect(99, 17, 8, 8); ctx.fillStyle = "#FFF"; ctx.fillRect(100, 18, 6, 6);
+  // Handcrafted executive walnut bookcase (x=18..54, y=14..38) with recessed cavities, varied volumes, plant & credenza base
+  ctx.fillStyle = p.ao;
+  ctx.fillRect(19, 37, 36, 3); // floor contact shadow
+  ctx.fillStyle = INK;
+  ctx.fillRect(18, 14, 36, 24);
+  // Warm walnut outer frame + top crown highlight
+  ctx.fillStyle = p.deskTop;
+  ctx.fillRect(19, 15, 34, 22);
+  ctx.fillStyle = p.deskHi;
+  ctx.fillRect(19, 15, 34, 1); // crown molding highlight
+  ctx.fillStyle = p.deskFront;
+  ctx.fillRect(19, 31, 34, 6); // lower credenza cabinet plinth
+
+  // Two deep recessed shelf cavities (real depth instead of flat brown)
+  ctx.fillStyle = p.light ? "#2B221B" : "#15110E";
+  ctx.fillRect(21, 17, 30, 6); // top shelf bay (y=17..22)
+  ctx.fillRect(21, 24, 30, 6); // middle shelf bay (y=24..29)
+  // Shelf wooden lip highlights & underside shadows
+  ctx.fillStyle = p.deskHi;
+  ctx.fillRect(21, 23, 30, 1);
+  ctx.fillRect(21, 30, 30, 1);
+  ctx.fillStyle = "rgba(0,0,0,0.35)";
+  ctx.fillRect(21, 17, 30, 1);
+  ctx.fillRect(21, 24, 30, 1);
+
+  // Top shelf: varied-height reference hardcovers + leaning terracotta volume + mini ceramic potted plant
+  // Book 1 (tall navy hardcover with gold band)
+  ctx.fillStyle = "#1F547A"; ctx.fillRect(22, 17, 3, 6);
+  ctx.fillStyle = "#4886B4"; ctx.fillRect(22, 17, 1, 6);
+  ctx.fillStyle = "#E2B76B"; ctx.fillRect(22, 19, 3, 1);
+  // Book 2 (shorter burgundy cloth book)
+  ctx.fillStyle = "#7E2C36"; ctx.fillRect(25, 18, 2, 5);
+  ctx.fillStyle = "#A94450"; ctx.fillRect(25, 18, 1, 5);
+  // Book 3 (tall charcoal architecture monograph with cream spine tag)
+  ctx.fillStyle = "#363E4E"; ctx.fillRect(28, 17, 3, 6);
+  ctx.fillStyle = "#525D72"; ctx.fillRect(28, 17, 1, 6);
+  ctx.fillStyle = "#E8ECF2"; ctx.fillRect(29, 18, 1, 2);
+  // Book 4 (angled leaning terracotta volume)
+  ctx.fillStyle = "#C25322";
+  ctx.fillRect(32, 21, 2, 2);
+  ctx.fillRect(33, 19, 2, 2);
+  ctx.fillRect(34, 18, 2, 1);
+  // Brass bookend + tiny ceramic shelf plant on right side of top shelf
+  ctx.fillStyle = "#D4A455"; ctx.fillRect(40, 20, 1, 3);
+  ctx.fillStyle = "#D8DEE8"; ctx.fillRect(43, 21, 4, 2); // white ceramic planter
+  ctx.fillStyle = "#9BA6B6"; ctx.fillRect(46, 21, 1, 2);
+  ctx.fillStyle = "#1E7854"; ctx.fillRect(42, 19, 6, 2); // foliage
+  ctx.fillStyle = "#43B986"; ctx.fillRect(43, 18, 4, 2);
+  ctx.fillStyle = "#76DFB1"; ctx.fillRect(44, 18, 2, 1);
+
+  // Middle shelf: horizontal stacked design folios + studio desk object + tight manual row
+  // Horizontal folio stack (left)
+  ctx.fillStyle = "#1F547A"; ctx.fillRect(22, 28, 8, 2);
+  ctx.fillStyle = "#DCE3EC"; ctx.fillRect(23, 26, 7, 2);
+  ctx.fillStyle = "#F06E2B"; ctx.fillRect(23, 26, 2, 2);
+  // Brushed aluminum studio cube / clock trophy (center)
+  ctx.fillStyle = "#5E6B7E"; ctx.fillRect(33, 27, 4, 3);
+  ctx.fillStyle = "#98A5B8"; ctx.fillRect(33, 27, 4, 1);
+  ctx.fillStyle = "#F06E2B"; ctx.fillRect(35, 28, 1, 1);
+  // 4 varied-height technical manuals (right)
+  ctx.fillStyle = "#465468"; ctx.fillRect(40, 24, 2, 6);
+  ctx.fillStyle = "#2A6B7C"; ctx.fillRect(42, 25, 2, 5);
+  ctx.fillStyle = "#C29B6A"; ctx.fillRect(45, 24, 3, 6);
+  ctx.fillStyle = "#E6C79C"; ctx.fillRect(45, 24, 1, 6);
+  ctx.fillStyle = "#B84718"; ctx.fillRect(48, 25, 2, 5);
+
+  // Lower walnut credenza doors + brushed-brass cabinet pulls
+  ctx.fillStyle = INK;
+  ctx.fillRect(36, 32, 1, 4); // center door seam
+  ctx.fillStyle = "rgba(0,0,0,0.22)";
+  ctx.fillRect(21, 32, 14, 4);
+  ctx.fillRect(38, 32, 13, 4);
+  ctx.fillStyle = "#D4A455"; // brass pulls
+  ctx.fillRect(33, 33, 1, 2);
+  ctx.fillRect(39, 33, 1, 2);
+
+  // Gallery-matted Cyclorama Dawn framed print (x=61..87, y=15..29)
+  ctx.fillStyle = p.ao; ctx.fillRect(62, 29, 26, 2);
+  ctx.fillStyle = INK; ctx.fillRect(61, 15, 26, 14);
+  ctx.fillStyle = p.light ? "#4E5868" : "#2D3340"; ctx.fillRect(62, 16, 24, 12);
+  ctx.fillStyle = "#E8EDF3"; ctx.fillRect(63, 17, 22, 10); // gallery mat
+  const ag = ctx.createLinearGradient(65, 19, 83, 25);
+  ag.addColorStop(0, "#18496B");
+  ag.addColorStop(0.55, "#4E7894");
+  ag.addColorStop(1, "#F06E2B");
+  ctx.fillStyle = ag; ctx.fillRect(65, 19, 18, 6);
+  ctx.fillStyle = "rgba(255,255,255,0.22)"; ctx.fillRect(66, 19, 5, 1);
+
+  // Architectural wall clock housing (centered at 103, 21)
+  ctx.fillStyle = p.ao; ctx.fillRect(99, 26, 10, 2);
+  ctx.fillStyle = INK; ctx.fillRect(98, 16, 10, 10);
+  ctx.fillStyle = "#2E3544"; ctx.fillRect(99, 17, 8, 8);
+  ctx.fillStyle = "#F06E2B"; ctx.fillRect(99, 17, 8, 1); // subtle top beacon accent
+  ctx.fillStyle = "#F4F7FA"; ctx.fillRect(100, 18, 6, 6);
 
   // Partition walls (vertical walls first, then horizontal walls cleanly over T-junctions, then doorway jambs!)
   WALLS.filter((w) => w.draw && w.orientation === "vertical").forEach((w) => drawVerticalWall(ctx, w.x, w.y, w.w, w.h, p));
@@ -937,9 +1022,11 @@ export function drawStaticRoomBase(
 
 /** Lightweight per-frame animated details over the cached static room layer (clock, rack LEDs, cooler bubble). */
 export function drawStaticRoomAnimations(ctx: CanvasRenderingContext2D, p: WorldThemePalette, tSec: number) {
-  // Wall clock ticking hand
-  ctx.fillStyle = "#FFF"; ctx.fillRect(100, 18, 6, 6);
+  // Wall clock ticking hand + crisp center pin
+  ctx.fillStyle = "#F4F7FA"; ctx.fillRect(100, 18, 6, 6);
+  ctx.fillStyle = "#94A3B8"; ctx.fillRect(102, 18, 2, 1); ctx.fillRect(105, 20, 1, 2);
   ctx.fillStyle = INK; ctx.fillRect(102, 19, 1, 2); ctx.fillRect(102, 21, Math.floor(tSec) % 2 ? 3 : 2, 1);
+  ctx.fillStyle = "#F06E2B"; ctx.fillRect(102, 21, 1, 1);
 
   // Blinking server rack status LEDs
   [350, 378, 406].forEach((rx, idx) => {
