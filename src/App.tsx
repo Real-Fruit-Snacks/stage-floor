@@ -664,11 +664,10 @@ export default function App() {
 
   const enterRepoSuite = (repo: string) => {
     setActiveRepo(repo);
-    if (selectedId !== "ORCH-01") {
+    if (selectedId && selectedId !== "ORCH-01") {
       const cur = agents.find((a) => a.id === selectedId);
       if (!cur || cur.repo !== repo) {
-        const firstInRepo = agents.find((a) => a.repo === repo);
-        if (firstInRepo) setSelectedId(firstInRepo.id);
+        setSelectedId(null);
       }
     }
     if (layout === "studio" && page !== "floor" && page !== "tasks") {
