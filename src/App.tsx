@@ -1086,38 +1086,35 @@ export default function App() {
                       attachments={composerAtts}
                       onRemove={(id) => setComposerAtts((prev) => prev.filter((a) => a.id !== id))}
                     />
-                    <textarea
-                      className="composer-input"
-                      rows={2}
-                      value={composerText}
-                      onChange={(e) => setComposerText(e.target.value)}
-                      onPaste={(e) =>
-                        void handleClipboardFiles(
-                          e,
-                          composerAtts.length,
-                          (items) => setComposerAtts((prev) => [...prev, ...items]),
-                          showToast
-                        )
-                      }
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
-                          e.preventDefault();
-                          e.currentTarget.form?.requestSubmit();
+                    <div className="row" style={{ alignItems: "flex-end", gap: 8, flexWrap: "nowrap" }}>
+                      <textarea
+                        className="composer-input"
+                        style={{ flex: 1, minHeight: 36 }}
+                        rows={1}
+                        value={composerText}
+                        onChange={(e) => setComposerText(e.target.value)}
+                        onPaste={(e) =>
+                          void handleClipboardFiles(
+                            e,
+                            composerAtts.length,
+                            (items) => setComposerAtts((prev) => [...prev, ...items]),
+                            showToast
+                          )
                         }
-                      }}
-                      placeholder={
-                        selectedAgent.id === "ORCH-01"
-                          ? 'Ask Director (ORCH-01) — e.g. "triage kanban", "add task: ...", "pin fact: ...", "check approvals", or Ctrl+V paste a screenshot...'
-                          : `Send turn to ${selectedAgent.name} via t3code RPC (Ctrl+V to paste screenshot or drop files)...`
-                      }
-                    />
-                    <div className="row" style={{ justifyContent: "space-between", paddingTop: 6, borderTop: "1px solid var(--rfs-line)" }}>
-                      <span className="mono mute" style={{ fontSize: 11 }}>
-                        orchestration.sendTurn · {selectedAgent.worktree}
-                        <span className="touch-hide"> · hover any employee for Baseball Card</span>
-                      </span>
-                      <button className="rfs-btn rfs-btn-horizon" type="submit">
-                        Send Turn -&gt;
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+                            e.preventDefault();
+                            e.currentTarget.form?.requestSubmit();
+                          }
+                        }}
+                        placeholder={
+                          selectedAgent.id === "ORCH-01"
+                            ? 'Ask Director — "triage kanban", "add task: ...", "pin fact: ...", "check approvals"...'
+                            : `Message ${selectedAgent.name} (${selectedAgent.worktree}) — Enter to send, Ctrl+V to paste image...`
+                        }
+                      />
+                      <button className="rfs-btn rfs-btn-horizon" type="submit" style={{ flexShrink: 0 }}>
+                        Send -&gt;
                       </button>
                     </div>
                   </form>

@@ -237,7 +237,7 @@
 
 /* 2D Studio Floor Bezel & Baseball Card */
 .floor-bezel {
-  width: min(1140px, 100%, calc((100dvh - 238px) * 480 / 272));
+  width: min(1140px, 100%, calc((100dvh - 196px) * 480 / 272));
   max-width: 100%;
   background: var(--rfs-stage-mat);
   border: 2px solid var(--rfs-canvas-bezel);
@@ -373,7 +373,7 @@
 
 /* Floating Composer */
 .composer-card {
-  width: min(1140px, 100%, calc((100dvh - 238px) * 480 / 272));
+  width: min(1140px, 100%, calc((100dvh - 196px) * 480 / 272));
   max-width: 100%;
   background: var(--rfs-surface);
   border: 1px solid var(--rfs-line);
