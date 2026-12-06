@@ -7,6 +7,8 @@ export interface ShortcutContext {
   shiftKey: boolean;
   inEditable: boolean;
   modalOpen: boolean;
+  paletteOpen?: boolean;
+  captureOpen?: boolean;
 }
 
 export type ShortcutAction =
@@ -16,12 +18,14 @@ export type ShortcutAction =
   | { type: "focus-bay"; index: number }
   | null;
 
-/** Pure global keyboard shortcut resolver (tested directly to prevent approval/tab-switch regressions). */
+/** Pure global keyboard shortcut resolver (tested directly to prevent approval/tab-switch/modal-stacking regressions). */
 export function resolveGlobalShortcut(ctx: ShortcutContext): ShortcutAction {
   if ((ctx.ctrlKey || ctx.metaKey) && ctx.key.toLowerCase() === "k") {
+    if (ctx.modalOpen && !ctx.paletteOpen) return null;
     return { type: "palette" };
   }
   if ((ctx.ctrlKey || ctx.metaKey) && ctx.shiftKey && ctx.code === "Space") {
+    if (ctx.modalOpen && !ctx.captureOpen) return null;
     return { type: "capture" };
   }
   if (ctx.inEditable || ctx.modalOpen) {
@@ -34,6 +38,38 @@ export function resolveGlobalShortcut(ctx: ShortcutContext): ShortcutAction {
     return { type: "focus-bay", index: Number(ctx.key) - 1 };
   }
   return null;
+}
+
+/** Strips ANSI/VT100 escape sequences (CSI, OSC, SS3, 2-byte ESC) and parses xterm input chunks into buffer edits and submitted commands. */
+export function processTerminalChunk(
+  currentBuf: string,
+  chunk: string
+): { nextBuf: string; submitted: string[]; echo: string } {
+  // Remove CSI (\x1b[...), OSC (\x1b]...), SS3 (\x1bO.), and 2-byte ESC sequences before character handling
+  const clean = chunk
+    .replace(/\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|O[A-Za-z]|.)/g, "")
+    .replace(/\r\n/g, "\n");
+  let buf = currentBuf;
+  const submitted: string[] = [];
+  let echo = "";
+
+  for (const ch of clean) {
+    if (ch === "\r" || ch === "\n") {
+      const trimmed = buf.trim();
+      if (trimmed) submitted.push(trimmed);
+      buf = "";
+    } else if (ch === "\x7f" || ch === "\b") {
+      if (buf.length > 0) {
+        buf = buf.slice(0, -1);
+        if (submitted.length === 0) echo += "\b \b";
+      }
+    } else if (ch >= " ") {
+      buf += ch;
+      if (submitted.length === 0) echo += ch;
+    }
+  }
+
+  return { nextBuf: buf, submitted, echo };
 }
 
 /** Computes new lines to append to xterm using a monotonic total counter so rolling 400-line caps never freeze output. */

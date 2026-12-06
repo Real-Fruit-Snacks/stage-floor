@@ -519,11 +519,11 @@ export function drawBullpenDesk(
   ctx.fillStyle = "#8C95AA";
   ctx.fillRect(d.x - 10, d.y, 9, 1);
 
-  // Mousepad + animated moving wireless mouse (right of keyboard)
-  ctx.fillStyle = "#12151E"; ctx.fillRect(d.x + 6, d.y - 4, 8, 6);
-  ctx.fillStyle = INK; ctx.fillRect(d.x + 8 + mx, d.y - 3 + my, 4, 5);
+  // Mousepad + animated moving wireless mouse (right of keyboard, aligned under shifted right hand)
+  ctx.fillStyle = "#12151E"; ctx.fillRect(d.x + 5, d.y - 4, 8, 6);
+  ctx.fillStyle = INK; ctx.fillRect(d.x + 6 + mx, d.y - 3 + my, 4, 5);
   ctx.fillStyle = active ? "#DCE3EE" : "#7E869A";
-  ctx.fillRect(d.x + 9 + mx, d.y - 2 + my, 2, 3);
+  ctx.fillRect(d.x + 7 + mx, d.y - 2 + my, 2, 3);
 
   // Coffee mug (left edge)
   ctx.fillStyle = INK; ctx.fillRect(d.x - hw + 3, d.y - 4, 5, 5);

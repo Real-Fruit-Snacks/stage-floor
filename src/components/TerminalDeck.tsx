@@ -3,13 +3,13 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import type { FloorAgent } from "../transport/types";
-import { getPendingPtyLines } from "../engine/shortcuts";
+import { getPendingPtyLines, processTerminalChunk } from "../engine/shortcuts";
 
 interface Props {
   agents: FloorAgent[];
   selectedId: string;
   isLight: boolean;
-  onSendCommand: (agentId: string, cmd: string) => void;
+  onSendCommand: (agentId: string, cmd: string) => Promise<boolean>;
   onFeedToThread: (agentId: string, snippet: string) => void;
 }
 
@@ -21,7 +21,7 @@ function XtermPane({
 }: {
   agent: FloorAgent;
   isLight: boolean;
-  onSendCommand: (cmd: string) => void;
+  onSendCommand: (cmd: string) => Promise<boolean>;
   onFeedToThread: (snippet: string) => void;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -48,30 +48,40 @@ function XtermPane({
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host);
+    lineBufRef.current = "";
     agent.ptyLog.forEach((line) => term.writeln(line));
     lastLogLen.current = Math.max(agent.ptyTotal ?? 0, agent.ptyLog.length);
     termRef.current = term;
 
     const dataSub = term.onData((chunk) => {
-      for (const ch of chunk) {
-        if (ch === "\r" || ch === "\n") {
-          const line = lineBufRef.current.trim();
-          // Erase local echo line before transport appends canonical `$ <line>` output (prevents double-echo)
-          if (lineBufRef.current.length > 0) {
-            term.write("\r\x1b[2K");
-          }
-          lineBufRef.current = "";
-          if (line) onSendRef.current(line);
-        } else if (ch === "\x7f") {
-          if (lineBufRef.current.length > 0) {
-            lineBufRef.current = lineBufRef.current.slice(0, -1);
-            term.write("\b \b");
-          }
-        } else if (ch >= " ") {
-          lineBufRef.current += ch;
-          term.write(ch);
-        }
+      const prevBuf = lineBufRef.current;
+      const parsed = processTerminalChunk(prevBuf, chunk);
+      if (parsed.submitted.length === 0) {
+        lineBufRef.current = parsed.nextBuf;
+        if (parsed.echo) term.write(parsed.echo);
+        return;
       }
+      if (parsed.submitted.length === 1 && !parsed.nextBuf) {
+        const line = parsed.submitted[0];
+        void onSendRef.current(line).then((ok) => {
+          if (disposed || !ok) return;
+          // Erase local echo line before transport appends canonical `$ <line>` output (prevents double-echo)
+          if (prevBuf.length > 0) term.write("\r\x1b[2K");
+          if (lineBufRef.current === prevBuf) lineBufRef.current = "";
+        });
+        return;
+      }
+      void (async () => {
+        let anySent = false;
+        for (const line of parsed.submitted) {
+          const ok = await onSendRef.current(line);
+          if (ok) anySent = true;
+        }
+        if (disposed || !anySent) return;
+        if (prevBuf.length > 0) term.write("\r\x1b[2K");
+        lineBufRef.current = parsed.nextBuf;
+        if (parsed.nextBuf) term.write(parsed.nextBuf);
+      })();
     });
 
     const safeFit = () => {
@@ -152,12 +162,12 @@ function XtermPane({
       <form
         className="row"
         style={{ padding: "8px 10px", borderTop: "1px solid var(--rfs-line)", background: "var(--rfs-rail)" }}
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
           const trimmed = cmd.trim();
           if (!trimmed) return;
-          onSendCommand(trimmed);
-          setCmd("");
+          const ok = await onSendCommand(trimmed);
+          if (ok) setCmd("");
         }}
       >
         <span className="mono t-beacon">&gt;</span>
@@ -202,6 +212,7 @@ export function TerminalDeck({ agents, selectedId, isLight, onSendCommand, onFee
 
       <div className={split ? "two-col" : undefined}>
         <XtermPane
+          key={primary.id}
           agent={primary}
           isLight={isLight}
           onSendCommand={(c) => onSendCommand(primary.id, c)}
@@ -209,6 +220,7 @@ export function TerminalDeck({ agents, selectedId, isLight, onSendCommand, onFee
         />
         {split && secondary && (
           <XtermPane
+            key={secondary.id}
             agent={secondary}
             isLight={isLight}
             onSendCommand={(c) => onSendCommand(secondary.id, c)}

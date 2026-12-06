@@ -111,6 +111,7 @@ export function CommandPalette({
   const filtered = actions.filter(
     (a) => !q.trim() || a.label.toLowerCase().includes(q.toLowerCase()) || a.tag.toLowerCase().includes(q.toLowerCase())
   );
+  itemRefs.current.length = filtered.length;
 
   useEffect(() => {
     setActiveIdx(0);

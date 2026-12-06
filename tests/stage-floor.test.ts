@@ -11,7 +11,7 @@ import {
   SOLID_PROPS,
   WALLS
 } from "../src/engine/collision.ts";
-import { getPendingPtyLines, resolveGlobalShortcut } from "../src/engine/shortcuts.ts";
+import { getPendingPtyLines, processTerminalChunk, resolveGlobalShortcut } from "../src/engine/shortcuts.ts";
 import {
   buildReturnToSeatPath,
   invalidateJobPathIfSafe,
@@ -139,7 +139,7 @@ test("World Editor rejects prop placement on doorways, desks, bullpen exits, occ
   assert.equal(isValidEditorPropPlacement(192, 196, "plant", [], []), true, "Open bullpen aisle is valid");
 });
 
-test("Global keyboard shortcuts block Alt+Enter and 1-9 inside inputs, modals/role=dialog, and Ctrl+1..9", () => {
+test("Global keyboard shortcuts block Alt+Enter, 1-9, and modal-stacking Ctrl+K/Ctrl+Shift+Space behind dialogs", () => {
   const base = { key: "Enter", code: "Enter", ctrlKey: false, metaKey: false, altKey: true, shiftKey: false, inEditable: false, modalOpen: false };
   assert.deepEqual(resolveGlobalShortcut(base), { type: "approve-top-gate" });
   assert.equal(resolveGlobalShortcut({ ...base, inEditable: true }), null, "Alt+Enter must not approve inside inputs");
@@ -147,6 +147,37 @@ test("Global keyboard shortcuts block Alt+Enter and 1-9 inside inputs, modals/ro
   assert.deepEqual(resolveGlobalShortcut({ ...base, key: "2", code: "Digit2", altKey: false }), { type: "focus-bay", index: 1 });
   assert.equal(resolveGlobalShortcut({ ...base, key: "2", code: "Digit2", altKey: false, ctrlKey: true }), null, "Ctrl+2 must not hijack browser tab switch");
   assert.equal(resolveGlobalShortcut({ ...base, key: "2", code: "Digit2", altKey: false, modalOpen: true }), null, "1-9 must not switch bays behind open dialog");
+
+  // Modal-stacking prevention for Ctrl+K and Ctrl+Shift+Space
+  assert.deepEqual(resolveGlobalShortcut({ ...base, key: "k", code: "KeyK", altKey: false, ctrlKey: true }), { type: "palette" });
+  assert.equal(resolveGlobalShortcut({ ...base, key: "k", code: "KeyK", altKey: false, ctrlKey: true, modalOpen: true }), null, "Ctrl+K must not stack over blocking dialogs");
+  assert.deepEqual(resolveGlobalShortcut({ ...base, key: "k", code: "KeyK", altKey: false, ctrlKey: true, modalOpen: true, paletteOpen: true }), { type: "palette" }, "Ctrl+K toggles palette when palette itself is open");
+  assert.equal(resolveGlobalShortcut({ ...base, key: " ", code: "Space", altKey: false, ctrlKey: true, shiftKey: true, modalOpen: true }), null, "Ctrl+Shift+Space must not mount capture behind native dialog");
+  assert.deepEqual(resolveGlobalShortcut({ ...base, key: " ", code: "Space", altKey: false, ctrlKey: true, shiftKey: true, modalOpen: true, captureOpen: true }), { type: "capture" }, "Ctrl+Shift+Space toggles capture when capture itself is open");
+});
+
+test("processTerminalChunk strips ANSI/VT100 escape sequences and handles CRLF paste and backspace", () => {
+  // Arrow keys, Delete, Home, SS3 must NOT inject [A/[D/[3~/[H into buffer or echo
+  for (const esc of ["\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b[3~", "\x1b[H", "\x1bOP"]) {
+    const r = processTerminalChunk("cargo test", esc);
+    assert.equal(r.nextBuf, "cargo test", `Escape ${JSON.stringify(esc)} must not corrupt buffer`);
+    assert.equal(r.echo, "", `Escape ${JSON.stringify(esc)} must not echo literal tail`);
+    assert.deepEqual(r.submitted, []);
+  }
+  // Bracketed paste markers stripped while preserving pasted command
+  const pasted = processTerminalChunk("", "\x1b[200~git status\x1b[201~\r\n");
+  assert.deepEqual(pasted.submitted, ["git status"]);
+  assert.equal(pasted.nextBuf, "");
+
+  // Multi-line CRLF paste splits cleanly without empty submits
+  const multi = processTerminalChunk("", "echo one\r\necho two\r\n");
+  assert.deepEqual(multi.submitted, ["echo one", "echo two"]);
+  assert.equal(multi.nextBuf, "");
+
+  // Backspace trims buffer and echoes erase sequence
+  const bs = processTerminalChunk("ab", "\x7fc");
+  assert.equal(bs.nextBuf, "ac");
+  assert.equal(bs.echo, "\b \bc");
 });
 
 test("Monotonic PTY total counter never freezes TerminalDeck output after 400-line rolling cap", () => {
@@ -259,6 +290,8 @@ test("T3CodeTransport returns false when disconnected, authenticates post-open, 
     assert.equal(await tr.sendTurn("CLAUDE-A", "test"), false);
     assert.equal(await tr.resolveGate("g-1", "approved"), false);
     assert.equal(await tr.interruptTurn("CLAUDE-A"), false);
+    assert.equal(await tr.rollbackCheckpoint("CLAUDE-A", "ckpt-1"), false);
+    assert.equal(await tr.sendTerminalInput("CLAUDE-A", "cargo test"), false);
     assert.equal(events.some((e) => e.type === "turn_added" || e.type === "gate_resolved"), false);
     assert.ok(events.some((e) => e.type === "toast" && e.message.includes("not connected")));
 
@@ -271,6 +304,14 @@ test("T3CodeTransport returns false when disconnected, authenticates post-open, 
     await p1;
     assert.ok(ws1.sent.some((s) => s.includes("server.authenticate") && s.includes("secret-tok-123")));
     assert.equal(await tr.resolveGate("g-1", "approved"), true);
+
+    // If ws.send throws synchronously (e.g. closing mid-call), mutations return false without unhandled rejection
+    const origSend = ws1.send.bind(ws1);
+    ws1.send = () => {
+      throw new Error("socket closing");
+    };
+    assert.equal(await tr.sendTerminalInput("CLAUDE-A", "cargo test"), false);
+    ws1.send = origSend;
 
     // Incoming approval frame emits gate_added; missing threadId does not misroute
     events.length = 0;
@@ -312,8 +353,8 @@ test("Vacant bullpen desks exist and real CSS/canvas contrast tokens meet WCAG A
   const rfsCss = fs.readFileSync(path.resolve("src/styles/rfs.css"), "utf8");
   const canvasTsx = fs.readFileSync(path.resolve("src/components/StudioFloorCanvas.tsx"), "utf8");
 
-  const beaconFillMatch = rfsCss.match(/--rfs-beacon-fill:\s*(#[0-9A-Fa-f]{6})/);
-  assert.ok(beaconFillMatch, "rfs.css must define --rfs-beacon-fill");
+  const beaconFillMatches = [...rfsCss.matchAll(/--rfs-beacon-fill:\s*(#[0-9A-Fa-f]{6})/g)];
+  assert.ok(beaconFillMatches.length >= 2, "rfs.css must define --rfs-beacon-fill for both dark and light themes");
   const horizonEndMatch = rfsCss.match(/--rfs-horizon-btn:[^;]+(#[0-9A-Fa-f]{6})\s*100%/);
   assert.ok(horizonEndMatch, "rfs.css must define --rfs-horizon-btn 100% stop");
   const nameplateInkMatch = canvasTsx.match(/dc\.fillStyle\s*=\s*isSelected\s*\|\|\s*isAlert\s*\?\s*"(#[0-9A-Fa-f]{6})"/);
@@ -329,7 +370,9 @@ test("Vacant bullpen desks exist and real CSS/canvas contrast tokens meet WCAG A
     return (hi + 0.05) / (lo + 0.05);
   };
 
-  assert.ok(ratio("#FFFFFF", beaconFillMatch[1]) >= 4.5, `--rfs-beacon-fill (${beaconFillMatch[1]}) must meet AA >= 4.5:1`);
+  for (const m of beaconFillMatches) {
+    assert.ok(ratio("#FFFFFF", m[1]) >= 4.5, `--rfs-beacon-fill (${m[1]}) must meet AA >= 4.5:1`);
+  }
   assert.ok(ratio("#FFFFFF", horizonEndMatch[1]) >= 4.5, `--rfs-horizon-btn 100% stop (${horizonEndMatch[1]}) must meet AA >= 4.5:1`);
   assert.ok(ratio(nameplateInkMatch[1], "#F06E2B") >= 4.5, `Selected nameplate ink (${nameplateInkMatch[1]}) on #F06E2B must meet AA >= 4.5:1`);
   assert.ok(ratio(nameplateInkMatch[1], "#FFC247") >= 4.5, `Alert nameplate ink (${nameplateInkMatch[1]}) on #FFC247 must meet AA >= 4.5:1`);

@@ -183,8 +183,16 @@ export class T3CodeTransport implements StageTransport {
       method,
       params: payload
     };
-    this.ws.send(JSON.stringify(frame));
-    return true;
+    try {
+      this.ws.send(JSON.stringify(frame));
+      return true;
+    } catch {
+      this.emit({
+        type: "toast",
+        message: `[x] failed to send ${method} — connection closing`
+      });
+      return false;
+    }
   }
 
   private handleIncoming(raw: unknown) {

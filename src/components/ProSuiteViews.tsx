@@ -535,7 +535,7 @@ export function FloatingCaptureWidget({
 }: {
   open: boolean;
   onClose: () => void;
-  onRouteCapture: (text: string) => void;
+  onRouteCapture: (text: string) => Promise<boolean>;
 }) {
   const [recording, setRecording] = useState(false);
   const [bars, setBars] = useState<number[]>(Array.from({ length: 20 }, () => 6));
@@ -595,8 +595,9 @@ export function FloatingCaptureWidget({
             <button
               className="rfs-btn rfs-btn-horizon"
               type="button"
-              onClick={() => {
-                onRouteCapture(transcript);
+              onClick={async () => {
+                const ok = await onRouteCapture(transcript);
+                if (!ok) return;
                 setRecording(false);
                 onClose();
               }}

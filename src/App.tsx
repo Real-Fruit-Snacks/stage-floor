@@ -231,10 +231,10 @@ export default function App() {
   );
   const pendingCount = useMemo(() => gates.filter((g) => g.status === "pending").length, [gates]);
 
-  const handleResolveGate = async (gateId: string, decision: "approved" | "denied", always = false) => {
+  const handleResolveGate = async (gateId: string, decision: "approved" | "denied", always = false): Promise<boolean> => {
     const gate = gates.find((g) => g.id === gateId);
     const ok = await transportRef.current.resolveGate(gateId, decision, always);
-    if (!ok) return;
+    if (!ok) return false;
     if (gate) {
       setAgents((prev) =>
         prev.map((a) =>
@@ -248,6 +248,7 @@ export default function App() {
       pushTicker(`${gate.agentName} gate ${decision}: ${gate.command}`);
     }
     showToast(`[${decision === "approved" ? "ok" : "x"}] ${gate?.agentName ?? gateId} ${decision}`);
+    return true;
   };
 
   // Global keyboard shortcuts (Ctrl+K, Ctrl+Shift+Space, 1-9 focus bay, Alt+Enter approve top gate outside inputs/dialogs)
@@ -275,13 +276,15 @@ export default function App() {
         altKey: e.altKey,
         shiftKey: e.shiftKey,
         inEditable,
-        modalOpen
+        modalOpen,
+        paletteOpen: paletteOpen && !newAgentOpen && !connectOpen && !destructive,
+        captureOpen: captureOpen && !newAgentOpen && !connectOpen && !destructive && !paletteOpen
       });
       if (!action) return;
 
       if (action.type === "palette") {
         e.preventDefault();
-        setPaletteOpen(true);
+        setPaletteOpen((o) => !o);
       } else if (action.type === "capture") {
         e.preventDefault();
         setCaptureOpen((o) => !o);
@@ -625,7 +628,7 @@ export default function App() {
                     extraProps={extraProps}
                     onChangeProps={setExtraProps}
                     onSelectAgent={setSelectedId}
-                    onResolveGate={(id, d, always) => void handleResolveGate(id, d, always)}
+                    onResolveGate={(id, d, always) => handleResolveGate(id, d, always)}
                     onOpenInbox={() => setPage("inbox")}
                     onFloorEvent={pushTicker}
                     onToast={showToast}
@@ -714,8 +717,9 @@ export default function App() {
                   onSendTurn={(text) => transportRef.current.sendTurn(selectedAgent.id, text)}
                   onInterrupt={() => void transportRef.current.interruptTurn(selectedAgent.id)}
                   onRunInTerminal={(cmd) => {
-                    void transportRef.current.sendTerminalInput(selectedAgent.id, cmd);
-                    setPage("pty");
+                    void transportRef.current.sendTerminalInput(selectedAgent.id, cmd).then((ok) => {
+                      if (ok) setPage("pty");
+                    });
                   }}
                   onResolveGate={(id, d, always) => void handleResolveGate(id, d, always)}
                   onRequestRollback={(ckpt) =>
@@ -735,7 +739,7 @@ export default function App() {
                   agents={agents}
                   selectedId={selectedId}
                   isLight={isLight}
-                  onSendCommand={(aid, cmd) => void transportRef.current.sendTerminalInput(aid, cmd)}
+                  onSendCommand={(aid, cmd) => transportRef.current.sendTerminalInput(aid, cmd)}
                   onFeedToThread={(aid, snippet) => {
                     setSelectedId(aid);
                     setComposerText(`Terminal output from ${aid}:\n${snippet}`);
@@ -831,7 +835,7 @@ export default function App() {
                 extraProps={extraProps}
                 onChangeProps={setExtraProps}
                 onSelectAgent={setSelectedId}
-                onResolveGate={(id, d, always) => void handleResolveGate(id, d, always)}
+                onResolveGate={(id, d, always) => handleResolveGate(id, d, always)}
                 onOpenInbox={() => {
                   setLayout("studio");
                   setPage("inbox");
@@ -850,7 +854,7 @@ export default function App() {
                       onClick={() => setSelectedId(a.id)}
                     >
                       <div className="row">
-                        <AgentPortrait appearance={a.appearance} size={30} isLight={isLight} />
+                        <AgentPortrait appearance={a.appearance} size={32} isLight={isLight} />
                         <div style={{ minWidth: 0 }}>
                           <strong style={{ fontSize: 12 }}>{a.name}</strong>
                           <div className="mono mute" style={{ fontSize: 10 }}>{a.model} · {a.uptime}</div>
@@ -1081,12 +1085,12 @@ export default function App() {
       <FloatingCaptureWidget
         open={captureOpen}
         onClose={() => setCaptureOpen(false)}
-        onRouteCapture={(text) => {
-          void transportRef.current.sendTurn("ORCH-01", text).then((ok) => {
-            if (!ok) return;
-            floorRef.current?.triggerBrief();
-            showToast("[ok] field capture routed to Director (ORCH-01)");
-          });
+        onRouteCapture={async (text) => {
+          const ok = await transportRef.current.sendTurn("ORCH-01", text);
+          if (!ok) return false;
+          floorRef.current?.triggerBrief();
+          showToast("[ok] field capture routed to Director (ORCH-01)");
+          return true;
         }}
       />
 

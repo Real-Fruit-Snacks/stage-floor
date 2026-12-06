@@ -113,7 +113,7 @@ interface Props {
   extraProps: PlacedProp[];
   onChangeProps: (next: PlacedProp[]) => void;
   onSelectAgent: (id: string) => void;
-  onResolveGate?: (gateId: string, decision: "approved" | "denied", always?: boolean) => void;
+  onResolveGate?: (gateId: string, decision: "approved" | "denied", always?: boolean) => Promise<boolean> | boolean | void;
   onOpenInbox?: () => void;
   onFloorEvent?: (text: string) => void;
   onToast: (msg: string) => void;
@@ -186,6 +186,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
   const [hoveredAgent, setHoveredAgent] = useState<FloorAgent | null>(null);
   const [cardPos, setCardPos] = useState<{ left: number; top: number }>({ left: 16, top: 16 });
   const [activeGatePopover, setActiveGatePopover] = useState<{ gate: ApprovalGate; left: number; top: number } | null>(null);
+  const [compactCanvas, setCompactCanvas] = useState(false);
   const hoveredIdRef = useRef<string | null>(null);
 
   // Sync collision grid & recompute active A* paths safely (never clobbering mid-returnPts behind a desk)
@@ -203,6 +204,8 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     const syncSize = () => {
       const r = dst.getBoundingClientRect();
       canvasSizeRef.current = { width: r.width, height: r.height };
+      const isCompact = r.width > 0 && r.width < 520;
+      setCompactCanvas((prev) => (prev === isCompact ? prev : isCompact));
     };
     syncSize();
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncSize) : null;
@@ -214,12 +217,16 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     };
   }, []);
 
-  // Close inline gate popover if the gate was resolved
+  // Close inline gate popover if the gate was resolved or World Editor opens
   useEffect(() => {
+    if (editMode) {
+      setActiveGatePopover(null);
+      return;
+    }
     if (!activeGatePopover) return;
     const stillPending = pendingGates.some((g) => g.id === activeGatePopover.gate.id && g.status === "pending");
     if (!stillPending) setActiveGatePopover(null);
-  }, [pendingGates, activeGatePopover]);
+  }, [pendingGates, activeGatePopover, editMode]);
 
   // Move focus into .gate-pop ONLY when a new gate popover opens, and restore canvas focus on Escape
   const openGateId = activeGatePopover?.gate.id ?? null;
@@ -1092,7 +1099,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         const gy = Math.round(vy / 8) * 8;
         const occupied = [...simMapRef.current.values()].map((s) => ({ x: s.x, y: s.y }));
         if (!isValidEditorPropPlacement(gx, gy, editorBrush, occupied, extraProps)) {
-          onToast("[!] cannot place prop on a wall, doorway, desk, or existing prop");
+          onToast("[!] cannot place prop on a wall, doorway, desk, agent, or existing prop");
           return;
         }
         onChangeProps([...extraProps, { type: editorBrush, x: gx, y: gy }]);
@@ -1231,7 +1238,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
           aria-label={`Approval gate for ${activeGatePopover.gate.agentName}`}
           tabIndex={-1}
           style={
-            canvasSizeRef.current.width > 0 && canvasSizeRef.current.width < 520
+            compactCanvas
               ? { left: "50%", top: 8, transform: "translateX(-50%)" }
               : { left: activeGatePopover.left + 6, top: activeGatePopover.top + 6 }
           }
@@ -1277,9 +1284,11 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
                 className="rfs-btn rfs-btn-steel"
                 type="button"
                 style={{ padding: "4px 8px", fontSize: 11 }}
-                onClick={() => {
-                  onResolveGate?.(activeGatePopover.gate.id, "approved", false);
+                onClick={async () => {
+                  const ok = await onResolveGate?.(activeGatePopover.gate.id, "approved", false);
+                  if (ok === false) return;
                   setActiveGatePopover(null);
+                  canvasRef.current?.focus();
                 }}
               >
                 Approve
@@ -1288,9 +1297,11 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
                 className="rfs-btn"
                 type="button"
                 style={{ padding: "4px 7px", fontSize: 11 }}
-                onClick={() => {
-                  onResolveGate?.(activeGatePopover.gate.id, "approved", true);
+                onClick={async () => {
+                  const ok = await onResolveGate?.(activeGatePopover.gate.id, "approved", true);
+                  if (ok === false) return;
                   setActiveGatePopover(null);
+                  canvasRef.current?.focus();
                 }}
               >
                 Always (Thread)
@@ -1299,9 +1310,11 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
                 className="rfs-btn rfs-btn-fault"
                 type="button"
                 style={{ padding: "4px 8px", fontSize: 11 }}
-                onClick={() => {
-                  onResolveGate?.(activeGatePopover.gate.id, "denied", false);
+                onClick={async () => {
+                  const ok = await onResolveGate?.(activeGatePopover.gate.id, "denied", false);
+                  if (ok === false) return;
                   setActiveGatePopover(null);
+                  canvasRef.current?.focus();
                 }}
               >
                 Deny
