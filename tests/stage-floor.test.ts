@@ -45,8 +45,11 @@ import {
   buildT3WebSocketUrl,
   deriveHttpBaseUrl,
   exchangeBearerForWsTicket,
+  exchangePairingCredentialForBearer,
+  extractPairingInput,
   mapT3ThreadToFloorAgent,
   mapUsageSummaryToQuotas,
+  probeT3Server,
   T3CodeTransport
 } from "../src/transport/t3code-adapter.ts";
 import type { TransportEvent } from "../src/transport/types.ts";
@@ -332,6 +335,32 @@ test("T3CodeTransport speaks Effect-RPC v2, exchanges bearer for wsTicket, hydra
     }) as typeof fetch);
     assert.equal(ticket404, "tk-fallback");
     assert.equal(fallbackUrls.length, 2);
+
+    // Pairing link extraction + RFC 8693 /oauth/token exchange + server probe
+    const parsedLink = extractPairingInput("http://127.0.0.1:3773/pair?token=PAIR-XYZ-99");
+    assert.equal(parsedLink.token, "PAIR-XYZ-99");
+    assert.equal(parsedLink.derivedWsUrl, "ws://127.0.0.1:3773/ws");
+    assert.deepEqual(extractPairingInput("BARE-CODE-12"), { token: "BARE-CODE-12" });
+
+    const oauthRes = await exchangePairingCredentialForBearer("ws://127.0.0.1:3773/ws", "PAIR-XYZ-99", (async (
+      u: string,
+      init?: RequestInit
+    ) => {
+      assert.equal(u, "http://127.0.0.1:3773/oauth/token");
+      assert.ok(String(init?.body).includes("urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap"));
+      return { ok: true, status: 200, json: async () => ({ access_token: "bearer-live-777", expires_in: 86400 }) } as Response;
+    }) as typeof fetch);
+    assert.equal(oauthRes?.accessToken, "bearer-live-777");
+
+    const probed = await probeT3Server("ws://127.0.0.1:3773/ws", (async (u: string) => {
+      if (u.endsWith("/environment")) {
+        return { ok: true, status: 200, json: async () => ({ label: "DESKTOP-TEST", serverVersion: "0.1.14", orchestrationProtocolVersion: 2 }) } as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({ authenticated: false, auth: { policy: "remote-reachable" } }) } as Response;
+    }) as typeof fetch);
+    assert.equal(probed.reachable, true);
+    assert.equal(probed.label, "DESKTOP-TEST");
+    assert.equal(probed.requiresAuth, true);
 
     const tr = new T3CodeTransport();
     const events: TransportEvent[] = [];

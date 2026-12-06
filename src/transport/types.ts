@@ -198,6 +198,7 @@ export type TransportEvent =
   | { type: "agent_upserted"; agent: FloorAgent; gate?: ApprovalGate; clearGateForAgent?: boolean }
   | { type: "agent_removed"; agentId: string }
   | { type: "usage_updated"; quotas: Array<{ providerId: string; usedPct: number; rateLimited?: boolean }> }
+  | { type: "token_issued"; url: string; accessToken: string }
   | { type: "agent_bubble"; agentId: string; bubble: string; state?: AgentState }
   | { type: "pty_chunk"; agentId: string; chunk: string }
   | { type: "gate_added"; gate: ApprovalGate }

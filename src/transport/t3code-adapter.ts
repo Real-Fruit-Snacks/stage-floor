@@ -138,6 +138,125 @@ export function buildT3WebSocketUrl(rawUrl: string, wsTicket?: string): string {
   return u.toString();
 }
 
+export const T3_TOKEN_EXCHANGE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange";
+export const T3_ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token";
+export const T3_BOOTSTRAP_TOKEN_TYPE = "urn:t3:params:oauth:token-type:environment-bootstrap";
+
+export interface T3ServerProbeResult {
+  reachable: boolean;
+  label?: string;
+  serverVersion?: string;
+  protocolVersion?: number;
+  authenticated?: boolean;
+  authPolicy?: string;
+  requiresAuth?: boolean;
+}
+
+/** Probe /.well-known/t3/environment and /api/auth/session before opening /ws. */
+export async function probeT3Server(
+  rawWsUrl: string,
+  fetchFn: typeof fetch = globalThis.fetch
+): Promise<T3ServerProbeResult> {
+  if (typeof fetchFn !== "function") return { reachable: false };
+  try {
+    const httpBase = deriveHttpBaseUrl(rawWsUrl);
+    const [envRes, sessRes] = await Promise.all([
+      fetchFn(`${httpBase}/.well-known/t3/environment`, { headers: { accept: "application/json" } }),
+      fetchFn(`${httpBase}/api/auth/session`, { headers: { accept: "application/json" } })
+    ]);
+    if (!envRes.ok && !sessRes.ok) return { reachable: false };
+    const env = envRes.ok ? ((await envRes.json()) as Record<string, unknown>) : {};
+    const sess = sessRes.ok ? ((await sessRes.json()) as Record<string, unknown>) : {};
+    const auth = (sess.auth && typeof sess.auth === "object" ? sess.auth : {}) as Record<string, unknown>;
+    const authenticated = Boolean(sess.authenticated);
+    const authPolicy = typeof auth.policy === "string" ? auth.policy : undefined;
+    return {
+      reachable: true,
+      label: typeof env.label === "string" ? env.label : undefined,
+      serverVersion: typeof env.serverVersion === "string" ? env.serverVersion : undefined,
+      protocolVersion: typeof env.orchestrationProtocolVersion === "number" ? env.orchestrationProtocolVersion : undefined,
+      authenticated,
+      authPolicy,
+      requiresAuth: !authenticated && authPolicy !== "loopback-open"
+    };
+  } catch {
+    return { reachable: false };
+  }
+}
+
+/**
+ * Extract a credential (and optional server WS URL) whether the user pastes a full T3 Code
+ * pairing link (http(s)://host:port/pair?token=...) or a bare pairing code / bearer token.
+ */
+export function extractPairingInput(rawInput: string): { token: string; derivedWsUrl?: string } {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return { token: "" };
+  try {
+    if (/^https?:\/\//i.test(trimmed)) {
+      const u = new URL(trimmed);
+      const hashParams = new URLSearchParams(u.hash.replace(/^#/, ""));
+      const tok =
+        u.searchParams.get("token") ||
+        u.searchParams.get("code") ||
+        u.searchParams.get("credential") ||
+        hashParams.get("token") ||
+        hashParams.get("code") ||
+        "";
+      const wsProto = u.protocol === "https:" ? "wss:" : "ws:";
+      const derivedWsUrl = `${wsProto}//${u.host}/ws`;
+      if (tok.trim()) {
+        return { token: tok.trim(), derivedWsUrl };
+      }
+    }
+  } catch {
+    /* not a URL; treat as raw credential */
+  }
+  return { token: trimmed };
+}
+
+/**
+ * Exchange a T3 Code one-time pairing code / link token via RFC 8693 POST /oauth/token
+ * for a reusable Bearer access token.
+ */
+export async function exchangePairingCredentialForBearer(
+  rawWsUrl: string,
+  credential: string,
+  fetchFn: typeof fetch = globalThis.fetch
+): Promise<{ accessToken: string; expiresIn?: number; scope?: string } | null> {
+  if (typeof fetchFn !== "function") return null;
+  try {
+    const httpBase = deriveHttpBaseUrl(rawWsUrl);
+    const form = new URLSearchParams({
+      grant_type: T3_TOKEN_EXCHANGE_GRANT_TYPE,
+      subject_token: credential.trim(),
+      subject_token_type: T3_BOOTSTRAP_TOKEN_TYPE,
+      requested_token_type: T3_ACCESS_TOKEN_TYPE,
+      client_label: "Stage-Floor Studio",
+      client_device_type: "desktop"
+    });
+    const res = await fetchFn(`${httpBase}/oauth/token`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        accept: "application/json"
+      },
+      body: form.toString()
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { access_token?: unknown; expires_in?: unknown; scope?: unknown };
+    if (typeof data?.access_token === "string" && data.access_token.trim()) {
+      return {
+        accessToken: data.access_token.trim(),
+        expiresIn: typeof data.expires_in === "number" ? data.expires_in : undefined,
+        scope: typeof data.scope === "string" ? data.scope : undefined
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Exchange a bearer token for a short-lived T3 Code WebSocket ticket via
  * POST /api/auth/websocket-ticket/rpc (falling back to /api/auth/websocket-ticket on 404).
@@ -461,10 +580,22 @@ export class T3CodeTransport implements StageTransport {
       this.emit({ type: "status", status: "connecting", detail: url });
     }
 
-    // Exchange bearer token for short-lived wsTicket via HTTP header (never puts bearer token in WS URL!)
+    // Exchange bearer token (or one-time pairing code/link) for short-lived wsTicket via HTTP headers
     let wsTicket: string | undefined;
     if (token && token.trim()) {
-      wsTicket = await exchangeBearerForWsTicket(url, token.trim());
+      const parsedCred = extractPairingInput(token);
+      let activeBearer = parsedCred.token;
+      wsTicket = await exchangeBearerForWsTicket(url, activeBearer);
+      if (!wsTicket) {
+        // Not yet a bearer token — try official T3 Code RFC 8693 pairing token exchange via POST /oauth/token
+        const exchanged = await exchangePairingCredentialForBearer(url, activeBearer);
+        if (exchanged?.accessToken) {
+          activeBearer = exchanged.accessToken;
+          this.lastToken = activeBearer;
+          this.emit({ type: "token_issued", url, accessToken: activeBearer });
+          wsTicket = await exchangeBearerForWsTicket(url, activeBearer);
+        }
+      }
     }
     const targetUrl = buildT3WebSocketUrl(url, wsTicket);
 

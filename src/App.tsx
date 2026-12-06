@@ -253,6 +253,14 @@ export default function App() {
             };
           })
         );
+      } else if (ev.type === "token_issued") {
+        setSettings((prev) => ({
+          ...prev,
+          serverProfiles: prev.serverProfiles.map((p) =>
+            p.url === ev.url ? { ...p, token: ev.accessToken } : p
+          )
+        }));
+        showToast("[ok] paired with T3 Code — session bearer token saved to profile");
       } else if (ev.type === "agent_bubble") {
         setAgents((prev) =>
           prev.map((a) => (a.id === ev.agentId ? { ...a, bubble: ev.bubble, state: ev.state ?? a.state } : a))

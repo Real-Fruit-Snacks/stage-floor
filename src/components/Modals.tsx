@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { AgentAppearance, FloorAgent, HairStyle, PermissionMode } from "../transport/types";
+import { extractPairingInput, probeT3Server, type T3ServerProbeResult } from "../transport/t3code-adapter";
 import { DESKS } from "../engine/collision";
 import { AgentPortrait } from "./AgentPortrait";
 
@@ -431,6 +432,15 @@ export function ConnectModal({
   const ref = useRef<HTMLDialogElement | null>(null);
   const [url, setUrl] = useState(defaultUrl);
   const [token, setToken] = useState("");
+  const [probe, setProbe] = useState<T3ServerProbeResult | null>(null);
+  const [probing, setProbing] = useState(false);
+
+  const runProbe = async (target: string) => {
+    setProbing(true);
+    const res = await probeT3Server(target);
+    setProbe(res);
+    setProbing(false);
+  };
 
   useEffect(() => {
     const dlg = ref.current;
@@ -438,6 +448,7 @@ export function ConnectModal({
     if (open) {
       setUrl(defaultUrl);
       if (!dlg.open) dlg.showModal();
+      void runProbe(defaultUrl);
     } else if (dlg.open) {
       dlg.close();
     }
@@ -457,24 +468,71 @@ export function ConnectModal({
         className="rfs-dialog-body"
         onSubmit={(e) => {
           e.preventDefault();
-          onConnectLive(url.trim(), token.trim() || undefined);
+          const parsed = extractPairingInput(token);
+          const finalUrl = parsed.derivedWsUrl || url.trim();
+          onConnectLive(finalUrl, parsed.token || undefined);
           onClose();
         }}
       >
-        <span className="rfs-badge b-steel" style={{ justifySelf: "start" }}>
-          <span className="k">[rpc]</span> Effect-RPC v2 · /ws?orchestrationProtocol=2
-        </span>
+        <div className="row" style={{ justifyContent: "space-between", gap: 6 }}>
+          <span className="rfs-badge b-steel">
+            <span className="k">[rpc]</span> Effect-RPC v2 · /ws?orchestrationProtocol=2
+          </span>
+          <button
+            type="button"
+            className="rfs-btn rfs-btn-outline"
+            style={{ padding: "2px 7px", fontSize: 10 }}
+            onClick={() => void runProbe(url.trim())}
+          >
+            {probing ? "Probing..." : "Probe"}
+          </button>
+        </div>
         <h2 className="rfs-dialog-title">CONNECT TO T3CODE SERVER</h2>
-        <p className="mute" style={{ margin: 0 }}>
-          Connect to your local T3 Code server or a remote workstation over NetBird / Tailscale. Bearer tokens are exchanged via POST /api/auth/websocket-ticket/rpc — never placed raw in the WS URL.
+
+        {probe && (
+          <div
+            className="breaker-row"
+            style={{
+              padding: "7px 9px",
+              borderColor: probe.reachable ? "var(--rfs-ok)" : "var(--rfs-warn)"
+            }}
+          >
+            <div className="row" style={{ gap: 6 }}>
+              <span className={`rfs-badge ${probe.reachable ? "b-ok" : "b-warn"}`} style={{ fontSize: 10, padding: "0 5px" }}>
+                <span className="k">{probe.reachable ? "[live]" : "[offline]"}</span>{" "}
+                {probe.reachable ? (probe.label ?? "T3 Code") : "Unreachable"}
+              </span>
+              <span className="mono mute" style={{ fontSize: 10 }}>
+                {probe.reachable
+                  ? `v${probe.serverVersion ?? "?"} · proto ${probe.protocolVersion ?? 2} · ${probe.requiresAuth ? "pairing/token required" : "open"}`
+                  : "Check T3 Code is running on this host/port"}
+              </span>
+            </div>
+          </div>
+        )}
+
+        <p className="mute" style={{ margin: 0, fontSize: 12 }}>
+          Paste a <strong>Pairing Link / Code</strong> from T3 Code (Settings -&gt; Remote Access / Pair Device) or a saved Bearer token. Exchanged via <code>/oauth/token</code> and <code>/api/auth/websocket-ticket/rpc</code>.
         </p>
         <label className="mono mute" style={{ fontSize: 11 }}>
           SERVER WEBSOCKET URL
           <input className="rfs-input" style={{ width: "100%", marginTop: 4 }} value={url} onChange={(e) => setUrl(e.target.value)} required />
         </label>
         <label className="mono mute" style={{ fontSize: 11 }}>
-          AUTH TOKEN (OPTIONAL FOR LOOPBACK)
-          <input className="rfs-input" type="password" style={{ width: "100%", marginTop: 4 }} value={token} onChange={(e) => setToken(e.target.value)} placeholder="t3c_live_..." />
+          PAIRING LINK / CODE OR BEARER TOKEN
+          <input
+            className="rfs-input"
+            type="password"
+            style={{ width: "100%", marginTop: 4 }}
+            value={token}
+            onChange={(e) => {
+              const val = e.target.value;
+              setToken(val);
+              const parsed = extractPairingInput(val);
+              if (parsed.derivedWsUrl) setUrl(parsed.derivedWsUrl);
+            }}
+            placeholder="Paste T3 Code pairing link, pairing code, or bearer token..."
+          />
         </label>
         <div className="rfs-dialog-actions">
           <button
