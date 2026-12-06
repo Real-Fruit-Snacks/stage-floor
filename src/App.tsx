@@ -31,6 +31,7 @@ import {
 } from "./transport/mock-adapter";
 import { T3CodeTransport } from "./transport/t3code-adapter";
 import { playStudioTone } from "./engine/audio";
+import { planDirectorTurn } from "./engine/director-brain";
 import { resolveGlobalShortcut } from "./engine/shortcuts";
 import { StudioFloorCanvas, type StudioFloorHandle } from "./components/StudioFloorCanvas";
 import { AgentPortrait } from "./components/AgentPortrait";
@@ -246,6 +247,102 @@ export default function App() {
     return true;
   };
 
+  /** Unified turn dispatcher: when targeting Director (ORCH-01), plans and executes concrete studio actions across Kanban, Routing, Memory, Approvals, Terminals, Diffs & MCP/Cron. */
+  const sendAgentTurn = async (
+    agentId: string,
+    text: string,
+    opts?: { permissionMode?: PermissionMode; worktree?: boolean; stayOnPage?: boolean }
+  ): Promise<boolean> => {
+    const ok = await transportRef.current.sendTurn(agentId, text, opts);
+    if (!ok) return false;
+    const targetName = agents.find((a) => a.id === agentId)?.name ?? agentId;
+    floorRef.current?.spawnFx(agentId, "gear");
+    floorRef.current?.sayTransient(agentId, text.slice(0, 24), 3.4);
+    pushTicker(`Dispatched turn to ${targetName}: "${text.slice(0, 48)}"`);
+
+    if (agentId === "ORCH-01") {
+      const plan = planDirectorTurn(text, {
+        agents,
+        tasks,
+        gates,
+        providers,
+        tiers,
+        facts,
+        mcps,
+        automations
+      });
+      const now = new Date().toTimeString().slice(0, 8);
+      const shortTime = now.slice(0, 5);
+      setTurns((prev) => [
+        ...prev,
+        {
+          id: `turn-orch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          agentId: "ORCH-01",
+          role: "agent",
+          timestamp: now,
+          text: plan.replyText,
+          thinking: plan.thinking,
+          tools: plan.tools
+        }
+      ]);
+
+      for (const eff of plan.effects) {
+        if (eff.type === "add_task") {
+          setTasks((prev) => [
+            {
+              id: `tsk-${prev.length + 1}-${Date.now().toString().slice(-3)}`,
+              col: eff.col,
+              title: eff.title,
+              tag: eff.tag,
+              agentId: eff.agentId
+            },
+            ...prev
+          ]);
+        } else if (eff.type === "move_task") {
+          setTasks((prev) =>
+            prev.map((t) =>
+              t.id === eff.taskId
+                ? { ...t, col: eff.col, agentId: eff.agentId, tag: eff.tag ?? t.tag }
+                : t
+            )
+          );
+        } else if (eff.type === "dispatch_agent") {
+          void transportRef.current.sendTurn(eff.agentId, eff.prompt).then((subOk) => {
+            if (!subOk) return;
+            floorRef.current?.spawnFx(eff.agentId, "gear");
+            floorRef.current?.sayTransient(eff.agentId, eff.prompt.slice(0, 24), 3.6);
+          });
+        } else if (eff.type === "terminal_cmd") {
+          void transportRef.current.sendTerminalInput(eff.agentId, eff.command);
+        } else if (eff.type === "pin_fact") {
+          setFacts((prev) => [
+            { id: `f-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, author: "ORCH-01", text: eff.text, timestamp: shortTime },
+            ...prev
+          ]);
+        } else if (eff.type === "toggle_mcp") {
+          setMcps((prev) => prev.map((m) => (m.id === eff.mcpId ? { ...m, enabled: eff.enabled } : m)));
+        } else if (eff.type === "run_automation") {
+          const auto = automations.find((a) => a.id === eff.automationId);
+          if (auto) {
+            pushTicker(`Director ran automation ${auto.name} -> ${auto.route}`);
+            showToast(`[orch] ran ${auto.name} -> ${auto.route}`);
+          }
+        } else if (eff.type === "navigate" && !opts?.stayOnPage && layout === "studio") {
+          setPage(eff.page);
+        } else if (eff.type === "floor_action") {
+          if (eff.kind === "brief") floorRef.current?.triggerBrief();
+          else if (eff.kind === "huddle") floorRef.current?.triggerHuddle();
+          else if (eff.kind === "whiteboard") floorRef.current?.triggerWhiteboard();
+          else floorRef.current?.spawnFx("ORCH-01", eff.kind);
+          floorRef.current?.sayTransient("ORCH-01", eff.bubble, 4.0);
+          pushTicker(`Director: ${eff.bubble}`);
+        }
+      }
+      showToast(`[orch] ${plan.tools[0]?.label ?? "Director"} · ${plan.tools[0]?.summary ?? "complete"}`);
+    }
+    return true;
+  };
+
   // Global keyboard shortcuts (Ctrl+K, Ctrl+Shift+Space, 1-9 focus bay, Alt+Enter approve top gate outside inputs/dialogs)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -329,10 +426,12 @@ export default function App() {
       })),
       { id: "p-split", tag: "[layout]", label: `Switch to ${layout === "studio" ? "Classic Split" : "Studio"} layout`, hint: "Layout", run: () => setLayout((l) => (l === "studio" ? "split" : "studio")) },
       { id: "p-theme", tag: "[theme]", label: `Switch to ${isLight ? "LX 263 Dark" : "LX 512 Light"}`, hint: "Theme", run: () => setTheme((t) => (t === "light" ? "dark" : "light")) },
+      { id: "p-dir-kanban", tag: "[orch]", label: "Director: Triage & Auto-Assign Queued Kanban", hint: "Kanban", run: () => { setSelectedId("ORCH-01"); void sendAgentTurn("ORCH-01", "triage kanban", { stayOnPage: true }); } },
+      { id: "p-dir-sitrep", tag: "[orch]", label: "Director: Run Full Studio Sitrep & Standup", hint: "Floor", run: () => { setSelectedId("ORCH-01"); void sendAgentTurn("ORCH-01", "studio status standup", { stayOnPage: true }); } },
       { id: "p-sound", tag: "[audio]", label: soundOn ? "Mute Studio Sound Cues" : "Enable Studio Sound Cues", hint: "Audio", run: () => setSoundOn((s) => !s) },
       { id: "p-connect", tag: "[rpc]", label: "Connect to Live t3code Server (/ws)", hint: "Server", run: () => setConnectOpen(true) }
     ],
-    [agents, pendingCount, layout, isLight, soundOn, worldId]
+    [agents, pendingCount, layout, isLight, soundOn, worldId, tasks, gates, providers, tiers, facts, mcps, automations]
   );
 
   const repos = useMemo(() => [...new Set(agents.map((a) => a.repo))], [agents]);
@@ -580,14 +679,11 @@ export default function App() {
                       e.preventDefault();
                       const v = composerText.trim();
                       if (!v) return;
-                      const ok = await transportRef.current.sendTurn(selectedAgent.id, v, {
+                      const ok = await sendAgentTurn(selectedAgent.id, v, {
                         permissionMode: composerPerm,
                         worktree: composerWt
                       });
                       if (!ok) return;
-                      floorRef.current?.spawnFx(selectedAgent.id, "gear");
-                      floorRef.current?.sayTransient(selectedAgent.id, v.slice(0, 24), 3.6);
-                      pushTicker(`Dispatched turn to ${selectedAgent.name}: "${v.slice(0, 48)}"`);
                       setComposerText("");
                     }}
                   >
@@ -632,7 +728,11 @@ export default function App() {
                           e.currentTarget.form?.requestSubmit();
                         }
                       }}
-                      placeholder={`Send turn to ${selectedAgent.name} via t3code RPC...`}
+                      placeholder={
+                        selectedAgent.id === "ORCH-01"
+                          ? 'Ask Director (ORCH-01) — e.g. "triage kanban", "add task: ...", "pin fact: ...", "check approvals", "check quotas", or "help"...'
+                          : `Send turn to ${selectedAgent.name} via t3code RPC...`
+                      }
                     />
                     <div className="row" style={{ justifyContent: "space-between", paddingTop: 6, borderTop: "1px solid var(--rfs-line)" }}>
                       <span className="mono mute" style={{ fontSize: 11 }}>
@@ -653,7 +753,7 @@ export default function App() {
                   turns={turns}
                   checkpoints={checkpoints}
                   pendingGates={gates}
-                  onSendTurn={(text) => transportRef.current.sendTurn(selectedAgent.id, text)}
+                  onSendTurn={(text) => sendAgentTurn(selectedAgent.id, text, { stayOnPage: true })}
                   onInterrupt={() => void transportRef.current.interruptTurn(selectedAgent.id)}
                   onRunInTerminal={(cmd) => {
                     void transportRef.current.sendTerminalInput(selectedAgent.id, cmd).then((ok) => {
@@ -714,9 +814,16 @@ export default function App() {
                   onUpdateProviders={setProviders}
                   onUpdateTiers={setTiers}
                   onDispatchAll={(msg) => {
-                    showToast(`[orch] ${msg}`);
-                    setPage("floor");
-                    setTimeout(() => floorRef.current?.spawnFx("ORCH-01", "confetti"), 200);
+                    void sendAgentTurn("ORCH-01", "triage kanban", { stayOnPage: true }).then((ok) => {
+                      if (!ok) return;
+                      setFacts((prev) => [
+                        { id: `f-${Date.now()}`, author: "ORCH-01", text: msg, timestamp: new Date().toTimeString().slice(0, 5) },
+                        ...prev
+                      ]);
+                      showToast(`[orch] ${msg}`);
+                      setPage("floor");
+                      setTimeout(() => floorRef.current?.spawnFx("ORCH-01", "confetti"), 200);
+                    });
                   }}
                 />
               )}
@@ -724,10 +831,35 @@ export default function App() {
               {page === "tasks" && (
                 <TasksKanbanView
                   tasks={tasks}
-                  onAddTask={(title) => setTasks((prev) => [{ id: `tsk-${Date.now()}`, col: 0, title, tag: "new" }, ...prev])}
+                  agents={agents}
+                  onAddTask={(title) => {
+                    setTasks((prev) => [{ id: `tsk-${prev.length + 1}-${Date.now().toString().slice(-3)}`, col: 0, title, tag: "queued" }, ...prev]);
+                    pushTicker(`Added Kanban task: "${title}"`);
+                  }}
                   onAdvanceTask={(id) =>
-                    setTasks((prev) => prev.map((t) => (t.id === id && t.col < 2 ? { ...t, col: (t.col + 1) as 0 | 1 | 2 } : t)))
+                    setTasks((prev) =>
+                      prev.map((t) =>
+                        t.id === id && t.col < 2
+                          ? { ...t, col: (t.col + 1) as 0 | 1 | 2, tag: t.col + 1 === 2 ? "ready" : t.tag }
+                          : t
+                      )
+                    )
                   }
+                  onMoveTaskBack={(id) =>
+                    setTasks((prev) =>
+                      prev.map((t) =>
+                        t.id === id && t.col > 0
+                          ? { ...t, col: (t.col - 1) as 0 | 1 | 2, agentId: t.col - 1 === 0 ? undefined : t.agentId }
+                          : t
+                      )
+                    )
+                  }
+                  onDirectorAutoAssign={() => {
+                    void sendAgentTurn("ORCH-01", "triage kanban", { stayOnPage: true });
+                  }}
+                  onDirectorAssignTask={(task) => {
+                    void sendAgentTurn("ORCH-01", `move task ${task.id} to worktree`, { stayOnPage: true });
+                  }}
                 />
               )}
 
@@ -878,7 +1010,7 @@ export default function App() {
                               <span className={t.role === "operator" ? "t-steel" : "t-beacon"}>[{t.role}]</span>
                               <span className="mute">{t.timestamp}</span>
                             </div>
-                            <div>{t.text}</div>
+                            <div style={{ whiteSpace: "pre-line" }}>{t.text}</div>
                           </div>
                         ))
                       )}
@@ -929,11 +1061,8 @@ export default function App() {
                   e.preventDefault();
                   const v = composerText.trim();
                   if (!v) return;
-                  const ok = await transportRef.current.sendTurn(selectedAgent.id, v);
+                  const ok = await sendAgentTurn(selectedAgent.id, v, { stayOnPage: true });
                   if (!ok) return;
-                  floorRef.current?.spawnFx(selectedAgent.id, "gear");
-                  floorRef.current?.sayTransient(selectedAgent.id, v.slice(0, 24), 3.6);
-                  pushTicker(`Dispatched turn to ${selectedAgent.name}: "${v.slice(0, 48)}"`);
                   setComposerText("");
                 }}
               >
@@ -1020,9 +1149,8 @@ export default function App() {
         open={captureOpen}
         onClose={() => setCaptureOpen(false)}
         onRouteCapture={async (text) => {
-          const ok = await transportRef.current.sendTurn("ORCH-01", text);
+          const ok = await sendAgentTurn("ORCH-01", text, { stayOnPage: true });
           if (!ok) return false;
-          floorRef.current?.triggerBrief();
           showToast("[ok] field capture routed to Director (ORCH-01)");
           return true;
         }}

@@ -31,7 +31,7 @@ export const INITIAL_AGENTS: FloorAgent[] = [
     ctxPct: 24,
     uptime: "42m",
     shipped: "4 trees · 0 conf",
-    bio: "Decomposes briefs across isolated worktrees and reroutes around 429 cooldowns.",
+    bio: "Orchestrates Kanban backlog, model routing & 429 failover, Hive Memory, Approval triage, PTYs, Diffs, and MCP/Cron across every worktree.",
     perk: "Fuel: Black Drip",
     state: "typing",
     bubble: "routing 4 trees",
@@ -388,6 +388,35 @@ export const INITIAL_GATES: ApprovalGate[] = [
 ];
 
 export const INITIAL_TURNS: ThreadTurn[] = [
+  {
+    id: "turn-orch-1",
+    agentId: "ORCH-01",
+    role: "operator",
+    timestamp: "10:15:04",
+    text: "Triage the active sprint across Kanban, worktrees, and Hive Memory."
+  },
+  {
+    id: "turn-orch-2",
+    agentId: "ORCH-01",
+    role: "agent",
+    timestamp: "10:15:08",
+    text: "Triaged active sprint tasks onto Tasks Kanban (tsk-3 -> Architect wt/auth-pkce, tsk-4 -> Verifier wt/test-suite, tsk-5 -> Archivist wt/memory-db), balanced Role Tier quotas, and pinned the stage-floor thin-client architecture invariant to Hive Memory. 2 backlog cards remain in Queued ready for auto-assignment.",
+    thinking: "Checked Tasks Kanban (5 cards), Role Tiers (t1/t2/t3), Provider 5h quotas (all under soft caps), Approval Inbox (2 pending gates requiring operator sign-off), and stagefloor-hive MCP.",
+    tools: [
+      {
+        kind: "edit",
+        label: "kanban.autoAssign",
+        summary: "3 active · 2 queued",
+        body: "tsk-3 -> CLAUDE-A (wt/auth-pkce) via Claude Code [tier-1]\ntsk-4 -> CODEX-B (wt/test-suite) via Codex CLI [tier-2]\ntsk-5 -> LOCAL-D (wt/memory-db) via Ollama Local [tier-3 $0]"
+      },
+      {
+        kind: "edit",
+        label: "memory.pin",
+        summary: "ORCH-01 -> blackboard",
+        body: "[ORCH-01] t3code server owns all PTYs, worktrees, and credentials; stage-floor remains a thin /ws client."
+      }
+    ]
+  },
   {
     id: "turn-1",
     agentId: "CLAUDE-A",

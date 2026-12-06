@@ -80,7 +80,7 @@ export function ThreadTimelineView({
                       <span className="k">[{t.role}]</span> {t.timestamp}
                     </span>
                   </div>
-                  <div>{t.text}</div>
+                  <div style={{ whiteSpace: "pre-line" }}>{t.text}</div>
 
                   {t.thinking && (
                     <details style={{ background: "var(--rfs-code-bg)", border: "1px solid var(--rfs-line)", borderRadius: 5 }}>

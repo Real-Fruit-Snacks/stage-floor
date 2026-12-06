@@ -17,7 +17,17 @@ import {
   isGoHomePathBlocked
 } from "../src/engine/sim-helpers.ts";
 import { drawBullpenDeskHands, drawTallCrewSprite } from "../src/engine/sprites-tall.ts";
-import { INITIAL_AGENTS } from "../src/transport/mock-adapter.ts";
+import {
+  INITIAL_AGENTS,
+  INITIAL_AUTOMATIONS,
+  INITIAL_FACTS,
+  INITIAL_GATES,
+  INITIAL_MCPS,
+  INITIAL_PROVIDERS,
+  INITIAL_TASKS,
+  INITIAL_TIERS
+} from "../src/transport/mock-adapter.ts";
+import { planDirectorTurn, resolveProviderForTier } from "../src/engine/director-brain.ts";
 import { T3CodeTransport } from "../src/transport/t3code-adapter.ts";
 import type { TransportEvent } from "../src/transport/types.ts";
 
@@ -365,4 +375,62 @@ test("Vacant bullpen desks exist and real CSS/canvas contrast tokens meet WCAG A
   assert.ok(ratio("#FFFFFF", horizonEndMatch[1]) >= 4.5, `--rfs-horizon-btn 100% stop (${horizonEndMatch[1]}) must meet AA >= 4.5:1`);
   assert.ok(ratio(nameplateInkMatch[1], "#F06E2B") >= 4.5, `Selected nameplate ink (${nameplateInkMatch[1]}) on #F06E2B must meet AA >= 4.5:1`);
   assert.ok(ratio(nameplateInkMatch[1], "#FFC247") >= 4.5, `Alert nameplate ink (${nameplateInkMatch[1]}) on #FFC247 must meet AA >= 4.5:1`);
+});
+
+test("Director brain operates Kanban, Routing failover, Hive Memory, Approvals triage, PTYs, Diffs & MCP/Cron", () => {
+  const snap = {
+    agents: INITIAL_AGENTS,
+    tasks: INITIAL_TASKS,
+    gates: INITIAL_GATES,
+    providers: INITIAL_PROVIDERS,
+    tiers: INITIAL_TIERS,
+    facts: INITIAL_FACTS,
+    mcps: INITIAL_MCPS,
+    automations: INITIAL_AUTOMATIONS
+  };
+
+  // 1. Create Kanban task
+  const created = planDirectorTurn("add task: Audit mobile keyboard focus on 390px", snap);
+  assert.ok(created.effects.some((e) => e.type === "add_task" && e.col === 0 && e.title.includes("Audit mobile keyboard focus")));
+
+  // 2. Triage & auto-assign queued Kanban cards using live quota/429 failover
+  const providers429 = INITIAL_PROVIDERS.map((p) => (p.id === "claude" ? { ...p, rateLimited: true } : p));
+  const failover = resolveProviderForTier("t1", providers429, INITIAL_TIERS);
+  assert.equal(failover.prov.id, "codex", "Tier 1 must fail over from 429 Claude to Codex");
+  assert.equal(failover.failover, true);
+
+  const triaged = planDirectorTurn("triage kanban", { ...snap, providers: providers429 });
+  const movedIds = triaged.effects.filter((e) => e.type === "move_task" && e.col === 1).map((e) => e.taskId);
+  assert.deepEqual(movedIds, ["tsk-1", "tsk-2"], "Director must move both queued Kanban cards into In Worktrees");
+  assert.equal(triaged.effects.filter((e) => e.type === "dispatch_agent").length, 2, "Director must dispatch a turn for each assigned card");
+  assert.ok(triaged.effects.some((e) => e.type === "pin_fact"), "Director must record triage summary in Hive Memory");
+
+  // 3. Move task to Ready to Merge
+  const completed = planDirectorTurn("mark tsk-3 ready to merge", snap);
+  assert.ok(completed.effects.some((e) => e.type === "move_task" && e.taskId === "tsk-3" && e.col === 2));
+  assert.ok(completed.effects.some((e) => e.type === "pin_fact" && e.text.includes("tsk-3")));
+
+  // 4. Pin fact to Hive Memory
+  const pinned = planDirectorTurn("pin fact: Always verify LX 512 contrast before release", snap);
+  assert.ok(pinned.effects.some((e) => e.type === "pin_fact" && e.text.includes("LX 512 contrast")));
+
+  // 5. Approval Inbox triage NEVER self-approves gates (human-in-the-loop invariant)
+  const gateCheck = planDirectorTurn("approve pending gates", snap);
+  assert.ok(gateCheck.replyText.includes("operator sign-off"), "Director must explain operator approval authority");
+  assert.ok(gateCheck.effects.some((e) => e.type === "navigate" && e.page === "inbox"));
+  assert.equal(gateCheck.effects.some((e) => e.type === "dispatch_agent"), false);
+
+  // 6. MCP toggle & Cron automation run
+  const mcpToggle = planDirectorTurn("enable chrome-devtools mcp", snap);
+  assert.ok(mcpToggle.effects.some((e) => e.type === "toggle_mcp" && e.mcpId === "m-4" && e.enabled === true));
+  const cronRun = planDirectorTurn("run nightly-brand-audit cron", snap);
+  assert.ok(cronRun.effects.some((e) => e.type === "run_automation" && e.automationId === "au-1"));
+
+  // 7. Terminal dispatch & Diffs review & Studio sitrep
+  const ptyRun = planDirectorTurn("run cargo test on verifier", snap);
+  assert.ok(ptyRun.effects.some((e) => e.type === "terminal_cmd" && e.agentId === "CODEX-B" && e.command === "cargo test"));
+  const diffs = planDirectorTurn("review git diffs", snap);
+  assert.ok(diffs.effects.some((e) => e.type === "navigate" && e.page === "diffs"));
+  const sitrep = planDirectorTurn("studio status standup", snap);
+  assert.ok(sitrep.effects.some((e) => e.type === "floor_action" && e.kind === "huddle"));
 });

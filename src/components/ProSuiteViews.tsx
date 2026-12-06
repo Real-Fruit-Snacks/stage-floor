@@ -3,11 +3,17 @@ import type {
   ApprovalGate,
   AutomationItem,
   BlackboardFact,
+  FloorAgent,
   KanbanTask,
   McpServerItem,
   ProviderQuota,
   RoleTier
 } from "../transport/types";
+import {
+  DIRECTOR_AGENTS_MD,
+  DIRECTOR_T3_JSON,
+  resolveProviderForTier
+} from "../engine/director-brain";
 
 /* --------------------------------------------------------------------------
    1. UNIFIED APPROVAL INBOX
@@ -119,40 +125,14 @@ export function DirectorRoutingView({
   const [overrides, setOverrides] = useState<Record<string, string>>({});
 
   const subtasks = [
-    { id: "s1", bay: "Architect · Bay 02", task: "Harden RFC 7636 PKCE verifier bounds", wt: "wt/auth-pkce", tier: "t1" },
-    { id: "s2", bay: "Verifier · Bay 03", task: "Run Postgres integration test suite", wt: "wt/test-suite", tier: "t2" },
-    { id: "s3", bay: "Designer · Bay 04", task: "Audit LX 512 Alabaster Day contrast", wt: "wt/ui-tokens", tier: "t2" },
-    { id: "s4", bay: "Archivist · Bay 06", task: "Compact SQLite blackboard & CHANGELOG", wt: "wt/memory-db", tier: "t3" }
+    { id: "s1", agentId: "CLAUDE-A", bay: "Architect · Bay 02", task: "Harden RFC 7636 PKCE verifier bounds", wt: "wt/auth-pkce", tier: "t1" },
+    { id: "s2", agentId: "CODEX-B", bay: "Verifier · Bay 03", task: "Run Postgres integration test suite", wt: "wt/test-suite", tier: "t2" },
+    { id: "s3", agentId: "GEMINI-C", bay: "Designer · Bay 04", task: "Audit LX 512 Alabaster Day contrast", wt: "wt/ui-tokens", tier: "t2" },
+    { id: "s4", agentId: "LOCAL-D", bay: "Archivist · Bay 06", task: "Compact SQLite blackboard & CHANGELOG", wt: "wt/memory-db", tier: "t3" }
   ];
 
-  const isBlocked = (id: string) => {
-    const p = providers.find((x) => x.id === id);
-    if (!p) return true;
-    if (!autoFailover) return p.rateLimited;
-    return p.rateLimited || (!p.local && p.usedPct >= p.softCap);
-  };
-
-  const resolveSeat = (subId: string, tierId: string) => {
-    const ov = overrides[subId];
-    if (ov && !isBlocked(ov)) {
-      return { prov: providers.find((x) => x.id === ov)!, reason: "pinned override", failover: false };
-    }
-    const t = tiers.find((x) => x.id === tierId)!;
-    const chain = [t.primary, t.fallback1, t.fallback2];
-    for (let i = 0; i < chain.length; i++) {
-      const p = providers.find((x) => x.id === chain[i]);
-      if (p && !isBlocked(p.id)) {
-        if (i === 0) return { prov: p, reason: `${t.tag} primary`, failover: false };
-        const orig = providers.find((x) => x.id === chain[0])!;
-        return {
-          prov: p,
-          reason: `failover (${orig.rateLimited ? `${orig.name} 429` : `${orig.name} >= ${orig.softCap}%`})`,
-          failover: true
-        };
-      }
-    }
-    return { prov: providers[3], reason: "emergency local fallback", failover: true };
-  };
+  const resolveSeat = (subId: string, tierId: string) =>
+    resolveProviderForTier(tierId, providers, tiers, autoFailover, overrides[subId]);
 
   return (
     <div className="page-wrap">
@@ -333,14 +313,23 @@ export function DirectorRoutingView({
    -------------------------------------------------------------------------- */
 export function TasksKanbanView({
   tasks,
+  agents,
   onAddTask,
-  onAdvanceTask
+  onAdvanceTask,
+  onMoveTaskBack,
+  onDirectorAutoAssign,
+  onDirectorAssignTask
 }: {
   tasks: KanbanTask[];
+  agents: FloorAgent[];
   onAddTask: (title: string) => void;
   onAdvanceTask: (id: string) => void;
+  onMoveTaskBack: (id: string) => void;
+  onDirectorAutoAssign: () => void;
+  onDirectorAssignTask: (task: KanbanTask) => void;
 }) {
   const [draft, setDraft] = useState("");
+  const queuedCount = tasks.filter((t) => t.col === 0).length;
   const cols = [
     { name: "Queued", k: "[queue]", cls: "b-steel" },
     { name: "In Worktrees", k: "[run]", cls: "b-beacon" },
@@ -349,6 +338,25 @@ export function TasksKanbanView({
 
   return (
     <div className="page-wrap">
+      <div className="rfs-card">
+        <div className="rfs-card-body row" style={{ justifyContent: "space-between" }}>
+          <div className="row">
+            <span className="rfs-badge b-beacon"><span className="k">[orch]</span> Director Kanban Control</span>
+            <span className="mute" style={{ fontSize: 12 }}>
+              Director (ORCH-01) routes queued cards to specialist worktrees using active Role Tiers &amp; quotas.
+            </span>
+          </div>
+          <button
+            className="rfs-btn rfs-btn-steel"
+            type="button"
+            disabled={queuedCount === 0}
+            onClick={onDirectorAutoAssign}
+          >
+            Director Auto-Assign Queued ({queuedCount}) -&gt;
+          </button>
+        </div>
+      </div>
+
       <form
         className="row"
         onSubmit={(e) => {
@@ -359,7 +367,7 @@ export function TasksKanbanView({
           setDraft("");
         }}
       >
-        <input className="rfs-input" style={{ flex: 1 }} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Add task to backlog..." />
+        <input className="rfs-input" style={{ flex: 1 }} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Add task to backlog (or ask Director on the Floor)..." />
         <button className="rfs-btn rfs-btn-horizon" type="submit">+ Add Task</button>
       </form>
       <div className="three-col">
@@ -371,21 +379,46 @@ export function TasksKanbanView({
                 <span className={`rfs-badge ${c.cls}`}><span className="k">{c.k}</span> {list.length}</span>
                 <span className="mono mute">{c.name}</span>
               </div>
-              {list.map((t) => (
-                <div key={t.id} style={{ background: "var(--rfs-surface)", border: "1px solid var(--rfs-line)", borderRadius: 5, padding: 10, display: "grid", gap: 6 }}>
-                  <strong>{t.title}</strong>
-                  <div className="row" style={{ justifyContent: "space-between" }}>
-                    <span className="rfs-badge"><span className="k t-steel">[{t.tag}]</span></span>
-                    {ci < 2 ? (
-                      <button className="rfs-btn" type="button" style={{ padding: "2px 7px", fontSize: 11 }} onClick={() => onAdvanceTask(t.id)}>
-                        Move -&gt;
-                      </button>
-                    ) : (
-                      <span className="mono t-ok" style={{ fontSize: 11 }}>clean</span>
-                    )}
+              {list.map((t) => {
+                const owner = t.agentId ? agents.find((a) => a.id === t.agentId) : undefined;
+                return (
+                  <div key={t.id} style={{ background: "var(--rfs-surface)", border: "1px solid var(--rfs-line)", borderRadius: 5, padding: 10, display: "grid", gap: 7 }}>
+                    <div className="row" style={{ justifyContent: "space-between" }}>
+                      <span className="mono mute" style={{ fontSize: 10 }}>{t.id}</span>
+                      {owner ? (
+                        <span className="rfs-badge b-steel" style={{ fontSize: 10, padding: "0 5px" }}>
+                          <span className="k">[{owner.name}]</span>
+                        </span>
+                      ) : (
+                        <span className="mono mute" style={{ fontSize: 10 }}>unassigned</span>
+                      )}
+                    </div>
+                    <strong>{t.title}</strong>
+                    <div className="row" style={{ justifyContent: "space-between", gap: 4 }}>
+                      <span className="rfs-badge"><span className="k t-steel">[{t.tag}]</span></span>
+                      <div className="row" style={{ gap: 4 }}>
+                        {ci > 0 && (
+                          <button className="rfs-btn rfs-btn-outline" type="button" style={{ padding: "2px 6px", fontSize: 11 }} onClick={() => onMoveTaskBack(t.id)}>
+                            &lt;-
+                          </button>
+                        )}
+                        {ci === 0 && (
+                          <button className="rfs-btn rfs-btn-steel" type="button" style={{ padding: "2px 7px", fontSize: 11 }} onClick={() => onDirectorAssignTask(t)}>
+                            Director Assign
+                          </button>
+                        )}
+                        {ci < 2 ? (
+                          <button className="rfs-btn" type="button" style={{ padding: "2px 7px", fontSize: 11 }} onClick={() => onAdvanceTask(t.id)}>
+                            Move -&gt;
+                          </button>
+                        ) : (
+                          <span className="mono t-ok" style={{ fontSize: 11 }}>clean</span>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           );
         })}
@@ -451,9 +484,7 @@ export function HiveMemoryView({
           </div>
         </div>
         <pre className="mono" style={{ margin: 0, padding: 14, background: "var(--rfs-code-bg)", fontSize: 12, lineHeight: 1.6, whiteSpace: "pre-wrap" }}>
-          {docTab === "t3"
-            ? `{\n  "project": "stage-floor",\n  "defaultProvider": "claude-code",\n  "permissionMode": "supervised",\n  "worktrees": { "isolated": true, "baseBranch": "main" },\n  "mcpServers": ["stagefloor-hive", "git-worktree"]\n}`
-            : `# AGENTS.md\n\n- Isolate parallel tasks inside dedicated git worktrees.\n- Follow Real-Fruit-Snacks Cyclorama Dawn tokens (LX 263 dark default).\n- Pin shared architectural decisions to stagefloor-hive MCP.`}
+          {docTab === "t3" ? DIRECTOR_T3_JSON : DIRECTOR_AGENTS_MD}
         </pre>
       </div>
     </div>
