@@ -1103,6 +1103,32 @@ export default function App() {
           </span>
         </div>
         <div className="row" style={{ gap: 10, flexWrap: "nowrap", flexShrink: 0 }}>
+          <div className="ticker-usage" aria-label="Model provider 5h usage">
+            {providers.map((pr) => {
+              const over = !pr.local && pr.usedPct >= pr.softCap;
+              const shortName =
+                pr.id === "claude" ? "Claude" : pr.id === "codex" ? "Codex" : pr.id === "gemini" ? "Gemini" : "Local";
+              const cls = pr.rateLimited ? "is-fail" : over ? "is-warn" : pr.local ? "is-local" : "";
+              return (
+                <button
+                  key={pr.id}
+                  type="button"
+                  className={`usage-pill ${cls}`}
+                  title={`${pr.name} (${pr.models}) — 5h usage ${pr.usedPct}%${pr.local ? " · $0 local" : ` / cap ${pr.softCap}%`}. Click to open Director Routing.`}
+                  onClick={() => {
+                    setLayout("studio");
+                    setPage("routing");
+                  }}
+                >
+                  <span>{shortName}</span>
+                  <span className="usage-bar" aria-hidden="true">
+                    <i style={{ width: `${Math.min(100, pr.usedPct)}%` }} />
+                  </span>
+                  <strong>{pr.rateLimited ? "429" : `${pr.usedPct}%`}</strong>
+                </button>
+              );
+            })}
+          </div>
           <span>{agents.length} bays · {repos.length} repos</span>
           {pendingCount > 0 ? (
             <button

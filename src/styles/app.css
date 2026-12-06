@@ -508,6 +508,48 @@
   white-space: nowrap;
   min-width: 0;
 }
+.ticker-usage {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.usage-pill {
+  appearance: none;
+  border: 1px solid var(--rfs-line);
+  background: var(--rfs-code-bg);
+  color: var(--rfs-mute);
+  border-radius: 4px;
+  padding: 0 6px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--rfs-font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.usage-pill:hover { border-color: var(--rfs-line-strong); color: var(--rfs-text); }
+.usage-pill.is-warn { border-color: var(--rfs-warn); color: var(--rfs-warn); }
+.usage-pill.is-fail { border-color: var(--rfs-fail); color: var(--rfs-fail); background: var(--rfs-fail-wash); }
+.usage-bar {
+  width: 24px;
+  height: 4px;
+  background: var(--rfs-line);
+  border-radius: 1px;
+  overflow: hidden;
+  display: inline-block;
+}
+.usage-bar i {
+  display: block;
+  height: 100%;
+  background: var(--rfs-steel-ink);
+}
+.usage-pill.is-local .usage-bar i { background: var(--rfs-ok); }
+.usage-pill.is-warn .usage-bar i { background: var(--rfs-warn); }
+.usage-pill.is-fail .usage-bar i { background: var(--rfs-fail); }
+@media (max-width: 1080px) { .ticker-usage { display: none; } }
 @media (max-width: 720px) { .studio-ticker { display: none; } }
 
 /* Mobile bottom bar (<= 720px for Android PWA / phone over NetBird) */
