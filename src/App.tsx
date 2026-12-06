@@ -922,11 +922,11 @@ export default function App() {
                       className={`strip-card ${a.id === selectedId ? "is-selected" : ""}`}
                       onClick={() => setSelectedId(a.id)}
                     >
-                      <div className="row">
+                      <div className="row" style={{ flexWrap: "nowrap" }}>
                         <AgentPortrait appearance={a.appearance} size={32} isLight={isLight} />
-                        <div style={{ minWidth: 0 }}>
-                          <strong style={{ fontSize: 12 }}>{a.name}</strong>
-                          <div className="mono mute" style={{ fontSize: 10 }}>{a.model} · {a.uptime}</div>
+                        <div style={{ minWidth: 0, overflow: "hidden" }}>
+                          <strong style={{ fontSize: 12, display: "block", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{a.name}</strong>
+                          <div className="mono mute" style={{ fontSize: 10, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{a.model} · {a.uptime}</div>
                         </div>
                       </div>
                       <div className="seg-10">
@@ -940,7 +940,7 @@ export default function App() {
                 <button
                   type="button"
                   className="strip-card"
-                  style={{ flex: "0 0 118px", alignItems: "center", justifyContent: "center", borderStyle: "dashed" }}
+                  style={{ alignItems: "center", justifyContent: "center", borderStyle: "dashed", minHeight: 62 }}
                   onClick={() => setNewAgentOpen(true)}
                 >
                   <span className="mono">+ add agent</span>

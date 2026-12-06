@@ -389,9 +389,16 @@
   overflow-x: hidden;
   border-right: 1px solid var(--rfs-line);
 }
-.agent-strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+.agent-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 8px;
+  width: 100%;
+  max-width: 100%;
+}
 .strip-card {
-  flex: 0 0 198px;
+  min-width: 0;
+  width: 100%;
   background: var(--rfs-surface);
   border: 1px solid var(--rfs-line);
   border-radius: 5px;
@@ -403,6 +410,7 @@
   text-align: left;
   color: var(--rfs-text);
 }
+.strip-card:hover { background: var(--rfs-surface-2); border-color: var(--rfs-line-strong); }
 .strip-card.is-selected { background: var(--rfs-beacon-wash); border: 2px solid var(--rfs-beacon); padding: 7px 9px; }
 .seg-10 { display: grid; grid-template-columns: repeat(10, 1fr); gap: 2px; height: 5px; }
 .seg-10 i { background: var(--rfs-line); border-radius: 1px; }
