@@ -511,19 +511,19 @@ export function drawBullpenDesk(
   // Touching dual monitors facing the seated operator (north)
   drawTouchingDualMonitors(ctx, d.x, d.y - 17, d.roleL, d.roleR, st, tSec);
 
-  // Detailed mechanical keyboard (left-center of desk mat)
-  ctx.fillStyle = INK; ctx.fillRect(d.x - 12, d.y - 3, 16, 5);
-  ctx.fillStyle = "#2A3040"; ctx.fillRect(d.x - 11, d.y - 2, 14, 3);
+  // Detailed mechanical keyboard on near edge of desk (natural chest/elbow reach, never above seated head!)
+  ctx.fillStyle = INK; ctx.fillRect(d.x - 12, d.y - 1, 16, 5);
+  ctx.fillStyle = "#2A3040"; ctx.fillRect(d.x - 11, d.y, 14, 3);
   ctx.fillStyle = active ? "#74B8E8" : "#586076";
-  ctx.fillRect(d.x - 10, d.y - 2, 12, 1);
+  ctx.fillRect(d.x - 10, d.y, 12, 1);
   ctx.fillStyle = "#8C95AA";
-  ctx.fillRect(d.x - 10, d.y, 9, 1);
+  ctx.fillRect(d.x - 10, d.y + 2, 9, 1);
 
-  // Mousepad + animated moving wireless mouse (right of keyboard, aligned under shifted right hand)
-  ctx.fillStyle = "#12151E"; ctx.fillRect(d.x + 5, d.y - 4, 8, 6);
-  ctx.fillStyle = INK; ctx.fillRect(d.x + 6 + mx, d.y - 3 + my, 4, 5);
+  // Mousepad + animated moving wireless mouse (near edge right of keyboard, aligned under angled right hand)
+  ctx.fillStyle = "#12151E"; ctx.fillRect(d.x + 5, d.y - 2, 8, 6);
+  ctx.fillStyle = INK; ctx.fillRect(d.x + 6 + mx, d.y - 1 + my, 4, 5);
   ctx.fillStyle = active ? "#DCE3EE" : "#7E869A";
-  ctx.fillRect(d.x + 7 + mx, d.y - 2 + my, 2, 3);
+  ctx.fillRect(d.x + 7 + mx, d.y + my, 2, 3);
 
   // Coffee mug (left edge)
   ctx.fillStyle = INK; ctx.fillRect(d.x - hw + 3, d.y - 4, 5, 5);
@@ -555,22 +555,22 @@ export function drawDirectorExecutiveDesk(
   ctx.fillStyle = p.deskHi; ctx.fillRect(x - hw + 1, y - 9, hw * 2 - 2, 2);
   ctx.fillStyle = p.deskFront; ctx.fillRect(x - hw + 1, y + 4, hw * 2 - 2, 7);
 
-  // Executive leather desk blotter, keyboard & animated mouse cleanly unobstructed on the LEFT of monitors!
-  const matX = x - 16;
+  // Executive leather desk blotter, keyboard & animated mouse centered directly in front of Director (seatX=62)
+  const matX = x - 15;
   ctx.fillStyle = p.light ? "#2C3542" : "#181C26";
-  ctx.fillRect(matX, y - 8, 18, 8);
+  ctx.fillRect(matX, y - 8, 17, 8);
   const { mx, my } = getMouseOffset(tSec, 0.3, active);
-  ctx.fillStyle = "#525B70"; ctx.fillRect(matX + 8, y - 6, 9, 2);
-  ctx.fillStyle = "#C5CEDB"; ctx.fillRect(matX + 2 + mx, y - 6 + my, 3, 2);
+  ctx.fillStyle = "#525B70"; ctx.fillRect(matX + 7, y - 5, 9, 2);
+  ctx.fillStyle = "#C5CEDB"; ctx.fillRect(matX + 2 + mx, y - 5 + my, 3, 2);
 
   // Brass/Beacon nameplate on front desk apron
   ctx.fillStyle = "#F06E2B"; ctx.fillRect(x - 10, y + 6, 20, 3);
   ctx.fillStyle = INK; ctx.fillRect(x - 8, y + 7, 16, 1);
 
-  // Rear-facing dual monitors on the right half (x+17 => cx=85, spans 70..100? keep inside desk x+13 => 66..96)
-  drawRearDualMonitors(ctx, x + 14, y - 13, active, p.light, tSec);
+  // Rear-facing dual monitors on the right half (clears seated Director & blotter cleanly)
+  drawRearDualMonitors(ctx, x + 15, y - 13, active, p.light, tSec);
 
-  // Director's hands cleanly visible on the unobstructed blotter (drawn AFTER desk so never hidden by monitors)
+  // Director's shoulder-connected arms resting cleanly on the blotter
   if (seated && appearance) {
     drawSouthDeskHands(ctx, matX, y, appearance, state, 0.3, tSec);
   }
@@ -617,16 +617,16 @@ export function drawReceptionDesk(
   ctx.fillStyle = g;
   ctx.fillRect(x - 18, y + 2, 36, 2);
 
-  // Desk blotter, keyboard & animated mouse cleanly unobstructed between switchboard & rear monitors!
-  const matX = x - 18;
+  // Desk blotter, keyboard & animated mouse centered directly in front of Receptionist (seatX=391)
+  const matX = x - 16;
   ctx.fillStyle = p.light ? "#2C3542" : "#181C26";
-  ctx.fillRect(matX, y - 8, 18, 7);
+  ctx.fillRect(matX, y - 8, 17, 7);
   const { mx, my } = getMouseOffset(tSec, 7.2, active);
-  ctx.fillStyle = "#525B70"; ctx.fillRect(matX + 8, y - 6, 9, 2);
-  ctx.fillStyle = "#C5CEDB"; ctx.fillRect(matX + 2 + mx, y - 6 + my, 3, 2);
+  ctx.fillStyle = "#525B70"; ctx.fillRect(matX + 7, y - 5, 9, 2);
+  ctx.fillStyle = "#C5CEDB"; ctx.fillRect(matX + 2 + mx, y - 5 + my, 3, 2);
 
   // Rear-facing dual monitors cleanly positioned on the right half (no overlap over hands!)
-  drawRearDualMonitors(ctx, x + 16, y - 13, active, p.light, tSec);
+  drawRearDualMonitors(ctx, x + 17, y - 13, active, p.light, tSec);
 
   // Receptionist's hands on keyboard & mouse cleanly unobstructed
   if (seated && appearance) {

@@ -94,7 +94,6 @@ export interface TallSpriteDrawParams {
 export function drawTallCrewSprite(ctx: CanvasRenderingContext2D, p: TallSpriteDrawParams) {
   const pal = buildPalette(p.appearance);
   const blink = (p.tSec + p.seed) % 4.3 > 4.14;
-  const typeStep = Math.floor((p.tSec + p.seed) * 3.4) & 1;
   const wf = p.state === "walking" ? Math.floor((p.tSec + p.seed) * 6.0) % 6 : 0;
   const bob = p.state === "walking" && (wf === 1 || wf === 4) ? 1 : 0;
   const ox = Math.round(p.x - 8);
@@ -119,15 +118,28 @@ export function drawTallCrewSprite(ctx: CanvasRenderingContext2D, p: TallSpriteD
           : ["....oppooppo....", "....oPPooPPo....", "....oooooooo...."];
 
   if (p.dir === "up") {
-    const shL = p.seated && p.state === "typing" && typeStep === 0 ? "s" : "c";
-    const shR = p.seated && p.state === "typing" && typeStep === 1 ? "s" : "c";
+    const walkSwingL = !p.seated && p.state === "walking" && (wf === 1 || wf === 2);
+    const walkSwingR = !p.seated && p.state === "walking" && (wf === 4 || wf === 5);
     const bodyRows = p.seated
-      ? ["...oCCCCCCCCo...", `..o${shL}cCCCCCCc${shR}o..`, "..occCCCCCCcco..", "..ooovvvvvvooo.."]
+      ? [
+          "...oCCCCCCCCo...",
+          "..oCcCCCCCCcCo..",
+          "..ocvCCCCCCvco..",
+          "..ooovvvvvvooo.."
+        ]
       : [
           "...oCCCCCCCCo...",
           "..oCcCCCCCCcCo..",
-          "..occCCCCCCcco..",
-          "..ocovvvvvvoco..",
+          walkSwingL
+            ? "..oCcCCCCCCvvo.."
+            : walkSwingR
+              ? "..ovvCCCCCCcCo.."
+              : "..occCCCCCCcco..",
+          walkSwingL
+            ? "..osovvvvvvoco.."
+            : walkSwingR
+              ? "..ocovvvvvvoso.."
+              : "..osovvvvvvoso..",
           "..ooovvvvvvooo..",
           "....ovvvvvvo....",
           "....ovvvvvvo....",
@@ -175,12 +187,27 @@ export function drawTallCrewSprite(ctx: CanvasRenderingContext2D, p: TallSpriteD
     const flip = p.dir === "left";
     // Crisp right-edge ink outline on face profile; padded to exact 22 rows so feet align at y+7 with shadow at y+8!
     const eye = blink ? "....odddssso...." : "....odddsweo....";
-    const arm =
-      wf === 1 || wf === 2
-        ? "....oCcsCCvCo..."
-        : wf === 4 || wf === 5
-          ? "....oCCcCCsCo..."
-          : "....oCCsCCaCo...";
+    const sideTorso =
+      !p.seated && p.state === "walking" && (wf === 1 || wf === 2)
+        ? [
+            "....oCCCaaCo....",
+            "....oCCoCCaCo...",
+            "....oCvocCCso...",
+            "....ovvovvvvo..."
+          ]
+        : !p.seated && p.state === "walking" && (wf === 4 || wf === 5)
+          ? [
+              "....oCCCaaCo....",
+              "...oCoCCCaCo....",
+              "...osovCCaCo....",
+              "....oovvvvvvo..."
+            ]
+          : [
+              "....oCCCaaCo....",
+              "....oCCoCoaCo...",
+              "....oCCosoaCo...",
+              "....ovvovvvvo..."
+            ];
     paintMatrix(
       ctx,
       ox,
@@ -196,10 +223,7 @@ export function drawTallCrewSprite(ctx: CanvasRenderingContext2D, p: TallSpriteD
         "....oddsssso....",
         ".....okkkko.....",
         ".....oooooo.....",
-        "....oCCCaaCo....",
-        "....oCCcCCaCo...",
-        arm,
-        "....ovvvvvvvo...",
+        ...sideTorso,
         ...(p.seated ? [] : ["....ovvvvvvvo...", "....ovvvvvvvo...", ".....ooooooo....", ...standingLegs])
       ],
       pal,
@@ -223,20 +247,28 @@ export function drawTallCrewSprite(ctx: CanvasRenderingContext2D, p: TallSpriteD
 
   // Front-facing (Director & Receptionist behind desks, or walking south)
   const eye1 = p.state === "sleeping" || blink ? "..osssssssssso.." : "..osswesswesso..";
-  const armL = p.state === "typing" && typeStep === 0 ? "s" : "c";
-  const armR = p.state === "typing" && typeStep === 1 ? "s" : "c";
+  const walkSwingL = !p.seated && p.state === "walking" && (wf === 1 || wf === 2);
+  const walkSwingR = !p.seated && p.state === "walking" && (wf === 4 || wf === 5);
   const bodyRows = p.seated
     ? [
         "...oCCCaaCCCo...",
         "..oCcCCaaCCcCo..",
-        `..o${armL}cCCaaCCc${armR}o..`,
-        "..osoccaaccoso.."
+        "..ocvCCaaCCvco..",
+        "..oovCCaaCCvoo.."
       ]
     : [
         "...oCCCaaCCCo...",
         "..oCcCCaaCCcCo..",
-        `..o${armL}cCCaaCCc${armR}o..`,
-        "..osoccaaccoso..",
+        walkSwingL
+          ? "..osvCCaaCCcco.."
+          : walkSwingR
+            ? "..occCCaaCCvso.."
+            : "..ocvCCaaCCvco..",
+        walkSwingL
+          ? "..oovccaaccoso.."
+          : walkSwingR
+            ? "..osoccaaccvoo.."
+            : "..osoccaaccoso..",
         "..ooovvvvvvooo..",
         "....ovvvvvvo....",
         "....ovvvvvvo....",
@@ -294,8 +326,10 @@ export function getMouseOffset(tSec: number, seed: number, active: boolean): { m
 }
 
 /**
- * Draws shoulder-connected forearms/sleeves and animated hands reaching forward onto a bullpen desk's
- * keyboard (left hand tapping) and wireless mouse (right hand gliding). Skipped when sleeping!
+ * Draws natural angled, bent-elbow forearms and hands resting on a bullpen desk's
+ * keyboard (left hand tapping) and wireless mouse (right hand gliding).
+ * Sleeves taper cleanly inward from seated shoulders instead of sticking up like straight pipes.
+ * Skipped when sleeping!
  */
 export function drawBullpenDeskHands(
   ctx: CanvasRenderingContext2D,
@@ -312,44 +346,62 @@ export function drawBullpenDeskHands(
   const tap = active ? Math.floor((tSec + seed) * 5.2) % 2 : 0;
   const shiftL = active ? (Math.floor((tSec + seed) * 2.1) % 3) - 1 : 0;
 
-  // Left arm seamlessly connecting seated shoulder (deskX - 6, deskY + 11) forward onto keyboard
-  const lx = Math.round(deskX - 8 + shiftL);
-  const ly = Math.round(deskY - 1 + (tap === 0 && active ? -1 : 0));
-  ctx.fillStyle = INK;
-  ctx.fillRect(lx - 1, ly + 2, 5, 10);
-  ctx.fillStyle = appearance.shirt;
-  ctx.fillRect(lx, ly + 3, 3, 9);
-  ctx.fillStyle = appearance.shirtHi;
-  ctx.fillRect(lx, ly + 3, 1, 8);
-  // Hand / fingers on keycaps
-  ctx.fillStyle = INK;
-  ctx.fillRect(lx - 1, ly - 1, 5, 4);
-  ctx.fillStyle = appearance.skin;
-  ctx.fillRect(lx, ly, 3, 2);
-  ctx.fillStyle = appearance.skinHi;
-  ctx.fillRect(lx, ly, 2, 1);
+  // Helper: draws a low, natural foreshortened top-down arm resting on the near desk edge
+  // (never shooting vertically above the seated head!).
+  const drawAngledArm = (
+    shoulderX: number,
+    elbowX: number,
+    handX: number,
+    handY: number,
+    side: "left" | "right"
+  ) => {
+    const hiOffset = side === "left" ? 0 : 1;
+    // Compact tucked upper-arm/elbow flowing from seated shoulder (y = deskY + 5 .. deskY + 11)
+    ctx.fillStyle = INK;
+    ctx.fillRect(shoulderX - 1, deskY + 8, 4, 4);
+    ctx.fillRect(elbowX - 1, deskY + 4, 4, 5);
+    ctx.fillStyle = appearance.shirtSh;
+    ctx.fillRect(shoulderX, deskY + 9, 2, 3);
+    ctx.fillStyle = appearance.shirt;
+    ctx.fillRect(elbowX, deskY + 5, 2, 4);
+    ctx.fillStyle = appearance.shirtHi;
+    ctx.fillRect(elbowX + hiOffset, deskY + 5, 1, 3);
 
-  // Right arm seamlessly connecting seated shoulder (deskX + 6, deskY + 11) forward onto wireless mouse
+    // Short foreshortened forearm resting on desk edge (y = handY + 1 .. deskY + 5)
+    const wristH = Math.max(2, deskY + 5 - (handY + 1));
+    ctx.fillStyle = INK;
+    ctx.fillRect(handX - 1, handY + 1, 4, wristH);
+    ctx.fillStyle = appearance.shirt;
+    ctx.fillRect(handX, handY + 2, 2, Math.max(1, wristH - 1));
+    ctx.fillStyle = appearance.shirtHi;
+    ctx.fillRect(handX + hiOffset, handY + 2, 1, Math.max(1, wristH - 2));
+    // Crisp 1px shaded wrist cuff
+    ctx.fillStyle = appearance.shirtSh;
+    ctx.fillRect(handX, handY + 1, 2, 1);
+
+    // Compact sculpted 3x2 hand + fingertip highlight resting squarely on keys / mouse
+    ctx.fillStyle = INK;
+    ctx.fillRect(handX - 1, handY - 1, 5, 3);
+    ctx.fillStyle = appearance.skin;
+    ctx.fillRect(handX, handY, 3, 2);
+    ctx.fillStyle = appearance.skinHi;
+    ctx.fillRect(handX + (side === "left" ? 0 : 1), handY, 2, 1);
+  };
+
+  // Left arm: shoulder (-6) -> tucked elbow (-7) -> inward-angled hand on near-edge keyboard (-6 + shiftL, deskY + 1)
+  const lx = Math.round(deskX - 6 + shiftL);
+  const ly = Math.round(deskY + 1 + (tap === 0 && active ? -1 : 0));
+  drawAngledArm(deskX - 6, deskX - 7, lx, ly, "left");
+
+  // Right arm: shoulder (+4) -> tucked elbow (+6) -> angled hand atop wireless mouse (+6 + mx, deskY + 1 + my)
   const rx = Math.round(deskX + 6 + mx);
-  const ry = Math.round(deskY - 1 + my);
-  ctx.fillStyle = INK;
-  ctx.fillRect(rx - 1, ry + 2, 5, 11);
-  ctx.fillStyle = appearance.shirt;
-  ctx.fillRect(rx, ry + 3, 3, 10);
-  ctx.fillStyle = appearance.shirtHi;
-  ctx.fillRect(rx + 2, ry + 3, 1, 9);
-  // Hand resting atop the moving wireless mouse
-  ctx.fillStyle = INK;
-  ctx.fillRect(rx - 1, ry - 1, 5, 4);
-  ctx.fillStyle = appearance.skin;
-  ctx.fillRect(rx, ry, 3, 2);
-  ctx.fillStyle = appearance.skinHi;
-  ctx.fillRect(rx + 1, ry, 1, 1);
+  const ry = Math.round(deskY + 1 + my);
+  drawAngledArm(deskX + 4, deskX + 6, rx, ry, "right");
 }
 
 /**
- * Draws forearms/hands resting clearly on the unobstructed left/north keyboard & mouse mat
- * of a south-facing executive or reception desk (to the left of the rear-facing dual monitors).
+ * Draws shoulder-connected forearms & hands resting on the desk blotter directly in front of
+ * a south-facing executive or reception agent (clear of the rear-facing dual monitors).
  */
 export function drawSouthDeskHands(
   ctx: CanvasRenderingContext2D,
@@ -365,24 +417,39 @@ export function drawSouthDeskHands(
   const { mx, my } = getMouseOffset(tSec, seed, active);
   const tap = active ? Math.floor((tSec + seed) * 5.0) % 2 : 0;
 
-  // Facing south: operator's right hand (mouse) sits on the left of the blotter; left hand taps keyboard
+  // Facing south: operator's right shoulder aligns directly behind matX + 2..5 (mouse)
   const mouseX = Math.round(matX + 2 + mx);
-  const mouseY = Math.round(deskY - 7 + my);
+  const mouseY = Math.round(deskY - 5 + my);
   ctx.fillStyle = INK;
-  ctx.fillRect(mouseX - 1, mouseY - 2, 5, 5);
+  ctx.fillRect(matX + 3, deskY - 10, 4, 4); // shoulder connector at desk back edge
+  ctx.fillRect(mouseX - 1, mouseY - 3, 5, 5);
+  ctx.fillStyle = appearance.shirtSh;
+  ctx.fillRect(matX + 4, deskY - 10, 2, 3);
   ctx.fillStyle = appearance.shirt;
   ctx.fillRect(mouseX, mouseY - 2, 3, 2);
+  ctx.fillStyle = appearance.shirtHi;
+  ctx.fillRect(mouseX, mouseY - 2, 1, 2);
   ctx.fillStyle = appearance.skin;
   ctx.fillRect(mouseX, mouseY, 3, 2);
+  ctx.fillStyle = appearance.skinHi;
+  ctx.fillRect(mouseX + 1, mouseY, 1, 1);
 
-  const kbX = Math.round(matX + 10 + (active ? (tap ? 1 : -1) : 0));
-  const kbY = Math.round(deskY - 7 + (tap === 1 && active ? 1 : 0));
+  // Operator's left shoulder aligns directly behind matX + 10..13 (keyboard)
+  const kbX = Math.round(matX + 9 + (active ? (tap ? 1 : -1) : 0));
+  const kbY = Math.round(deskY - 5 + (tap === 1 && active ? 1 : 0));
   ctx.fillStyle = INK;
-  ctx.fillRect(kbX - 1, kbY - 2, 5, 5);
+  ctx.fillRect(matX + 10, deskY - 10, 4, 4);
+  ctx.fillRect(kbX - 1, kbY - 3, 5, 5);
+  ctx.fillStyle = appearance.shirtSh;
+  ctx.fillRect(matX + 11, deskY - 10, 2, 3);
   ctx.fillStyle = appearance.shirt;
   ctx.fillRect(kbX, kbY - 2, 3, 2);
+  ctx.fillStyle = appearance.shirtHi;
+  ctx.fillRect(kbX + 2, kbY - 2, 1, 2);
   ctx.fillStyle = appearance.skin;
   ctx.fillRect(kbX, kbY, 3, 2);
+  ctx.fillStyle = appearance.skinHi;
+  ctx.fillRect(kbX, kbY, 2, 1);
 }
 
 /** Renders a crisp zoomed front-facing portrait onto any square canvas (Sidebar, Strip, Baseball Card, Avatar Builder). */

@@ -607,7 +607,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       renderables.push({
         y: 54,
         draw: () => {
-          drawExecChairBehind(ctx, 68, 62, p);
+          drawExecChairBehind(ctx, 62, 62, p);
           if (dirMeta && dirSim && dirSim.seated) {
             drawTallCrewSprite(ctx, {
               x: dirSim.x,
@@ -661,7 +661,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       renderables.push({
         y: 196,
         draw: () => {
-          drawExecChairBehind(ctx, 398, 204, p);
+          drawExecChairBehind(ctx, 391, 204, p);
           if (recMeta && recSim && recSim.seated) {
             drawTallCrewSprite(ctx, {
               x: recSim.x,
