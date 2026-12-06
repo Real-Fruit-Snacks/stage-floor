@@ -42,6 +42,8 @@ import {
   savePersistedWorkspace
 } from "./engine/persistence";
 import { resolveGlobalShortcut } from "./engine/shortcuts";
+import { buildRepoDirectorySummaries } from "./engine/suites";
+import { BuildingDirectoryView } from "./components/BuildingDirectoryView";
 import { StudioFloorCanvas, type StudioFloorHandle } from "./components/StudioFloorCanvas";
 import { AgentPortrait } from "./components/AgentPortrait";
 import { AttachButton, AttachmentTray, handleClipboardFiles } from "./components/AttachmentStrip";
@@ -442,13 +444,13 @@ export default function App() {
       { id: "p-memory", tag: "[view]", label: "Open Hive Memory & Project Instructions", hint: "Nav", run: () => { setLayout("studio"); setPage("memory"); } },
       { id: "p-mcp", tag: "[view]", label: "Open MCP Servers & Cron Automations", hint: "Nav", run: () => { setLayout("studio"); setPage("mcp"); } },
       { id: "p-settings", tag: "[view]", label: "Open Studio Settings & Saved Servers", hint: "Nav", run: () => { setLayout("studio"); setPage("settings"); } },
-      { id: "p-suite-hq", tag: "[suite]", label: "Switch Floor Scope: Studio HQ (All Repos)", hint: activeRepo === "all" ? "Active" : "HQ", run: () => setActiveRepo("all") },
-      ...repos.map((r) => ({
+      { id: "p-suite-hq", tag: "[suite]", label: "Open F1 Building Directory HQ (All Repos)", hint: activeRepo === "all" ? "Active" : "F1 HQ", run: () => { setActiveRepo("all"); setPage("floor"); } },
+      ...repos.map((r, idx) => ({
         id: `suite-${r}`,
-        tag: "[suite]",
-        label: `Open Repo Suite: ${r}`,
-        hint: activeRepo === r ? "Active" : "Suite",
-        run: () => setActiveRepo(r)
+        tag: `[F${idx + 2}]`,
+        label: `Enter Repo Suite: ${r}`,
+        hint: activeRepo === r ? "Active" : `F${idx + 2}`,
+        run: () => enterRepoSuite(r)
       })),
       { id: "p-spawn", tag: "[new]", label: "Spawn New Agent & Worktree...", hint: "Agent", run: () => setNewAgentOpen(true) },
       ...WORLDS.map((w) => ({
@@ -483,9 +485,33 @@ export default function App() {
     });
   }, [tasks, facts, providers, tiers, mcps, automations, agents, settings]);
 
+  const repoSuites = useMemo(
+    () => buildRepoDirectorySummaries(agents, gates, tasks),
+    [agents, gates, tasks]
+  );
+
+  const activeSuiteSummary = useMemo(
+    () => (activeRepo === "all" ? undefined : repoSuites.find((s) => s.repo === activeRepo)),
+    [activeRepo, repoSuites]
+  );
+
+  const enterRepoSuite = (repo: string) => {
+    setActiveRepo(repo);
+    if (selectedId !== "ORCH-01") {
+      const cur = agents.find((a) => a.id === selectedId);
+      if (!cur || cur.repo !== repo) {
+        const firstInRepo = agents.find((a) => a.repo === repo);
+        if (firstInRepo) setSelectedId(firstInRepo.id);
+      }
+    }
+    if (layout === "studio" && page !== "floor" && page !== "tasks") {
+      setPage("floor");
+    }
+  };
+
   const floorAgents = useMemo(() => {
     if (activeRepo === "all") return agents;
-    return agents.filter((a) => a.repo === activeRepo || a.id === "ORCH-01" || a.id === "FRONT-01");
+    return agents.filter((a) => a.repo === activeRepo || a.id === "ORCH-01");
   }, [agents, activeRepo]);
 
   const otherRepoGateCount = useMemo(() => {
@@ -683,18 +709,21 @@ export default function App() {
                   placeholder="Filter agents & worktrees..."
                 />
                 <div className="sb-hide">
-                  {activeRepo !== "all" && (
-                    <button
-                      type="button"
-                      className="repo-suite-btn"
-                      style={{ marginBottom: 4, borderColor: "var(--rfs-line)" }}
-                      onClick={() => setActiveRepo("all")}
-                    >
-                      <span>&lt;- Studio HQ (All Repos)</span>
-                      <span className="t-steel">{agents.length}</span>
-                    </button>
-                  )}
-                  {repos.map((repo) => {
+                  <button
+                    type="button"
+                    className={`repo-suite-btn ${activeRepo === "all" ? "is-active" : ""}`}
+                    style={{ marginBottom: 4 }}
+                    title="Open F1 Building Directory HQ (All Repo Suites)"
+                    onClick={() => {
+                      setActiveRepo("all");
+                      if (page !== "floor" && page !== "tasks") setPage("floor");
+                    }}
+                  >
+                    <span>F1 · Building Directory HQ</span>
+                    <span className="t-steel">{repos.length} suites</span>
+                  </button>
+                  {repoSuites.map((suite) => {
+                    const repo = suite.repo;
                     const q = searchRoster.trim().toLowerCase();
                     const list = agents.filter(
                       (a) =>
@@ -702,23 +731,39 @@ export default function App() {
                         (!q || a.name.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || a.worktree.toLowerCase().includes(q))
                     );
                     if (!list.length) return null;
-                    const repoGates = gates.filter(
-                      (g) => g.status === "pending" && list.some((a) => a.id === g.agentId)
-                    ).length;
+                    const repoGates = suite.pendingGates.length;
                     const isSuiteActive = activeRepo === repo;
                     return (
                       <div key={repo}>
                         <button
                           type="button"
                           className={`repo-suite-btn ${isSuiteActive ? "is-active" : ""}`}
-                          title={isSuiteActive ? "Click to return to HQ (All Repos)" : `Open dedicated ${repo} Suite`}
-                          onClick={() => setActiveRepo((cur) => (cur === repo ? "all" : repo))}
+                          style={isSuiteActive ? { borderColor: suite.theme.accent } : undefined}
+                          title={isSuiteActive ? "Click to return to F1 Building Directory HQ" : `Enter ${suite.theme.floorLabel} ${repo} Suite`}
+                          onClick={() => {
+                            if (isSuiteActive) setActiveRepo("all");
+                            else enterRepoSuite(repo);
+                          }}
                         >
-                          <span>{isSuiteActive ? "● " : "v "}{repo} ({list.length})</span>
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0 }}>
+                            <span
+                              aria-hidden="true"
+                              style={{
+                                width: 6,
+                                height: 6,
+                                borderRadius: 1,
+                                background: suite.theme.accent,
+                                flexShrink: 0
+                              }}
+                            />
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {suite.theme.floorLabel} · {repo} ({list.length})
+                            </span>
+                          </span>
                           {repoGates > 0 ? (
                             <span className="t-warn">[!] {repoGates}</span>
                           ) : (
-                            <span className="mute">{isSuiteActive ? "suite" : "hq"}</span>
+                            <span className="mute">{isSuiteActive ? "open" : "suite"}</span>
                           )}
                         </button>
                         {list.map((a) => (
@@ -766,24 +811,46 @@ export default function App() {
             <main className="stage-main rfs-scroll-region">
               {page === "floor" && (
                 <>
-                  {/* PERFECTED 2D STUDIO FLOOR CANVAS */}
-                  <StudioFloorCanvas
-                    ref={floorRef}
-                    agents={floorAgents}
-                    pendingGates={gates}
-                    selectedId={selectedId}
-                    activeRepo={activeRepo}
-                    otherRepoGateCount={otherRepoGateCount}
-                    worldId={worldId}
-                    isLight={isLight}
-                    soundOn={soundOn}
-                    onSelectAgent={setSelectedId}
-                    onSwitchToHq={() => setActiveRepo("all")}
-                    onResolveGate={(id, d, always) => handleResolveGate(id, d, always)}
-                    onOpenInbox={() => setPage("inbox")}
-                    onFloorEvent={pushTicker}
-                    onToast={showToast}
-                  />
+                  {/* OPTION 2: F1 BUILDING DIRECTORY HQ -> CLICK ANY REPO SUITE TO ENTER FULL 480x272 FLOOR */}
+                  {activeRepo === "all" ? (
+                    <BuildingDirectoryView
+                      suites={repoSuites}
+                      agents={agents}
+                      selectedId={selectedId}
+                      pendingGateCount={pendingCount}
+                      worldId={worldId}
+                      isLight={isLight}
+                      onEnterSuite={enterRepoSuite}
+                      onSelectAgent={setSelectedId}
+                      onOpenInbox={() => setPage("inbox")}
+                      onOpenSpawn={() => setNewAgentOpen(true)}
+                      onRunSitrep={() => {
+                        setSelectedId("ORCH-01");
+                        void sendAgentTurn("ORCH-01", "studio status standup", { stayOnPage: true });
+                      }}
+                    />
+                  ) : (
+                    <StudioFloorCanvas
+                      ref={floorRef}
+                      agents={floorAgents}
+                      pendingGates={gates}
+                      selectedId={selectedId}
+                      activeRepo={activeRepo}
+                      suiteTheme={activeSuiteSummary?.theme}
+                      suiteOpenTasks={activeSuiteSummary?.openTasks}
+                      suiteBranch={activeSuiteSummary?.primaryBranch}
+                      otherRepoGateCount={otherRepoGateCount}
+                      worldId={worldId}
+                      isLight={isLight}
+                      soundOn={soundOn}
+                      onSelectAgent={setSelectedId}
+                      onSwitchToHq={() => setActiveRepo("all")}
+                      onResolveGate={(id, d, always) => handleResolveGate(id, d, always)}
+                      onOpenInbox={() => setPage("inbox")}
+                      onFloorEvent={pushTicker}
+                      onToast={showToast}
+                    />
+                  )}
 
                   {/* FLOATING T3CODE COMPOSER */}
                   <form
@@ -1105,26 +1172,51 @@ export default function App() {
           /* CLASSIC SPLIT LAYOUT (63% Floor + Bottom Agent Strip | 37% Command Center) */
           <section className="split-shell" aria-label="Classic Split Layout">
             <div className="split-left">
-              <StudioFloorCanvas
-                ref={floorRef}
-                agents={floorAgents}
-                pendingGates={gates}
-                selectedId={selectedId}
-                activeRepo={activeRepo}
-                otherRepoGateCount={otherRepoGateCount}
-                worldId={worldId}
-                isLight={isLight}
-                soundOn={soundOn}
-                onSelectAgent={setSelectedId}
-                onSwitchToHq={() => setActiveRepo("all")}
-                onResolveGate={(id, d, always) => handleResolveGate(id, d, always)}
-                onOpenInbox={() => {
-                  setLayout("studio");
-                  setPage("inbox");
-                }}
-                onFloorEvent={pushTicker}
-                onToast={showToast}
-              />
+              {activeRepo === "all" ? (
+                <BuildingDirectoryView
+                  suites={repoSuites}
+                  agents={agents}
+                  selectedId={selectedId}
+                  pendingGateCount={pendingCount}
+                  worldId={worldId}
+                  isLight={isLight}
+                  onEnterSuite={enterRepoSuite}
+                  onSelectAgent={setSelectedId}
+                  onOpenInbox={() => {
+                    setLayout("studio");
+                    setPage("inbox");
+                  }}
+                  onOpenSpawn={() => setNewAgentOpen(true)}
+                  onRunSitrep={() => {
+                    setSelectedId("ORCH-01");
+                    void sendAgentTurn("ORCH-01", "studio status standup", { stayOnPage: true });
+                  }}
+                />
+              ) : (
+                <StudioFloorCanvas
+                  ref={floorRef}
+                  agents={floorAgents}
+                  pendingGates={gates}
+                  selectedId={selectedId}
+                  activeRepo={activeRepo}
+                  suiteTheme={activeSuiteSummary?.theme}
+                  suiteOpenTasks={activeSuiteSummary?.openTasks}
+                  suiteBranch={activeSuiteSummary?.primaryBranch}
+                  otherRepoGateCount={otherRepoGateCount}
+                  worldId={worldId}
+                  isLight={isLight}
+                  soundOn={soundOn}
+                  onSelectAgent={setSelectedId}
+                  onSwitchToHq={() => setActiveRepo("all")}
+                  onResolveGate={(id, d, always) => handleResolveGate(id, d, always)}
+                  onOpenInbox={() => {
+                    setLayout("studio");
+                    setPage("inbox");
+                  }}
+                  onFloorEvent={pushTicker}
+                  onToast={showToast}
+                />
+              )}
               <div className="agent-strip">
                 {agents.map((a) => {
                   const lit = Math.max(1, Math.round(a.ctxPct / 10));

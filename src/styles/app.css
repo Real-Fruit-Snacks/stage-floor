@@ -410,6 +410,173 @@
   flex-wrap: wrap;
   padding: 4px 6px 8px;
 }
+
+/* Building Directory HQ (Option 2) */
+.hq-dir-bezel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hq-cmd-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  background: var(--rfs-rail);
+  border: 1px solid var(--rfs-line);
+  border-radius: 5px;
+}
+.hq-staff-pill {
+  appearance: none;
+  border: 1px solid var(--rfs-line);
+  background: var(--rfs-surface);
+  color: var(--rfs-text);
+  border-radius: 4px;
+  padding: 3px 8px 3px 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: border-color 140ms var(--rfs-ease), background 140ms var(--rfs-ease);
+}
+.hq-staff-pill:hover {
+  background: var(--rfs-surface-2);
+  border-color: var(--rfs-line-strong);
+}
+.hq-staff-pill.is-selected {
+  background: var(--rfs-beacon-wash);
+  border-color: var(--rfs-beacon);
+}
+.hq-dir-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  gap: 10px;
+  padding: 2px;
+}
+.hq-suite-card {
+  appearance: none;
+  text-align: left;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--rfs-line);
+  background: var(--rfs-surface);
+  color: var(--rfs-text);
+  overflow: hidden;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  transition: transform 140ms var(--rfs-ease), border-color 140ms var(--rfs-ease), box-shadow 140ms var(--rfs-ease);
+}
+.hq-suite-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--suite-accent, var(--rfs-beacon));
+  box-shadow: var(--rfs-shadow-card);
+}
+.hq-suite-card:focus-visible {
+  outline: 2px solid var(--rfs-beacon);
+  outline-offset: 2px;
+}
+.hq-suite-card.has-gate {
+  border-color: color-mix(in oklab, var(--rfs-warn) 55%, var(--rfs-line));
+}
+.hq-suite-rule {
+  height: 3px;
+  width: 100%;
+  background: var(--suite-accent, var(--rfs-beacon));
+}
+.hq-suite-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  background: var(--rfs-rail);
+  border-bottom: 1px solid var(--rfs-line);
+}
+.hq-floor-tag {
+  font-family: var(--rfs-font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--rfs-code-bg);
+  border: 1px solid var(--suite-accent, var(--rfs-line-strong));
+  color: var(--rfs-text);
+}
+.hq-repo-name {
+  font-family: var(--rfs-font-display);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hq-branch-pill {
+  font-family: var(--rfs-font-mono);
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--rfs-code-bg);
+  border: 1px solid var(--rfs-line);
+  color: var(--rfs-mute);
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hq-mini-frame {
+  padding: 6px;
+  background: var(--rfs-canvas-bg);
+}
+.hq-mini-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 240 / 126;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+.hq-suite-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-top: 1px solid var(--rfs-line);
+  background: var(--rfs-surface);
+}
+.hq-avatar-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.hq-avatar-wrap {
+  display: inline-flex;
+  border-radius: 3px;
+  border: 1px solid var(--rfs-line);
+  overflow: hidden;
+}
+.hq-avatar-wrap.is-run { border-color: var(--rfs-ok); }
+.hq-avatar-wrap.is-alert { border-color: var(--rfs-warn); }
+.hq-enter-cta {
+  font-family: var(--rfs-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--rfs-beacon-ink);
+}
+@media (max-width: 720px) {
+  .hq-dir-grid {
+    grid-template-columns: 1fr;
+  }
+}
 .repo-suite-btn {
   width: 100%;
   appearance: none;

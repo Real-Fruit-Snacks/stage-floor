@@ -1,6 +1,19 @@
 import type { AgentAppearance, AgentState, FloorAgent, WorldId } from "../transport/types";
-import { DESKS, WALLS, VW, VH, type DeskStation } from "./collision";
-import { drawSouthDeskHands, getMouseOffset } from "./sprites-tall";
+import { DESKS, WALLS, VW, VH, type DeskStation } from "./collision.ts";
+import { drawSouthDeskHands, getMouseOffset } from "./sprites-tall.ts";
+import type { RepoSuiteSummary } from "./suites";
+
+export interface SuiteRenderOptions {
+  repo: string;
+  floorLabel: string;
+  accent: string;
+  rugA: string;
+  rugB: string;
+  rugTrim: string;
+  windowHorizon: string;
+  primaryBranch: string;
+  hasReceptionist: boolean;
+}
 
 const INK = "#14111D";
 
@@ -665,8 +678,15 @@ export function drawReceptionDesk(
 export function drawStaticRoomBase(
   ctx: CanvasRenderingContext2D,
   p: WorldThemePalette,
-  whiteboardNotes: number
+  whiteboardNotes: number,
+  suite?: SuiteRenderOptions
 ) {
+  const rugA = suite?.rugA ?? p.rugA;
+  const rugB = suite?.rugB ?? p.rugB;
+  const rugTrim = suite?.rugTrim ?? p.rugTrim;
+  const suiteAccent = suite?.accent ?? "#F06E2B";
+  const winHorizon = suite?.windowHorizon ?? (p.light ? "#F7A168" : "#F06E2B");
+
   ctx.fillStyle = p.voidBg; ctx.fillRect(0, 0, VW, VH);
 
   // Strictly clip all floor tiles, rugs, and ambient light pools inside the studio perimeter (12,32)..(468,260)
@@ -703,11 +723,11 @@ export function drawStaticRoomBase(
       ctx.fillStyle = p.tileSeam; ctx.fillRect(tx, ty + 11, 12, 1); ctx.fillRect(tx + 11, ty, 1, 12);
     }
   }
-  // Area rugs (Director suite + Conference room)
+  // Area rugs (Director suite + Conference room — tinted to the active repo suite!)
   [[34, 48, 76, 48], [156, 46, 152, 56]].forEach(([x, y, w, h]) => {
-    ctx.fillStyle = p.rugA; ctx.fillRect(x, y, w, h);
-    ctx.fillStyle = p.rugB; ctx.fillRect(x + 3, y + 3, w - 6, h - 6);
-    ctx.strokeStyle = p.rugTrim; ctx.lineWidth = 1; ctx.strokeRect(x + 2.5, y + 2.5, w - 5, h - 5);
+    ctx.fillStyle = rugA; ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = rugB; ctx.fillRect(x + 3, y + 3, w - 6, h - 6);
+    ctx.strokeStyle = rugTrim; ctx.lineWidth = 1; ctx.strokeRect(x + 2.5, y + 2.5, w - 5, h - 5);
   });
 
   // Subtle ambient warm architectural light pools in Dark mode (clipped strictly inside perimeter!)
@@ -726,10 +746,20 @@ export function drawStaticRoomBase(
     });
   }
 
-  // Front Entrance Welcome Mat (inside perimeter clip)
-  ctx.fillStyle = p.rugA; ctx.fillRect(374, 236, 48, 15);
-  ctx.fillStyle = p.rugB; ctx.fillRect(376, 238, 44, 11);
-  ctx.strokeStyle = p.rugTrim; ctx.lineWidth = 1; ctx.strokeRect(375.5, 237.5, 45, 12);
+  // Front Entrance Welcome Mat / Suite Elevator Landing Mat (inside perimeter clip)
+  ctx.fillStyle = rugA; ctx.fillRect(372, 234, 52, 17);
+  ctx.fillStyle = rugB; ctx.fillRect(374, 236, 48, 13);
+  ctx.strokeStyle = rugTrim; ctx.lineWidth = 1; ctx.strokeRect(373.5, 235.5, 49, 14);
+  if (suite) {
+    // Crisp floor directional chevrons pointing down into the Elevator Bay
+    ctx.fillStyle = suiteAccent;
+    ctx.fillRect(395, 240, 6, 1);
+    ctx.fillRect(396, 241, 4, 1);
+    ctx.fillRect(397, 242, 2, 1);
+    ctx.fillStyle = "rgba(255,255,255,0.65)";
+    ctx.fillRect(382, 241, 8, 1);
+    ctx.fillRect(406, 241, 8, 1);
+  }
 
   // Doorway threshold strips
   ctx.fillStyle = p.light ? "#9BA4B0" : "#2F3342";
@@ -750,7 +780,7 @@ export function drawStaticRoomBase(
     const g = ctx.createLinearGradient(wx, 15, wx + ww, 31);
     g.addColorStop(0, p.light ? "#5DA2D6" : "#123450");
     g.addColorStop(0.62, p.light ? "#A6D5F4" : "#1F547A");
-    g.addColorStop(1, p.light ? "#F7A168" : "#F06E2B");
+    g.addColorStop(1, winHorizon);
     ctx.fillStyle = g; ctx.fillRect(wx, 15, ww, 16);
     ctx.fillStyle = p.wallCap; ctx.fillRect(wx + Math.floor(ww / 2), 15, 2, 16); ctx.fillRect(wx - 2, 31, ww + 4, 2);
 
@@ -914,7 +944,7 @@ export function drawStaticRoomBase(
   ctx.fillRect(118, 117, 4, 1);
   ctx.fillStyle = "#475569"; // connector 1 -> 2
   ctx.fillRect(123, 117, 3, 1);
-  ctx.fillStyle = "#F06E2B"; // node 2 (beacon)
+  ctx.fillStyle = suiteAccent; // node 2 (suite accent)
   ctx.fillRect(126, 116, 6, 3);
   ctx.fillStyle = "#FFE6D6";
   ctx.fillRect(127, 117, 4, 1);
@@ -936,7 +966,7 @@ export function drawStaticRoomBase(
   ctx.fillRect(145, 115, 1, 8);
 
   // Right half: neat staggered 2-row sprint sticky-note cluster (4x3 cards with cast shadow + header + ink line)
-  const noteColors = ["#F06E2B", "#FFC247", "#3DDC97", "#74B8E8", "#FF6B7A"];
+  const noteColors = [suiteAccent, "#FFC247", "#3DDC97", "#74B8E8", "#FF6B7A"];
   const noteCoords: Array<[number, number]> = [
     [149, 116],
     [158, 116],
@@ -1019,45 +1049,363 @@ export function drawStaticRoomBase(
     }
   });
 
-  // Studio Lobby Sign Plaque (mounted flush on vertical partition wall x=337..342 facing Reception)
+  // Studio Lobby Sign Plaque (mounted flush on vertical partition wall x=337..342 facing Reception / Elevator)
   ctx.fillStyle = INK; ctx.fillRect(337, 182, 5, 22);
   const sg = ctx.createLinearGradient(338, 183, 338, 203);
-  sg.addColorStop(0, "#1F547A"); sg.addColorStop(1, "#F06E2B");
+  sg.addColorStop(0, "#1F547A"); sg.addColorStop(1, suiteAccent);
   ctx.fillStyle = sg; ctx.fillRect(338, 183, 3, 20);
 
-  // Outer perimeter architectural frame + flush south glass double entry doors (never sliced by stroke!)
+  // Outer perimeter architectural frame + flush south entry / Elevator Bay (never sliced by stroke!)
   ctx.strokeStyle = p.frameOut;
   ctx.lineWidth = 2;
   ctx.strokeRect(11, 9, VW - 22, VH - 20);
-  // South lobby perimeter wall segments flanking the glass double doors cleanly inside y=253..261
+  // South lobby perimeter wall segments flanking the doors cleanly inside y=253..261
   ctx.fillStyle = INK; ctx.fillRect(338, 253, 34, 8); ctx.fillRect(424, 253, 45, 8);
   ctx.fillStyle = p.wallCap; ctx.fillRect(339, 254, 32, 6); ctx.fillRect(425, 254, 43, 6);
-  // Glass double entry doors seated flush inside the south wall opening
-  ctx.fillStyle = INK; ctx.fillRect(372, 253, 52, 8);
-  ctx.fillStyle = p.light ? "#88B9DB" : "#214A6B"; ctx.fillRect(374, 254, 22, 6);
-  ctx.fillStyle = p.light ? "#9AC8E8" : "#27577D"; ctx.fillRect(400, 254, 22, 6);
-  ctx.fillStyle = "#E8EEF5"; ctx.fillRect(396, 254, 4, 6);
-  ctx.fillStyle = "#F06E2B"; ctx.fillRect(394, 256, 1, 2); ctx.fillRect(401, 256, 1, 2);
+  if (suite) {
+    // Upper Repo Suite Floor: Brushed-Steel Double Elevator Doors + Illuminated Call Button Panel
+    ctx.fillStyle = INK; ctx.fillRect(370, 252, 56, 10);
+    ctx.fillStyle = "#5F6B7E"; ctx.fillRect(372, 253, 25, 8);
+    ctx.fillStyle = "#7D8B9F"; ctx.fillRect(399, 253, 25, 8);
+    ctx.fillStyle = "#9BA8BA"; ctx.fillRect(372, 253, 25, 2); ctx.fillRect(399, 253, 25, 2);
+    ctx.fillStyle = INK; ctx.fillRect(397, 253, 2, 8); // center elevator seam
+    // Glowing suite accent call indicator beside elevator frame
+    ctx.fillStyle = INK; ctx.fillRect(428, 254, 6, 6);
+    ctx.fillStyle = suiteAccent; ctx.fillRect(430, 256, 2, 2);
+    // Floor indicator housing mounted flush above doors
+    ctx.fillStyle = INK; ctx.fillRect(390, 248, 16, 5);
+    ctx.fillStyle = "#12161F"; ctx.fillRect(391, 249, 14, 3);
+    ctx.fillStyle = suiteAccent; ctx.fillRect(393, 250, 10, 1);
+  } else {
+    // Ground-floor glass double entry doors seated flush inside the south wall opening
+    ctx.fillStyle = INK; ctx.fillRect(372, 253, 52, 8);
+    ctx.fillStyle = p.light ? "#88B9DB" : "#214A6B"; ctx.fillRect(374, 254, 22, 6);
+    ctx.fillStyle = p.light ? "#9AC8E8" : "#27577D"; ctx.fillRect(400, 254, 22, 6);
+    ctx.fillStyle = "#E8EEF5"; ctx.fillRect(396, 254, 4, 6);
+    ctx.fillStyle = "#F06E2B"; ctx.fillRect(394, 256, 1, 2); ctx.fillRect(401, 256, 1, 2);
+  }
 }
 
 /** Lightweight per-frame animated details over the cached static room layer (clock, rack LEDs, cooler bubble). */
-export function drawStaticRoomAnimations(ctx: CanvasRenderingContext2D, p: WorldThemePalette, tSec: number) {
+export function drawStaticRoomAnimations(
+  ctx: CanvasRenderingContext2D,
+  p: WorldThemePalette,
+  tSec: number,
+  suite?: SuiteRenderOptions
+) {
+  const suiteAccent = suite?.accent ?? "#F06E2B";
   // Wall clock ticking hand + crisp center pin
   ctx.fillStyle = "#F4F7FA"; ctx.fillRect(100, 18, 6, 6);
   ctx.fillStyle = "#94A3B8"; ctx.fillRect(102, 18, 2, 1); ctx.fillRect(105, 20, 1, 2);
   ctx.fillStyle = INK; ctx.fillRect(102, 19, 1, 2); ctx.fillRect(102, 21, Math.floor(tSec) % 2 ? 3 : 2, 1);
-  ctx.fillStyle = "#F06E2B"; ctx.fillRect(102, 21, 1, 1);
+  ctx.fillStyle = suiteAccent; ctx.fillRect(102, 21, 1, 1);
 
   // Blinking server rack status LEDs
   [350, 378, 406].forEach((rx, idx) => {
     for (let u = 0; u < 6; u++) {
-      ctx.fillStyle = u === 0 ? "#F06E2B" : (Math.floor(tSec * 1.8 + idx + u) % 3 ? "#3DDC97" : "#1F547A");
+      ctx.fillStyle = u === 0 ? suiteAccent : (Math.floor(tSec * 1.8 + idx + u) % 3 ? "#3DDC97" : "#1F547A");
       ctx.fillRect(rx + 4, 41 + u * 5, 2, 2);
     }
   });
 
+  // Pulsing elevator call LED on upper repo suites
+  if (suite && Math.floor(tSec * 2) % 2 === 0) {
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(430, 256, 2, 2);
+  }
+
   // Realistic Water Cooler (with rising air bubble)
   drawWaterCooler(ctx, 442, 40, p, tSec);
+}
+
+/** Y-sortable Suite Branch & CI Telemetry Console (replaces empty reception desk on upper suites without Receptionist). */
+export function drawSuiteBranchConsole(
+  ctx: CanvasRenderingContext2D,
+  p: WorldThemePalette,
+  suite: SuiteRenderOptions,
+  tSec: number
+) {
+  const x = 365;
+  const y = 198;
+  const w = 66;
+  const h = 24;
+  ctx.fillStyle = p.ao;
+  ctx.fillRect(x + 2, y + h, w - 2, 4);
+  // Console pedestal + brushed chassis
+  ctx.fillStyle = INK;
+  ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = p.cabinet;
+  ctx.fillRect(x + 1, y + 1, w - 2, 12);
+  ctx.fillStyle = p.cabinetSh;
+  ctx.fillRect(x + 1, y + 13, w - 2, 10);
+  // Suite accent LED bezel bar
+  ctx.fillStyle = suite.accent;
+  ctx.fillRect(x + 3, y + 13, w - 6, 2);
+  // Dual tilted telemetry screens on top of kiosk
+  ctx.fillStyle = INK;
+  ctx.fillRect(x + 6, y + 3, 24, 8);
+  ctx.fillRect(x + 34, y + 3, 26, 8);
+  ctx.fillStyle = "#0B0E14";
+  ctx.fillRect(x + 7, y + 4, 22, 6);
+  ctx.fillRect(x + 35, y + 4, 24, 6);
+  // Left screen: branch pipeline sparkbars
+  const ph = Math.floor(tSec * 2.4);
+  [3, 5, 4, 2, 5, 3].forEach((bh, i) => {
+    ctx.fillStyle = i === ph % 6 ? suite.accent : "#3DDC97";
+    ctx.fillRect(x + 9 + i * 3, y + 9 - bh, 2, bh);
+  });
+  // Right screen: repo status lines + live heartbeat
+  ctx.fillStyle = suite.accent;
+  ctx.fillRect(x + 37, y + 5, 12, 1);
+  ctx.fillStyle = "#74B8E8";
+  ctx.fillRect(x + 37, y + 7, 16, 1);
+  ctx.fillStyle = Math.floor(tSec * 2) % 2 === 0 ? "#3DDC97" : "#1F547A";
+  ctx.fillRect(x + 55, y + 5, 2, 2);
+  // Front cabinet vent slats
+  ctx.fillStyle = "rgba(0,0,0,0.28)";
+  ctx.fillRect(x + 10, y + 18, 46, 1);
+  ctx.fillRect(x + 10, y + 20, 46, 1);
+}
+
+/**
+ * Crisp 240x126 miniature pixel-art suite cutaway for the Building Directory HQ cards.
+ * Uses the active Studio World palette (Cyclorama / Starbridge / Broadcast / Loft) & Dark/Light mode!
+ */
+export function drawMiniSuiteCutaway(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  worldId: WorldId,
+  isLight: boolean,
+  summary: RepoSuiteSummary,
+  tSec: number
+) {
+  const p = getWorldPalette(worldId, isLight);
+  const rugA = isLight ? summary.theme.rugALight : summary.theme.rugADark;
+  const rugB = isLight ? summary.theme.rugBLight : summary.theme.rugBDark;
+  const accent = summary.theme.accent;
+  const winHor = isLight ? summary.theme.windowHorizonLight : summary.theme.windowHorizonDark;
+
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = p.voidBg;
+  ctx.fillRect(0, 0, w, h);
+
+  // Inner floor perimeter (6,16)..(w-6,h-6)
+  const fx = 6;
+  const fy = 16;
+  const fw = w - 12;
+  const fh = h - 22;
+
+  // Bullpen carpet checkerboard
+  for (let y = fy; y < fy + fh; y += 8) {
+    for (let x = fx; x < fx + fw; x += 8) {
+      ctx.fillStyle = (((x - fx) / 8 + (y - fy) / 8) & 1) ? p.carpetB : p.carpetA;
+      ctx.fillRect(x, y, 8, 8);
+    }
+  }
+  // Director wood planks (top-left)
+  for (let y = fy; y < 56; y += 3) {
+    ctx.fillStyle = (Math.floor(y / 3) & 1) ? p.woodA : p.woodB;
+    ctx.fillRect(fx, y, 60, 2);
+    ctx.fillStyle = p.woodSeam;
+    ctx.fillRect(fx, y + 2, 60, 1);
+  }
+  // Right-wing ceramic tile (server ops & elevator lobby)
+  for (let y = fy; y < fy + fh; y += 6) {
+    for (let x = 164; x < fx + fw; x += 6) {
+      ctx.fillStyle = (((x - 164) / 6 + (y - fy) / 6) & 1) ? p.tileB : p.tileA;
+      ctx.fillRect(x, y, 6, 6);
+    }
+  }
+
+  // Suite-accent area rugs (Director + Conference)
+  [[16, 22, 40, 26], [78, 22, 74, 28]].forEach(([rx, ry, rw, rh]) => {
+    ctx.fillStyle = rugA; ctx.fillRect(rx, ry, rw, rh);
+    ctx.fillStyle = rugB; ctx.fillRect(rx + 2, ry + 2, rw - 4, rh - 4);
+    ctx.fillStyle = accent;
+    ctx.fillRect(rx + 1, ry + 1, rw - 2, 1);
+    ctx.fillRect(rx + 1, ry + rh - 2, rw - 2, 1);
+    ctx.fillRect(rx + 1, ry + 1, 1, rh - 2);
+    ctx.fillRect(rx + rw - 2, ry + 1, 1, rh - 2);
+  });
+
+  // North back wall + suite-tinted sunrise windows
+  ctx.fillStyle = INK; ctx.fillRect(5, 4, w - 10, 14);
+  ctx.fillStyle = p.wallCap; ctx.fillRect(6, 5, w - 12, 3);
+  ctx.fillStyle = p.wallUpper; ctx.fillRect(6, 8, w - 12, 9);
+  [79, 107, 135, 178].forEach((wx, idx) => {
+    const ww = idx === 3 ? 34 : 20;
+    ctx.fillStyle = INK; ctx.fillRect(wx - 1, 7, ww + 2, 9);
+    const g = ctx.createLinearGradient(wx, 8, wx + ww, 15);
+    g.addColorStop(0, isLight ? "#5DA2D6" : "#123450");
+    g.addColorStop(0.6, isLight ? "#A6D5F4" : "#1F547A");
+    g.addColorStop(1, winHor);
+    ctx.fillStyle = g; ctx.fillRect(wx, 8, ww, 7);
+    ctx.fillStyle = p.wallCap; ctx.fillRect(wx + Math.floor(ww / 2), 8, 1, 7);
+  });
+  // Mini bookcase + framed print in Director suite
+  ctx.fillStyle = INK; ctx.fillRect(10, 7, 18, 11);
+  ctx.fillStyle = p.deskTop; ctx.fillRect(11, 8, 16, 9);
+  ctx.fillStyle = "#1F547A"; ctx.fillRect(12, 9, 3, 3);
+  ctx.fillStyle = accent; ctx.fillRect(16, 9, 3, 3);
+  ctx.fillStyle = "#3DDC97"; ctx.fillRect(20, 9, 3, 3);
+  ctx.fillStyle = INK; ctx.fillRect(32, 8, 14, 7);
+  ctx.fillStyle = "#E8EDF3"; ctx.fillRect(33, 9, 12, 5);
+  ctx.fillStyle = accent; ctx.fillRect(34, 10, 10, 3);
+
+  // Director desk + mini Director sprite
+  ctx.fillStyle = INK; ctx.fillRect(32, 26, 8, 8);
+  ctx.fillStyle = "#F4C9A4"; ctx.fillRect(34, 28, 4, 3);
+  ctx.fillStyle = "#1F547A"; ctx.fillRect(34, 31, 4, 2);
+  ctx.fillStyle = INK; ctx.fillRect(21, 33, 30, 11);
+  ctx.fillStyle = p.deskTop; ctx.fillRect(22, 34, 28, 6);
+  ctx.fillStyle = p.deskFront; ctx.fillRect(22, 40, 28, 3);
+  ctx.fillStyle = accent; ctx.fillRect(31, 41, 10, 1);
+
+  // Conference table
+  ctx.fillStyle = INK; ctx.fillRect(90, 27, 50, 14);
+  ctx.fillStyle = p.confTop; ctx.fillRect(91, 28, 48, 9);
+  ctx.fillStyle = p.confFront; ctx.fillRect(91, 37, 48, 3);
+  ctx.fillStyle = "#3DDC97"; ctx.fillRect(114, 32, 2, 2);
+
+  // Partition walls
+  const drawMiniHWall = (wx: number, wy: number, ww: number) => {
+    ctx.fillStyle = INK; ctx.fillRect(wx, wy, ww, 9);
+    ctx.fillStyle = p.wallCap; ctx.fillRect(wx + 1, wy + 1, ww - 2, 2);
+    ctx.fillStyle = p.wallUpper; ctx.fillRect(wx + 1, wy + 3, ww - 2, 5);
+  };
+  ctx.fillStyle = INK; ctx.fillRect(66, 17, 5, 38);
+  ctx.fillStyle = p.wallCap; ctx.fillRect(67, 18, 3, 36);
+  ctx.fillStyle = INK; ctx.fillRect(163, 17, 5, 48);
+  ctx.fillStyle = p.wallCap; ctx.fillRect(164, 18, 3, 46);
+  ctx.fillStyle = INK; ctx.fillRect(163, 84, 5, 36);
+  ctx.fillStyle = p.wallCap; ctx.fillRect(164, 85, 3, 34);
+  drawMiniHWall(6, 52, 22);
+  drawMiniHWall(48, 52, 56);
+  drawMiniHWall(124, 52, 42);
+
+  // Mini Whiteboard reflecting THIS repo's live open Kanban task count!
+  ctx.fillStyle = INK; ctx.fillRect(56, 54, 36, 7);
+  ctx.fillStyle = "#F2F6FA"; ctx.fillRect(57, 55, 34, 5);
+  ctx.fillStyle = "#1F547A"; ctx.fillRect(59, 56, 4, 2);
+  ctx.fillStyle = accent; ctx.fillRect(65, 56, 4, 2);
+  const notePalette = [accent, "#FFC247", "#3DDC97", "#74B8E8", "#FF6B7A"];
+  const noteCount = Math.min(5, Math.max(1, summary.openTasks));
+  for (let i = 0; i < noteCount; i++) {
+    ctx.fillStyle = notePalette[i];
+    ctx.fillRect(74 + (i % 3) * 5, i >= 3 ? 58 : 56, 3, 2);
+  }
+
+  // Server racks (top-right) with blinking suite-accent LEDs
+  [174, 188, 202].forEach((rx, rIdx) => {
+    ctx.fillStyle = INK; ctx.fillRect(rx, 18, 11, 18);
+    ctx.fillStyle = "#1B1E28"; ctx.fillRect(rx + 1, 19, 9, 16);
+    for (let u = 0; u < 4; u++) {
+      ctx.fillStyle = u === 0 ? accent : (Math.floor(tSec * 1.6 + rIdx + u) % 3 ? "#3DDC97" : "#1F547A");
+      ctx.fillRect(rx + 2, 21 + u * 3, 2, 2);
+      ctx.fillStyle = "#74B8E8";
+      ctx.fillRect(rx + 5, 21 + u * 3, 4, 1);
+    }
+  });
+  // Water cooler
+  ctx.fillStyle = INK; ctx.fillRect(219, 22, 7, 12);
+  ctx.fillStyle = "#74B8E8"; ctx.fillRect(220, 23, 5, 4);
+  ctx.fillStyle = "#DCE3EC"; ctx.fillRect(220, 27, 5, 6);
+
+  // 6 Mini Bullpen Desks (2 rows x 3 cols) mapped directly to this repo's live agents!
+  const miniDesks: Array<{ id: string; x: number; y: number }> = [
+    { id: "bay-arch", x: 34, y: 76 },
+    { id: "bay-ver", x: 76, y: 76 },
+    { id: "bay-des", x: 118, y: 76 },
+    { id: "bay-vac-1", x: 34, y: 104 },
+    { id: "bay-scr", x: 76, y: 104 },
+    { id: "bay-vac-2", x: 118, y: 104 }
+  ];
+  const bullpenCrew = summary.agents.filter(
+    (a) => a.id !== "ORCH-01" && a.id !== "FRONT-01" && a.seatType !== "standing"
+  );
+  const slotOwner = new Map<number, FloorAgent>();
+  const unassigned: FloorAgent[] = [];
+  bullpenCrew.forEach((a) => {
+    const idx = miniDesks.findIndex((d) => d.id === a.deskId);
+    if (idx >= 0 && !slotOwner.has(idx)) slotOwner.set(idx, a);
+    else unassigned.push(a);
+  });
+  unassigned.forEach((a) => {
+    const freeIdx = miniDesks.findIndex((_, idx) => !slotOwner.has(idx));
+    if (freeIdx >= 0) slotOwner.set(freeIdx, a);
+  });
+
+  miniDesks.forEach((d, idx) => {
+    const occ = slotOwner.get(idx);
+    // Desk body
+    ctx.fillStyle = INK; ctx.fillRect(d.x - 14, d.y - 5, 28, 10);
+    ctx.fillStyle = p.deskTop; ctx.fillRect(d.x - 13, d.y - 4, 26, 6);
+    ctx.fillStyle = p.deskFront; ctx.fillRect(d.x - 13, d.y + 2, 26, 2);
+    // Dual monitors
+    ctx.fillStyle = INK; ctx.fillRect(d.x - 9, d.y - 9, 18, 7);
+    ctx.fillStyle = occ ? "#141D28" : "#0D1016";
+    ctx.fillRect(d.x - 8, d.y - 8, 7, 5);
+    ctx.fillRect(d.x + 1, d.y - 8, 7, 5);
+    if (occ) {
+      if (occ.state === "alert") {
+        ctx.fillStyle = Math.floor(tSec * 2.5) % 2 === 0 ? "#FFC247" : "#D97706";
+        ctx.fillRect(d.x - 7, d.y - 7, 5, 2);
+        ctx.fillRect(d.x + 2, d.y - 7, 5, 2);
+      } else if (occ.state === "sleeping") {
+        ctx.fillStyle = "#1F547A";
+        ctx.fillRect(d.x - 6, d.y - 6, 3, 1);
+      } else {
+        ctx.fillStyle = accent; ctx.fillRect(d.x - 7, d.y - 7, 4, 1);
+        ctx.fillStyle = "#3DDC97"; ctx.fillRect(d.x + 2, d.y - 6, 5, 1);
+        ctx.fillStyle = "#74B8E8"; ctx.fillRect(d.x - 7, d.y - 5, 5, 1);
+      }
+      // Seated crew back sprite
+      ctx.fillStyle = INK; ctx.fillRect(d.x - 4, d.y, 8, 8);
+      ctx.fillStyle = occ.appearance.hair; ctx.fillRect(d.x - 3, d.y + 1, 6, 4);
+      ctx.fillStyle = occ.appearance.shirt; ctx.fillRect(d.x - 3, d.y + 5, 6, 2);
+      // Pulsing amber alert beacon above gated agent
+      if (occ.state === "alert") {
+        ctx.fillStyle = INK; ctx.fillRect(d.x - 5, d.y - 16, 10, 6);
+        ctx.fillStyle = Math.floor(tSec * 2.4) % 2 === 0 ? "#FFC247" : "#F06E2B";
+        ctx.fillRect(d.x - 4, d.y - 15, 8, 4);
+        ctx.fillStyle = "#14111D";
+        ctx.fillRect(d.x - 1, d.y - 14, 2, 2);
+      }
+    }
+    // Chair back
+    ctx.fillStyle = INK; ctx.fillRect(d.x - 4, d.y + 6, 8, 4);
+    ctx.fillStyle = p.chair; ctx.fillRect(d.x - 3, d.y + 7, 6, 2);
+  });
+
+  // Standing server-ops agent (e.g. Archivist in t3-mcp-hive)
+  const stander = summary.agents.find((a) => a.seatType === "standing");
+  if (stander) {
+    ctx.fillStyle = INK; ctx.fillRect(191, 40, 8, 10);
+    ctx.fillStyle = stander.appearance.hair; ctx.fillRect(192, 41, 6, 4);
+    ctx.fillStyle = stander.appearance.shirt; ctx.fillRect(192, 45, 6, 4);
+  }
+
+  // Right lobby accent plaque + Suite Kiosk + Brushed-Steel Elevator Bay
+  ctx.fillStyle = INK; ctx.fillRect(168, 88, 3, 12);
+  ctx.fillStyle = accent; ctx.fillRect(169, 89, 1, 10);
+  ctx.fillStyle = INK; ctx.fillRect(182, 92, 34, 10);
+  ctx.fillStyle = p.cabinet; ctx.fillRect(183, 93, 32, 5);
+  ctx.fillStyle = accent; ctx.fillRect(184, 98, 30, 1);
+  // Elevator landing mat + brushed-steel doors
+  ctx.fillStyle = rugA; ctx.fillRect(184, 107, 30, 9);
+  ctx.fillStyle = accent;
+  ctx.fillRect(184, 107, 30, 1);
+  ctx.fillRect(184, 115, 30, 1);
+  ctx.fillStyle = INK; ctx.fillRect(183, 117, 32, 6);
+  ctx.fillStyle = "#6F7B8E"; ctx.fillRect(184, 118, 14, 4);
+  ctx.fillStyle = "#8895A8"; ctx.fillRect(200, 118, 14, 4);
+  ctx.fillStyle = accent; ctx.fillRect(196, 116, 6, 2);
+
+  // Outer architectural frame
+  ctx.strokeStyle = p.frameOut;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(5, 4, w - 10, h - 8);
 }
 
 /** Y-sortable Commercial Espresso & Break Nook (so walking north at y=100 passes behind bean hopper!). */

@@ -17,6 +17,8 @@ import {
   isGoHomePathBlocked
 } from "../src/engine/sim-helpers.ts";
 import { drawBullpenDeskHands, drawTallCrewSprite } from "../src/engine/sprites-tall.ts";
+import { buildRepoDirectorySummaries, getRepoSuiteTheme, isPointInElevator } from "../src/engine/suites.ts";
+import { drawMiniSuiteCutaway } from "../src/engine/worlds.ts";
 import {
   INITIAL_AGENTS,
   INITIAL_AUTOMATIONS,
@@ -486,4 +488,49 @@ test("Workspace persistence round-trips tasks, facts, settings & attachments enf
   assert.equal(res.attachments.length, 2, "Must stop at maxFiles=4 when existingCount=2");
   assert.ok(res.rejected.some((r) => r.includes("huge.bin")), "Must reject oversized file");
   assert.ok(res.rejected.some((r) => r.includes("max 4")), "Must reject files past max count");
+});
+
+test("Building Directory groups repo suites with distinct themes, live gates, elevator hitbox, and renders mini cutaways", () => {
+  const summaries = buildRepoDirectorySummaries(INITIAL_AGENTS, INITIAL_GATES, INITIAL_TASKS);
+  assert.equal(summaries.length, 2, "Initial demo workspace must produce 2 repo suites");
+  assert.equal(summaries[0].repo, "stage-floor");
+  assert.equal(summaries[0].theme.floorLabel, "F2");
+  assert.equal(summaries[1].repo, "t3-mcp-hive");
+  assert.equal(summaries[1].theme.floorLabel, "F3");
+  assert.notEqual(summaries[0].theme.accent, summaries[1].theme.accent, "Distinct repos must get distinct suite accent colors");
+  assert.ok(summaries[0].pendingGates.length >= 1, "stage-floor must attribute pending Verifier gate");
+  assert.ok(summaries[0].openTasks >= 1, "stage-floor must count open Kanban tasks");
+
+  // Scales cleanly to additional repos (F4, F5, ...)
+  const t4 = getRepoSuiteTheme("rfs-themes", 2);
+  const t5 = getRepoSuiteTheme("netbird-ops", 3);
+  assert.equal(t4.floorLabel, "F4");
+  assert.equal(t5.floorLabel, "F5");
+  assert.notEqual(t4.accent, t5.accent);
+
+  // Elevator Bay hitbox accurately targets bottom-right brushed-steel doors/mat
+  assert.equal(isPointInElevator(398, 244), true, "Center of elevator landing mat must hit Elevator Bay");
+  assert.equal(isPointInElevator(398, 256), true, "Center of brushed-steel elevator doors must hit Elevator Bay");
+  assert.equal(isPointInElevator(68, 58), false, "Director desk must not trigger Elevator Bay");
+  assert.equal(isPointInElevator(152, 169), false, "Bullpen desk must not trigger Elevator Bay");
+
+  // Mini suite cutaway smoke test across Dark and Light worlds
+  let draws = 0;
+  const grad = { addColorStop: () => {} };
+  const mockCtx = {
+    imageSmoothingEnabled: true,
+    fillStyle: "",
+    strokeStyle: "",
+    lineWidth: 1,
+    fillRect: () => {
+      draws++;
+    },
+    strokeRect: () => {
+      draws++;
+    },
+    createLinearGradient: () => grad
+  } as unknown as CanvasRenderingContext2D;
+  drawMiniSuiteCutaway(mockCtx, 240, 126, "studio", false, summaries[0], 1.2);
+  drawMiniSuiteCutaway(mockCtx, 240, 126, "bridge", true, summaries[1], 2.4);
+  assert.ok(draws > 120, `Mini cutaway renderer must draw detailed pixel primitives, got ${draws}`);
 });

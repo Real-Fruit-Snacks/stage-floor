@@ -26,9 +26,12 @@ import {
   drawReceptionDesk,
   drawStaticRoomAnimations,
   drawStaticRoomBase,
+  drawSuiteBranchConsole,
   getWorldPalette,
-  STATIC_PLANTS
+  STATIC_PLANTS,
+  type SuiteRenderOptions
 } from "../engine/worlds";
+import { isPointInElevator, type SuiteVisualTheme } from "../engine/suites";
 import { playStudioTone } from "../engine/audio";
 import { AgentPortrait } from "./AgentPortrait";
 
@@ -97,6 +100,9 @@ interface Props {
   pendingGates?: ApprovalGate[];
   selectedId: string;
   activeRepo?: string | "all";
+  suiteTheme?: SuiteVisualTheme;
+  suiteOpenTasks?: number;
+  suiteBranch?: string;
   otherRepoGateCount?: number;
   worldId: WorldId;
   isLight: boolean;
@@ -125,6 +131,9 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     pendingGates = [],
     selectedId,
     activeRepo = "all",
+    suiteTheme,
+    suiteOpenTasks,
+    suiteBranch,
     otherRepoGateCount = 0,
     worldId,
     isLight,
@@ -172,10 +181,30 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
   floorEventRef.current = onFloorEvent;
 
   const [hoveredAgent, setHoveredAgent] = useState<FloorAgent | null>(null);
+  const [hoveredElevator, setHoveredElevator] = useState(false);
   const [cardPos, setCardPos] = useState<{ left: number; top: number }>({ left: 16, top: 16 });
   const [activeGatePopover, setActiveGatePopover] = useState<{ gate: ApprovalGate; left: number; top: number } | null>(null);
   const [compactCanvas, setCompactCanvas] = useState(false);
   const hoveredIdRef = useRef<string | null>(null);
+  const hoveredElevatorRef = useRef(false);
+  const suiteOptsRef = useRef<SuiteRenderOptions | undefined>(undefined);
+  const hasReceptionist = agents.some((a) => a.id === "FRONT-01");
+  suiteOptsRef.current =
+    activeRepo !== "all" && suiteTheme
+      ? {
+          repo: activeRepo,
+          floorLabel: suiteTheme.floorLabel,
+          accent: suiteTheme.accent,
+          rugA: isLight ? suiteTheme.rugALight : suiteTheme.rugADark,
+          rugB: isLight ? suiteTheme.rugBLight : suiteTheme.rugBDark,
+          rugTrim: suiteTheme.rugTrim,
+          windowHorizon: isLight ? suiteTheme.windowHorizonLight : suiteTheme.windowHorizonDark,
+          primaryBranch: suiteBranch ?? "main",
+          hasReceptionist
+        }
+      : undefined;
+  const suiteNotesRef = useRef<number | undefined>(suiteOpenTasks);
+  suiteNotesRef.current = suiteOpenTasks;
 
   // Cache display canvas dimensions via ResizeObserver (zero per-frame getBoundingClientRect calls)
   useEffect(() => {
@@ -593,16 +622,21 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         }
       });
 
-      // 2. Blit cached static room layer (only rebuilt on theme/world/whiteboard change!) + tiny animations
-      const sKey = `${worldId}|${isLight ? "L" : "D"}|${fx.whiteboardNotes}`;
+      // 2. Blit cached static room layer (only rebuilt on theme/world/suite/whiteboard change!) + tiny animations
+      const suiteOpts = suiteOptsRef.current;
+      const wbNotes =
+        suiteOpts && typeof suiteNotesRef.current === "number"
+          ? Math.max(1, Math.min(5, suiteNotesRef.current))
+          : fx.whiteboardNotes;
+      const sKey = `${worldId}|${isLight ? "L" : "D"}|${wbNotes}|${suiteOpts ? `${suiteOpts.repo}:${suiteOpts.accent}` : "hq"}`;
       if (staticKeyRef.current !== sKey) {
         const sctx = staticOffRef.current!.getContext("2d")!;
         sctx.imageSmoothingEnabled = false;
-        drawStaticRoomBase(sctx, p, fx.whiteboardNotes);
+        drawStaticRoomBase(sctx, p, wbNotes, suiteOpts);
         staticKeyRef.current = sKey;
       }
       ctx.drawImage(staticOffRef.current!, 0, 0);
-      drawStaticRoomAnimations(ctx, p, tSec);
+      drawStaticRoomAnimations(ctx, p, tSec, suiteOpts);
 
       // 3. Full Y-sorted render queue (ALL furniture, desks, suites, plants, editor props & walking agents!)
       const renderables: Array<{ y: number; draw: () => void }> = [];
@@ -661,41 +695,48 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         draw: () => drawCopier(ctx, p, tSec)
       });
 
-      // Front Reception Chair (y=196 behind walking/seated Receptionist) & Counter (y=214 in front!)
+      // Front Reception Chair & Counter (or Suite Branch Telemetry Console on upper repo suites without Receptionist!)
       const recMeta = agentsRef.current.find((a) => a.id === "FRONT-01");
       const recSim = simMapRef.current.get("FRONT-01");
-      renderables.push({
-        y: 196,
-        draw: () => {
-          drawExecChairBehind(ctx, 391, 204, p);
-          if (recMeta && recSim && recSim.seated) {
-            drawTallCrewSprite(ctx, {
-              x: recSim.x,
-              y: recSim.y,
-              dir: recSim.dir,
-              state: recSim.state,
-              seated: true,
-              seed: 7.2,
-              appearance: recMeta.appearance,
-              tSec
-            });
+      if (suiteOpts && !recMeta) {
+        renderables.push({
+          y: 214,
+          draw: () => drawSuiteBranchConsole(ctx, p, suiteOpts, tSec)
+        });
+      } else {
+        renderables.push({
+          y: 196,
+          draw: () => {
+            drawExecChairBehind(ctx, 391, 204, p);
+            if (recMeta && recSim && recSim.seated) {
+              drawTallCrewSprite(ctx, {
+                x: recSim.x,
+                y: recSim.y,
+                dir: recSim.dir,
+                state: recSim.state,
+                seated: true,
+                seed: 7.2,
+                appearance: recMeta.appearance,
+                tSec
+              });
+            }
           }
-        }
-      });
-      renderables.push({
-        y: 214,
-        draw: () => {
-          drawReceptionDesk(
-            ctx,
-            recSim?.seated ? recSim.state : "idle",
-            Boolean(recSim?.seated),
-            recMeta?.appearance,
-            tSec < (fx.ringing["FRONT-01"] ?? 0),
-            p,
-            tSec
-          );
-        }
-      });
+        });
+        renderables.push({
+          y: 214,
+          draw: () => {
+            drawReceptionDesk(
+              ctx,
+              recSim?.seated ? recSim.state : "idle",
+              Boolean(recSim?.seated),
+              recMeta?.appearance,
+              tSec < (fx.ringing["FRONT-01"] ?? 0),
+              p,
+              tSec
+            );
+          }
+        });
+      }
 
       // Static Potted Ficus Trees (Y-sorted at py + 6)
       STATIC_PLANTS.forEach(([px, py]) => {
@@ -833,6 +874,45 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
           const sy = rh / VH;
           const fontPx = Math.max(8, Math.round(11 * Math.min(1, sx / 1.45)));
           const placed: Array<{ x: number; y: number; w: number; h: number }> = [];
+
+          // Upper Repo Suite DPR Labels: crisp Elevator Bay button + Suite Branch Console readout
+          if (suiteOpts) {
+            const elevFont = Math.max(7, Math.round(9 * Math.min(1, sx / 1.45)));
+            dc.save();
+            dc.font = `700 ${elevFont}px "Azeret Mono", Consolas, monospace`;
+            dc.textAlign = "center";
+            dc.textBaseline = "middle";
+            const ex = Math.round(398 * sx);
+            const ey = Math.round(242 * sy);
+            const label = hoveredElevatorRef.current
+              ? `${suiteOpts.floorLabel} -> DIRECTORY HQ`
+              : `${suiteOpts.floorLabel} · ELEVATOR`;
+            const ew = Math.ceil(dc.measureText(label).width) + 10;
+            const eh = elevFont + 6;
+            dc.fillStyle = hoveredElevatorRef.current ? suiteOpts.accent : "rgba(11,13,19,0.88)";
+            dc.fillRect(Math.round(ex - ew / 2), Math.round(ey - eh / 2), ew, eh);
+            dc.strokeStyle = suiteOpts.accent;
+            dc.lineWidth = hoveredElevatorRef.current ? 1.5 : 1;
+            dc.strokeRect(Math.round(ex - ew / 2) + 0.5, Math.round(ey - eh / 2) + 0.5, ew - 1, eh - 1);
+            dc.fillStyle = hoveredElevatorRef.current ? "#121417" : "#F2F3F7";
+            dc.fillText(label, ex, ey + 0.5);
+
+            if (!recMeta && suiteOpts.primaryBranch) {
+              const bLabel = suiteOpts.primaryBranch.slice(0, 18);
+              const bx = Math.round(398 * sx);
+              const by = Math.round(191 * sy);
+              const bw = Math.ceil(dc.measureText(bLabel).width) + 8;
+              const bh = elevFont + 4;
+              dc.fillStyle = isLight ? "rgba(255,255,255,0.9)" : "rgba(11,13,19,0.84)";
+              dc.fillRect(Math.round(bx - bw / 2), Math.round(by - bh / 2), bw, bh);
+              dc.strokeStyle = isLight ? "rgba(18,20,23,0.22)" : "rgba(255,255,255,0.16)";
+              dc.lineWidth = 1;
+              dc.strokeRect(Math.round(bx - bw / 2) + 0.5, Math.round(by - bh / 2) + 0.5, bw - 1, bh - 1);
+              dc.fillStyle = isLight ? "#121417" : "#DCE6F2";
+              dc.fillText(bLabel, bx, by + 0.5);
+            }
+            dc.restore();
+          }
 
           agentsRef.current.forEach((meta) => {
             const sim = simMapRef.current.get(meta.id);
@@ -1006,6 +1086,9 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     const vx = ((e.clientX - rect.left) / rect.width) * VW;
     const vy = ((e.clientY - rect.top) / rect.height) * VH;
     const hit = hitTestAgent(vx, vy);
+    const overElev = Boolean(!hit && suiteOptsRef.current && onSwitchToHq && isPointInElevator(vx, vy));
+    hoveredElevatorRef.current = overElev;
+    setHoveredElevator((prev) => (prev === overElev ? prev : overElev));
     hoveredIdRef.current = hit ? hit.id : null;
     setHoveredAgent(hit);
     if (hit && rect.height >= 280) {
@@ -1034,6 +1117,13 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
 
     // Direct coordinate hit-test (works on touch/mobile AND moving agents!)
     const hit = hitTestAgent(vx, vy);
+    if (!hit && suiteOptsRef.current && onSwitchToHq && isPointInElevator(vx, vy)) {
+      playStudioTone(soundOn, "click");
+      setActiveGatePopover(null);
+      onSwitchToHq();
+      onToast("[hq] rode elevator back to Building Directory HQ");
+      return;
+    }
     if (hit) {
       onSelectAgent(hit.id);
       playStudioTone(soundOn, "click");
@@ -1080,9 +1170,27 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       {activeRepo !== "all" && (
         <div className="suite-bar">
           <div className="row" style={{ gap: 7 }}>
-            <span className="rfs-badge b-beacon"><span className="k">[suite]</span> {activeRepo}</span>
+            <span
+              className="rfs-badge"
+              style={{
+                borderColor: suiteTheme?.accent ?? "var(--rfs-beacon)",
+                color: isLight ? "var(--rfs-text)" : (suiteTheme?.accent ?? "var(--rfs-beacon-ink)"),
+                background: isLight ? "var(--rfs-surface)" : "rgba(255,255,255,0.03)"
+              }}
+            >
+              <span className="k" style={{ color: suiteTheme?.accent ?? "var(--rfs-beacon)" }}>
+                [{suiteTheme?.floorLabel ?? "suite"}]
+              </span>{" "}
+              {activeRepo}
+            </span>
+            {suiteBranch && (
+              <span className="mono mute" style={{ fontSize: 11 }}>
+                {suiteBranch}
+              </span>
+            )}
             <span className="mono mute" style={{ fontSize: 11 }}>
-              Scoped floor · {agents.length} active bay{agents.length === 1 ? "" : "s"}
+              · {agents.length} bay{agents.length === 1 ? "" : "s"}
+              {typeof suiteOpenTasks === "number" ? ` · ${suiteOpenTasks} open task${suiteOpenTasks === 1 ? "" : "s"}` : ""}
             </span>
           </div>
           <div className="row" style={{ gap: 6 }}>
@@ -1093,12 +1201,12 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
                 style={{ padding: "2px 7px", fontSize: 10, borderColor: "var(--rfs-warn)", color: "var(--rfs-warn)" }}
                 onClick={onOpenInbox}
               >
-                [!] {otherRepoGateCount} gate{otherRepoGateCount > 1 ? "s" : ""} in other repos
+                [!] {otherRepoGateCount} gate{otherRepoGateCount > 1 ? "s" : ""} on other floors
               </button>
             )}
             {onSwitchToHq && (
               <button type="button" className="rfs-btn rfs-btn-outline" style={{ padding: "2px 8px", fontSize: 11 }} onClick={onSwitchToHq}>
-                &lt;- HQ (All Repos)
+                &lt;- Building Directory HQ
               </button>
             )}
           </div>
@@ -1109,11 +1217,13 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
           ref={canvasRef}
           className="studio-canvas"
           tabIndex={0}
-          style={{ cursor: hoveredAgent ? "pointer" : "default" }}
+          style={{ cursor: hoveredAgent || hoveredElevator ? "pointer" : "default" }}
           onMouseMove={handleMouseMove}
           onMouseLeave={() => {
             hoveredIdRef.current = null;
+            hoveredElevatorRef.current = false;
             setHoveredAgent(null);
+            setHoveredElevator(false);
           }}
           onClick={handleClick}
           onKeyDown={handleKeyDown}
