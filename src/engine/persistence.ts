@@ -20,7 +20,8 @@ export const DEFAULT_SERVER_PROFILES: ServerProfile[] = [
 ];
 
 export const DEFAULT_SETTINGS: StudioSettings = {
-  defaultPermissionMode: "supervised",
+  defaultPermissionMode: "full-access",
+  supervisionDefaultV2: true,
   defaultWorktreeIsolated: true,
   defaultWorldId: "studio",
   soundCuesEnabled: false,
@@ -82,6 +83,12 @@ export function loadPersistedWorkspace(storage?: StorageLike | null): PersistedW
         ? {
             ...DEFAULT_SETTINGS,
             ...parsed.settings,
+            // Migrate legacy untouched v1 workspaces from "supervised" to hands-off "full-access" once
+            defaultPermissionMode:
+              !parsed.settings.supervisionDefaultV2 && parsed.settings.defaultPermissionMode === "supervised"
+                ? "full-access"
+                : (parsed.settings.defaultPermissionMode ?? DEFAULT_SETTINGS.defaultPermissionMode),
+            supervisionDefaultV2: true,
             repoDefaultProviders: {
               ...DEFAULT_SETTINGS.repoDefaultProviders,
               ...(parsed.settings.repoDefaultProviders ?? {})

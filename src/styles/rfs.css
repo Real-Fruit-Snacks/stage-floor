@@ -278,7 +278,7 @@ html[data-rfs-theme="light"] .rfs-seg-btn[aria-pressed="true"] {
   box-shadow: inset 0 -2px 0 var(--rfs-beacon), 0 1px 2px rgba(18, 26, 38, 0.08);
 }
 
-.rfs-input, .rfs-select {
+.rfs-input {
   background: var(--rfs-code-bg);
   color: var(--rfs-text);
   border: 1px solid var(--rfs-line-strong);
@@ -286,6 +286,153 @@ html[data-rfs-theme="light"] .rfs-seg-btn[aria-pressed="true"] {
   padding: 6px 9px;
   font-family: var(--rfs-font-mono);
   font-size: 12px;
+}
+
+/* In-App Cyclorama Dawn Custom Select (Zero Native OS Popup) */
+.rfs-select-wrap {
+  display: inline-flex;
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.rfs-select-trigger {
+  width: 100%;
+  min-width: 0;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--rfs-code-bg);
+  color: var(--rfs-text);
+  border: 1px solid var(--rfs-line-strong);
+  border-radius: 5px;
+  padding: 6px 9px;
+  font-family: var(--rfs-font-mono);
+  font-size: 12px;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--rfs-dur-fast) var(--rfs-ease), background var(--rfs-dur-fast) var(--rfs-ease);
+}
+.rfs-select-trigger.is-compact {
+  padding: 3px 8px;
+  font-size: 11px;
+  gap: 6px;
+}
+.rfs-select-trigger:hover {
+  border-color: var(--rfs-steel-ink);
+  background: var(--rfs-surface-2);
+}
+.rfs-select-trigger.is-open {
+  border-color: var(--rfs-beacon);
+  background: var(--rfs-surface-2);
+}
+.rfs-select-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.rfs-select-chev {
+  flex: 0 0 auto;
+  color: var(--rfs-mute);
+  transition: transform var(--rfs-dur-fast) var(--rfs-ease), color var(--rfs-dur-fast) var(--rfs-ease);
+}
+.rfs-select-trigger.is-open .rfs-select-chev {
+  transform: rotate(180deg);
+  color: var(--rfs-beacon);
+}
+.rfs-select-menu {
+  display: none;
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--rfs-line-strong);
+  border-radius: 6px;
+  background: var(--rfs-surface);
+  color: var(--rfs-text);
+  box-shadow: var(--rfs-shadow-card);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  z-index: 9999;
+}
+.rfs-select-menu.is-open,
+.rfs-select-menu:popover-open {
+  display: grid;
+  gap: 2px;
+}
+.rfs-select-menu::backdrop {
+  background: transparent;
+}
+html[data-rfs-theme="light"] .rfs-select-menu {
+  background: #FFFFFF;
+  box-shadow: 0 10px 28px rgba(18, 26, 38, 0.16);
+}
+.rfs-select-opt {
+  appearance: none;
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--rfs-text);
+  padding: 7px 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--rfs-font-mono);
+  font-size: 12px;
+  line-height: 1.25;
+}
+.rfs-select-opt.is-active,
+.rfs-select-opt:hover {
+  background: var(--rfs-surface-2);
+  border-color: var(--rfs-line);
+}
+.rfs-select-opt.is-selected {
+  background: var(--rfs-steel-wash);
+  border-color: var(--rfs-steel-ink);
+  box-shadow: inset 2px 0 0 var(--rfs-beacon);
+}
+.rfs-select-opt-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.rfs-select-opt-label {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rfs-select-opt-hint {
+  font-family: var(--rfs-font-sans);
+  font-size: 11px;
+  color: var(--rfs-mute);
+  white-space: normal;
+  line-height: 1.3;
+}
+.rfs-select-opt-mark {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--rfs-beacon);
+}
+@media (pointer: coarse) {
+  .rfs-select-opt {
+    min-height: 40px;
+    padding: 9px 11px;
+  }
 }
 
 /* Hardware Breaker Switch */

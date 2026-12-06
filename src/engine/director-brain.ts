@@ -81,7 +81,7 @@ export const DIRECTOR_T3_JSON = `{
   "project": "stage-floor",
   "directorAgent": "ORCH-01",
   "defaultProvider": "claude-code",
-  "permissionMode": "supervised",
+  "permissionMode": "full-access",
   "worktrees": { "isolated": true, "baseBranch": "main" },
   "mcpServers": ["stagefloor-hive", "git-worktree", "sqlite-blackboard"],
   "directorTools": [

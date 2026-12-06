@@ -71,6 +71,7 @@ import { buildRepoDirectorySummaries } from "./engine/suites";
 import { BuildingDirectoryView } from "./components/BuildingDirectoryView";
 import { StudioFloorCanvas, type StudioFloorHandle } from "./components/StudioFloorCanvas";
 import { AgentPortrait } from "./components/AgentPortrait";
+import { PERMISSION_MODE_OPTIONS, RfsSelect } from "./components/RfsSelect";
 import { AttachButton, AttachmentTray, handleClipboardFiles } from "./components/AttachmentStrip";
 import { NavIcon } from "./components/NavIcon";
 import { SettingsView } from "./components/SettingsView";
@@ -159,7 +160,9 @@ export default function App() {
   const [composerText, setComposerText] = useState("");
   const [composerAtts, setComposerAtts] = useState<TurnAttachment[]>([]);
   const [composerDrag, setComposerDrag] = useState(false);
-  const [composerPerm, setComposerPerm] = useState<PermissionMode>(() => initialSaved?.settings?.defaultPermissionMode ?? "supervised");
+  const [composerPerm, setComposerPerm] = useState<PermissionMode>(
+    () => initialSaved?.settings?.defaultPermissionMode ?? DEFAULT_SETTINGS.defaultPermissionMode
+  );
   const [composerWt, setComposerWt] = useState(() => initialSaved?.settings?.defaultWorktreeIsolated ?? true);
   const [splitTab, setSplitTab] = useState<"pty" | "turns" | "diff" | "inbox">("pty");
   const [splitFontPx, setSplitFontPx] = useState(12);
@@ -720,20 +723,18 @@ export default function App() {
             <strong style={{ fontFamily: "var(--rfs-font-display)", fontSize: 19, letterSpacing: "0.06em" }}>
               STAGE-FLOOR
             </strong>
-            <select
-              className="rfs-select mob-hide"
-              style={{ padding: "3px 7px", fontSize: 11 }}
+            <RfsSelect
+              className="mob-hide"
+              compact
+              style={{ maxWidth: 230 }}
               value={activeProfile}
-              aria-label="Server profile"
-              onChange={(e) => {
-                const prof = settings.serverProfiles.find((p) => p.id === e.target.value);
+              ariaLabel="Server profile"
+              options={settings.serverProfiles.map((p) => ({ value: p.id, label: p.label }))}
+              onChange={(val) => {
+                const prof = settings.serverProfiles.find((p) => p.id === val);
                 if (prof) handleSelectProfile(prof);
               }}
-            >
-              {settings.serverProfiles.map((p) => (
-                <option key={p.id} value={p.id}>{p.label}</option>
-              ))}
-            </select>
+            />
             <button className="rfs-btn" type="button" style={{ padding: "3px 8px", fontSize: 11 }} onClick={() => setConnectOpen(true)}>
               <span className={connStatus === "disconnected" ? "t-fail mono" : "t-ok mono"}>
                 [{connStatus === "connected" ? "ws" : connStatus}]
@@ -743,17 +744,15 @@ export default function App() {
           </div>
 
           <div className="row">
-            <select
-              className="rfs-select mob-hide"
-              style={{ padding: "3px 7px", fontSize: 11 }}
+            <RfsSelect
+              className="mob-hide"
+              compact
+              align="end"
               value={worldId}
-              aria-label="Studio world theme"
-              onChange={(e) => setWorldId(e.target.value as WorldId)}
-            >
-              {WORLDS.map((w) => (
-                <option key={w.id} value={w.id}>{w.name}</option>
-              ))}
-            </select>
+              ariaLabel="Studio world theme"
+              options={WORLDS.map((w) => ({ value: w.id, label: w.name }))}
+              onChange={(val) => setWorldId(val as WorldId)}
+            />
             <button className="rfs-btn rfs-btn-horizon" type="button" aria-pressed={captureOpen} onClick={() => setCaptureOpen((o) => !o)}>
               Capture
             </button>
@@ -1052,17 +1051,18 @@ export default function App() {
                         {selectedAgent.name} ({formatShortAgentId(selectedAgent.id)})
                       </strong>
                       <span className="rfs-badge b-steel"><span className="k">[{selectedAgent.cli}]</span> {selectedAgent.model}</span>
-                      <select
-                        className="rfs-select"
-                        style={{ padding: "3px 6px", fontSize: 11 }}
+                      <RfsSelect
+                        compact
                         value={composerPerm}
-                        onChange={(e) => setComposerPerm(e.target.value as PermissionMode)}
-                        aria-label="Permission mode"
-                      >
-                        <option value="supervised">[sup] supervised</option>
-                        <option value="approval-required">[gate] approval-required</option>
-                        <option value="full-access">[full] full-access</option>
-                      </select>
+                        ariaLabel="Agent supervision mode"
+                        options={PERMISSION_MODE_OPTIONS}
+                        onChange={(mode) => {
+                          setComposerPerm(mode);
+                          setAgents((prev) =>
+                            prev.map((a) => (a.id === selectedAgent.id ? { ...a, permissionMode: mode } : a))
+                          );
+                        }}
+                      />
                       <button
                         className="rfs-btn"
                         type="button"

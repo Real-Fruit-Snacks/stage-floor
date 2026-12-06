@@ -878,3 +878,44 @@ test("stagefloor-hive SQLite FTS5 DB, Stdio MCP JSON-RPC, 4-CLI configs, and loc
     hive.close();
   }
 });
+
+test("In-app RfsSelect replaces all native selects and default agent supervision is hands-off (full-access)", () => {
+  // 1. Verify 0 native <select> tags remain in src/
+  const walkTsx = (dir: string): string[] => {
+    const out: string[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...walkTsx(full));
+      else if (entry.name.endsWith(".tsx")) out.push(full);
+    }
+    return out;
+  };
+  for (const file of walkTsx(path.resolve("src"))) {
+    const src = fs.readFileSync(file, "utf8");
+    assert.equal(/<select\b/i.test(src), false, `Native <select> must not exist in ${file}`);
+  }
+
+  // 2. Verify hands-off default across settings, demo crew, and legacy migration
+  assert.equal(DEFAULT_SETTINGS.defaultPermissionMode, "full-access");
+  assert.ok(INITIAL_AGENTS.every((a) => a.permissionMode === "full-access"), "All default crew agents must start hands-off");
+
+  const mem = new Map<string, string>();
+  const mockStore = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => void mem.set(k, v),
+    removeItem: (k: string) => void mem.delete(k)
+  };
+  // Legacy untouched v1 workspace migrates "supervised" -> "full-access" once
+  mem.set(
+    "stage-floor:workspace:v1",
+    JSON.stringify({ version: 1, settings: { ...DEFAULT_SETTINGS, defaultPermissionMode: "supervised", supervisionDefaultV2: undefined } })
+  );
+  const migrated = loadPersistedWorkspace(mockStore);
+  assert.equal(migrated?.settings?.defaultPermissionMode, "full-access");
+  assert.equal(migrated?.settings?.supervisionDefaultV2, true);
+
+  // Explicit user choice after v2 migration is preserved
+  savePersistedWorkspace({ settings: { ...DEFAULT_SETTINGS, defaultPermissionMode: "supervised", supervisionDefaultV2: true } }, mockStore);
+  const preserved = loadPersistedWorkspace(mockStore);
+  assert.equal(preserved?.settings?.defaultPermissionMode, "supervised");
+});

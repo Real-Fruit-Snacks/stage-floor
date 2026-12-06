@@ -15,6 +15,7 @@ import {
   DIRECTOR_T3_JSON,
   resolveProviderForTier
 } from "../engine/director-brain";
+import { RfsSelect } from "./RfsSelect";
 
 /* --------------------------------------------------------------------------
    1. UNIFIED APPROVAL INBOX
@@ -232,21 +233,18 @@ export function DirectorRoutingView({
                 <div className="mute" style={{ fontSize: 12 }}>{t.desc}</div>
                 <div className="row" style={{ fontSize: 11 }}>
                   {(["primary", "fallback1", "fallback2"] as const).map((slot, si) => (
-                    <label key={slot} className="mono mute row" style={{ gap: 4 }}>
-                      {si + 1}:
-                      <select
-                        className="rfs-select"
-                        style={{ padding: "3px 6px", fontSize: 11 }}
+                    <div key={slot} className="mono mute row" style={{ gap: 4 }}>
+                      <span>{si + 1}:</span>
+                      <RfsSelect
+                        compact
+                        ariaLabel={`${t.name} ${slot} provider`}
                         value={t[slot]}
-                        onChange={(e) =>
-                          onUpdateTiers(tiers.map((x) => (x.id === t.id ? { ...x, [slot]: e.target.value } : x)))
+                        options={providers.map((pr) => ({ value: pr.id, label: pr.name }))}
+                        onChange={(val) =>
+                          onUpdateTiers(tiers.map((x) => (x.id === t.id ? { ...x, [slot]: val } : x)))
                         }
-                      >
-                        {providers.map((pr) => (
-                          <option key={pr.id} value={pr.id}>{pr.name}</option>
-                        ))}
-                      </select>
-                    </label>
+                      />
+                    </div>
                   ))}
                 </div>
               </div>
@@ -284,16 +282,14 @@ export function DirectorRoutingView({
                         <span className="k t-steel">[wt]</span> {s.wt}
                       </span>
                     </div>
-                    <select
-                      className="rfs-select"
-                      style={{ padding: "3px 6px", fontSize: 11 }}
+                    <RfsSelect
+                      compact
+                      align="end"
+                      ariaLabel={`${s.bay} provider override`}
                       value={res.prov.id}
-                      onChange={(e) => setOverrides({ ...overrides, [s.id]: e.target.value })}
-                    >
-                      {providers.map((pr) => (
-                        <option key={pr.id} value={pr.id}>{pr.name}</option>
-                      ))}
-                    </select>
+                      options={providers.map((pr) => ({ value: pr.id, label: pr.name }))}
+                      onChange={(val) => setOverrides({ ...overrides, [s.id]: val })}
+                    />
                   </div>
                   <div>{s.task}</div>
                   <span className={`rfs-badge ${res.failover ? "b-beacon" : res.prov.local ? "b-ok" : "b-steel"}`} style={{ justifySelf: "start" }}>
@@ -423,17 +419,17 @@ export function TasksKanbanView({
           setDraft("");
         }}
       >
-        <select
-          className="rfs-select"
-          aria-label="New task priority"
+        <RfsSelect
+          ariaLabel="New task priority"
           value={draftPrio}
-          onChange={(e) => setDraftPrio(e.target.value as "p0" | "p1" | "p2")}
-          style={{ width: 78 }}
-        >
-          <option value="p0">[p0]</option>
-          <option value="p1">[p1]</option>
-          <option value="p2">[p2]</option>
-        </select>
+          style={{ width: 88 }}
+          options={[
+            { value: "p0", label: "[p0]", hint: "Critical / blocker" },
+            { value: "p1", label: "[p1]", hint: "Normal priority" },
+            { value: "p2", label: "[p2]", hint: "Low / backlog" }
+          ]}
+          onChange={setDraftPrio}
+        />
         <input
           className="rfs-input"
           style={{ flex: 1 }}
@@ -748,19 +744,19 @@ export function HiveMemoryView({
                   setHandoffText("");
                 }}
               >
-                <select
-                  className="rfs-select"
+                <RfsSelect
                   value={handoffTo}
-                  onChange={(e) => setHandoffTo(e.target.value)}
-                  aria-label="Handoff recipient"
-                  style={{ width: 112 }}
-                >
-                  <option value="ORCH-01">ORCH-01</option>
-                  <option value="CLAUDE-A">CLAUDE-A</option>
-                  <option value="CODEX-B">CODEX-B</option>
-                  <option value="GEMINI-C">GEMINI-C</option>
-                  <option value="all">@all</option>
-                </select>
+                  ariaLabel="Handoff recipient"
+                  style={{ width: 122 }}
+                  options={[
+                    { value: "ORCH-01", label: "ORCH-01" },
+                    { value: "CLAUDE-A", label: "CLAUDE-A" },
+                    { value: "CODEX-B", label: "CODEX-B" },
+                    { value: "GEMINI-C", label: "GEMINI-C" },
+                    { value: "all", label: "@all" }
+                  ]}
+                  onChange={setHandoffTo}
+                />
                 <input
                   className="rfs-input"
                   style={{ flex: 1 }}

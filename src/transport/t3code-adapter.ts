@@ -420,11 +420,11 @@ export function mapT3ThreadToFloorAgent(
       : (latestText || shortName).slice(0, 26);
 
   const perm: PermissionMode =
-    thread.runtimeMode === "full-access" || thread.runtimeMode === "yolo"
-      ? "full-access"
+    thread.runtimeMode === "supervised"
+      ? "supervised"
       : thread.runtimeMode === "approval-required"
         ? "approval-required"
-        : "supervised";
+        : "full-access";
 
   const shortId = formatShortAgentId(thread.id);
   const agent: FloorAgent = {

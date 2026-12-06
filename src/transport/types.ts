@@ -142,6 +142,7 @@ export interface KanbanTask {
 
 export interface StudioSettings {
   defaultPermissionMode: PermissionMode;
+  supervisionDefaultV2?: boolean;
   defaultWorktreeIsolated: boolean;
   defaultWorldId: WorldId;
   soundCuesEnabled: boolean;

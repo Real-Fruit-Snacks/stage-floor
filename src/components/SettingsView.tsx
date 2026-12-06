@@ -1,12 +1,12 @@
 import { useState } from "react";
 import type {
-  PermissionMode,
   ProviderQuota,
   ServerProfile,
   StudioSettings,
   WorldId
 } from "../transport/types";
 import type { DesktopBackendStatus } from "../engine/desktop-bridge";
+import { PERMISSION_MODE_OPTIONS, RfsSelect } from "./RfsSelect";
 
 interface Props {
   settings: StudioSettings;
@@ -208,33 +208,31 @@ export function SettingsView({
                 <div style={{ fontWeight: 600, fontSize: 13 }}>Default Studio World</div>
                 <div className="mute" style={{ fontSize: 11 }}>Loaded automatically on startup</div>
               </div>
-              <select
-                className="rfs-select"
-                aria-label="Default Studio World"
+              <RfsSelect
+                align="end"
+                style={{ minWidth: 168 }}
+                ariaLabel="Default Studio World"
                 value={settings.defaultWorldId}
-                onChange={(e) => onUpdateSettings({ ...settings, defaultWorldId: e.target.value as WorldId })}
-              >
-                {WORLD_OPTS.map((w) => (
-                  <option key={w.id} value={w.id}>{w.name}</option>
-                ))}
-              </select>
+                options={WORLD_OPTS.map((w) => ({ value: w.id, label: w.name }))}
+                onChange={(val) => onUpdateSettings({ ...settings, defaultWorldId: val })}
+              />
             </div>
 
             <div className="breaker-row">
               <div>
-                <div style={{ fontWeight: 600, fontSize: 13 }}>Default Permission Mode</div>
-                <div className="mute" style={{ fontSize: 11 }}>Applied to new composer turns and spawned bays</div>
+                <div style={{ fontWeight: 600, fontSize: 13 }}>Default Agent Supervision</div>
+                <div className="mute" style={{ fontSize: 11 }}>Hands-off runs autonomously in worktrees; escalates only if blocked</div>
               </div>
-              <select
-                className="rfs-select"
-                aria-label="Default permission mode"
+              <RfsSelect
+                align="end"
+                style={{ minWidth: 184 }}
+                ariaLabel="Default agent supervision mode"
                 value={settings.defaultPermissionMode}
-                onChange={(e) => onUpdateSettings({ ...settings, defaultPermissionMode: e.target.value as PermissionMode })}
-              >
-                <option value="supervised">supervised</option>
-                <option value="approval-required">approval-required</option>
-                <option value="full-access">full-access</option>
-              </select>
+                options={PERMISSION_MODE_OPTIONS}
+                onChange={(val) =>
+                  onUpdateSettings({ ...settings, defaultPermissionMode: val, supervisionDefaultV2: true })
+                }
+              />
             </div>
 
             <div className="breaker-row">
@@ -256,21 +254,19 @@ export function SettingsView({
               {repos.map((repo) => (
                 <div key={repo} className="breaker-row">
                   <span className="mono" style={{ fontSize: 12 }}>{repo}</span>
-                  <select
-                    className="rfs-select"
-                    aria-label={`Default provider for ${repo}`}
+                  <RfsSelect
+                    align="end"
+                    style={{ minWidth: 156 }}
+                    ariaLabel={`Default provider for ${repo}`}
                     value={settings.repoDefaultProviders[repo] ?? "claude"}
-                    onChange={(e) =>
+                    options={providers.map((pr) => ({ value: pr.id, label: pr.name }))}
+                    onChange={(val) =>
                       onUpdateSettings({
                         ...settings,
-                        repoDefaultProviders: { ...settings.repoDefaultProviders, [repo]: e.target.value }
+                        repoDefaultProviders: { ...settings.repoDefaultProviders, [repo]: val }
                       })
                     }
-                  >
-                    {providers.map((pr) => (
-                      <option key={pr.id} value={pr.id}>{pr.name}</option>
-                    ))}
-                  </select>
+                  />
                 </div>
               ))}
             </div>

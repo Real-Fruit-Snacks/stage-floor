@@ -3,6 +3,7 @@ import type { AgentAppearance, FloorAgent, HairStyle, PermissionMode } from "../
 import { extractPairingInput, probeT3Server, type T3ServerProbeResult } from "../transport/t3code-adapter";
 import { DESKS } from "../engine/collision";
 import { AgentPortrait } from "./AgentPortrait";
+import { PERMISSION_MODE_OPTIONS, RfsSelect } from "./RfsSelect";
 
 /* --------------------------------------------------------------------------
    1. BRANDED DESTRUCTIVE CONFIRMATION MODAL (Zero native window.confirm)
@@ -232,7 +233,7 @@ export function NewAgentModal({
   const [name, setName] = useState("Sentinel");
   const [repo, setRepo] = useState("stage-floor");
   const [cli, setCli] = useState("claude-code");
-  const [perm, setPerm] = useState<PermissionMode>("supervised");
+  const [perm, setPerm] = useState<PermissionMode>("full-access");
   const [wt, setWt] = useState("wt/security-audit");
   const [appearance, setAppearance] = useState<AgentAppearance>({
     hairStyle: "part",
@@ -333,23 +334,37 @@ export function NewAgentModal({
               PROJECT
               <input className="rfs-input" style={{ width: "100%", marginTop: 4 }} value={repo} onChange={(e) => setRepo(e.target.value)} />
             </label>
-            <label className="mono mute" style={{ fontSize: 11 }}>
-              PROVIDER CLI
-              <select className="rfs-select" style={{ width: "100%", marginTop: 4 }} value={cli} onChange={(e) => setCli(e.target.value)}>
-                <option value="claude-code">Claude Code</option>
-                <option value="codex-cli">Codex CLI</option>
-                <option value="antigravity">Antigravity</option>
-                <option value="opencode">OpenCode (Ollama)</option>
-              </select>
-            </label>
-            <label className="mono mute" style={{ fontSize: 11 }}>
-              PERMISSION MODE
-              <select className="rfs-select" style={{ width: "100%", marginTop: 4 }} value={perm} onChange={(e) => setPerm(e.target.value as PermissionMode)}>
-                <option value="supervised">supervised</option>
-                <option value="approval-required">approval-required</option>
-                <option value="full-access">full-access</option>
-              </select>
-            </label>
+            <div style={{ display: "grid", gap: 4 }}>
+              <label htmlFor="new-agent-cli" className="mono mute" style={{ fontSize: 11 }}>
+                PROVIDER CLI
+              </label>
+              <RfsSelect
+                id="new-agent-cli"
+                style={{ width: "100%" }}
+                value={cli}
+                ariaLabel="Provider CLI"
+                options={[
+                  { value: "claude-code", label: "Claude Code" },
+                  { value: "codex-cli", label: "Codex CLI" },
+                  { value: "antigravity", label: "Antigravity" },
+                  { value: "opencode", label: "OpenCode (Ollama)" }
+                ]}
+                onChange={setCli}
+              />
+            </div>
+            <div style={{ display: "grid", gap: 4 }}>
+              <label htmlFor="new-agent-perm" className="mono mute" style={{ fontSize: 11 }}>
+                SUPERVISION MODE
+              </label>
+              <RfsSelect
+                id="new-agent-perm"
+                style={{ width: "100%" }}
+                value={perm}
+                ariaLabel="Supervision mode"
+                options={PERMISSION_MODE_OPTIONS}
+                onChange={setPerm}
+              />
+            </div>
             <label className="mono mute" style={{ fontSize: 11 }}>
               GIT WORKTREE
               <input className="rfs-input" style={{ width: "100%", marginTop: 4 }} value={wt} onChange={(e) => setWt(e.target.value)} />
