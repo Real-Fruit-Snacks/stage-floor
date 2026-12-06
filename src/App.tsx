@@ -181,6 +181,56 @@ export default function App() {
       if (ev.type === "status") {
         setConnStatus(ev.status);
         if (ev.detail) setConnDetail(ev.detail);
+      } else if (ev.type === "shell_snapshot") {
+        const director = INITIAL_AGENTS[0];
+        const liveRepos = [...new Set(ev.agents.map((a) => a.repo))];
+        const updatedDirector: FloorAgent = {
+          ...director,
+          repo: liveRepos[0] ?? director.repo,
+          bubble: ev.agents.length > 0 ? `routing ${ev.agents.length} live` : "awaiting threads",
+          shipped: `${ev.agents.length} live · ${liveRepos.length} repo${liveRepos.length === 1 ? "" : "s"}`
+        };
+        const merged = [updatedDirector, ...ev.agents];
+        setAgents(merged);
+        setGates(ev.gates);
+        setSelectedId((prev) => (merged.some((a) => a.id === prev) ? prev : ev.agents[0]?.id ?? "ORCH-01"));
+        setActiveRepo((prev) => (prev === "all" || liveRepos.includes(prev) ? prev : "all"));
+        pushTicker(
+          `[t3code] hydrated ${ev.agents.length} live thread${ev.agents.length === 1 ? "" : "s"} across ${liveRepos.length} repo${liveRepos.length === 1 ? "" : "s"}`
+        );
+      } else if (ev.type === "agent_upserted") {
+        setAgents((prev) => {
+          const existing = prev.find((a) => a.id === ev.agent.id);
+          if (existing) {
+            return prev.map((a) =>
+              a.id === ev.agent.id
+                ? { ...ev.agent, ptyLog: existing.ptyLog.length > 0 ? existing.ptyLog : ev.agent.ptyLog, ptyTotal: existing.ptyTotal }
+                : a
+            );
+          }
+          return [...prev, ev.agent];
+        });
+        if (ev.gate) {
+          const gate = ev.gate;
+          setGates((prev) => (prev.some((g) => g.id === gate.id) ? prev.map((g) => (g.id === gate.id ? gate : g)) : [gate, ...prev]));
+        } else if (ev.clearGateForAgent) {
+          setGates((prev) => prev.filter((g) => !(g.agentId === ev.agent.id && g.status === "pending")));
+        }
+      } else if (ev.type === "agent_removed") {
+        setAgents((prev) => prev.filter((a) => a.id === "ORCH-01" || a.id !== ev.agentId));
+        setGates((prev) => prev.filter((g) => g.agentId !== ev.agentId));
+      } else if (ev.type === "usage_updated") {
+        setProviders((prev) =>
+          prev.map((pr) => {
+            const match = ev.quotas.find((q) => q.providerId === pr.id);
+            if (!match) return pr;
+            return {
+              ...pr,
+              usedPct: match.usedPct,
+              rateLimited: typeof match.rateLimited === "boolean" ? match.rateLimited : pr.rateLimited
+            };
+          })
+        );
       } else if (ev.type === "agent_bubble") {
         setAgents((prev) =>
           prev.map((a) => (a.id === ev.agentId ? { ...a, bubble: ev.bubble, state: ev.state ?? a.state } : a))
@@ -241,8 +291,21 @@ export default function App() {
     const mock = new MockTransport();
     wireTransport(mock);
     mock.connect("demo://local").catch(() => {});
+    setAgents(INITIAL_AGENTS);
+    setGates(INITIAL_GATES);
+    setProviders(INITIAL_PROVIDERS);
+    setSelectedId("CLAUDE-A");
+    setActiveRepo("all");
     showToast("[ok] switched to Local Demo Mode");
   };
+
+  // Automatically attach live t3code PTY stream when inspecting a thread in Terminal Deck or Classic Split
+  useEffect(() => {
+    if (connStatus !== "connected") return;
+    if ((page === "pty" || layout === "split") && selectedId && selectedId !== "ORCH-01" && selectedId !== "FRONT-01") {
+      transportRef.current.attachTerminal?.(selectedId);
+    }
+  }, [connStatus, page, layout, selectedId]);
 
   const selectedAgent = useMemo(
     () => agents.find((a) => a.id === selectedId) ?? agents[0],
@@ -523,7 +586,7 @@ export default function App() {
   const handleSelectProfile = (prof: ServerProfile) => {
     setActiveProfile(prof.id);
     if (prof.id === "demo") switchToDemo();
-    else void connectLiveServer(prof.url);
+    else void connectLiveServer(prof.url, prof.token);
   };
 
   const resetDemoWorkspace = () => {

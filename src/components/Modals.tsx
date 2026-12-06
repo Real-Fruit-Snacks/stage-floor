@@ -462,11 +462,11 @@ export function ConnectModal({
         }}
       >
         <span className="rfs-badge b-steel" style={{ justifySelf: "start" }}>
-          <span className="k">[rpc]</span> Effect WebSocket /ws
+          <span className="k">[rpc]</span> Effect-RPC v2 · /ws?orchestrationProtocol=2
         </span>
         <h2 className="rfs-dialog-title">CONNECT TO T3CODE SERVER</h2>
         <p className="mute" style={{ margin: 0 }}>
-          Connect to your local T3 Code server or a remote workstation over NetBird / Tailscale.
+          Connect to your local T3 Code server or a remote workstation over NetBird / Tailscale. Bearer tokens are exchanged via POST /api/auth/websocket-ticket/rpc — never placed raw in the WS URL.
         </p>
         <label className="mono mute" style={{ fontSize: 11 }}>
           SERVER WEBSOCKET URL

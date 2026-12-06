@@ -38,7 +38,14 @@ import {
   readFilesAsAttachments,
   savePersistedWorkspace
 } from "../src/engine/persistence.ts";
-import { T3CodeTransport } from "../src/transport/t3code-adapter.ts";
+import {
+  buildT3WebSocketUrl,
+  deriveHttpBaseUrl,
+  exchangeBearerForWsTicket,
+  mapT3ThreadToFloorAgent,
+  mapUsageSummaryToQuotas,
+  T3CodeTransport
+} from "../src/transport/t3code-adapter.ts";
 import type { TransportEvent } from "../src/transport/types.ts";
 
 function sampleSegmentBlocked(
@@ -245,7 +252,7 @@ test("Sleeping bullpen agents do not draw upright hovering desk hands", () => {
   assert.ok(rects > 0, "Typing agent must draw desk hands");
 });
 
-test("T3CodeTransport returns false when disconnected, authenticates post-open, caps backoff at 5, and retries after timeout", async () => {
+test("T3CodeTransport speaks Effect-RPC v2, exchanges bearer for wsTicket, hydrates shell/usage/PTY, and caps backoff at 5", async () => {
   class FakeWebSocket {
     static OPEN = 1;
     static CLOSED = 3;
@@ -285,12 +292,44 @@ test("T3CodeTransport returns false when disconnected, authenticates post-open, 
     }
   };
 
+  const fetchCalls: Array<{ url: string; auth?: string }> = [];
+  const fakeFetch = async (input: string | URL | Request, init?: RequestInit) => {
+    const u = String(input);
+    const hdrs = init?.headers as Record<string, string> | undefined;
+    fetchCalls.push({ url: u, auth: hdrs?.authorization });
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ ticket: "short-lived-ticket-99" })
+    } as unknown as Response;
+  };
+
   const prevWindow = (globalThis as Record<string, unknown>).window;
   const prevWS = (globalThis as Record<string, unknown>).WebSocket;
+  const prevFetch = globalThis.fetch;
   (globalThis as Record<string, unknown>).window = fakeWindow;
   (globalThis as Record<string, unknown>).WebSocket = FakeWebSocket;
+  globalThis.fetch = fakeFetch as typeof fetch;
 
   try {
+    // Pure URL / ticket helpers
+    assert.equal(deriveHttpBaseUrl("ws://127.0.0.1:3773/ws"), "http://127.0.0.1:3773");
+    assert.equal(deriveHttpBaseUrl("wss://omen.nb.rfs.tools:3773/ws"), "https://omen.nb.rfs.tools:3773");
+    const built = buildT3WebSocketUrl("ws://127.0.0.1:3773", "tk-1");
+    assert.ok(built.includes("/ws?"), "Root WS URL must normalize to /ws");
+    assert.ok(built.includes("orchestrationProtocol=2"), "Must include required orchestrationProtocol=2");
+    assert.ok(built.includes("wsTicket=tk-1"));
+
+    // 404 fallback on /api/auth/websocket-ticket/rpc -> /api/auth/websocket-ticket
+    const fallbackUrls: string[] = [];
+    const ticket404 = await exchangeBearerForWsTicket("ws://127.0.0.1:3773/ws", "tok-fallback", (async (u: string) => {
+      fallbackUrls.push(u);
+      if (u.endsWith("/rpc")) return { ok: false, status: 404 } as Response;
+      return { ok: true, status: 200, json: async () => ({ ticket: "tk-fallback" }) } as Response;
+    }) as typeof fetch);
+    assert.equal(ticket404, "tk-fallback");
+    assert.equal(fallbackUrls.length, 2);
+
     const tr = new T3CodeTransport();
     const events: TransportEvent[] = [];
     tr.onEvent((e) => events.push(e));
@@ -304,25 +343,162 @@ test("T3CodeTransport returns false when disconnected, authenticates post-open, 
     assert.equal(events.some((e) => e.type === "turn_added" || e.type === "gate_resolved"), false);
     assert.ok(events.some((e) => e.type === "toast" && e.message.includes("not connected")));
 
-    // Connect with token must NOT put token in URL query string
+    // Connect with bearer token exchanges via POST header & NEVER leaks bearer token into WS URL
     const p1 = tr.connect("ws://127.0.0.1:3773/ws", "secret-tok-123");
+    await new Promise((r) => setImmediate(r));
     const ws1 = FakeWebSocket.instances[0];
-    assert.equal(ws1.url.includes("secret-tok-123"), false, "Token must never appear in WebSocket URL");
+    assert.ok(ws1, "WebSocket instance must be constructed after wsTicket exchange");
+    assert.equal(ws1.url.includes("secret-tok-123"), false, "Bearer token must never appear in WebSocket URL");
+    assert.ok(ws1.url.includes("orchestrationProtocol=2"));
+    assert.ok(ws1.url.includes("wsTicket=short-lived-ticket-99"));
+    assert.equal(fetchCalls[0]?.auth, "Bearer secret-tok-123");
+
     ws1.readyState = FakeWebSocket.OPEN;
     ws1.onopen?.();
     await p1;
-    assert.ok(ws1.sent.some((s) => s.includes("server.authenticate") && s.includes("secret-tok-123")));
-    assert.equal(await tr.resolveGate("g-1", "approved"), true);
+
+    const sentFrames = ws1.sent.map((s) => JSON.parse(s) as Record<string, unknown>);
+    const shellReq = sentFrames.find((f) => f._tag === "Request" && f.tag === "orchestration.subscribeShell");
+    const usageReq = sentFrames.find((f) => f._tag === "Request" && f.tag === "server.getUsageSummary");
+    assert.ok(shellReq, "Must subscribe to orchestration.subscribeShell via Effect-RPC Request");
+    assert.ok(usageReq, "Must request server.getUsageSummary on connect");
+
+    // Ping -> Pong heartbeat
+    ws1.sent.length = 0;
+    ws1.onmessage?.({ data: JSON.stringify({ _tag: "Ping" }) });
+    assert.deepEqual(JSON.parse(ws1.sent[0]), { _tag: "Pong" });
+
+    // Incoming OrchestrationV2ShellStreamItem snapshot -> sends Ack & emits shell_snapshot with agents + gates!
+    events.length = 0;
+    ws1.sent.length = 0;
+    ws1.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: shellReq!.id,
+        values: [
+          {
+            kind: "snapshot",
+            snapshot: {
+              projects: [
+                { id: "proj-1", title: "stage-floor", workspaceRoot: "C:/repo/stage-floor" },
+                { id: "proj-2", title: "rfs-themes", workspaceRoot: "C:/repo/rfs-themes" }
+              ],
+              threads: [
+                {
+                  id: "th-1",
+                  projectId: "proj-1",
+                  title: "Auth PKCE",
+                  modelSelection: { provider: "anthropic", model: "claude-opus-4-6" },
+                  branch: "wt/auth-pkce",
+                  status: "running",
+                  pendingRuntimeRequest: {
+                    id: "req-42",
+                    kind: "command_approval",
+                    title: "Run cargo test",
+                    command: "cargo test --workspace"
+                  }
+                },
+                {
+                  id: "th-2",
+                  projectId: "proj-2",
+                  title: "Palette Sync",
+                  modelSelection: { provider: "google", model: "gemini-2.5-pro" },
+                  branch: "wt/palette",
+                  status: "idle"
+                }
+              ]
+            }
+          }
+        ]
+      })
+    });
+    assert.ok(
+      ws1.sent.some((s) => {
+        const f = JSON.parse(s);
+        return f._tag === "Ack" && f.requestId === shellReq!.id;
+      }),
+      "Must Ack Effect-RPC stream Chunk so server keeps streaming"
+    );
+    const snapEv = events.find((e) => e.type === "shell_snapshot");
+    assert.ok(snapEv && snapEv.type === "shell_snapshot");
+    assert.equal(snapEv.agents.length, 2);
+    assert.equal(snapEv.agents[0].repo, "stage-floor");
+    assert.equal(snapEv.agents[0].state, "alert");
+    assert.equal(snapEv.agents[1].repo, "rfs-themes");
+    assert.equal(snapEv.gates.length, 1);
+    assert.equal(snapEv.gates[0].id, "req-42");
+
+    // Resolve gate dispatches runtime-request.respond with acceptForSession when always=true
+    ws1.sent.length = 0;
+    assert.equal(await tr.resolveGate("req-42", "approved", true), true);
+    const apprFrame = JSON.parse(ws1.sent[0]) as { _tag: string; tag: string; payload: Record<string, unknown> };
+    assert.equal(apprFrame._tag, "Request");
+    assert.equal(apprFrame.tag, "orchestration.dispatchCommand");
+    assert.equal(apprFrame.payload.type, "runtime-request.respond");
+    assert.equal(apprFrame.payload.threadId, "th-1");
+    assert.equal(apprFrame.payload.requestId, "req-42");
+    assert.equal(apprFrame.payload.decision, "acceptForSession");
+
+    // sendTurn dispatches message.dispatch
+    ws1.sent.length = 0;
+    assert.equal(await tr.sendTurn("th-1", "verify pkce bounds"), true);
+    const turnFrame = JSON.parse(ws1.sent[0]) as { tag: string; payload: Record<string, unknown> };
+    assert.equal(turnFrame.tag, "orchestration.dispatchCommand");
+    assert.equal(turnFrame.payload.type, "message.dispatch");
+    assert.equal(turnFrame.payload.threadId, "th-1");
+    assert.equal(turnFrame.payload.text, "verify pkce bounds");
+
+    // attachTerminal subscribes to terminal.attach and streams Chunk -> pty_chunk + Ack
+    ws1.sent.length = 0;
+    events.length = 0;
+    tr.attachTerminal("th-1");
+    const termReq = JSON.parse(ws1.sent[0]) as { id: string; tag: string };
+    assert.equal(termReq.tag, "terminal.attach");
+    ws1.sent.length = 0;
+    ws1.onmessage?.({
+      data: JSON.stringify({ _tag: "Chunk", requestId: termReq.id, values: [{ data: "test result: ok.\r\n" }] })
+    });
+    assert.ok(events.some((e) => e.type === "pty_chunk" && e.agentId === "th-1" && e.chunk.includes("test result: ok.")));
+    assert.ok(ws1.sent.some((s) => JSON.parse(s)._tag === "Ack"));
+
+    // Usage summary Exit -> usage_updated event
+    events.length = 0;
+    ws1.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Exit",
+        requestId: usageReq!.id,
+        exit: {
+          _tag: "Success",
+          value: {
+            buckets: [
+              { provider: "claude", totals: { totalTokens: 1_500_000 } },
+              { provider: "openai", totals: { totalTokens: 900_000 } }
+            ],
+            sources: [{ fingerprint: { provider: "claude" }, status: "rate_limited" }]
+          }
+        }
+      })
+    });
+    const usageEv = events.find((e) => e.type === "usage_updated");
+    assert.ok(usageEv && usageEv.type === "usage_updated");
+    assert.equal(usageEv.quotas.find((q) => q.providerId === "claude")?.usedPct, 60);
+    assert.equal(usageEv.quotas.find((q) => q.providerId === "claude")?.rateLimited, true);
+    assert.equal(usageEv.quotas.find((q) => q.providerId === "codex")?.usedPct, 30);
+
+    // Pure mapper unit checks
+    const mapped = mapT3ThreadToFloorAgent({ id: "th-x", projectId: "p", title: "Docs", status: "settled" }, undefined, 0);
+    assert.equal(mapped.agent.state, "sleeping");
+    assert.equal(mapUsageSummaryToQuotas({ buckets: [{ provider: "ollama", totals: { totalTokens: 1_000_000 } }] })[0].usedPct, 10);
 
     // If ws.send throws synchronously (e.g. closing mid-call), mutations return false without unhandled rejection
     const origSend = ws1.send.bind(ws1);
     ws1.send = () => {
       throw new Error("socket closing");
     };
-    assert.equal(await tr.sendTerminalInput("CLAUDE-A", "cargo test"), false);
+    assert.equal(await tr.sendTerminalInput("th-1", "cargo test"), false);
     ws1.send = origSend;
 
-    // Incoming approval frame emits gate_added; missing threadId does not misroute
+    // Legacy fallback approval frame still works cleanly; missing threadId does not misroute
     events.length = 0;
     ws1.onmessage?.({ data: JSON.stringify({ type: "approval.requested", threadId: "CODEX-B", command: "cargo test" }) });
     ws1.onmessage?.({ data: JSON.stringify({ type: "terminal.data", data: "orphan" }) });
@@ -339,6 +515,7 @@ test("T3CodeTransport returns false when disconnected, authenticates post-open, 
       backoffDelays.push(retryTimer.delay);
       retryTimer.cleared = true;
       retryTimer.fn();
+      await new Promise((r) => setImmediate(r));
       // Trigger the 4500ms connect timeout on the newly spawned socket
       const timeoutTimer = scheduledTimers.find((t) => !t.cleared && t.delay === 4500);
       assert.ok(timeoutTimer, `Attempt ${attempt + 1} should arm 4500ms connect timeout`);
@@ -351,6 +528,7 @@ test("T3CodeTransport returns false when disconnected, authenticates post-open, 
   } finally {
     (globalThis as Record<string, unknown>).window = prevWindow;
     (globalThis as Record<string, unknown>).WebSocket = prevWS;
+    globalThis.fetch = prevFetch;
   }
 });
 

@@ -187,11 +187,17 @@ export interface StageTransport {
   interruptTurn(agentId: string): Promise<boolean>;
   rollbackCheckpoint(agentId: string, checkpointId: string): Promise<boolean>;
   sendTerminalInput(agentId: string, data: string): Promise<boolean>;
+  attachTerminal?(agentId: string): void;
+  requestUsageSummary?(): void;
   onEvent(listener: (ev: TransportEvent) => void): () => void;
 }
 
 export type TransportEvent =
   | { type: "status"; status: ConnectionStatus; detail?: string }
+  | { type: "shell_snapshot"; agents: FloorAgent[]; gates: ApprovalGate[]; serverLabel?: string }
+  | { type: "agent_upserted"; agent: FloorAgent; gate?: ApprovalGate; clearGateForAgent?: boolean }
+  | { type: "agent_removed"; agentId: string }
+  | { type: "usage_updated"; quotas: Array<{ providerId: string; usedPct: number; rateLimited?: boolean }> }
   | { type: "agent_bubble"; agentId: string; bubble: string; state?: AgentState }
   | { type: "pty_chunk"; agentId: string; chunk: string }
   | { type: "gate_added"; gate: ApprovalGate }

@@ -1,9 +1,403 @@
-import type { PermissionMode, StageTransport, TransportEvent, TurnAttachment } from "./types";
+import { DESKS } from "../engine/collision.ts";
+import type {
+  AgentAppearance,
+  AgentState,
+  ApprovalGate,
+  FloorAgent,
+  HairStyle,
+  PermissionMode,
+  StageTransport,
+  TransportEvent,
+  TurnAttachment
+} from "./types";
+
+/* --------------------------------------------------------------------------
+   T3CODE ORCHESTRATION V2 WIRE CONTRACTS (calibrated against T3 Code server)
+   -------------------------------------------------------------------------- */
+
+export interface T3ProjectShell {
+  id: string;
+  title?: string;
+  workspaceRoot?: string;
+  archivedAt?: string | null;
+}
+
+export interface T3PendingRuntimeRequest {
+  id: string;
+  kind?: string;
+  title?: string;
+  prompt?: string;
+  command?: string;
+  scope?: string;
+  createdAt?: string;
+  blocking?: boolean;
+  userOnly?: boolean;
+}
+
+export interface T3ThreadShell {
+  id: string;
+  projectId: string;
+  title?: string;
+  providerInstanceId?: string;
+  modelSelection?: {
+    provider?: string;
+    model?: string;
+    modelId?: string;
+  };
+  runtimeMode?: string;
+  branch?: string | null;
+  worktreePath?: string | null;
+  status?: string;
+  activityRunStatus?: string | null;
+  pendingRuntimeRequest?: T3PendingRuntimeRequest | null;
+  latestVisibleMessage?: {
+    id?: string;
+    role?: string;
+    text?: string;
+    updatedAt?: string;
+  } | null;
+  archivedAt?: string | null;
+  snoozedUntil?: string | null;
+  updatedAt?: string;
+  createdAt?: string;
+}
+
+export interface T3ShellSnapshotPayload {
+  projects?: T3ProjectShell[];
+  threads?: T3ThreadShell[];
+}
+
+export interface T3UsageSummaryPayload {
+  buckets?: Array<{
+    provider?: string;
+    day?: string;
+    totals?: {
+      inputTokens?: number;
+      outputTokens?: number;
+      totalTokens?: number;
+      cacheReadTokens?: number;
+    };
+  }>;
+  sources?: Array<{
+    fingerprint?: { provider?: string };
+    status?: string;
+    rateLimited?: boolean;
+  }>;
+}
+
+export type EffectRpcClientFrame =
+  | { _tag: "Request"; id: string; tag: string; payload: unknown; headers: Array<[string, string]> }
+  | { _tag: "Ack"; requestId: string }
+  | { _tag: "Interrupt"; requestId: string; interruptors: string[] }
+  | { _tag: "Ping" }
+  | { _tag: "Pong" };
+
+export function encodeRpcRequest(
+  id: string,
+  tag: string,
+  payload: unknown,
+  headers: Array<[string, string]> = []
+): EffectRpcClientFrame {
+  return { _tag: "Request", id, tag, payload, headers };
+}
+
+export function encodeRpcAck(requestId: string): EffectRpcClientFrame {
+  return { _tag: "Ack", requestId };
+}
+
+export function encodeRpcInterrupt(requestId: string): EffectRpcClientFrame {
+  return { _tag: "Interrupt", requestId, interruptors: [] };
+}
+
+/** Convert ws(s)://host:port/ws into http(s)://host:port for REST auth ticket exchange. */
+export function deriveHttpBaseUrl(rawWsUrl: string): string {
+  const u = new URL(rawWsUrl);
+  u.protocol = u.protocol === "wss:" ? "https:" : "http:";
+  u.pathname = u.pathname.replace(/\/ws\/?$/, "") || "/";
+  u.search = "";
+  u.hash = "";
+  return u.toString().replace(/\/$/, "");
+}
+
+/**
+ * Build a T3 Code Orchestration Protocol v2 WebSocket URL.
+ * Always appends `orchestrationProtocol=2` (required to avoid HTTP 426) and
+ * `clientCapabilities=httpUsageLimitSources`. Only attaches a short-lived opaque
+ * `wsTicket` returned by `/api/auth/websocket-ticket/rpc` — never a long-lived bearer token.
+ */
+export function buildT3WebSocketUrl(rawUrl: string, wsTicket?: string): string {
+  const u = new URL(rawUrl);
+  if (u.pathname === "" || u.pathname === "/") {
+    u.pathname = "/ws";
+  }
+  u.searchParams.set("orchestrationProtocol", "2");
+  u.searchParams.set("clientCapabilities", "httpUsageLimitSources");
+  if (wsTicket) {
+    u.searchParams.set("wsTicket", wsTicket);
+  }
+  return u.toString();
+}
+
+/**
+ * Exchange a bearer token for a short-lived T3 Code WebSocket ticket via
+ * POST /api/auth/websocket-ticket/rpc (falling back to /api/auth/websocket-ticket on 404).
+ */
+export async function exchangeBearerForWsTicket(
+  rawWsUrl: string,
+  bearerToken: string,
+  fetchFn: typeof fetch = globalThis.fetch
+): Promise<string | undefined> {
+  if (typeof fetchFn !== "function") return undefined;
+  const httpBase = deriveHttpBaseUrl(rawWsUrl);
+  const endpoints = [`${httpBase}/api/auth/websocket-ticket/rpc`, `${httpBase}/api/auth/websocket-ticket`];
+  for (const endpoint of endpoints) {
+    try {
+      const res = await fetchFn(endpoint, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${bearerToken}`,
+          accept: "application/json"
+        }
+      });
+      if (res.status === 404) continue;
+      if (!res.ok) return undefined;
+      const body = (await res.json()) as { ticket?: unknown };
+      if (typeof body?.ticket === "string" && body.ticket.trim()) {
+        return body.ticket.trim();
+      }
+      return undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+/* --------------------------------------------------------------------------
+   DETERMINISTIC T3 THREAD -> 2D FLOOR AGENT & USAGE MAPPERS
+   -------------------------------------------------------------------------- */
+
+const HAIR_STYLES: HairStyle[] = ["part", "bob", "curly", "pony", "cap", "messy"];
+const SKIN_TONES: Array<[string, string, string]> = [
+  ["#F4C9A4", "#FFE0C4", "#D49E74"],
+  ["#DCA078", "#F0BA95", "#B57952"],
+  ["#F6D4B8", "#FFE7D2", "#D6A885"],
+  ["#EEC2A0", "#FFD9BC", "#C9936D"],
+  ["#A8704E", "#C78B67", "#7F5135"]
+];
+const HAIR_TONES: Array<[string, string, string]> = [
+  ["#261C2C", "#4D3B59", "#15101A"],
+  ["#3A241B", "#664232", "#241510"],
+  ["#1D1B22", "#3E3A47", "#111015"],
+  ["#823D22", "#B55D3A", "#522412"],
+  ["#584A3D", "#84715E", "#382E25"]
+];
+const PROVIDER_SHIRTS: Record<string, [string, string, string, string]> = {
+  claude: ["#C84D12", "#F06E2B", "#8E3308", "#F2F3F7"],
+  codex: ["#2C3E52", "#486482", "#1B2836", "#FFC247"],
+  gemini: ["#1B6B4F", "#2F9672", "#114634", "#74B8E8"],
+  ollama: ["#3A3F50", "#575F78", "#242834", "#3DDC97"]
+};
+
+function stableHash(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+}
+
+function normalizeProvider(raw?: string): { providerId: string; cli: string; defaultModel: string } {
+  const low = (raw ?? "").toLowerCase();
+  if (low.includes("openai") || low.includes("codex") || low.includes("gpt")) {
+    return { providerId: "codex", cli: "codex-cli", defaultModel: "GPT-5.4" };
+  }
+  if (low.includes("gemini") || low.includes("google") || low.includes("antigravity")) {
+    return { providerId: "gemini", cli: "antigravity", defaultModel: "Gemini Pro" };
+  }
+  if (low.includes("ollama") || low.includes("local") || low.includes("opencode") || low.includes("qwen")) {
+    return { providerId: "ollama", cli: "opencode", defaultModel: "Local LLM" };
+  }
+  return { providerId: "claude", cli: "claude-code", defaultModel: "Claude" };
+}
+
+function projectRepoName(project?: T3ProjectShell): string {
+  if (project?.title?.trim()) return project.title.trim();
+  if (project?.workspaceRoot) {
+    const clean = project.workspaceRoot.replace(/[\\/]+$/, "");
+    const seg = clean.split(/[\\/]/).pop();
+    if (seg) return seg;
+  }
+  return "t3-workspace";
+}
+
+function buildAppearanceForThread(threadId: string, providerId: string): AgentAppearance {
+  const h = stableHash(threadId);
+  const hairStyle = HAIR_STYLES[h % HAIR_STYLES.length];
+  const [skin, skinHi, skinSh] = SKIN_TONES[(h >> 3) % SKIN_TONES.length];
+  const [hair, hairHi, hairSh] = HAIR_TONES[(h >> 6) % HAIR_TONES.length];
+  const [shirt, shirtHi, shirtSh, accent] = PROVIDER_SHIRTS[providerId] ?? PROVIDER_SHIRTS.claude;
+  return {
+    hairStyle,
+    hair,
+    hairHi,
+    hairSh,
+    skin,
+    skinHi,
+    skinSh,
+    shirt,
+    shirtHi,
+    shirtSh,
+    accent,
+    pants: "#1E222D",
+    glasses: (h & 4) !== 0,
+    headset: (h & 8) !== 0
+  };
+}
+
+function mapThreadStatusToAgentState(thread: T3ThreadShell): AgentState {
+  if (thread.pendingRuntimeRequest) return "alert";
+  const st = (thread.activityRunStatus ?? thread.status ?? "").toLowerCase();
+  if (st === "running" || st === "starting" || st === "preparing" || st === "queued") return "typing";
+  if (st === "waiting") return "alert";
+  if (thread.archivedAt || thread.snoozedUntil || st === "settled") return "sleeping";
+  return "idle";
+}
+
+export function mapT3ThreadToFloorAgent(
+  thread: T3ThreadShell,
+  project: T3ProjectShell | undefined,
+  slotIndex: number
+): { agent: FloorAgent; gate?: ApprovalGate } {
+  const repo = projectRepoName(project);
+  const prov = normalizeProvider(thread.modelSelection?.provider ?? thread.providerInstanceId);
+  const model = thread.modelSelection?.model ?? thread.modelSelection?.modelId ?? prov.defaultModel;
+  const desk = DESKS[slotIndex % DESKS.length];
+  const state = mapThreadStatusToAgentState(thread);
+  const shortName = (thread.title?.trim() || thread.id.slice(0, 12)).slice(0, 18);
+  const rawBranch = thread.branch?.trim() || (thread.worktreePath ? thread.worktreePath.split(/[\\/]/).pop() : null) || "main";
+  const latestText = thread.latestVisibleMessage?.text?.replace(/\s+/g, " ").trim();
+  const bubble = thread.pendingRuntimeRequest
+    ? `[!] ${(thread.pendingRuntimeRequest.command ?? thread.pendingRuntimeRequest.title ?? "approval").slice(0, 22)}`
+    : state === "sleeping"
+      ? "zZ · settled"
+      : (latestText || shortName).slice(0, 26);
+
+  const perm: PermissionMode =
+    thread.runtimeMode === "full-access" || thread.runtimeMode === "yolo"
+      ? "full-access"
+      : thread.runtimeMode === "approval-required"
+        ? "approval-required"
+        : "supervised";
+
+  const agent: FloorAgent = {
+    id: thread.id,
+    num: slotIndex + 2,
+    ext: String(101 + slotIndex),
+    name: shortName,
+    title: `${prov.cli} · ${repo}`,
+    tier: prov.providerId === "claude" ? "[tier-1]" : prov.providerId === "ollama" ? "[tier-3]" : "[tier-2]",
+    repo,
+    providerId: prov.providerId,
+    cli: prov.cli,
+    model,
+    worktree: rawBranch,
+    permissionMode: perm,
+    ctxPct: state === "typing" ? 32 : 14,
+    uptime: "live",
+    shipped: rawBranch,
+    bio: `Live t3code thread (${thread.id}) on ${repo}${thread.worktreePath ? ` · ${thread.worktreePath}` : ""}.`,
+    perk: `Provider: ${prov.providerId}`,
+    state,
+    bubble,
+    seatType: "bullpen",
+    deskId: desk.id,
+    seatX: desk.seatX,
+    seatY: desk.seatY,
+    exitX: desk.exitX,
+    exitY: desk.exitY,
+    homeFace: "up",
+    appearance: buildAppearanceForThread(thread.id, prov.providerId),
+    ptyLog: [
+      `[t3code] live thread ${thread.id} attached (${repo} · ${rawBranch})`,
+      latestText ? `> ${latestText.slice(0, 140)}` : `[status] ${thread.status ?? "ready"}`
+    ]
+  };
+
+  let gate: ApprovalGate | undefined;
+  if (thread.pendingRuntimeRequest) {
+    const req = thread.pendingRuntimeRequest;
+    gate = {
+      id: req.id,
+      agentId: thread.id,
+      agentName: shortName,
+      worktree: rawBranch,
+      scope: req.scope ?? req.kind ?? "RuntimeRequestScope",
+      title: req.title ?? req.prompt ?? `Approval requested by ${shortName}`,
+      command: req.command ?? req.prompt ?? `${req.kind ?? "runtime-request"} (${req.id})`,
+      age: "live",
+      status: "pending"
+    };
+  }
+
+  return { agent, gate };
+}
+
+/** Summarize T3 Code `server.getUsageSummary` buckets into 0..100 provider meters. */
+export function mapUsageSummaryToQuotas(
+  summary: T3UsageSummaryPayload
+): Array<{ providerId: string; usedPct: number; rateLimited?: boolean }> {
+  const tokenByProvider = new Map<string, number>();
+  const rateLimitedByProvider = new Map<string, boolean>();
+
+  for (const b of summary.buckets ?? []) {
+    const { providerId } = normalizeProvider(b.provider);
+    const tok =
+      b.totals?.totalTokens ??
+      (b.totals?.inputTokens ?? 0) + (b.totals?.outputTokens ?? 0) + (b.totals?.cacheReadTokens ?? 0);
+    tokenByProvider.set(providerId, (tokenByProvider.get(providerId) ?? 0) + Math.max(0, tok));
+  }
+  for (const s of summary.sources ?? []) {
+    const { providerId } = normalizeProvider(s.fingerprint?.provider);
+    if (s.rateLimited || s.status === "rate_limited") {
+      rateLimitedByProvider.set(providerId, true);
+    }
+  }
+
+  // Approximate 5h window budget per provider (tokens) so micro-meters give live relative load
+  const BUDGET: Record<string, number> = {
+    claude: 2_500_000,
+    codex: 3_000_000,
+    gemini: 4_000_000,
+    ollama: 10_000_000
+  };
+  const out: Array<{ providerId: string; usedPct: number; rateLimited?: boolean }> = [];
+  const seen = new Set([...tokenByProvider.keys(), ...rateLimitedByProvider.keys()]);
+  for (const providerId of seen) {
+    const tok = tokenByProvider.get(providerId) ?? 0;
+    const pct = Math.min(100, Math.round((tok / (BUDGET[providerId] ?? 2_500_000)) * 100));
+    out.push({
+      providerId,
+      usedPct: pct,
+      rateLimited: rateLimitedByProvider.get(providerId)
+    });
+  }
+  return out;
+}
+
+/* --------------------------------------------------------------------------
+   ISOLATED T3CODE EFFECT-RPC WEBSOCKET TRANSPORT
+   -------------------------------------------------------------------------- */
+
+function makeCommandId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
 
 /**
  * Isolated WebSocket RPC transport adapter for a local or remote `t3code` server.
- * All Effect-RPC / WS_METHODS wire details stay strictly inside this file so upstream
- * t3code contract updates never leak into UI or 2D engine components.
+ * Speaks T3 Code's native `@effect/rpc` JSON WebSocket framing (`_tag: "Request" | "Ack" | "Chunk" | "Exit" | "Pong"`),
+ * Orchestration Protocol v2 (`?orchestrationProtocol=2`), and bearer-to-`wsTicket` exchange.
  */
 export class T3CodeTransport implements StageTransport {
   readonly mode = "t3code" as const;
@@ -16,6 +410,17 @@ export class T3CodeTransport implements StageTransport {
   private lastUrl = "ws://127.0.0.1:3773/ws";
   private lastToken?: string;
   private manualClose = false;
+
+  // Live Effect-RPC request & stream registries
+  private pendingTags = new Map<string, string>();
+  private shellStreamId: string | null = null;
+  private terminalStreams = new Map<string, string>(); // requestId -> threadId
+  private attachedThreadIds = new Set<string>();
+
+  // Local mirror of live T3 Code projects, threads, and gate -> thread mappings
+  private projects = new Map<string, T3ProjectShell>();
+  private threads = new Map<string, T3ThreadShell>();
+  private gateToThread = new Map<string, string>();
 
   private emit(ev: TransportEvent) {
     this.listeners.forEach((fn) => fn(ev));
@@ -30,6 +435,10 @@ export class T3CodeTransport implements StageTransport {
     if (!this.ws) return;
     const prev = this.ws;
     this.ws = null;
+    this.shellStreamId = null;
+    this.terminalStreams.clear();
+    this.attachedThreadIds.clear();
+    this.pendingTags.clear();
     prev.onopen = null;
     prev.onmessage = null;
     prev.onerror = null;
@@ -52,6 +461,13 @@ export class T3CodeTransport implements StageTransport {
       this.emit({ type: "status", status: "connecting", detail: url });
     }
 
+    // Exchange bearer token for short-lived wsTicket via HTTP header (never puts bearer token in WS URL!)
+    let wsTicket: string | undefined;
+    if (token && token.trim()) {
+      wsTicket = await exchangeBearerForWsTicket(url, token.trim());
+    }
+    const targetUrl = buildT3WebSocketUrl(url, wsTicket);
+
     return new Promise((resolve, reject) => {
       let settled = false;
       const doneResolve = () => {
@@ -66,8 +482,7 @@ export class T3CodeTransport implements StageTransport {
       };
 
       try {
-        // Never append bearer tokens to URL query strings (avoids proxy/access-log leaks); authenticate post-open.
-        const socket = new WebSocket(url);
+        const socket = new WebSocket(targetUrl);
         this.ws = socket;
 
         const timeout = window.setTimeout(() => {
@@ -90,11 +505,12 @@ export class T3CodeTransport implements StageTransport {
           window.clearTimeout(timeout);
           this.reconnectAttempts = 0;
           this.emit({ type: "status", status: "connected", detail: url });
-          if (token) {
-            this.sendRpc("server.authenticate", { token });
-          }
-          this.sendRpc("orchestration.subscribeShell", {});
+
+          // Subscribe to Orchestration V2 live shell stream (projects + threads + approvals)
+          this.shellStreamId = this.sendRpc("orchestration.subscribeShell", {});
+          // Fetch server configuration & live provider usage summary
           this.sendRpc("server.getConfig", {});
+          this.sendRpc("server.getUsageSummary", {});
           doneResolve();
         };
 
@@ -118,6 +534,9 @@ export class T3CodeTransport implements StageTransport {
           if (this.ws !== socket) return;
           window.clearTimeout(timeout);
           this.ws = null;
+          this.shellStreamId = null;
+          this.terminalStreams.clear();
+          this.attachedThreadIds.clear();
           if (!this.manualClose) {
             this.emit({
               type: "status",
@@ -138,6 +557,9 @@ export class T3CodeTransport implements StageTransport {
   disconnect(): void {
     this.manualClose = true;
     this.clearReconnect();
+    if (this.ws && this.ws.readyState === WebSocket.OPEN && this.shellStreamId) {
+      this.sendRaw(encodeRpcInterrupt(this.shellStreamId));
+    }
     this.closeCurrentSocket();
     this.emit({ type: "status", status: "disconnected", detail: "Disconnected by operator" });
   }
@@ -170,69 +592,263 @@ export class T3CodeTransport implements StageTransport {
     }
   }
 
-  private sendRpc(method: string, payload: Record<string, unknown>): boolean {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-      this.emit({
-        type: "toast",
-        message: `[x] not connected to t3code server — ${method} was not sent`
-      });
-      return false;
-    }
-    const frame = {
-      id: String(this.reqSeq++),
-      method,
-      params: payload
-    };
+  private sendRaw(frame: EffectRpcClientFrame): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
     try {
       this.ws.send(JSON.stringify(frame));
       return true;
     } catch {
+      return false;
+    }
+  }
+
+  private sendRpc(tag: string, payload: Record<string, unknown>): string | null {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       this.emit({
         type: "toast",
-        message: `[x] failed to send ${method} — connection closing`
+        message: `[x] not connected to t3code server — ${tag} was not sent`
       });
-      return false;
+      return null;
+    }
+    const id = String(this.reqSeq++);
+    const frame = encodeRpcRequest(id, tag, payload);
+    try {
+      this.ws.send(JSON.stringify(frame));
+      this.pendingTags.set(id, tag);
+      return id;
+    } catch {
+      this.emit({
+        type: "toast",
+        message: `[x] failed to send ${tag} — connection closing`
+      });
+      return null;
+    }
+  }
+
+  private rebuildAndEmitShellSnapshot(serverLabel?: string) {
+    const activeThreads = [...this.threads.values()].filter((t) => !t.archivedAt);
+    const perRepoSlot = new Map<string, number>();
+    const agents: FloorAgent[] = [];
+    const gates: ApprovalGate[] = [];
+    this.gateToThread.clear();
+
+    activeThreads.forEach((thread) => {
+      const proj = this.projects.get(thread.projectId);
+      const repoKey = projectRepoName(proj);
+      const slot = perRepoSlot.get(repoKey) ?? 0;
+      perRepoSlot.set(repoKey, slot + 1);
+      const mapped = mapT3ThreadToFloorAgent(thread, proj, slot);
+      agents.push(mapped.agent);
+      if (mapped.gate) {
+        gates.push(mapped.gate);
+        this.gateToThread.set(mapped.gate.id, thread.id);
+      }
+    });
+
+    this.emit({
+      type: "shell_snapshot",
+      agents,
+      gates,
+      serverLabel
+    });
+  }
+
+  private handleShellStreamItem(item: Record<string, unknown>) {
+    const kind = String(item.kind ?? "");
+    if (kind === "snapshot" && item.snapshot && typeof item.snapshot === "object") {
+      const snap = item.snapshot as T3ShellSnapshotPayload;
+      this.projects.clear();
+      this.threads.clear();
+      for (const proj of snap.projects ?? []) {
+        if (proj?.id && !proj.archivedAt) this.projects.set(proj.id, proj);
+      }
+      for (const th of snap.threads ?? []) {
+        if (th?.id) this.threads.set(th.id, th);
+      }
+      this.rebuildAndEmitShellSnapshot();
+    } else if (kind === "project.updated" && item.project && typeof item.project === "object") {
+      const proj = item.project as T3ProjectShell;
+      if (proj.id) {
+        if (proj.archivedAt) this.projects.delete(proj.id);
+        else this.projects.set(proj.id, proj);
+        this.rebuildAndEmitShellSnapshot();
+      }
+    } else if (kind === "project.removed" && typeof item.projectId === "string") {
+      this.projects.delete(item.projectId);
+      this.rebuildAndEmitShellSnapshot();
+    } else if (kind === "thread.updated" && item.thread && typeof item.thread === "object") {
+      const th = item.thread as T3ThreadShell;
+      if (!th.id) return;
+      if (item.location === "archive" || th.archivedAt) {
+        this.threads.delete(th.id);
+        this.emit({ type: "agent_removed", agentId: th.id });
+        return;
+      }
+      this.threads.set(th.id, th);
+      const proj = this.projects.get(th.projectId);
+      const sameRepoIds = [...this.threads.values()]
+        .filter((x) => !x.archivedAt && x.projectId === th.projectId)
+        .map((x) => x.id);
+      const slot = Math.max(0, sameRepoIds.indexOf(th.id));
+      const { agent, gate } = mapT3ThreadToFloorAgent(th, proj, slot);
+      if (gate) {
+        this.gateToThread.set(gate.id, th.id);
+      }
+      this.emit({
+        type: "agent_upserted",
+        agent,
+        gate,
+        clearGateForAgent: !gate
+      });
+    } else if (kind === "thread.removed" && typeof item.threadId === "string") {
+      this.threads.delete(item.threadId);
+      this.emit({ type: "agent_removed", agentId: item.threadId });
+    }
+  }
+
+  private handleTerminalStreamItem(threadId: string, item: unknown) {
+    if (typeof item === "string") {
+      this.emit({ type: "pty_chunk", agentId: threadId, chunk: item });
+      return;
+    }
+    if (!item || typeof item !== "object") return;
+    const ev = item as Record<string, unknown>;
+    const chunk =
+      typeof ev.data === "string"
+        ? ev.data
+        : typeof ev.output === "string"
+          ? ev.output
+          : typeof ev.chunk === "string"
+            ? ev.chunk
+            : typeof ev.snapshot === "string"
+              ? ev.snapshot
+              : null;
+    if (chunk) {
+      this.emit({ type: "pty_chunk", agentId: threadId, chunk });
+    }
+  }
+
+  private handleEffectRpcFrame(msg: Record<string, unknown>) {
+    const tag = String(msg._tag ?? "");
+    if (tag === "Ping") {
+      this.sendRaw({ _tag: "Pong" });
+      return;
+    }
+    if (tag === "Chunk") {
+      const requestId = String(msg.requestId ?? "");
+      if (requestId) {
+        // Ack stream chunk immediately so Effect-RPC server keeps streaming without backpressure stall
+        this.sendRaw(encodeRpcAck(requestId));
+      }
+      const values = Array.isArray(msg.values) ? msg.values : [];
+      if (requestId === this.shellStreamId) {
+        for (const val of values) {
+          if (val && typeof val === "object") {
+            this.handleShellStreamItem(val as Record<string, unknown>);
+          }
+        }
+      } else if (this.terminalStreams.has(requestId)) {
+        const tid = this.terminalStreams.get(requestId)!;
+        for (const val of values) {
+          this.handleTerminalStreamItem(tid, val);
+        }
+      }
+      return;
+    }
+    if (tag === "Exit") {
+      const requestId = String(msg.requestId ?? "");
+      const rpcTag = this.pendingTags.get(requestId);
+      this.pendingTags.delete(requestId);
+      const exit = msg.exit as Record<string, unknown> | undefined;
+      if (exit?._tag === "Success") {
+        const value = exit.value;
+        if (rpcTag === "server.getUsageSummary" && value && typeof value === "object") {
+          const quotas = mapUsageSummaryToQuotas(value as T3UsageSummaryPayload);
+          if (quotas.length > 0) {
+            this.emit({ type: "usage_updated", quotas });
+          }
+        } else if (rpcTag === "server.getConfig" && value && typeof value === "object") {
+          const cfg = value as { hostname?: string; cwd?: string };
+          if (cfg.hostname) {
+            this.emit({ type: "status", status: "connected", detail: `${cfg.hostname} (${this.lastUrl})` });
+          }
+        }
+      } else if (exit?._tag === "Failure" && rpcTag) {
+        this.emit({ type: "toast", message: `[!] t3code RPC error on ${rpcTag}` });
+      }
+      return;
+    }
+    if (tag === "Defect") {
+      this.emit({ type: "toast", message: "[!] t3code server reported a protocol defect" });
     }
   }
 
   private handleIncoming(raw: unknown) {
     if (typeof raw !== "string") return;
     try {
-      const msg = JSON.parse(raw) as Record<string, unknown>;
-      const kind = String(msg.type ?? msg.method ?? "");
-      const threadId = typeof msg.threadId === "string" && msg.threadId.trim() ? msg.threadId.trim() : null;
-      if (kind.includes("terminal") && typeof msg.data === "string" && threadId) {
-        this.emit({
-          type: "pty_chunk",
-          agentId: threadId,
-          chunk: msg.data
-        });
-      } else if (kind.includes("approval") && typeof msg.command === "string" && threadId) {
-        this.emit({
-          type: "gate_added",
-          gate: {
-            id: String(msg.approvalId ?? msg.id ?? `gate-${Date.now()}`),
+      const parsed = JSON.parse(raw) as unknown;
+      // Effect-RPC servers may send either a single frame or an array batch of frames
+      const frames = Array.isArray(parsed) ? parsed : [parsed];
+      for (const f of frames) {
+        if (!f || typeof f !== "object") continue;
+        const msg = f as Record<string, unknown>;
+        if (typeof msg._tag === "string") {
+          this.handleEffectRpcFrame(msg);
+          continue;
+        }
+        // Lightweight bridge/relay JSON fallback
+        const kind = String(msg.type ?? msg.method ?? "");
+        const threadId = typeof msg.threadId === "string" && msg.threadId.trim() ? msg.threadId.trim() : null;
+        if (kind.includes("terminal") && typeof msg.data === "string" && threadId) {
+          this.emit({ type: "pty_chunk", agentId: threadId, chunk: msg.data });
+        } else if (kind.includes("approval") && typeof msg.command === "string" && threadId) {
+          const gateId = String(msg.approvalId ?? msg.id ?? `gate-${Date.now()}`);
+          this.gateToThread.set(gateId, threadId);
+          this.emit({
+            type: "gate_added",
+            gate: {
+              id: gateId,
+              agentId: threadId,
+              agentName: String(msg.agentName ?? threadId),
+              worktree: String(msg.worktree ?? "main"),
+              title: String(msg.title ?? "Command approval required"),
+              command: msg.command,
+              scope: String(msg.scope ?? "TerminalOperateScope"),
+              age: "just now",
+              status: "pending"
+            }
+          });
+        } else if (kind.includes("thread") && typeof msg.summary === "string" && threadId) {
+          this.emit({
+            type: "agent_bubble",
             agentId: threadId,
-            agentName: String(msg.agentName ?? threadId),
-            worktree: String(msg.worktree ?? "main"),
-            title: String(msg.title ?? "Command approval required"),
-            command: msg.command,
-            scope: String(msg.scope ?? "TerminalOperateScope"),
-            age: "just now",
-            status: "pending"
-          }
-        });
-      } else if (kind.includes("thread") && typeof msg.summary === "string" && threadId) {
-        this.emit({
-          type: "agent_bubble",
-          agentId: threadId,
-          bubble: msg.summary.slice(0, 28),
-          state: "typing"
-        });
+            bubble: msg.summary.slice(0, 28),
+            state: "typing"
+          });
+        }
       }
     } catch {
       // Ignore non-JSON keepalive frames
     }
+  }
+
+  attachTerminal(agentId: string): void {
+    if (!agentId || this.attachedThreadIds.has(agentId)) return;
+    const reqId = this.sendRpc("terminal.attach", {
+      threadId: agentId,
+      terminalId: "default",
+      cols: 120,
+      rows: 32,
+      resume: true
+    });
+    if (reqId) {
+      this.attachedThreadIds.add(agentId);
+      this.terminalStreams.set(reqId, agentId);
+    }
+  }
+
+  requestUsageSummary(): void {
+    this.sendRpc("server.getUsageSummary", {});
   }
 
   async sendTurn(
@@ -241,19 +857,16 @@ export class T3CodeTransport implements StageTransport {
     opts?: { permissionMode?: PermissionMode; worktree?: boolean; attachments?: TurnAttachment[] }
   ): Promise<boolean> {
     const attachments = opts?.attachments && opts.attachments.length > 0 ? opts.attachments : undefined;
-    const sent = this.sendRpc("orchestration.sendTurn", {
+    const reqId = this.sendRpc("orchestration.dispatchCommand", {
+      type: "message.dispatch",
+      commandId: makeCommandId("cmd-msg"),
       threadId: agentId,
-      input: text,
-      permissionMode: opts?.permissionMode ?? "supervised",
-      isolatedWorktree: opts?.worktree ?? true,
-      attachments: attachments?.map((a) => ({
-        name: a.name,
-        mime: a.mime,
-        sizeBytes: a.sizeBytes,
-        dataUrl: a.dataUrl
-      }))
+      messageId: makeCommandId("msg"),
+      text,
+      attachments: [],
+      dispatchMode: { type: "start_immediately" }
     });
-    if (!sent) return false;
+    if (!reqId) return false;
     const now = new Date().toTimeString().slice(0, 8);
     this.emit({
       type: "turn_added",
@@ -261,7 +874,7 @@ export class T3CodeTransport implements StageTransport {
     });
     this.emit({ type: "agent_bubble", agentId, bubble: text.slice(0, 24), state: "typing" });
     const attNote = attachments ? ` [+${attachments.length} file${attachments.length > 1 ? "s" : ""}]` : "";
-    this.emit({ type: "pty_chunk", agentId, chunk: `\r\n$ ${text}${attNote}\r\n[t3code] turn dispatched\r\n` });
+    this.emit({ type: "pty_chunk", agentId, chunk: `\r\n$ ${text}${attNote}\r\n[t3code] message.dispatch sent\r\n` });
     return true;
   }
 
@@ -270,33 +883,54 @@ export class T3CodeTransport implements StageTransport {
     decision: "approved" | "denied",
     always = false
   ): Promise<boolean> {
-    const sent = this.sendRpc("orchestration.resolveApproval", {
-      approvalId: gateId,
-      decision,
-      scope: always ? "thread" : "once"
+    const threadId = this.gateToThread.get(gateId) ?? "unknown";
+    const t3Decision =
+      decision === "approved" ? (always ? "acceptForSession" : "accept") : "decline";
+    const reqId = this.sendRpc("orchestration.dispatchCommand", {
+      type: "runtime-request.respond",
+      commandId: makeCommandId("cmd-appr"),
+      threadId,
+      requestId: gateId,
+      decision: t3Decision
     });
-    if (!sent) return false;
+    if (!reqId) return false;
     this.emit({ type: "gate_resolved", gateId, status: decision });
     return true;
   }
 
   async interruptTurn(agentId: string): Promise<boolean> {
-    const sent = this.sendRpc("orchestration.interruptTurn", { threadId: agentId });
-    if (!sent) return false;
+    const reqId = this.sendRpc("orchestration.dispatchCommand", {
+      type: "thread.stop",
+      commandId: makeCommandId("cmd-stop"),
+      threadId: agentId
+    });
+    if (!reqId) return false;
     this.emit({ type: "agent_bubble", agentId, bubble: "interrupted", state: "idle" });
     return true;
   }
 
   async rollbackCheckpoint(agentId: string, checkpointId: string): Promise<boolean> {
-    const sent = this.sendRpc("git.rollbackCheckpoint", { threadId: agentId, checkpointId });
-    if (!sent) return false;
+    const reqId = this.sendRpc("orchestration.dispatchCommand", {
+      type: "checkpoint.rollback",
+      commandId: makeCommandId("cmd-rb"),
+      threadId: agentId,
+      scopeId: "thread",
+      checkpointId,
+      restoreFiles: true
+    });
+    if (!reqId) return false;
     this.emit({ type: "toast", message: `[ok] rolled back ${agentId} to ${checkpointId}` });
     return true;
   }
 
   async sendTerminalInput(agentId: string, data: string): Promise<boolean> {
-    const sent = this.sendRpc("terminal.write", { threadId: agentId, data });
-    if (!sent) return false;
+    const line = data.endsWith("\r") || data.endsWith("\n") ? data : `${data}\r`;
+    const reqId = this.sendRpc("terminal.write", {
+      threadId: agentId,
+      terminalId: "default",
+      data: line
+    });
+    if (!reqId) return false;
     this.emit({ type: "pty_chunk", agentId, chunk: `$ ${data}\r\n` });
     return true;
   }
