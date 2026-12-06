@@ -27,6 +27,7 @@ import {
   drawStaticRoomAnimations,
   drawStaticRoomBase,
   drawSuiteBranchConsole,
+  drawWaterCooler,
   getWorldPalette,
   STATIC_PLANTS,
   type SuiteRenderOptions
@@ -470,9 +471,9 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
             floorEventRef.current?.(`Director checking in with ${targetCrew.name} on ${targetCrew.worktree}`);
           }
         } else if (stepIdx === 3 && isFree("LOCAL-D")) {
-          // Directly in front of the water cooler spigots (x=450, y=84)
-          walkAgentTo("LOCAL-D", 450, 84, "up", "refilling cup", 2.4);
-          floorEventRef.current?.("Archivist paused by the water cooler");
+          // Walk out of the enclosed Server Room to the Break Nook water cooler (x=408, y=156)
+          walkAgentTo("LOCAL-D", 408, 156, "up", "refilling cup", 2.4);
+          floorEventRef.current?.("Archivist stepped out of the Server Room to the water cooler");
         } else if (stepIdx === 4 && isFree("CLAUDE-A") && isFree("GEMINI-C")) {
           walkAgentTo("CLAUDE-A", 132, 138, "up", "syncing tokens", 3.0);
           walkAgentTo("GEMINI-C", 156, 138, "up", "updating LX 512", 3.0);
@@ -690,10 +691,13 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         draw: () => drawConferenceRoomSuite(ctx, p)
       });
 
-      // Commercial Espresso Nook (Y-sorted at y=136 so walking north passes behind bean hopper!)
+      // Commercial Espresso Nook + Relocated Water Cooler (Y-sorted at y=136 in Break Nook, safely outside Server Room)
       renderables.push({
         y: 136,
-        draw: () => drawEspressoNook(ctx, p, tSec, tSec < fx.espressoSteamUntil)
+        draw: () => {
+          drawWaterCooler(ctx, 400, 114, p, tSec);
+          drawEspressoNook(ctx, p, tSec, tSec < fx.espressoSteamUntil);
+        }
       });
 
       // Network Copier (Y-sorted at y=204)

@@ -285,9 +285,9 @@ export const INITIAL_AGENTS: FloorAgent[] = [
     state: "idle",
     bubble: "checking racks",
     seatType: "standing",
-    seatX: 388,
+    seatX: 380,
     seatY: 84,
-    exitX: 388,
+    exitX: 380,
     exitY: 84,
     homeFace: "up",
     appearance: {

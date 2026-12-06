@@ -138,11 +138,12 @@ test("Seated Director & Receptionist cells are solid so walkers route around the
   assert.equal(grid[Math.floor(194 / CELL)][Math.floor(398 / CELL)], 1, "Reception seat cell must be solid");
 });
 
-test("All autonomous choreography targets are walkable and reachable via A*", () => {
+test("All autonomous choreography targets are walkable and reachable via A*, and Server Room is enclosed with Water Cooler outside", () => {
   const grid = buildCollisionGrid();
   const targets: Array<[string, number, number]> = [
-    ["Water Cooler", 450, 84],
+    ["Water Cooler (Break Nook)", 408, 156],
     ["Espresso Nook", 436, 162],
+    ["Server Room Interior (Archivist)", 380, 84],
     ["Whiteboard L", 132, 138],
     ["Whiteboard R", 156, 138],
     ["Architect Brief", 96, 188],
@@ -153,6 +154,11 @@ test("All autonomous choreography targets are walkable and reachable via A*", ()
     const path = findAStar(grid, 152, 248, gx, gy);
     assert.ok(path.length > 0, `A* path to ${name} must succeed`);
   }
+  // Verify glass partition encloses the Server Room (solid at x=420, y=100; doorway open at x=380, y=100)
+  assert.equal(grid[Math.floor(100 / CELL)][Math.floor(420 / CELL)], 1, "Server Room glass wall must block outside break nook");
+  assert.equal(grid[Math.floor(100 / CELL)][Math.floor(380 / CELL)], 0, "Server Room doorway must remain walkable");
+  const cooler = SOLID_PROPS.find((p) => p.id === "cooler")!;
+  assert.ok(cooler.y >= 110, "Water cooler must sit outside the Server Room in the Break Nook");
 });
 
 test("Vertical partition walls close the Conference Room gap and stay inside outer frame", () => {

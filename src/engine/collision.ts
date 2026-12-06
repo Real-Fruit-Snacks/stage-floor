@@ -11,6 +11,7 @@ export interface WallRect {
   h: number;
   draw: boolean;
   orientation?: "horizontal" | "vertical";
+  style?: "solid" | "glass";
   hc?: number;
   hf?: number;
 }
@@ -48,7 +49,10 @@ export const WALLS: WallRect[] = [
   // Horizontal partition walls (drawn cleanly over vertical T-junctions)
   { x: 12, y: 108, w: 42, h: 20, draw: true, orientation: "horizontal", hc: 5, hf: 15 },
   { x: 96, y: 108, w: 112, h: 20, draw: true, orientation: "horizontal", hc: 5, hf: 15 },
-  { x: 250, y: 108, w: 88, h: 20, draw: true, orientation: "horizontal", hc: 5, hf: 15 }
+  { x: 250, y: 108, w: 88, h: 20, draw: true, orientation: "horizontal", hc: 5, hf: 15 },
+  // Enclosed Glass-and-Steel Server Room (MDF Closet) south partition with keycard doorway at x=366..394
+  { x: 338, y: 96, w: 28, h: 12, draw: true, orientation: "horizontal", style: "glass" },
+  { x: 394, y: 96, w: 74, h: 12, draw: true, orientation: "horizontal", style: "glass" }
 ];
 
 export const SOLID_PROPS: SolidRect[] = [
@@ -56,9 +60,12 @@ export const SOLID_PROPS: SolidRect[] = [
   { id: "dir-seat", x: 60, y: 48, w: 16, h: 12 },
   // Shifted up 4px so row r=12 (y=96..103) stays 100% open between conference chairs & south doorway
   { id: "conf-tbl", x: 168, y: 48, w: 128, h: 42 },
-  { id: "racks", x: 348, y: 32, w: 84, h: 40 },
-  { id: "cooler", x: 440, y: 38, w: 20, h: 32 },
+  // Enclosed 4-bay Server Racks & UPS cabinet inside the glass MDF room
+  { id: "racks", x: 346, y: 32, w: 114, h: 40 },
+  // Water cooler relocated OUTSIDE the server room into the Break Nook beside the Espresso bar
+  { id: "cooler", x: 400, y: 114, w: 18, h: 28 },
   { id: "espresso", x: 420, y: 112, w: 46, h: 38 },
+  { id: "break-bins", x: 450, y: 156, w: 16, h: 14 },
   { id: "reception-desk", x: 360, y: 204, w: 76, h: 24 },
   { id: "rec-seat", x: 390, y: 188, w: 16, h: 12 },
   { id: "printer", x: 288, y: 192, w: 28, h: 24 },

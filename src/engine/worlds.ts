@@ -186,6 +186,73 @@ export function drawVerticalWall(ctx: CanvasRenderingContext2D, x: number, y: nu
   ctx.fillStyle = p.wallUpper; ctx.fillRect(x + 2, y + 2, Math.max(1, w - 5), h - 4);
 }
 
+/** Enclosed glass-and-steel Server Room (MDF closet) partition wall with cool tinted glass & anodized mullions. */
+export function drawServerGlassWall(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, p: WorldThemePalette) {
+  ctx.fillStyle = p.ao; ctx.fillRect(x, y + h, w, 4);
+  ctx.fillStyle = INK; ctx.fillRect(x, y, w, h);
+  // Top anodized steel header rail
+  ctx.fillStyle = p.light ? "#525D6E" : "#3A4252";
+  ctx.fillRect(x + 1, y + 1, w - 2, 3);
+  ctx.fillStyle = p.light ? "#8593A6" : "#626E84";
+  ctx.fillRect(x + 1, y + 1, w - 2, 1);
+  // Tinted server-room safety glass panes
+  ctx.fillStyle = p.light ? "#7FB2D4" : "#16334A";
+  ctx.fillRect(x + 1, y + 4, w - 2, h - 6);
+  ctx.fillStyle = p.light ? "#B4D8EE" : "#245478";
+  ctx.fillRect(x + 2, y + 5, w - 4, 2);
+  // Subtle diagonal glass reflections + vertical steel mullions every 22px
+  for (let mx = x + 6; mx < x + w - 5; mx += 14) {
+    ctx.fillStyle = "rgba(255,255,255,0.22)";
+    ctx.fillRect(mx, y + 5, 3, 1);
+    ctx.fillRect(mx - 1, y + 6, 3, 1);
+    ctx.fillRect(mx - 2, y + 7, 2, 1);
+  }
+  for (let mx = x + 22; mx < x + w - 4; mx += 22) {
+    ctx.fillStyle = INK; ctx.fillRect(mx, y + 3, 2, h - 4);
+    ctx.fillStyle = p.light ? "#687689" : "#4A5468"; ctx.fillRect(mx, y + 4, 1, h - 6);
+  }
+  // Bottom steel kickplate rail
+  ctx.fillStyle = p.light ? "#5D697A" : "#2D3442";
+  ctx.fillRect(x + 1, y + h - 2, w - 2, 1);
+}
+
+/** Compact under-desk / office steel mesh wastebasket (with optional crumpled paper). */
+export function drawTrashCan(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  p: WorldThemePalette,
+  variant: "mesh" | "recycle" = "mesh",
+  hasPaper = false
+) {
+  ctx.fillStyle = p.ao; ctx.fillRect(x, y + 7, 8, 2);
+  ctx.fillStyle = INK; ctx.fillRect(x, y, 8, 8);
+  const body = variant === "recycle" ? "#1E5B88" : (p.light ? "#566070" : "#343A48");
+  const hi = variant === "recycle" ? "#4A93C6" : (p.light ? "#7C8798" : "#4E576B");
+  const inner = variant === "recycle" ? "#123A58" : "#181C24";
+  ctx.fillStyle = body; ctx.fillRect(x + 1, y + 2, 6, 5);
+  ctx.fillStyle = hi; ctx.fillRect(x + 1, y + 1, 6, 1);
+  ctx.fillStyle = inner; ctx.fillRect(x + 2, y + 2, 4, 2);
+  // Subtle mesh vertical ribs or recycling emblem dot
+  if (variant === "recycle") {
+    ctx.fillStyle = "#DCEAF7"; ctx.fillRect(x + 3, y + 5, 2, 1);
+  } else {
+    ctx.fillStyle = "rgba(0,0,0,0.32)";
+    ctx.fillRect(x + 2, y + 4, 1, 3);
+    ctx.fillRect(x + 5, y + 4, 1, 3);
+  }
+  if (hasPaper) {
+    ctx.fillStyle = "#E8EEF5"; ctx.fillRect(x + 2, y + 1, 2, 2);
+    ctx.fillStyle = "#C5D0DC"; ctx.fillRect(x + 4, y + 2, 2, 1);
+  }
+}
+
+/** Break-nook dual Trash (charcoal) + Recycling (steel-blue) station. */
+export function drawDualBreakBins(ctx: CanvasRenderingContext2D, x: number, y: number, p: WorldThemePalette) {
+  drawTrashCan(ctx, x, y, p, "mesh", true);
+  drawTrashCan(ctx, x + 8, y, p, "recycle", false);
+}
+
 /** Front-facing touching dual monitors (for North-facing bullpen crew whose backs face us). */
 export function drawTouchingDualMonitors(
   ctx: CanvasRenderingContext2D,
@@ -307,15 +374,23 @@ export function drawDeskPhone(
   py: number,
   ringing: boolean,
   tSec: number,
-  multiLine = false
+  multiLine = false,
+  facing: "left" | "right" = "left"
 ) {
   const j = ringing ? (Math.floor(tSec * 16) % 2 ? -1 : 1) : 0;
   const w = multiLine ? 12 : 9;
   ctx.fillStyle = INK; ctx.fillRect(px + j, py, w, 7);
   ctx.fillStyle = ringing ? "#F06E2B" : "#2D3140"; ctx.fillRect(px + 1 + j, py + 1, w - 2, 5);
-  ctx.fillStyle = "#141620"; ctx.fillRect(px + 1 + j, py + 1, 2, 5);
-  ctx.fillStyle = ringing ? "#FFC247" : "#74B8E8"; ctx.fillRect(px + 4 + j, py + 1, multiLine ? 5 : 3, 2);
-  ctx.fillStyle = "#9BA4B0"; ctx.fillRect(px + 4 + j, py + 4, 1, 1); ctx.fillRect(px + 6 + j, py + 4, 1, 1);
+  if (facing === "right" && !multiLine) {
+    // Handset docked on the right side, screen & keypad on the left (natural variation!)
+    ctx.fillStyle = "#141620"; ctx.fillRect(px + w - 3 + j, py + 1, 2, 5);
+    ctx.fillStyle = ringing ? "#FFC247" : "#74B8E8"; ctx.fillRect(px + 2 + j, py + 1, 3, 2);
+    ctx.fillStyle = "#9BA4B0"; ctx.fillRect(px + 2 + j, py + 4, 1, 1); ctx.fillRect(px + 4 + j, py + 4, 1, 1);
+  } else {
+    ctx.fillStyle = "#141620"; ctx.fillRect(px + 1 + j, py + 1, 2, 5);
+    ctx.fillStyle = ringing ? "#FFC247" : "#74B8E8"; ctx.fillRect(px + 4 + j, py + 1, multiLine ? 5 : 3, 2);
+    ctx.fillStyle = "#9BA4B0"; ctx.fillRect(px + 4 + j, py + 4, 1, 1); ctx.fillRect(px + 6 + j, py + 4, 1, 1);
+  }
   if (multiLine) {
     // Switchboard line LEDs (green/amber)
     ctx.fillStyle = Math.floor(tSec * 2) % 2 ? "#3DDC97" : "#74B8E8";
@@ -538,14 +613,89 @@ export function drawBullpenDesk(
   ctx.fillStyle = active ? "#DCE3EE" : "#7E869A";
   ctx.fillRect(d.x + 7 + mx, d.y + my, 2, 3);
 
-  // Coffee mug (left edge)
-  ctx.fillStyle = INK; ctx.fillRect(d.x - hw + 3, d.y - 4, 5, 5);
-  ctx.fillStyle = "#E8ECF2"; ctx.fillRect(d.x - hw + 4, d.y - 3, 3, 3);
-  ctx.fillStyle = occupant && isSeated && st === "typing" ? "#8E4B22" : "#5A5D68";
-  ctx.fillRect(d.x - hw + 4, d.y - 3, 3, 1);
+  // Lived-in per-bay desk layout (varied phones, notebooks, mugs, lamps, succulents, papers, & under-desk bins!)
+  const deskIdx = Math.max(0, DESKS.findIndex((s) => s.id === d.id));
+  const drinkHot = Boolean(occupant && isSeated && st === "typing");
 
-  // VoIP desk phone (right edge)
-  drawDeskPhone(ctx, d.x + hw - 11, d.y - 4, ringing, tSec);
+  if (deskIdx === 0) {
+    // Bay 1 (Architect): phone on LEFT, espresso mug + coaster on RIGHT, open notebook, sticky note on monitor bezel, mesh bin right
+    drawDeskPhone(ctx, d.x - hw + 2, d.y - 7, ringing, tSec, false, "left");
+    // Open spiral notebook + pen near front-left
+    ctx.fillStyle = INK; ctx.fillRect(d.x - hw + 3, d.y + 1, 8, 5);
+    ctx.fillStyle = "#F2F5F9"; ctx.fillRect(d.x - hw + 4, d.y + 2, 6, 3);
+    ctx.fillStyle = "#64748B"; ctx.fillRect(d.x - hw + 5, d.y + 3, 4, 1);
+    ctx.fillStyle = "#F06E2B"; ctx.fillRect(d.x - hw + 10, d.y + 1, 1, 4);
+    // Ceramic mug on cork coaster (right edge)
+    ctx.fillStyle = "#7D5836"; ctx.fillRect(d.x + hw - 9, d.y - 5, 7, 6);
+    ctx.fillStyle = INK; ctx.fillRect(d.x + hw - 8, d.y - 6, 5, 5);
+    ctx.fillStyle = "#E8ECF2"; ctx.fillRect(d.x + hw - 7, d.y - 5, 3, 3);
+    ctx.fillStyle = drinkHot ? "#8E4B22" : "#5A5D68"; ctx.fillRect(d.x + hw - 7, d.y - 5, 3, 1);
+    // Yellow sticky note stuck on left monitor corner
+    ctx.fillStyle = "#FFC247"; ctx.fillRect(d.x - 18, d.y - 7, 3, 3);
+    drawTrashCan(ctx, d.x + hw + 1, d.y + 3, p, "mesh", true);
+  } else if (deskIdx === 1) {
+    // Bay 2 (Verifier): NO landline phone (headset/Slack dev) — iced coffee tumbler left, stack of QA printouts right, bin left
+    ctx.fillStyle = INK; ctx.fillRect(d.x - hw + 4, d.y - 7, 5, 7);
+    ctx.fillStyle = "#C8E4F8"; ctx.fillRect(d.x - hw + 5, d.y - 6, 3, 5);
+    ctx.fillStyle = "#7A4826"; ctx.fillRect(d.x - hw + 5, d.y - 4, 3, 3);
+    ctx.fillStyle = "#3DDC97"; ctx.fillRect(d.x - hw + 6, d.y - 8, 1, 3); // straw
+    // Slightly askew stack of QA printouts / checklists on right
+    ctx.fillStyle = INK; ctx.fillRect(d.x + hw - 11, d.y - 7, 9, 8);
+    ctx.fillStyle = "#DCE3EC"; ctx.fillRect(d.x + hw - 10, d.y - 6, 7, 6);
+    ctx.fillStyle = "#F8FAFC"; ctx.fillRect(d.x + hw - 9, d.y - 5, 7, 5);
+    ctx.fillStyle = "#64748B"; ctx.fillRect(d.x + hw - 8, d.y - 4, 5, 1); ctx.fillRect(d.x + hw - 8, d.y - 2, 4, 1);
+    ctx.fillStyle = "#F06E2B"; ctx.fillRect(d.x + hw - 4, d.y - 4, 1, 1);
+    if (ringing) drawDeskPhone(ctx, d.x + hw - 11, d.y - 4, true, tSec, false, "right");
+    drawTrashCan(ctx, d.x - hw - 9, d.y + 3, p, "mesh", true);
+  } else if (deskIdx === 2) {
+    // Bay 3 (Designer): warm desk lamp + mini succulent on left, phone facing right tucked back, matcha mug near right, bin right
+    // Mini desk succulent + color swatches on far left
+    ctx.fillStyle = INK; ctx.fillRect(d.x - hw + 3, d.y - 7, 6, 6);
+    ctx.fillStyle = "#B84A20"; ctx.fillRect(d.x - hw + 4, d.y - 4, 4, 2);
+    ctx.fillStyle = "#349E70"; ctx.fillRect(d.x - hw + 4, d.y - 6, 4, 2);
+    ctx.fillStyle = "#63CF9E"; ctx.fillRect(d.x - hw + 5, d.y - 7, 2, 1);
+    // Color swatch deck tucked below succulent
+    ctx.fillStyle = "#F06E2B"; ctx.fillRect(d.x - hw + 3, d.y + 1, 3, 2);
+    ctx.fillStyle = "#74B8E8"; ctx.fillRect(d.x - hw + 6, d.y + 1, 3, 2);
+    ctx.fillStyle = "#3DDC97"; ctx.fillRect(d.x - hw + 9, d.y + 1, 2, 2);
+    // Phone pushed toward back-right, facing right (different spot & orientation!)
+    drawDeskPhone(ctx, d.x + hw - 11, d.y - 8, ringing, tSec, false, "right");
+    // Matcha mug tucked front-right
+    ctx.fillStyle = INK; ctx.fillRect(d.x + hw - 7, d.y - 1, 5, 5);
+    ctx.fillStyle = "#E8ECF2"; ctx.fillRect(d.x + hw - 6, d.y, 3, 3);
+    ctx.fillStyle = "#48A868"; ctx.fillRect(d.x + hw - 6, d.y, 3, 1);
+    drawTrashCan(ctx, d.x + hw + 1, d.y + 4, p, "mesh", false);
+  } else if (deskIdx === 3) {
+    // Bay 4 (Spare/Spawnable): phone tucked left-back, crisp welcome folder right, empty bin left
+    drawDeskPhone(ctx, d.x - hw + 3, d.y - 8, ringing, tSec, false, "left");
+    ctx.fillStyle = INK; ctx.fillRect(d.x + hw - 11, d.y - 4, 8, 6);
+    ctx.fillStyle = "#1F547A"; ctx.fillRect(d.x + hw - 10, d.y - 3, 6, 4);
+    ctx.fillStyle = "#F06E2B"; ctx.fillRect(d.x + hw - 9, d.y - 2, 4, 1);
+    drawTrashCan(ctx, d.x - hw - 9, d.y + 4, p, "mesh", false);
+  } else if (deskIdx === 4) {
+    // Bay 5 (Scribe): NO landline phone — stacked hardcover books left, teacup + saucer right, sticky pad, bin right
+    ctx.fillStyle = INK; ctx.fillRect(d.x - hw + 2, d.y - 7, 9, 7);
+    ctx.fillStyle = "#7E2C36"; ctx.fillRect(d.x - hw + 3, d.y - 6, 7, 3);
+    ctx.fillStyle = "#1F547A"; ctx.fillRect(d.x - hw + 3, d.y - 3, 7, 2);
+    ctx.fillStyle = "#E8EEF5"; ctx.fillRect(d.x - hw + 4, d.y - 5, 5, 1);
+    // Sticky note pad front-left
+    ctx.fillStyle = "#FFE082"; ctx.fillRect(d.x - hw + 4, d.y + 1, 4, 3);
+    // Earl Grey teacup on saucer (right edge)
+    ctx.fillStyle = "#CBD5E1"; ctx.fillRect(d.x + hw - 9, d.y - 3, 7, 6);
+    ctx.fillStyle = INK; ctx.fillRect(d.x + hw - 8, d.y - 4, 5, 5);
+    ctx.fillStyle = "#F8FAFC"; ctx.fillRect(d.x + hw - 7, d.y - 3, 3, 3);
+    ctx.fillStyle = "#9A5B2C"; ctx.fillRect(d.x + hw - 7, d.y - 3, 3, 1);
+    if (ringing) drawDeskPhone(ctx, d.x + hw - 11, d.y - 8, true, tSec, false, "right");
+    drawTrashCan(ctx, d.x + hw + 1, d.y + 3, p, "mesh", true);
+  } else {
+    // Bay 6 (Spare/Spawnable): resting over-ear headphones left, phone facing right at far-right edge, bin left
+    ctx.fillStyle = INK; ctx.fillRect(d.x - hw + 3, d.y - 5, 7, 6);
+    ctx.fillStyle = "#485266"; ctx.fillRect(d.x - hw + 4, d.y - 4, 5, 1);
+    ctx.fillStyle = "#242A36"; ctx.fillRect(d.x - hw + 4, d.y - 3, 2, 3); ctx.fillRect(d.x - hw + 7, d.y - 3, 2, 3);
+    ctx.fillStyle = "#F06E2B"; ctx.fillRect(d.x - hw + 4, d.y - 2, 1, 1); ctx.fillRect(d.x - hw + 8, d.y - 2, 1, 1);
+    drawDeskPhone(ctx, d.x + hw - 11, d.y - 5, ringing, tSec, false, "right");
+    drawTrashCan(ctx, d.x - hw - 9, d.y + 4, p, "mesh", false);
+  }
 }
 
 export function drawDirectorExecutiveDesk(
@@ -716,12 +866,29 @@ export function drawStaticRoomBase(
       ctx.fillStyle = p.woodSeam; ctx.fillRect(sx, py + 5, ex - sx, 1);
     }
   }
-  // Right wing (Server Ops, Break Nook & Front Lobby) ceramic tile
-  for (let ty = 32; ty < VH - 12; ty += 12) {
+  // Right wing (Break Nook & Front Lobby) ceramic tile
+  for (let ty = 104; ty < VH - 12; ty += 12) {
     for (let tx = 332; tx < VW - 12; tx += 12) {
-      ctx.fillStyle = (((tx - 332) / 12 + (ty - 32) / 12) & 1) ? p.tileB : p.tileA;
+      ctx.fillStyle = (((tx - 332) / 12 + (ty - 104) / 12) & 1) ? p.tileB : p.tileA;
       ctx.fillRect(tx, ty, 12, 12);
       ctx.fillStyle = p.tileSeam; ctx.fillRect(tx, ty + 11, 12, 1); ctx.fillRect(tx + 11, ty, 1, 12);
+    }
+  }
+  // Enclosed Server Room / MDF Closet (x=338..468, y=32..104): perforated raised-floor data center tiles!
+  for (let ty = 32; ty < 104; ty += 12) {
+    for (let tx = 338; tx < VW - 12; tx += 12) {
+      ctx.fillStyle = p.light
+        ? (((tx + ty) / 12) & 1 ? "#B9C5D2" : "#C5D0DC")
+        : (((tx + ty) / 12) & 1 ? "#121721" : "#161D29");
+      ctx.fillRect(tx, ty, 12, 12);
+      ctx.fillStyle = p.light ? "#9AA8B8" : "#0C1018";
+      ctx.fillRect(tx, ty + 11, 12, 1); ctx.fillRect(tx + 11, ty, 1, 12);
+      // Cold-aisle floor vent perforations on row in front of racks
+      if (ty >= 68 && ty < 92) {
+        ctx.fillStyle = p.light ? "#8A99AA" : "#0A0E16";
+        ctx.fillRect(tx + 3, ty + 4, 6, 1);
+        ctx.fillRect(tx + 3, ty + 7, 6, 1);
+      }
     }
   }
   // Area rugs (Director suite + Conference room — tinted to the active repo suite!)
@@ -762,9 +929,11 @@ export function drawStaticRoomBase(
     ctx.fillRect(406, 241, 8, 1);
   }
 
-  // Doorway threshold strips
+  // Doorway threshold strips (Director, Conference, Hallway, & Server Room glass entry)
   ctx.fillStyle = p.light ? "#9BA4B0" : "#2F3342";
   ctx.fillRect(54, 114, 42, 2); ctx.fillRect(208, 114, 42, 2); ctx.fillRect(330, 120, 3, 56);
+  ctx.fillStyle = p.light ? "#6E7B8C" : "#4A5568";
+  ctx.fillRect(366, 102, 28, 3);
   ctx.restore();
 
   // Back wall + Cyclorama sunrise windows (strictly inside room bounds — zero wall overlap)
@@ -899,9 +1068,12 @@ export function drawStaticRoomBase(
   ctx.fillStyle = "#F06E2B"; ctx.fillRect(99, 17, 8, 1); // subtle top beacon accent
   ctx.fillStyle = "#F4F7FA"; ctx.fillRect(100, 18, 6, 6);
 
-  // Partition walls (vertical walls first, then horizontal walls cleanly over T-junctions, then doorway jambs!)
+  // Partition walls (vertical walls first, then horizontal solid & glass walls cleanly over T-junctions, then jambs!)
   WALLS.filter((w) => w.draw && w.orientation === "vertical").forEach((w) => drawVerticalWall(ctx, w.x, w.y, w.w, w.h, p));
-  WALLS.filter((w) => w.draw && w.orientation !== "vertical").forEach((w) => drawWall(ctx, w.x, w.y, w.w, w.hc ?? 5, w.hf ?? 15, p));
+  WALLS.filter((w) => w.draw && w.orientation !== "vertical" && w.style !== "glass").forEach((w) =>
+    drawWall(ctx, w.x, w.y, w.w, w.hc ?? 5, w.hf ?? 15, p)
+  );
+  WALLS.filter((w) => w.draw && w.style === "glass").forEach((w) => drawServerGlassWall(ctx, w.x, w.y, w.w, w.h, p));
   const drawJamb = (jx: number, jy: number, w: number, h: number) => {
     ctx.fillStyle = INK; ctx.fillRect(jx, jy, w, h);
     ctx.fillStyle = p.light ? "#7C8898" : "#5A6276"; ctx.fillRect(jx + 1, jy + 1, Math.max(1, w - 2), Math.max(1, h - 2));
@@ -909,6 +1081,11 @@ export function drawStaticRoomBase(
   drawJamb(52, 108, 3, 20); drawJamb(95, 108, 3, 20);
   drawJamb(206, 108, 3, 20); drawJamb(249, 108, 3, 20);
   drawJamb(328, 127, 10, 3); drawJamb(328, 175, 10, 3);
+  // Server Room glass door jambs + RFID keycard badge reader on right jamb
+  drawJamb(364, 96, 3, 12); drawJamb(393, 96, 3, 12);
+  ctx.fillStyle = INK; ctx.fillRect(397, 100, 4, 6);
+  ctx.fillStyle = "#1B202C"; ctx.fillRect(398, 101, 2, 4);
+  ctx.fillStyle = "#3DDC97"; ctx.fillRect(398, 102, 2, 1); // keycard green status LED
 
   // Architectural wall-mounted porcelain whiteboard (x=112..180, y=113..126)
   ctx.fillStyle = p.ao;
@@ -1040,15 +1217,28 @@ export function drawStaticRoomBase(
   ctx.fillStyle = "#8C6D1F"; ctx.fillRect(296, 119, 5, 1);
   ctx.fillStyle = "#3DDC97"; ctx.fillRect(298, 117, 2, 1);
 
-  // Server rack chassis (top-right ops zone; LEDs animated in drawStaticRoomAnimations)
-  [350, 378, 406].forEach((rx) => {
+  // Enclosed Server Room 4-bay rack row (3 compute racks + 4th UPS/network patch cabinet + wall mini-split AC unit!)
+  // Wall-mounted Server Room Mini-Split AC Unit on north wall (x=434..462, y=15..25)
+  ctx.fillStyle = INK; ctx.fillRect(434, 15, 28, 10);
+  ctx.fillStyle = "#DCE3EC"; ctx.fillRect(435, 16, 26, 8);
+  ctx.fillStyle = "#F4F7FB"; ctx.fillRect(435, 16, 26, 2);
+  ctx.fillStyle = "#1E2430"; ctx.fillRect(437, 21, 22, 2); // cool air vent louver
+  ctx.fillStyle = "#3DDC97"; ctx.fillRect(458, 18, 2, 1); // AC status LED
+
+  [348, 374, 400, 434].forEach((rx, idx) => {
     ctx.fillStyle = p.ao; ctx.fillRect(rx + 1, 68, 22, 4);
-    ctx.fillStyle = INK; ctx.fillRect(rx, 34, 22, 36); ctx.fillStyle = "#1B1E28"; ctx.fillRect(rx + 1, 35, 20, 34);
+    ctx.fillStyle = INK; ctx.fillRect(rx, 34, 22, 36); ctx.fillStyle = idx === 3 ? "#1F2633" : "#1B1E28"; ctx.fillRect(rx + 1, 35, 20, 34);
     for (let u = 0; u < 6; u++) {
       ctx.fillStyle = "#0B0C11"; ctx.fillRect(rx + 3, 40 + u * 5, 16, 4);
-      ctx.fillStyle = "#74B8E8"; ctx.fillRect(rx + 9, 41 + u * 5, 8, 1);
+      ctx.fillStyle = idx === 3 && u >= 4 ? "#3DDC97" : "#74B8E8";
+      ctx.fillRect(rx + 9, 41 + u * 5, 8, 1);
     }
   });
+
+  // Office-wide trash & recycling bins (Director desk bin, Copier paper recycling bin, Break Nook dual station)
+  drawTrashCan(ctx, 100, 72, p, "mesh", true);
+  drawTrashCan(ctx, 277, 207, p, "recycle", true);
+  drawDualBreakBins(ctx, 451, 157, p);
 
   // Studio Lobby Sign Plaque (mounted flush on vertical partition wall x=337..342 facing Reception / Elevator)
   ctx.fillStyle = INK; ctx.fillRect(337, 182, 5, 22);
@@ -1090,7 +1280,7 @@ export function drawStaticRoomBase(
 /** Lightweight per-frame animated details over the cached static room layer (clock, rack LEDs, cooler bubble). */
 export function drawStaticRoomAnimations(
   ctx: CanvasRenderingContext2D,
-  p: WorldThemePalette,
+  _p: WorldThemePalette,
   tSec: number,
   suite?: SuiteRenderOptions
 ) {
@@ -1101,8 +1291,8 @@ export function drawStaticRoomAnimations(
   ctx.fillStyle = INK; ctx.fillRect(102, 19, 1, 2); ctx.fillRect(102, 21, Math.floor(tSec) % 2 ? 3 : 2, 1);
   ctx.fillStyle = suiteAccent; ctx.fillRect(102, 21, 1, 1);
 
-  // Blinking server rack status LEDs
-  [350, 378, 406].forEach((rx, idx) => {
+  // Blinking server rack status LEDs inside enclosed 4-bay Server Room
+  [348, 374, 400, 434].forEach((rx, idx) => {
     for (let u = 0; u < 6; u++) {
       ctx.fillStyle = u === 0 ? suiteAccent : (Math.floor(tSec * 1.8 + idx + u) % 3 ? "#3DDC97" : "#1F547A");
       ctx.fillRect(rx + 4, 41 + u * 5, 2, 2);
@@ -1114,9 +1304,6 @@ export function drawStaticRoomAnimations(
     ctx.fillStyle = "#FFFFFF";
     ctx.fillRect(430, 256, 2, 2);
   }
-
-  // Realistic Water Cooler (with rising air bubble)
-  drawWaterCooler(ctx, 442, 40, p, tSec);
 }
 
 /** Y-sortable Suite Branch & CI Telemetry Console (replaces empty reception desk on upper suites without Receptionist). */
@@ -1245,9 +1432,15 @@ export function drawMiniSuiteCutaway(
     }
   });
 
-  // Conference room, espresso nook, copier, and plants
+  // Conference room, Break Nook (Water Cooler + Espresso), copier, and plants
   renderables.push({ y: 76, draw: () => drawConferenceRoomSuite(ctx, p) });
-  renderables.push({ y: 136, draw: () => drawEspressoNook(ctx, p, tSec, summary.runningCount > 0) });
+  renderables.push({
+    y: 136,
+    draw: () => {
+      drawWaterCooler(ctx, 400, 114, p, tSec);
+      drawEspressoNook(ctx, p, tSec, summary.runningCount > 0);
+    }
+  });
   renderables.push({ y: 204, draw: () => drawCopier(ctx, p, tSec) });
   STATIC_PLANTS.forEach(([px, py]) => {
     renderables.push({ y: py + 6, draw: () => drawFicusTree(ctx, px, py, p, tSec) });
