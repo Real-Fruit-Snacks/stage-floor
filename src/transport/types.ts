@@ -41,6 +41,8 @@ export interface FloorAgent {
   cli: string;
   model: string;
   worktree: string;
+  cwd?: string;
+  hasIsolatedWorktree?: boolean;
   permissionMode: PermissionMode;
   ctxPct: number;
   uptime: string;
@@ -109,6 +111,33 @@ export interface Checkpoint {
   summary: string;
   stats: string;
   isHead: boolean;
+}
+
+export interface DiffRow {
+  type: "hunk" | "ctx" | "add" | "del";
+  l?: number;
+  r?: number;
+  old?: string;
+  neu?: string;
+  text?: string;
+}
+
+export interface DiffFileEntry {
+  path: string;
+  previousPath?: string | null;
+  changeType?: string;
+  sourceKind?: "working-tree" | "branch-range" | "commit";
+  additions: number;
+  deletions: number;
+  rows: DiffRow[];
+}
+
+export interface AgentDiffSnapshot {
+  agentId: string;
+  cwd?: string;
+  generatedAt: string;
+  truncated?: boolean;
+  files: DiffFileEntry[];
 }
 
 export interface ProviderQuota {
@@ -194,6 +223,9 @@ export interface StageTransport {
   attachTerminal?(agentId: string): void;
   subscribeThread?(agentId: string): void;
   unsubscribeThread?(): void;
+  requestDiffPreview?(agentId: string): void;
+  runGitAction?(agentId: string, action: "commit_push" | "commit_push_pr" | "create_pr"): Promise<boolean>;
+  removeWorktree?(agentId: string): Promise<boolean>;
   requestUsageSummary?(): void;
   onEvent(listener: (ev: TransportEvent) => void): () => void;
 }
@@ -212,4 +244,5 @@ export type TransportEvent =
   | { type: "turn_added"; turn: ThreadTurn }
   | { type: "turn_upserted"; turn: ThreadTurn }
   | { type: "thread_hydrated"; agentId: string; turns: ThreadTurn[]; checkpoints: Checkpoint[] }
+  | { type: "diff_loaded"; diff: AgentDiffSnapshot }
   | { type: "toast"; message: string };

@@ -48,9 +48,11 @@ import {
   exchangePairingCredentialForBearer,
   extractPairingInput,
   formatShortAgentId,
+  mapT3DiffPreviewToSnapshot,
   mapT3ThreadProjectionToTimeline,
   mapT3ThreadToFloorAgent,
   mapUsageSummaryToQuotas,
+  parseUnifiedDiffFiles,
   probeT3Server,
   T3CodeTransport
 } from "../src/transport/t3code-adapter.ts";
@@ -428,6 +430,7 @@ test("T3CodeTransport speaks Effect-RPC v2, exchanges bearer for wsTicket, hydra
                   title: "Auth PKCE",
                   modelSelection: { provider: "anthropic", model: "claude-opus-4-6" },
                   branch: "wt/auth-pkce",
+                  worktreePath: "C:/repo/stage-floor/.worktrees/auth-pkce",
                   status: "running",
                   pendingRuntimeRequest: {
                     id: "req-42",
@@ -679,6 +682,93 @@ test("T3CodeTransport speaks Effect-RPC v2, exchanges bearer for wsTicket, hydra
     });
     assert.equal(fallbackMapped.turns.length, 2);
     assert.equal(fallbackMapped.checkpoints.length, 0);
+
+    // requestDiffPreview sends review.getDiffPreview with thread worktree cwd and parses unified diffs cleanly
+    ws1.sent.length = 0;
+    events.length = 0;
+    tr.requestDiffPreview("th-1");
+    const diffReq = JSON.parse(ws1.sent[0]) as { id: string; tag: string; payload: { cwd: string } };
+    assert.equal(diffReq.tag, "review.getDiffPreview");
+    assert.equal(diffReq.payload.cwd, "C:/repo/stage-floor/.worktrees/auth-pkce");
+    ws1.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Exit",
+        requestId: diffReq.id,
+        exit: {
+          _tag: "Success",
+          value: {
+            cwd: "C:/repo/stage-floor/.worktrees/auth-pkce",
+            generatedAt: "2026-12-06T15:05:00Z",
+            sources: [
+              {
+                id: "wt",
+                kind: "working-tree",
+                diff: [
+                  "diff --git a/src/auth.ts b/src/auth.ts",
+                  "--- a/src/auth.ts",
+                  "+++ b/src/auth.ts",
+                  "@@ -10,3 +10,4 @@ export function check(v: string) {",
+                  " export function check(v: string) {",
+                  "-  return v.length > 0;",
+                  "+  if (v.length < 43) return false;",
+                  "+  return v.length <= 128;",
+                  " }"
+                ].join("\n"),
+                files: [
+                  { path: "src/auth.ts", changeType: "change", additions: 2, deletions: 1 },
+                  { path: "assets/logo.png", changeType: "new", additions: 0, deletions: 0 }
+                ]
+              }
+            ]
+          }
+        }
+      })
+    });
+    const diffEv = events.find((e) => e.type === "diff_loaded");
+    assert.ok(diffEv && diffEv.type === "diff_loaded");
+    assert.equal(diffEv.diff.agentId, "th-1");
+    assert.equal(diffEv.diff.files.length, 2);
+    assert.equal(diffEv.diff.files[0].path, "src/auth.ts");
+    assert.equal(diffEv.diff.files[0].additions, 2);
+    assert.equal(diffEv.diff.files[0].deletions, 1);
+    assert.equal(diffEv.diff.files[0].rows.filter((r) => r.type === "add").length, 2);
+    assert.equal(diffEv.diff.files[1].path, "assets/logo.png");
+
+    // runGitAction streams git.runStackedAction and refreshes diff on action_finished
+    ws1.sent.length = 0;
+    events.length = 0;
+    assert.equal(await tr.runGitAction("th-1", "commit_push_pr"), true);
+    const gitReq = JSON.parse(ws1.sent[0]) as { id: string; tag: string; payload: Record<string, unknown> };
+    assert.equal(gitReq.tag, "git.runStackedAction");
+    assert.equal(gitReq.payload.action, "commit_push_pr");
+    assert.equal(gitReq.payload.cwd, "C:/repo/stage-floor/.worktrees/auth-pkce");
+    ws1.sent.length = 0;
+    ws1.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: gitReq.id,
+        values: [
+          { kind: "phase_started", label: "Pushing branch" },
+          { kind: "action_finished", result: { action: "commit_push_pr", pr: { number: 12, url: "https://example.test/pr/12" } } }
+        ]
+      })
+    });
+    assert.ok(events.some((e) => e.type === "toast" && e.message.includes("PR #12")));
+    assert.ok(ws1.sent.some((s) => JSON.parse(s).tag === "review.getDiffPreview"), "action_finished must refresh diff preview");
+
+    // removeWorktree sends vcs.removeWorktree for isolated worktree (th-1) and refuses main root (th-2)
+    ws1.sent.length = 0;
+    assert.equal(await tr.removeWorktree("th-2"), false);
+    assert.equal(ws1.sent.length, 0);
+    assert.equal(await tr.removeWorktree("th-1"), true);
+    const rwFrame = JSON.parse(ws1.sent[0]) as { tag: string; payload: { cwd: string; path: string } };
+    assert.equal(rwFrame.tag, "vcs.removeWorktree");
+    assert.equal(rwFrame.payload.cwd, "C:/repo/stage-floor");
+    assert.equal(rwFrame.payload.path, "C:/repo/stage-floor/.worktrees/auth-pkce");
+
+    // Pure diff parser sanity
+    assert.equal(parseUnifiedDiffFiles("").length, 0);
+    assert.equal(mapT3DiffPreviewToSnapshot("x", { sources: [] }).files.length, 0);
 
     // Usage summary Exit -> usage_updated event
     events.length = 0;

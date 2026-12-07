@@ -1,9 +1,11 @@
 import { DESKS } from "../engine/collision.ts";
 import type {
   AgentAppearance,
+  AgentDiffSnapshot,
   AgentState,
   ApprovalGate,
   Checkpoint,
+  DiffFileEntry,
   FloorAgent,
   HairStyle,
   PermissionMode,
@@ -169,6 +171,35 @@ export interface T3ThreadProjection {
   visibleTurnItems?: T3VisibleTurnItem[];
   checkpoints?: T3CheckpointItem[];
   updatedAt?: string;
+}
+
+export interface T3DiffPreviewFileMeta {
+  path: string;
+  previousPath?: string | null;
+  changeType?: string;
+  additions?: number;
+  deletions?: number;
+}
+
+export interface T3DiffPreviewSource {
+  id: string;
+  kind?: "working-tree" | "branch-range" | "commit" | string;
+  title?: string;
+  baseRef?: string | null;
+  headRef?: string | null;
+  diff?: string;
+  diffHash?: string;
+  truncated?: boolean;
+  patchesDeferred?: boolean;
+  files?: T3DiffPreviewFileMeta[];
+}
+
+export interface T3DiffPreviewResponse {
+  cwd?: string;
+  generatedAt?: string;
+  sources?: T3DiffPreviewSource[];
+  incomplete?: boolean;
+  completionToken?: string;
 }
 
 export type EffectRpcClientFrame =
@@ -513,6 +544,11 @@ export function mapT3ThreadToFloorAgent(
         : "full-access";
 
   const shortId = formatShortAgentId(thread.id);
+  const resolvedCwd = thread.worktreePath?.trim() || project?.workspaceRoot?.trim() || undefined;
+  const hasIsolatedWorktree = Boolean(
+    thread.worktreePath?.trim() &&
+      (!project?.workspaceRoot?.trim() || thread.worktreePath.trim() !== project.workspaceRoot.trim())
+  );
   const agent: FloorAgent = {
     id: thread.id,
     num: slotIndex + 2,
@@ -525,6 +561,8 @@ export function mapT3ThreadToFloorAgent(
     cli: prov.cli,
     model,
     worktree: rawBranch,
+    cwd: resolvedCwd,
+    hasIsolatedWorktree,
     permissionMode: perm,
     ctxPct: state === "typing" ? 32 : 14,
     uptime: "live",
@@ -930,6 +968,160 @@ export function mapT3ThreadProjectionToTimeline(
   return { turns, checkpoints };
 }
 
+/** Parse a unified git diff string into per-file structured DiffFileEntry records with line numbers. */
+export function parseUnifiedDiffFiles(
+  diffText: string,
+  sourceKind?: "working-tree" | "branch-range" | "commit"
+): DiffFileEntry[] {
+  const clean = (diffText ?? "").replace(/\r\n/g, "\n");
+  if (!clean.trim()) return [];
+  const lines = clean.split("\n");
+  const files: DiffFileEntry[] = [];
+  let current: DiffFileEntry | null = null;
+  let oldLn = 0;
+  let newLn = 0;
+
+  const flush = () => {
+    if (current && current.path) {
+      files.push(current);
+    }
+    current = null;
+  };
+
+  for (const line of lines) {
+    if (line.startsWith("diff --git ")) {
+      flush();
+      const m = line.match(/^diff --git a\/(.+?) b\/(.+)$/);
+      const oldPath = m?.[1] ?? "";
+      const newPath = m?.[2] ?? "";
+      current = {
+        path: newPath || oldPath,
+        previousPath: oldPath && newPath && oldPath !== newPath ? oldPath : null,
+        sourceKind,
+        additions: 0,
+        deletions: 0,
+        rows: []
+      };
+      continue;
+    }
+    if (!current) continue;
+    if (line.startsWith("new file mode")) {
+      current.changeType = "new";
+      continue;
+    }
+    if (line.startsWith("deleted file mode")) {
+      current.changeType = "deleted";
+      continue;
+    }
+    if (line.startsWith("rename from ")) {
+      current.previousPath = line.slice("rename from ".length).trim();
+      current.changeType = "rename-changed";
+      continue;
+    }
+    if (line.startsWith("rename to ")) {
+      current.path = line.slice("rename to ".length).trim();
+      continue;
+    }
+    if (line.startsWith("+++ b/")) {
+      current.path = line.slice("+++ b/".length).trim();
+      continue;
+    }
+    if (line.startsWith("--- ") || line.startsWith("+++ ") || line.startsWith("index ") || line.startsWith("similarity ") || line.startsWith("old mode ") || line.startsWith("new mode ")) {
+      continue;
+    }
+    if (line.startsWith("Binary files ")) {
+      current.rows.push({ type: "hunk", text: line });
+      continue;
+    }
+    if (line.startsWith("@@ ")) {
+      const hm = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+      oldLn = hm ? Number(hm[1]) : 1;
+      newLn = hm ? Number(hm[2]) : 1;
+      current.rows.push({ type: "hunk", text: line });
+      continue;
+    }
+    if (line.startsWith("+")) {
+      current.additions += 1;
+      current.rows.push({ type: "add", r: newLn++, neu: line.slice(1) });
+      continue;
+    }
+    if (line.startsWith("-")) {
+      current.deletions += 1;
+      current.rows.push({ type: "del", l: oldLn++, old: line.slice(1) });
+      continue;
+    }
+    if (line.startsWith(" ")) {
+      const txt = line.slice(1);
+      current.rows.push({ type: "ctx", l: oldLn++, r: newLn++, old: txt, neu: txt });
+    }
+  }
+  flush();
+  return files;
+}
+
+/** Map a T3 Code `review.getDiffPreview` response (`tTe`) into a unified AgentDiffSnapshot. */
+export function mapT3DiffPreviewToSnapshot(
+  agentId: string,
+  response: T3DiffPreviewResponse
+): AgentDiffSnapshot {
+  const byPath = new Map<string, DiffFileEntry>();
+  let truncated = false;
+
+  // Prefer working-tree sources before branch-range/commit sources
+  const sources = [...(response.sources ?? [])].sort((a, b) => {
+    const rank = (k?: string) => (k === "working-tree" ? 0 : k === "branch-range" ? 1 : 2);
+    return rank(a.kind) - rank(b.kind);
+  });
+
+  for (const src of sources) {
+    if (src.truncated) truncated = true;
+    const sourceKind =
+      src.kind === "working-tree" || src.kind === "branch-range" || src.kind === "commit"
+        ? src.kind
+        : undefined;
+    const parsed = src.diff ? parseUnifiedDiffFiles(src.diff, sourceKind) : [];
+    for (const f of parsed) {
+      if (!byPath.has(f.path)) {
+        byPath.set(f.path, f);
+      }
+    }
+    for (const meta of src.files ?? []) {
+      if (!meta?.path) continue;
+      const existing = byPath.get(meta.path);
+      if (existing) {
+        if (meta.changeType && !existing.changeType) existing.changeType = meta.changeType;
+        if (typeof meta.additions === "number" && existing.additions === 0) existing.additions = meta.additions;
+        if (typeof meta.deletions === "number" && existing.deletions === 0) existing.deletions = meta.deletions;
+      } else {
+        byPath.set(meta.path, {
+          path: meta.path,
+          previousPath: meta.previousPath ?? null,
+          changeType: meta.changeType,
+          sourceKind,
+          additions: meta.additions ?? 0,
+          deletions: meta.deletions ?? 0,
+          rows: [
+            {
+              type: "hunk",
+              text: src.patchesDeferred
+                ? "@@ patch deferred by t3code server (large or binary file) @@"
+                : "@@ file metadata only (no textual hunks) @@"
+            }
+          ]
+        });
+      }
+    }
+  }
+
+  return {
+    agentId,
+    cwd: response.cwd,
+    generatedAt: response.generatedAt ?? new Date().toISOString(),
+    truncated,
+    files: [...byPath.values()]
+  };
+}
+
 /* --------------------------------------------------------------------------
    ISOLATED T3CODE EFFECT-RPC WEBSOCKET TRANSPORT
    -------------------------------------------------------------------------- */
@@ -969,6 +1161,8 @@ export class T3CodeTransport implements StageTransport {
     checkpoints: Map<string, T3CheckpointItem>;
   } | null = null;
   private checkpointScopes = new Map<string, string>(); // checkpointId -> scopeId
+  private pendingDiffRequests = new Map<string, string>(); // requestId -> agentId
+  private gitActionStreams = new Map<string, string>(); // requestId -> agentId
   private terminalStreams = new Map<string, string>(); // requestId -> threadId
   private attachedThreadIds = new Set<string>();
 
@@ -993,6 +1187,8 @@ export class T3CodeTransport implements StageTransport {
     this.shellStreamId = null;
     this.activeThreadStreamId = null;
     this.activeThreadId = null;
+    this.pendingDiffRequests.clear();
+    this.gitActionStreams.clear();
     this.terminalStreams.clear();
     this.attachedThreadIds.clear();
     this.pendingTags.clear();
@@ -1110,6 +1306,8 @@ export class T3CodeTransport implements StageTransport {
           this.shellStreamId = null;
           this.activeThreadStreamId = null;
           this.activeThreadId = null;
+          this.pendingDiffRequests.clear();
+          this.gitActionStreams.clear();
           this.terminalStreams.clear();
           this.attachedThreadIds.clear();
           if (!this.manualClose) {
@@ -1396,6 +1594,31 @@ export class T3CodeTransport implements StageTransport {
     }
   }
 
+  private handleGitActionStreamItem(agentId: string, item: Record<string, unknown>) {
+    const kind = String(item.kind ?? "");
+    if (kind === "phase_started" && typeof item.label === "string") {
+      this.emit({ type: "toast", message: `[git] ${item.label}` });
+    } else if (kind === "action_finished") {
+      const res = (item.result && typeof item.result === "object" ? item.result : {}) as {
+        pr?: { url?: string; number?: number };
+        commit?: { subject?: string; status?: string };
+        push?: { branch?: string; status?: string };
+        action?: string;
+      };
+      if (res.pr?.url) {
+        this.emit({ type: "toast", message: `[ok] PR #${res.pr.number ?? ""} opened: ${res.pr.url}`.trim() });
+      } else if (res.push?.status === "pushed") {
+        this.emit({ type: "toast", message: `[ok] committed & pushed ${res.push.branch ?? ""}`.trim() });
+      } else {
+        this.emit({ type: "toast", message: `[ok] git ${res.action ?? "action"} finished` });
+      }
+      this.requestDiffPreview(agentId);
+    } else if (kind === "action_failed") {
+      const msg = typeof item.message === "string" ? item.message : "git action failed";
+      this.emit({ type: "toast", message: `[!] git failed: ${msg}` });
+    }
+  }
+
   private handleTerminalStreamItem(threadId: string, item: unknown) {
     if (typeof item === "string") {
       this.emit({ type: "pty_chunk", agentId: threadId, chunk: item });
@@ -1444,6 +1667,13 @@ export class T3CodeTransport implements StageTransport {
             this.handleThreadStreamItem(tid, val as Record<string, unknown>);
           }
         }
+      } else if (this.gitActionStreams.has(requestId)) {
+        const aid = this.gitActionStreams.get(requestId)!;
+        for (const val of values) {
+          if (val && typeof val === "object") {
+            this.handleGitActionStreamItem(aid, val as Record<string, unknown>);
+          }
+        }
       } else if (this.terminalStreams.has(requestId)) {
         const tid = this.terminalStreams.get(requestId)!;
         for (const val of values) {
@@ -1456,10 +1686,18 @@ export class T3CodeTransport implements StageTransport {
       const requestId = String(msg.requestId ?? "");
       const rpcTag = this.pendingTags.get(requestId);
       this.pendingTags.delete(requestId);
+      const diffAgentId = this.pendingDiffRequests.get(requestId);
+      this.pendingDiffRequests.delete(requestId);
+      this.gitActionStreams.delete(requestId);
       const exit = msg.exit as Record<string, unknown> | undefined;
       if (exit?._tag === "Success") {
         const value = exit.value;
-        if (rpcTag === "server.getUsageSummary" && value && typeof value === "object") {
+        if (rpcTag === "review.getDiffPreview" && diffAgentId && value && typeof value === "object") {
+          const diff = mapT3DiffPreviewToSnapshot(diffAgentId, value as T3DiffPreviewResponse);
+          this.emit({ type: "diff_loaded", diff });
+        } else if (rpcTag === "vcs.removeWorktree") {
+          this.emit({ type: "toast", message: "[ok] worktree removed on t3code server" });
+        } else if (rpcTag === "server.getUsageSummary" && value && typeof value === "object") {
           const quotas = mapUsageSummaryToQuotas(value as T3UsageSummaryPayload);
           if (quotas.length > 0) {
             this.emit({ type: "usage_updated", quotas });
@@ -1471,6 +1709,12 @@ export class T3CodeTransport implements StageTransport {
           }
         }
       } else if (exit?._tag === "Failure" && rpcTag) {
+        if (rpcTag === "review.getDiffPreview" && diffAgentId) {
+          this.emit({
+            type: "diff_loaded",
+            diff: { agentId: diffAgentId, generatedAt: new Date().toISOString(), files: [] }
+          });
+        }
         this.emit({ type: "toast", message: `[!] t3code RPC error on ${rpcTag}` });
       }
       return;
@@ -1564,6 +1808,70 @@ export class T3CodeTransport implements StageTransport {
       this.attachedThreadIds.add(agentId);
       this.terminalStreams.set(reqId, agentId);
     }
+  }
+
+  private resolveAgentCwd(agentId: string): { cwd?: string; rootCwd?: string; worktreePath?: string; projectId?: string } {
+    const th = this.threads.get(agentId);
+    if (!th) return {};
+    const proj = this.projects.get(th.projectId);
+    const worktreePath = th.worktreePath?.trim() || undefined;
+    const rootCwd = proj?.workspaceRoot?.trim() || undefined;
+    return {
+      cwd: worktreePath || rootCwd,
+      rootCwd,
+      worktreePath,
+      projectId: th.projectId
+    };
+  }
+
+  requestDiffPreview(agentId: string): void {
+    const { cwd } = this.resolveAgentCwd(agentId);
+    if (!cwd) {
+      this.emit({
+        type: "diff_loaded",
+        diff: { agentId, generatedAt: new Date().toISOString(), files: [] }
+      });
+      return;
+    }
+    const reqId = this.sendRpc("review.getDiffPreview", { cwd });
+    if (reqId) {
+      this.pendingDiffRequests.set(reqId, agentId);
+    }
+  }
+
+  async runGitAction(
+    agentId: string,
+    action: "commit_push" | "commit_push_pr" | "create_pr"
+  ): Promise<boolean> {
+    const { cwd, projectId } = this.resolveAgentCwd(agentId);
+    if (!cwd) {
+      this.emit({ type: "toast", message: "[!] no workspace directory found for this thread" });
+      return false;
+    }
+    const reqId = this.sendRpc("git.runStackedAction", {
+      actionId: makeCommandId("git"),
+      cwd,
+      action,
+      threadId: agentId,
+      ...(projectId ? { projectId } : {})
+    });
+    if (!reqId) return false;
+    this.gitActionStreams.set(reqId, agentId);
+    return true;
+  }
+
+  async removeWorktree(agentId: string): Promise<boolean> {
+    const { rootCwd, worktreePath } = this.resolveAgentCwd(agentId);
+    if (!worktreePath || !rootCwd || worktreePath === rootCwd) {
+      this.emit({ type: "toast", message: "[!] cannot drop main repo root — only isolated worktrees can be removed" });
+      return false;
+    }
+    const reqId = this.sendRpc("vcs.removeWorktree", {
+      cwd: rootCwd,
+      path: worktreePath,
+      force: false
+    });
+    return Boolean(reqId);
   }
 
   requestUsageSummary(): void {

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
+  AgentDiffSnapshot,
   AutomationItem,
   BlackboardFact,
   Checkpoint,
@@ -146,6 +147,8 @@ export default function App() {
   const [turns, setTurns] = useState<ThreadTurn[]>(INITIAL_TURNS);
   const [checkpoints, setCheckpoints] = useState<Checkpoint[]>(INITIAL_CHECKPOINTS);
   const [hydratingThreadId, setHydratingThreadId] = useState<string | null>(null);
+  const [diffsByAgent, setDiffsByAgent] = useState<Record<string, AgentDiffSnapshot>>({});
+  const [loadingDiffAgentId, setLoadingDiffAgentId] = useState<string | null>(null);
   const [providers, setProviders] = useState<ProviderQuota[]>(() => initialSaved?.providers ?? INITIAL_PROVIDERS);
   const [tiers, setTiers] = useState<RoleTier[]>(() => initialSaved?.tiers ?? INITIAL_TIERS);
   const [tasks, setTasks] = useState<KanbanTask[]>(() => initialSaved?.tasks ?? INITIAL_TASKS);
@@ -324,6 +327,9 @@ export default function App() {
         setTurns((prev) => [...prev.filter((t) => t.agentId !== ev.agentId), ...ev.turns]);
         setCheckpoints((prev) => [...prev.filter((c) => c.agentId !== ev.agentId), ...ev.checkpoints]);
         setHydratingThreadId((cur) => (cur === ev.agentId ? null : cur));
+      } else if (ev.type === "diff_loaded") {
+        setDiffsByAgent((prev) => ({ ...prev, [ev.diff.agentId]: ev.diff }));
+        setLoadingDiffAgentId((cur) => (cur === ev.diff.agentId ? null : cur));
       } else if (ev.type === "gate_added") {
         setGates((prev) => (prev.some((g) => g.id === ev.gate.id) ? prev : [ev.gate, ...prev]));
         setAgents((prev) =>
@@ -411,6 +417,8 @@ export default function App() {
     setTurns(INITIAL_TURNS);
     setCheckpoints(INITIAL_CHECKPOINTS);
     setHydratingThreadId(null);
+    setDiffsByAgent({});
+    setLoadingDiffAgentId(null);
     setProviders(INITIAL_PROVIDERS);
     setSelectedId(null);
     setActiveRepo("all");
@@ -507,6 +515,26 @@ export default function App() {
       transportRef.current.unsubscribeThread?.();
     };
   }, [liveThreadTarget]);
+
+  // Automatically fetch live t3code git diff preview when inspecting Git & Diffs or Classic Split diff tab
+  const inspectingDiff = page === "diffs" || (layout === "split" && splitTab === "diff");
+  const liveDiffTarget =
+    connStatus === "connected" &&
+    inspectingDiff &&
+    selectedAgent &&
+    selectedAgent.id !== "ORCH-01" &&
+    selectedAgent.id !== "FRONT-01"
+      ? selectedAgent.id
+      : null;
+
+  useEffect(() => {
+    if (!liveDiffTarget) {
+      setLoadingDiffAgentId(null);
+      return;
+    }
+    setLoadingDiffAgentId(liveDiffTarget);
+    transportRef.current.requestDiffPreview?.(liveDiffTarget);
+  }, [liveDiffTarget]);
   const pendingCount = useMemo(() => gates.filter((g) => g.status === "pending").length, [gates]);
 
   const handleResolveGate = async (gateId: string, decision: "approved" | "denied", always = false): Promise<boolean> => {
@@ -801,6 +829,8 @@ export default function App() {
     setTurns(INITIAL_TURNS);
     setCheckpoints(INITIAL_CHECKPOINTS);
     setHydratingThreadId(null);
+    setDiffsByAgent({});
+    setLoadingDiffAgentId(null);
     showToast("[ok] workspace reset to studio defaults");
   };
 
@@ -1495,13 +1525,38 @@ export default function App() {
               {page === "diffs" && (
                 <DiffViewer
                   agent={selectedAgent}
+                  liveDiff={diffsByAgent[selectedAgent.id]}
+                  isLiveConnected={connStatus === "connected"}
+                  isLoading={loadingDiffAgentId === selectedAgent.id}
+                  onRefresh={() => {
+                    if (connStatus === "connected" && selectedAgent.id !== "ORCH-01" && selectedAgent.id !== "FRONT-01") {
+                      setLoadingDiffAgentId(selectedAgent.id);
+                      transportRef.current.requestDiffPreview?.(selectedAgent.id);
+                    }
+                  }}
+                  onCommitPush={
+                    connStatus === "connected"
+                      ? () => void transportRef.current.runGitAction?.(selectedAgent.id, "commit_push")
+                      : undefined
+                  }
+                  onOpenPr={
+                    connStatus === "connected"
+                      ? () => void transportRef.current.runGitAction?.(selectedAgent.id, "commit_push_pr")
+                      : undefined
+                  }
                   onToast={showToast}
                   onRequestDropWorktree={() =>
                     setDestructive({
                       title: `DROP WORKTREE ${selectedAgent.worktree}?`,
                       body: `Permanently removes the isolated worktree directory for ${selectedAgent.name}. This cannot be undone.`,
                       confirmLabel: "Drop Worktree",
-                      onConfirm: () => showToast(`[ok] dropped worktree ${selectedAgent.worktree}`)
+                      onConfirm: () => {
+                        if (connStatus === "connected" && transportRef.current.removeWorktree) {
+                          void transportRef.current.removeWorktree(selectedAgent.id);
+                        } else {
+                          showToast(`[ok] dropped worktree ${selectedAgent.worktree}`);
+                        }
+                      }
                     })
                   }
                 />
@@ -1907,8 +1962,45 @@ export default function App() {
                     </div>
                   );
                 })()}
-                {splitTab === "diff" && (
-                  selectedAgent.id === "CLAUDE-A" || selectedAgent.id === "CODEX-B" ? (
+                {splitTab === "diff" && (() => {
+                  if (connStatus === "connected") {
+                    const snap = diffsByAgent[selectedAgent.id];
+                    if (loadingDiffAgentId === selectedAgent.id && !snap) {
+                      return <div className="mute">[sync] Fetching live git diff for {selectedAgent.worktree}...</div>;
+                    }
+                    const liveFiles = snap?.files ?? [];
+                    if (liveFiles.length === 0) {
+                      return <div className="mute">Clean working tree on {selectedAgent.worktree} (0 uncommitted hunks).</div>;
+                    }
+                    return (
+                      <div style={{ display: "grid", gap: 8 }}>
+                        {liveFiles.slice(0, 6).map((f) => (
+                          <div key={f.path} style={{ display: "grid", gap: 2 }}>
+                            <div className="t-steel">
+                              {f.path} (+{f.additions} -{f.deletions})
+                            </div>
+                            {f.rows.slice(0, 18).map((r, idx) => (
+                              <div
+                                key={idx}
+                                className={
+                                  r.type === "hunk" ? "t-steel" : r.type === "add" ? "t-ok" : r.type === "del" ? "t-fail" : "mute"
+                                }
+                              >
+                                {r.type === "hunk"
+                                  ? r.text
+                                  : r.type === "add"
+                                    ? `+ ${r.neu ?? ""}`
+                                    : r.type === "del"
+                                      ? `- ${r.old ?? ""}`
+                                      : `  ${r.old ?? ""}`}
+                              </div>
+                            ))}
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  }
+                  return selectedAgent.id === "CLAUDE-A" || selectedAgent.id === "CODEX-B" ? (
                     <div style={{ display: "grid", gap: 2 }}>
                       <div className="t-steel">@@ -18,5 +18,7 @@ {selectedAgent.worktree} · src/auth/pkce.rs</div>
                       <div className="t-fail">- if verifier.len() &lt; 32 &#123;</div>
@@ -1920,8 +2012,8 @@ export default function App() {
                     </div>
                   ) : (
                     <div className="mute">Clean working tree on {selectedAgent.worktree} (0 uncommitted hunks).</div>
-                  )
-                )}
+                  );
+                })()}
                 {splitTab === "inbox" && (
                   <div style={{ display: "grid", gap: 8, whiteSpace: "normal" }}>
                     {gates.map((g) => (

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ApprovalGate, Checkpoint, FloorAgent, ThreadTurn, TurnAttachment } from "../transport/types";
+import type { AgentDiffSnapshot, ApprovalGate, Checkpoint, DiffFileEntry, FloorAgent, ThreadTurn, TurnAttachment } from "../transport/types";
 import { formatShortAgentId } from "../transport/t3code-adapter";
 import { AttachButton, AttachmentTray, handleClipboardFiles } from "./AttachmentStrip";
 import { UiIcon } from "./NavIcon";
@@ -286,17 +286,22 @@ export function ThreadTimelineView({
 
 interface DiffProps {
   agent: FloorAgent;
+  liveDiff?: AgentDiffSnapshot;
+  isLiveConnected?: boolean;
+  isLoading?: boolean;
+  onRefresh?: () => void;
+  onCommitPush?: () => void;
+  onOpenPr?: () => void;
   onToast: (msg: string) => void;
   onRequestDropWorktree: () => void;
 }
 
-const SAMPLE_DIFFS: Record<
-  string,
-  { name: string; stats: string; rows: Array<{ type: "hunk" | "ctx" | "add" | "del"; l?: number; r?: number; old?: string; neu?: string; text?: string }> }
-> = {
-  pkce: {
-    name: "src/auth/pkce.rs",
-    stats: "+38 -9",
+const SANDBOX_SAMPLE_FILES: DiffFileEntry[] = [
+  {
+    path: "src/auth/pkce.rs",
+    sourceKind: "working-tree",
+    additions: 4,
+    deletions: 1,
     rows: [
       { type: "hunk", text: "@@ -39,7 +39,12 @@ pub fn validate_verifier(v: &str) -> Result<(), AuthError> {" },
       { type: "ctx", l: 39, r: 39, old: "pub fn validate_verifier(v: &str) -> Result<(), AuthError> {", neu: "pub fn validate_verifier(v: &str) -> Result<(), AuthError> {" },
@@ -308,9 +313,11 @@ const SAMPLE_DIFFS: Record<
       { type: "ctx", l: 41, r: 44, old: "    Ok(())", neu: "    Ok(())" }
     ]
   },
-  refresh: {
-    name: "src/auth/refresh.rs",
-    stats: "+64 -5",
+  {
+    path: "src/auth/refresh.rs",
+    sourceKind: "working-tree",
+    additions: 4,
+    deletions: 0,
     rows: [
       { type: "hunk", text: "@@ -82,4 +82,9 @@ pub async fn rotate_token(db: &Pool, id: Uuid) -> Result<Token> {" },
       { type: "ctx", l: 82, r: 82, old: "    let row = fetch_token(db, id).await?;", neu: "    let row = fetch_token(db, id).await?;" },
@@ -320,13 +327,49 @@ const SAMPLE_DIFFS: Record<
       { type: "add", r: 86, neu: "    }" }
     ]
   }
-};
+];
 
-export function DiffViewer({ agent, onToast, onRequestDropWorktree }: DiffProps) {
-  const [fileKey, setFileKey] = useState("pkce");
+function detectLangTag(filePath: string): string {
+  const ext = filePath.split(".").pop()?.toLowerCase() ?? "";
+  if (ext === "ts" || ext === "tsx") return "[ts]";
+  if (ext === "js" || ext === "jsx" || ext === "mjs" || ext === "cjs") return "[js]";
+  if (ext === "rs") return "[rust]";
+  if (ext === "py") return "[py]";
+  if (ext === "css" || ext === "scss") return "[css]";
+  if (ext === "html" || ext === "htm") return "[html]";
+  if (ext === "json" || ext === "toml" || ext === "yaml" || ext === "yml") return `[${ext}]`;
+  if (ext === "md") return "[md]";
+  if (ext === "sh" || ext === "ps1") return "[sh]";
+  return "[file]";
+}
+
+export function DiffViewer({
+  agent,
+  liveDiff,
+  isLiveConnected = false,
+  isLoading = false,
+  onRefresh,
+  onCommitPush,
+  onOpenPr,
+  onToast,
+  onRequestDropWorktree
+}: DiffProps) {
+  const [selectedPath, setSelectedPath] = useState<string>("");
   const [split, setSplit] = useState(false);
-  const hasDiffs = agent.id === "CLAUDE-A" || agent.id === "CODEX-B";
-  const current = SAMPLE_DIFFS[fileKey];
+
+  const files: DiffFileEntry[] = isLiveConnected
+    ? liveDiff?.files ?? []
+    : agent.id === "CLAUDE-A" || agent.id === "CODEX-B"
+      ? SANDBOX_SAMPLE_FILES
+      : [];
+
+  const hasDiffs = files.length > 0;
+  const current = files.find((f) => f.path === selectedPath) ?? files[0];
+  const totalAdd = files.reduce((s, f) => s + f.additions, 0);
+  const totalDel = files.reduce((s, f) => s + f.deletions, 0);
+  const canDropWorktree = isLiveConnected
+    ? Boolean(agent.hasIsolatedWorktree)
+    : agent.worktree !== "main (ro)" && agent.worktree !== "main";
 
   return (
     <div className="page-wrap">
@@ -336,11 +379,30 @@ export function DiffViewer({ agent, onToast, onRequestDropWorktree }: DiffProps)
             <span className="rfs-badge b-beacon">
               <span className="k">[wt]</span> {agent.worktree}
             </span>
-            <span className="rfs-badge b-ok">
-              <span className="k">[ok]</span> {hasDiffs ? "0 merge conflicts vs main" : "clean working tree"}
-            </span>
+            {isLoading && !hasDiffs ? (
+              <span className="rfs-badge b-steel">
+                <span className="k">[sync]</span> loading live git diff...
+              </span>
+            ) : (
+              <span className={`rfs-badge ${hasDiffs ? "b-steel" : "b-ok"}`}>
+                <span className="k">{hasDiffs ? "[diff]" : "[ok]"}</span>{" "}
+                {hasDiffs
+                  ? `${files.length} file${files.length === 1 ? "" : "s"} · +${totalAdd} -${totalDel}`
+                  : "clean working tree"}
+              </span>
+            )}
+            {liveDiff?.truncated && (
+              <span className="rfs-badge b-warn">
+                <span className="k">[!]</span> truncated
+              </span>
+            )}
           </div>
           <div className="row">
+            {isLiveConnected && onRefresh && (
+              <button className="rfs-btn" type="button" onClick={onRefresh}>
+                Refresh
+              </button>
+            )}
             {hasDiffs && (
               <div className="rfs-seg" role="group" aria-label="Diff view mode">
                 <button className="rfs-seg-btn" aria-pressed={!split} type="button" onClick={() => setSplit(false)}>
@@ -351,20 +413,38 @@ export function DiffViewer({ agent, onToast, onRequestDropWorktree }: DiffProps)
                 </button>
               </div>
             )}
-            <button className="rfs-btn rfs-btn-steel" type="button" disabled={!hasDiffs} onClick={() => onToast(`[git] committed & pushed ${agent.worktree}`)}>
+            <button
+              className="rfs-btn rfs-btn-steel"
+              type="button"
+              disabled={!hasDiffs}
+              onClick={() => (onCommitPush ? onCommitPush() : onToast(`[git] committed & pushed ${agent.worktree}`))}
+            >
               Commit &amp; Push
             </button>
-            <button className="rfs-btn rfs-btn-horizon" type="button" disabled={!hasDiffs} onClick={() => onToast(`[git] opened draft PR for ${agent.worktree}`)}>
+            <button
+              className="rfs-btn rfs-btn-horizon"
+              type="button"
+              disabled={!hasDiffs}
+              onClick={() => (onOpenPr ? onOpenPr() : onToast(`[git] opened draft PR for ${agent.worktree}`))}
+            >
               Open PR
             </button>
-            <button className="rfs-btn rfs-btn-fault" type="button" onClick={onRequestDropWorktree}>
-              Drop Worktree...
-            </button>
+            {canDropWorktree && (
+              <button className="rfs-btn rfs-btn-fault" type="button" onClick={onRequestDropWorktree}>
+                Drop Worktree...
+              </button>
+            )}
           </div>
         </div>
       </div>
 
-      {!hasDiffs ? (
+      {isLoading && !hasDiffs ? (
+        <div className="rfs-card">
+          <div className="rfs-card-body mono mute" style={{ textAlign: "center", padding: 28 }}>
+            [sync] Fetching live git diff for {agent.name} ({agent.worktree})...
+          </div>
+        </div>
+      ) : !hasDiffs || !current ? (
         <div className="rfs-card">
           <div className="rfs-card-body mono mute" style={{ textAlign: "center", padding: 28 }}>
             <span className="rfs-badge b-ok"><span className="k">[clean]</span> 0 modified files</span>
@@ -372,73 +452,87 @@ export function DiffViewer({ agent, onToast, onRequestDropWorktree }: DiffProps)
           </div>
         </div>
       ) : (
-      <div className="diff-split">
-        <div className="rfs-card">
-          <div className="rfs-card-head">
-            <h2 className="rfs-card-title">CHANGED FILES</h2>
+        <div className="diff-split">
+          <div className="rfs-card">
+            <div className="rfs-card-head">
+              <h2 className="rfs-card-title">CHANGED FILES</h2>
+              <span className="rfs-badge">
+                <span className="k">{files.length}</span>
+              </span>
+            </div>
+            <div>
+              {files.map((f) => (
+                <button
+                  key={f.path}
+                  type="button"
+                  className="rfs-nav-btn"
+                  aria-current={f.path === current.path ? "page" : undefined}
+                  style={{ borderRadius: 0, borderBottom: "1px solid var(--rfs-line)", justifyContent: "space-between", fontFamily: "var(--rfs-font-mono)", fontSize: 12 }}
+                  onClick={() => setSelectedPath(f.path)}
+                >
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={f.path}>
+                    {f.path}
+                  </span>
+                  <span className="t-ok" style={{ flexShrink: 0 }}>+{f.additions} -{f.deletions}</span>
+                </button>
+              ))}
+            </div>
           </div>
-          <div>
-            {Object.entries(SAMPLE_DIFFS).map(([k, f]) => (
-              <button
-                key={k}
-                type="button"
-                className="rfs-nav-btn"
-                aria-current={k === fileKey ? "page" : undefined}
-                style={{ borderRadius: 0, borderBottom: "1px solid var(--rfs-line)", justifyContent: "space-between", fontFamily: "var(--rfs-font-mono)", fontSize: 12 }}
-                onClick={() => setFileKey(k)}
-              >
-                <span>{f.name}</span>
-                <span className="t-ok">{f.stats}</span>
-              </button>
-            ))}
-          </div>
-        </div>
 
-        <div className="rfs-card">
-          <div className="rfs-card-head">
-            <span className="mono">{current.name}</span>
-            <span className="rfs-badge b-steel">
-              <span className="k">[rust]</span> UTF-8
-            </span>
-          </div>
-          <div style={{ overflowX: "auto" }}>
-            <table className="diff-table">
-              <tbody>
-                {current.rows.map((r, i) => {
-                  if (r.type === "hunk") {
+          <div className="rfs-card">
+            <div className="rfs-card-head">
+              <span className="mono" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={current.path}>
+                {current.previousPath ? `${current.previousPath} -> ${current.path}` : current.path}
+              </span>
+              <div className="row">
+                {current.sourceKind && (
+                  <span className="rfs-badge">
+                    <span className="k">[{current.sourceKind}]</span>
+                  </span>
+                )}
+                <span className="rfs-badge b-steel">
+                  <span className="k">{detectLangTag(current.path)}</span> +{current.additions} -{current.deletions}
+                </span>
+              </div>
+            </div>
+            <div style={{ overflowX: "auto" }}>
+              <table className="diff-table">
+                <tbody>
+                  {current.rows.map((r, i) => {
+                    if (r.type === "hunk") {
+                      return (
+                        <tr key={i}>
+                          <td colSpan={split ? 4 : 3} className="diff-hunk">
+                            {r.text}
+                          </td>
+                        </tr>
+                      );
+                    }
+                    if (!split) {
+                      const cls = r.type === "add" ? "diff-add" : r.type === "del" ? "diff-del" : "";
+                      const pfx = r.type === "add" ? "+" : r.type === "del" ? "-" : " ";
+                      return (
+                        <tr key={i} className={cls}>
+                          <td className="diff-ln">{r.l ?? ""}</td>
+                          <td className="diff-ln">{r.r ?? ""}</td>
+                          <td>{`${pfx} ${r.type === "del" ? r.old : r.neu}`}</td>
+                        </tr>
+                      );
+                    }
                     return (
                       <tr key={i}>
-                        <td colSpan={split ? 4 : 3} className="diff-hunk">
-                          {r.text}
-                        </td>
+                        <td className={`diff-ln ${r.type === "del" ? "diff-del" : ""}`}>{r.l ?? ""}</td>
+                        <td className={r.type === "del" ? "diff-del" : ""} style={{ width: "46%" }}>{r.old ?? ""}</td>
+                        <td className={`diff-ln ${r.type === "add" ? "diff-add" : ""}`}>{r.r ?? ""}</td>
+                        <td className={r.type === "add" ? "diff-add" : ""} style={{ width: "46%" }}>{r.neu ?? ""}</td>
                       </tr>
                     );
-                  }
-                  if (!split) {
-                    const cls = r.type === "add" ? "diff-add" : r.type === "del" ? "diff-del" : "";
-                    const pfx = r.type === "add" ? "+" : r.type === "del" ? "-" : " ";
-                    return (
-                      <tr key={i} className={cls}>
-                        <td className="diff-ln">{r.l ?? ""}</td>
-                        <td className="diff-ln">{r.r ?? ""}</td>
-                        <td>{`${pfx} ${r.type === "del" ? r.old : r.neu}`}</td>
-                      </tr>
-                    );
-                  }
-                  return (
-                    <tr key={i}>
-                      <td className={`diff-ln ${r.type === "del" ? "diff-del" : ""}`}>{r.l ?? ""}</td>
-                      <td className={r.type === "del" ? "diff-del" : ""} style={{ width: "46%" }}>{r.old ?? ""}</td>
-                      <td className={`diff-ln ${r.type === "add" ? "diff-add" : ""}`}>{r.r ?? ""}</td>
-                      <td className={r.type === "add" ? "diff-add" : ""} style={{ width: "46%" }}>{r.neu ?? ""}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
-      </div>
       )}
     </div>
   );
