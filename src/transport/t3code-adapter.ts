@@ -3,10 +3,12 @@ import type {
   AgentAppearance,
   AgentState,
   ApprovalGate,
+  Checkpoint,
   FloorAgent,
   HairStyle,
   PermissionMode,
   StageTransport,
+  ThreadTurn,
   TransportEvent,
   TurnAttachment
 } from "./types";
@@ -83,6 +85,90 @@ export interface T3UsageSummaryPayload {
     status?: string;
     rateLimited?: boolean;
   }>;
+}
+
+export interface T3ThreadMessage {
+  id: string;
+  threadId?: string;
+  runId?: string | null;
+  role?: "user" | "assistant" | "system" | string;
+  text?: string;
+  streaming?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface T3CheckpointFile {
+  path?: string;
+  kind?: string;
+  additions?: number;
+  deletions?: number;
+}
+
+export interface T3CheckpointItem {
+  id: string;
+  threadId?: string;
+  scopeId?: string;
+  runId?: string | null;
+  ordinalWithinScope?: number;
+  appRunOrdinal?: number | null;
+  ref?: string;
+  status?: "ready" | "missing" | "error" | "stale" | string;
+  files?: T3CheckpointFile[];
+  filesTotal?: { count?: number; additions?: number; deletions?: number };
+  capturedAt?: string;
+}
+
+export interface T3TurnItem {
+  id: string;
+  type: string;
+  threadId?: string;
+  runId?: string | null;
+  ordinal?: number;
+  status?: string;
+  title?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  updatedAt?: string;
+  messageId?: string;
+  text?: string;
+  streaming?: boolean;
+  markdown?: string;
+  explanation?: string;
+  steps?: Array<{ id?: string; text?: string; status?: string }>;
+  fileName?: string;
+  additions?: number;
+  deletions?: number;
+  diffStr?: string;
+  oldStr?: string;
+  newStr?: string;
+  changes?: Array<{ operation?: string; path?: string; oldPath?: string }>;
+  input?: string;
+  output?: string;
+  exitCode?: number;
+  outputIndicatesFailure?: boolean;
+  pattern?: string;
+  patterns?: string[];
+  results?: Array<{ fileName?: string; line?: number; preview?: string; title?: string; url?: string; snippet?: string }>;
+  message?: string;
+  level?: string;
+  failure?: { message?: string; code?: string; class?: string } | string;
+}
+
+export interface T3VisibleTurnItem {
+  position?: number;
+  visibility?: string;
+  sourceThreadId?: string;
+  sourceItemId?: string;
+  item?: T3TurnItem;
+}
+
+export interface T3ThreadProjection {
+  messages?: T3ThreadMessage[];
+  turnItems?: T3TurnItem[];
+  visibleTurnItems?: T3VisibleTurnItem[];
+  checkpoints?: T3CheckpointItem[];
+  updatedAt?: string;
 }
 
 export type EffectRpcClientFrame =
@@ -522,6 +608,328 @@ export function mapUsageSummaryToQuotas(
   return out;
 }
 
+function formatClockTime(iso?: string | null): string {
+  if (!iso) return new Date().toTimeString().slice(0, 8);
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso).slice(11, 19) || new Date().toTimeString().slice(0, 8);
+  return d.toTimeString().slice(0, 8);
+}
+
+function trimToolBody(raw: string, maxLen = 1400): string {
+  const clean = raw.trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen)}\n... (${clean.length - maxLen} chars truncated)`;
+}
+
+/** Map a T3 Code Orchestration V2 thread projection (`MX`) into Stage-Floor timeline turns & git checkpoints. */
+export function mapT3ThreadProjectionToTimeline(
+  threadId: string,
+  projection: T3ThreadProjection
+): { turns: ThreadTurn[]; checkpoints: Checkpoint[] } {
+  // 1. Checkpoints (ordered oldest -> newest, marking latest ready checkpoint as [head])
+  const rawCheckpoints = [...(projection.checkpoints ?? [])]
+    .filter((c) => c && typeof c.id === "string" && c.status !== "missing")
+    .sort((a, b) => {
+      const oa = a.ordinalWithinScope ?? Number.MAX_SAFE_INTEGER;
+      const ob = b.ordinalWithinScope ?? Number.MAX_SAFE_INTEGER;
+      if (oa !== ob) return oa - ob;
+      return String(a.capturedAt ?? "").localeCompare(String(b.capturedAt ?? ""));
+    });
+
+  let headIdx = -1;
+  for (let i = rawCheckpoints.length - 1; i >= 0; i--) {
+    if (rawCheckpoints[i].status === "ready" || !rawCheckpoints[i].status) {
+      headIdx = i;
+      break;
+    }
+  }
+
+  const checkpoints: Checkpoint[] = rawCheckpoints.map((c, idx) => {
+    const files = c.files ?? [];
+    const fileCount = c.filesTotal?.count ?? files.length;
+    const adds = c.filesTotal?.additions ?? files.reduce((s, f) => s + (f.additions ?? 0), 0);
+    const dels = c.filesTotal?.deletions ?? files.reduce((s, f) => s + (f.deletions ?? 0), 0);
+    const samplePaths = files
+      .slice(0, 2)
+      .map((f) => String(f.path ?? "").split(/[\\/]/).pop())
+      .filter(Boolean);
+    const summary =
+      samplePaths.length > 0
+        ? `Snapshot: ${samplePaths.join(", ")}${fileCount > samplePaths.length ? ` +${fileCount - samplePaths.length} more` : ""}`
+        : c.ref
+          ? `Checkpoint ${String(c.ref).slice(0, 12)}`
+          : `Git checkpoint #${idx + 1}`;
+    const stats =
+      fileCount > 0 || adds > 0 || dels > 0
+        ? `${fileCount} file${fileCount === 1 ? "" : "s"} · +${adds} -${dels}`
+        : c.status && c.status !== "ready"
+          ? `status: ${c.status}`
+          : "clean snapshot";
+    return {
+      id: c.id,
+      num: typeof c.ordinalWithinScope === "number" ? c.ordinalWithinScope + 1 : idx + 1,
+      agentId: threadId,
+      scopeId: c.scopeId ?? "thread",
+      time: formatClockTime(c.capturedAt),
+      summary,
+      stats,
+      isHead: idx === headIdx
+    };
+  });
+
+  // 2. Timeline turns from visibleTurnItems / turnItems + messages fallback
+  const unwrappedVisible: T3TurnItem[] = Array.isArray(projection.visibleTurnItems) && projection.visibleTurnItems.length > 0
+    ? [...projection.visibleTurnItems]
+        .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+        .map((v) => v?.item)
+        .filter((item): item is T3TurnItem => Boolean(item && typeof item.id === "string"))
+    : [];
+
+  const rawTurnItems = (projection.turnItems ?? []).filter(
+    (item): item is T3TurnItem => Boolean(item && typeof item.id === "string")
+  );
+  const hasExplicitOrdinals = rawTurnItems.some((item) => typeof item.ordinal === "number");
+  const orderedItems: T3TurnItem[] =
+    unwrappedVisible.length > 0
+      ? unwrappedVisible
+      : hasExplicitOrdinals
+        ? [...rawTurnItems].sort((a, b) => {
+            const oa = a.ordinal ?? Number.MAX_SAFE_INTEGER;
+            const ob = b.ordinal ?? Number.MAX_SAFE_INTEGER;
+            return oa - ob;
+          })
+        : rawTurnItems;
+
+  const turns: ThreadTurn[] = [];
+  const representedMessageIds = new Set<string>();
+  const agentTurnByRun = new Map<string, ThreadTurn>();
+  let lastAgentTurn: ThreadTurn | null = null;
+
+  const ensureAgentTurn = (item: T3TurnItem): ThreadTurn => {
+    const runKey = item.runId ? `run:${item.runId}` : null;
+    if (runKey && agentTurnByRun.has(runKey)) {
+      const existing = agentTurnByRun.get(runKey)!;
+      lastAgentTurn = existing;
+      return existing;
+    }
+    if (!runKey && lastAgentTurn && turns[turns.length - 1] === lastAgentTurn) {
+      return lastAgentTurn;
+    }
+    const created: ThreadTurn = {
+      id: item.messageId || (item.runId ? `turn-${item.runId}` : `turn-${item.id}`),
+      agentId: threadId,
+      role: "agent",
+      timestamp: formatClockTime(item.startedAt ?? item.completedAt ?? item.updatedAt),
+      text: "",
+      tools: []
+    };
+    turns.push(created);
+    if (runKey) agentTurnByRun.set(runKey, created);
+    lastAgentTurn = created;
+    return created;
+  };
+
+  for (const item of orderedItems) {
+    if (item.type === "user_message") {
+      const text = (item.text ?? "").trim();
+      if (!text) continue;
+      const msgId = item.messageId || item.id;
+      representedMessageIds.add(msgId);
+      turns.push({
+        id: msgId,
+        agentId: threadId,
+        role: "operator",
+        timestamp: formatClockTime(item.startedAt ?? item.updatedAt),
+        text
+      });
+      lastAgentTurn = null;
+      continue;
+    }
+
+    if (item.type === "assistant_message") {
+      const text = (item.text ?? "").trim();
+      const msgId = item.messageId || item.id;
+      representedMessageIds.add(msgId);
+      if (!text && !item.streaming) continue;
+      const target = ensureAgentTurn(item);
+      target.text = target.text ? `${target.text}\n\n${text}` : text;
+      if (item.streaming) target.streaming = true;
+      continue;
+    }
+
+    if (item.type === "reasoning") {
+      const thought = (item.text ?? "").trim();
+      if (!thought && !item.streaming) continue;
+      const target = ensureAgentTurn(item);
+      target.thinking = target.thinking ? `${target.thinking}\n\n${thought}` : thought || "reasoning...";
+      if (item.streaming) target.streaming = true;
+      continue;
+    }
+
+    if (item.type === "command_execution") {
+      const cmd = (item.input ?? item.title ?? "").trim();
+      if (!cmd) continue;
+      const target = ensureAgentTurn(item);
+      const summary =
+        typeof item.exitCode === "number"
+          ? `exit ${item.exitCode}`
+          : item.outputIndicatesFailure
+            ? "failed"
+            : item.status ?? "running";
+      const body = item.output?.trim() ? trimToolBody(item.output) : `$ ${cmd}`;
+      target.tools = target.tools ?? [];
+      target.tools.push({
+        kind: "bash",
+        label: cmd.length > 68 ? `${cmd.slice(0, 68)}...` : cmd,
+        summary,
+        body,
+        runnable: cmd
+      });
+      if (item.status === "running" || item.status === "pending") target.streaming = true;
+      continue;
+    }
+
+    if (item.type === "file_change") {
+      const fname = item.fileName || item.changes?.[0]?.path || item.title || "file";
+      const target = ensureAgentTurn(item);
+      const addDel =
+        typeof item.additions === "number" || typeof item.deletions === "number"
+          ? `+${item.additions ?? 0} -${item.deletions ?? 0}`
+          : item.status ?? "edited";
+      const diffBody =
+        item.diffStr?.trim() ||
+        (item.changes && item.changes.length > 0
+          ? item.changes.map((ch) => `${ch.operation ?? "edit"} ${ch.path ?? ""}`).join("\n")
+          : item.newStr?.trim() || fname);
+      target.tools = target.tools ?? [];
+      target.tools.push({
+        kind: "edit",
+        label: fname,
+        summary: addDel,
+        body: trimToolBody(diffBody)
+      });
+      continue;
+    }
+
+    if (item.type === "file_search" || item.type === "web_search") {
+      const target = ensureAgentTurn(item);
+      const queryLabel =
+        item.type === "file_search"
+          ? `search ${item.pattern ?? item.title ?? ""}`.trim()
+          : `web ${(item.patterns ?? []).join(", ") || item.title || ""}`.trim();
+      const hits = item.results ?? [];
+      const body =
+        hits.length > 0
+          ? hits
+              .slice(0, 12)
+              .map((r) =>
+                r.fileName
+                  ? `${r.fileName}${r.line ? `:${r.line}` : ""}${r.preview ? ` — ${r.preview.trim()}` : ""}`
+                  : `${r.title ?? r.url ?? "result"}${r.snippet ? ` — ${r.snippet.trim()}` : ""}`
+              )
+              .join("\n")
+          : queryLabel;
+      target.tools = target.tools ?? [];
+      target.tools.push({
+        kind: "read",
+        label: queryLabel.slice(0, 68),
+        summary: `${hits.length} hit${hits.length === 1 ? "" : "s"}`,
+        body: trimToolBody(body)
+      });
+      continue;
+    }
+
+    if (item.type === "proposed_plan" && item.markdown?.trim()) {
+      const target = ensureAgentTurn(item);
+      target.tools = target.tools ?? [];
+      target.tools.push({
+        kind: "edit",
+        label: "proposed_plan",
+        summary: item.status ?? "plan",
+        body: trimToolBody(item.markdown, 2000)
+      });
+      continue;
+    }
+
+    if (item.type === "todo_list" && Array.isArray(item.steps) && item.steps.length > 0) {
+      const target = ensureAgentTurn(item);
+      const done = item.steps.filter((s) => s.status === "completed").length;
+      const body = item.steps
+        .map((s) => `[${s.status === "completed" ? "x" : s.status === "running" ? ">" : " "}] ${s.text ?? ""}`)
+        .join("\n");
+      target.tools = target.tools ?? [];
+      target.tools.push({
+        kind: "read",
+        label: "todo_list",
+        summary: `${done}/${item.steps.length} done`,
+        body: trimToolBody(body)
+      });
+      continue;
+    }
+
+    if (item.type === "error") {
+      const errMsg =
+        typeof item.failure === "string"
+          ? item.failure
+          : item.failure?.message || item.message || "Agent turn error";
+      const target = ensureAgentTurn(item);
+      target.tools = target.tools ?? [];
+      target.tools.push({
+        kind: "bash",
+        label: "error",
+        summary: typeof item.failure === "object" && item.failure?.code ? item.failure.code : "failed",
+        body: trimToolBody(errMsg)
+      });
+      continue;
+    }
+
+    if (item.type === "system_notice" && item.message?.trim()) {
+      const target = ensureAgentTurn(item);
+      target.tools = target.tools ?? [];
+      target.tools.push({
+        kind: "read",
+        label: "system_notice",
+        summary: item.level ?? "info",
+        body: trimToolBody(item.message)
+      });
+    }
+  }
+
+  // Fallback / supplement from projection.messages for any messages not represented in turnItems
+  const rawMessages = [...(projection.messages ?? [])]
+    .filter((m) => m && typeof m.id === "string" && !representedMessageIds.has(m.id))
+    .sort((a, b) => String(a.createdAt ?? a.updatedAt ?? "").localeCompare(String(b.createdAt ?? b.updatedAt ?? "")));
+
+  for (const m of rawMessages) {
+    const text = (m.text ?? "").trim();
+    if (!text && !m.streaming) continue;
+    const role: "operator" | "agent" = m.role === "user" ? "operator" : "agent";
+    if (role === "agent" && m.runId && agentTurnByRun.has(`run:${m.runId}`)) {
+      const existing = agentTurnByRun.get(`run:${m.runId}`)!;
+      if (!existing.text) existing.text = text;
+      if (m.streaming) existing.streaming = true;
+      continue;
+    }
+    turns.push({
+      id: m.id,
+      agentId: threadId,
+      role,
+      timestamp: formatClockTime(m.createdAt ?? m.updatedAt),
+      text,
+      streaming: Boolean(m.streaming) || undefined
+    });
+  }
+
+  // Strip empty tools arrays for clean rendering
+  for (const t of turns) {
+    if (t.tools && t.tools.length === 0) {
+      delete t.tools;
+    }
+  }
+
+  return { turns, checkpoints };
+}
+
 /* --------------------------------------------------------------------------
    ISOLATED T3CODE EFFECT-RPC WEBSOCKET TRANSPORT
    -------------------------------------------------------------------------- */
@@ -550,6 +958,17 @@ export class T3CodeTransport implements StageTransport {
   // Live Effect-RPC request & stream registries
   private pendingTags = new Map<string, string>();
   private shellStreamId: string | null = null;
+  private desiredThreadId: string | null = null;
+  private activeThreadStreamId: string | null = null;
+  private activeThreadId: string | null = null;
+  private threadMirror: {
+    threadId: string;
+    messages: Map<string, T3ThreadMessage>;
+    turnItems: Map<string, T3TurnItem>;
+    itemOrder: string[];
+    checkpoints: Map<string, T3CheckpointItem>;
+  } | null = null;
+  private checkpointScopes = new Map<string, string>(); // checkpointId -> scopeId
   private terminalStreams = new Map<string, string>(); // requestId -> threadId
   private attachedThreadIds = new Set<string>();
 
@@ -572,6 +991,8 @@ export class T3CodeTransport implements StageTransport {
     const prev = this.ws;
     this.ws = null;
     this.shellStreamId = null;
+    this.activeThreadStreamId = null;
+    this.activeThreadId = null;
     this.terminalStreams.clear();
     this.attachedThreadIds.clear();
     this.pendingTags.clear();
@@ -659,6 +1080,10 @@ export class T3CodeTransport implements StageTransport {
           // Fetch server configuration & live provider usage summary
           this.sendRpc("server.getConfig", {});
           this.sendRpc("server.getUsageSummary", {});
+          // Resume live thread stream if operator is currently viewing a thread
+          if (this.desiredThreadId) {
+            this.openThreadStream(this.desiredThreadId);
+          }
           doneResolve();
         };
 
@@ -683,6 +1108,8 @@ export class T3CodeTransport implements StageTransport {
           window.clearTimeout(timeout);
           this.ws = null;
           this.shellStreamId = null;
+          this.activeThreadStreamId = null;
+          this.activeThreadId = null;
           this.terminalStreams.clear();
           this.attachedThreadIds.clear();
           if (!this.manualClose) {
@@ -704,9 +1131,16 @@ export class T3CodeTransport implements StageTransport {
 
   disconnect(): void {
     this.manualClose = true;
+    this.desiredThreadId = null;
+    this.threadMirror = null;
     this.clearReconnect();
-    if (this.ws && this.ws.readyState === WebSocket.OPEN && this.shellStreamId) {
-      this.sendRaw(encodeRpcInterrupt(this.shellStreamId));
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      if (this.activeThreadStreamId) {
+        this.sendRaw(encodeRpcInterrupt(this.activeThreadStreamId));
+      }
+      if (this.shellStreamId) {
+        this.sendRaw(encodeRpcInterrupt(this.shellStreamId));
+      }
     }
     this.closeCurrentSocket();
     this.emit({ type: "status", status: "disconnected", detail: "Disconnected by operator" });
@@ -854,6 +1288,114 @@ export class T3CodeTransport implements StageTransport {
     }
   }
 
+  private openThreadStream(threadId: string) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (this.activeThreadStreamId) {
+      this.sendRaw(encodeRpcInterrupt(this.activeThreadStreamId));
+      this.activeThreadStreamId = null;
+      this.activeThreadId = null;
+    }
+    const reqId = this.sendRpc("orchestration.subscribeThread", { threadId });
+    if (reqId) {
+      this.activeThreadStreamId = reqId;
+      this.activeThreadId = threadId;
+    }
+  }
+
+  private emitHydratedThreadMirror() {
+    const mirror = this.threadMirror;
+    if (!mirror) return;
+    const orderedItems: T3TurnItem[] = [];
+    for (const id of mirror.itemOrder) {
+      const it = mirror.turnItems.get(id);
+      if (it) orderedItems.push(it);
+    }
+    const { turns, checkpoints } = mapT3ThreadProjectionToTimeline(mirror.threadId, {
+      messages: [...mirror.messages.values()],
+      turnItems: orderedItems,
+      checkpoints: [...mirror.checkpoints.values()]
+    });
+    for (const c of checkpoints) {
+      if (c.scopeId) this.checkpointScopes.set(c.id, c.scopeId);
+    }
+    this.emit({
+      type: "thread_hydrated",
+      agentId: mirror.threadId,
+      turns,
+      checkpoints
+    });
+  }
+
+  private handleThreadStreamItem(threadId: string, item: Record<string, unknown>) {
+    const kind = String(item.kind ?? "");
+    if (kind === "snapshot" && item.projection && typeof item.projection === "object") {
+      const proj = item.projection as T3ThreadProjection;
+      const messages = new Map<string, T3ThreadMessage>();
+      for (const m of proj.messages ?? []) {
+        if (m?.id) messages.set(m.id, m);
+      }
+      const turnItems = new Map<string, T3TurnItem>();
+      const itemOrder: string[] = [];
+      const sourceItems: T3TurnItem[] =
+        Array.isArray(proj.visibleTurnItems) && proj.visibleTurnItems.length > 0
+          ? [...proj.visibleTurnItems]
+              .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+              .map((v) => v?.item)
+              .filter((x): x is T3TurnItem => Boolean(x && typeof x.id === "string"))
+          : [...(proj.turnItems ?? [])].filter((x): x is T3TurnItem => Boolean(x && typeof x.id === "string"));
+
+      for (const it of sourceItems) {
+        if (!turnItems.has(it.id)) itemOrder.push(it.id);
+        turnItems.set(it.id, it);
+      }
+
+      const checkpoints = new Map<string, T3CheckpointItem>();
+      for (const c of proj.checkpoints ?? []) {
+        if (c?.id) checkpoints.set(c.id, c);
+      }
+
+      this.threadMirror = { threadId, messages, turnItems, itemOrder, checkpoints };
+      this.emitHydratedThreadMirror();
+      return;
+    }
+
+    if (kind === "event" && item.event && typeof item.event === "object") {
+      const ev = item.event as { type?: string; payload?: unknown };
+      const evType = String(ev.type ?? "");
+      if (!this.threadMirror || this.threadMirror.threadId !== threadId) {
+        this.threadMirror = {
+          threadId,
+          messages: new Map(),
+          turnItems: new Map(),
+          itemOrder: [],
+          checkpoints: new Map()
+        };
+      }
+      if (evType === "message.updated" && ev.payload && typeof ev.payload === "object") {
+        const msg = ev.payload as T3ThreadMessage;
+        if (msg.id) {
+          this.threadMirror.messages.set(msg.id, msg);
+          this.emitHydratedThreadMirror();
+        }
+      } else if (evType === "turn-item.updated" && ev.payload && typeof ev.payload === "object") {
+        const ti = ev.payload as T3TurnItem;
+        if (ti.id) {
+          if (!this.threadMirror.turnItems.has(ti.id)) {
+            this.threadMirror.itemOrder.push(ti.id);
+          }
+          this.threadMirror.turnItems.set(ti.id, ti);
+          this.emitHydratedThreadMirror();
+        }
+      } else if (evType === "checkpoint.captured" && ev.payload && typeof ev.payload === "object") {
+        const cp = ev.payload as T3CheckpointItem;
+        if (cp.id) {
+          this.threadMirror.checkpoints.set(cp.id, cp);
+          this.emitHydratedThreadMirror();
+        }
+      }
+    }
+  }
+
   private handleTerminalStreamItem(threadId: string, item: unknown) {
     if (typeof item === "string") {
       this.emit({ type: "pty_chunk", agentId: threadId, chunk: item });
@@ -893,6 +1435,13 @@ export class T3CodeTransport implements StageTransport {
         for (const val of values) {
           if (val && typeof val === "object") {
             this.handleShellStreamItem(val as Record<string, unknown>);
+          }
+        }
+      } else if (requestId === this.activeThreadStreamId && this.activeThreadId) {
+        const tid = this.activeThreadId;
+        for (const val of values) {
+          if (val && typeof val === "object") {
+            this.handleThreadStreamItem(tid, val as Record<string, unknown>);
           }
         }
       } else if (this.terminalStreams.has(requestId)) {
@@ -980,6 +1529,28 @@ export class T3CodeTransport implements StageTransport {
     }
   }
 
+  subscribeThread(agentId: string): void {
+    if (!agentId) {
+      this.unsubscribeThread();
+      return;
+    }
+    this.desiredThreadId = agentId;
+    if (this.activeThreadId === agentId && this.activeThreadStreamId) return;
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.openThreadStream(agentId);
+    }
+  }
+
+  unsubscribeThread(): void {
+    this.desiredThreadId = null;
+    this.threadMirror = null;
+    if (this.activeThreadStreamId && this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.sendRaw(encodeRpcInterrupt(this.activeThreadStreamId));
+    }
+    this.activeThreadStreamId = null;
+    this.activeThreadId = null;
+  }
+
   attachTerminal(agentId: string): void {
     if (!agentId || this.attachedThreadIds.has(agentId)) return;
     const reqId = this.sendRpc("terminal.attach", {
@@ -1058,11 +1629,12 @@ export class T3CodeTransport implements StageTransport {
   }
 
   async rollbackCheckpoint(agentId: string, checkpointId: string): Promise<boolean> {
+    const scopeId = this.checkpointScopes.get(checkpointId) ?? "thread";
     const reqId = this.sendRpc("orchestration.dispatchCommand", {
       type: "checkpoint.rollback",
       commandId: makeCommandId("cmd-rb"),
       threadId: agentId,
-      scopeId: "thread",
+      scopeId,
       checkpointId,
       restoreFiles: true
     });

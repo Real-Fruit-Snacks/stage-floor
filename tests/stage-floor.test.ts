@@ -48,6 +48,7 @@ import {
   exchangePairingCredentialForBearer,
   extractPairingInput,
   formatShortAgentId,
+  mapT3ThreadProjectionToTimeline,
   mapT3ThreadToFloorAgent,
   mapUsageSummaryToQuotas,
   probeT3Server,
@@ -497,6 +498,187 @@ test("T3CodeTransport speaks Effect-RPC v2, exchanges bearer for wsTicket, hydra
     });
     assert.ok(events.some((e) => e.type === "pty_chunk" && e.agentId === "th-1" && e.chunk.includes("test result: ok.")));
     assert.ok(ws1.sent.some((s) => JSON.parse(s)._tag === "Ack"));
+
+    // subscribeThread opens orchestration.subscribeThread, hydrates snapshot turns & checkpoints, streams live events, and Interrupts on switch/unsubscribe
+    ws1.sent.length = 0;
+    events.length = 0;
+    tr.subscribeThread("th-1");
+    const thReq = JSON.parse(ws1.sent[0]) as { id: string; tag: string; payload: { threadId: string } };
+    assert.equal(thReq.tag, "orchestration.subscribeThread");
+    assert.equal(thReq.payload.threadId, "th-1");
+    ws1.sent.length = 0;
+    ws1.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: thReq.id,
+        values: [
+          {
+            kind: "snapshot",
+            snapshotSequence: 4,
+            projection: {
+              visibleTurnItems: [
+                {
+                  position: 0,
+                  item: {
+                    id: "ti-1",
+                    type: "user_message",
+                    messageId: "m-1",
+                    text: "Inspect PKCE verifier bounds",
+                    startedAt: "2026-12-06T14:20:00Z"
+                  }
+                },
+                {
+                  position: 1,
+                  item: {
+                    id: "ti-2",
+                    type: "reasoning",
+                    runId: "run-1",
+                    text: "Checking RFC 7636 verifier length 43..128",
+                    startedAt: "2026-12-06T14:20:02Z"
+                  }
+                },
+                {
+                  position: 2,
+                  item: {
+                    id: "ti-3",
+                    type: "command_execution",
+                    runId: "run-1",
+                    input: "cargo test pkce",
+                    output: "test result: ok. 4 passed",
+                    exitCode: 0
+                  }
+                },
+                {
+                  position: 3,
+                  item: {
+                    id: "ti-4",
+                    type: "file_change",
+                    runId: "run-1",
+                    fileName: "src/auth/pkce.rs",
+                    additions: 12,
+                    deletions: 2,
+                    diffStr: "+ if !(43..=128).contains(&v.len())"
+                  }
+                },
+                {
+                  position: 4,
+                  item: {
+                    id: "ti-5",
+                    type: "assistant_message",
+                    runId: "run-1",
+                    messageId: "m-2",
+                    text: "Enforced 43..128 RFC 7636 length bounds and verified with cargo test.",
+                    streaming: false
+                  }
+                }
+              ],
+              checkpoints: [
+                {
+                  id: "cp-1",
+                  scopeId: "scope-worktree-1",
+                  ordinalWithinScope: 0,
+                  status: "ready",
+                  files: [{ path: "src/auth/pkce.rs", additions: 12, deletions: 2 }],
+                  filesTotal: { count: 1, additions: 12, deletions: 2 },
+                  capturedAt: "2026-12-06T14:20:10Z"
+                }
+              ]
+            }
+          }
+        ]
+      })
+    });
+    assert.ok(ws1.sent.some((s) => JSON.parse(s)._tag === "Ack" && JSON.parse(s).requestId === thReq.id));
+    const hydrated = events.find((e) => e.type === "thread_hydrated");
+    assert.ok(hydrated && hydrated.type === "thread_hydrated");
+    assert.equal(hydrated.agentId, "th-1");
+    assert.equal(hydrated.turns.length, 2);
+    assert.equal(hydrated.turns[0].role, "operator");
+    assert.equal(hydrated.turns[1].role, "agent");
+    assert.match(hydrated.turns[1].thinking ?? "", /RFC 7636/);
+    assert.equal(hydrated.turns[1].tools?.length, 2);
+    assert.equal(hydrated.turns[1].tools?.[0].kind, "bash");
+    assert.equal(hydrated.turns[1].tools?.[1].kind, "edit");
+    assert.equal(hydrated.checkpoints.length, 1);
+    assert.equal(hydrated.checkpoints[0].isHead, true);
+    assert.equal(hydrated.checkpoints[0].scopeId, "scope-worktree-1");
+
+    // Live streaming event updates turn in place and checkpoint.captured appends a new head checkpoint
+    events.length = 0;
+    ws1.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: thReq.id,
+        values: [
+          {
+            kind: "event",
+            sequence: 5,
+            event: {
+              type: "turn-item.updated",
+              payload: {
+                id: "ti-6",
+                type: "assistant_message",
+                runId: "run-2",
+                messageId: "m-3",
+                text: "Streaming follow-up...",
+                streaming: true,
+                updatedAt: "2026-12-06T14:21:00Z"
+              }
+            }
+          },
+          {
+            kind: "event",
+            sequence: 6,
+            event: {
+              type: "checkpoint.captured",
+              payload: {
+                id: "cp-2",
+                scopeId: "scope-worktree-1",
+                ordinalWithinScope: 1,
+                status: "ready",
+                files: [{ path: "tests/pkce_test.rs", additions: 24, deletions: 0 }],
+                filesTotal: { count: 1, additions: 24, deletions: 0 },
+                capturedAt: "2026-12-06T14:21:05Z"
+              }
+            }
+          }
+        ]
+      })
+    });
+    const latestHydrated = [...events].reverse().find((e) => e.type === "thread_hydrated");
+    assert.ok(latestHydrated && latestHydrated.type === "thread_hydrated");
+    assert.equal(latestHydrated.turns.length, 3);
+    assert.equal(latestHydrated.turns[2].streaming, true);
+    assert.equal(latestHydrated.checkpoints.length, 2);
+    assert.equal(latestHydrated.checkpoints[0].isHead, false);
+    assert.equal(latestHydrated.checkpoints[1].isHead, true);
+
+    // rollbackCheckpoint uses the hydrated checkpoint's real scopeId
+    ws1.sent.length = 0;
+    assert.equal(await tr.rollbackCheckpoint("th-1", "cp-1"), true);
+    const rbFrame = JSON.parse(ws1.sent[0]) as { tag: string; payload: Record<string, unknown> };
+    assert.equal(rbFrame.payload.type, "checkpoint.rollback");
+    assert.equal(rbFrame.payload.scopeId, "scope-worktree-1");
+    assert.equal(rbFrame.payload.checkpointId, "cp-1");
+
+    // Switching threads sends Interrupt for the prior subscription before opening the new one
+    ws1.sent.length = 0;
+    tr.subscribeThread("th-2");
+    const switchFrames = ws1.sent.map((s) => JSON.parse(s) as { _tag: string; requestId?: string; tag?: string; payload?: { threadId?: string } });
+    assert.ok(switchFrames.some((f) => f._tag === "Interrupt" && f.requestId === thReq.id));
+    assert.ok(switchFrames.some((f) => f._tag === "Request" && f.tag === "orchestration.subscribeThread" && f.payload?.threadId === "th-2"));
+    tr.unsubscribeThread();
+
+    // Pure mapper messages-only fallback works when visibleTurnItems/turnItems are absent
+    const fallbackMapped = mapT3ThreadProjectionToTimeline("th-fallback", {
+      messages: [
+        { id: "um-1", role: "user", text: "Hello live thread", createdAt: "2026-12-06T15:00:00Z" },
+        { id: "am-1", role: "assistant", text: "Ready to assist", streaming: false, createdAt: "2026-12-06T15:00:02Z" }
+      ],
+      checkpoints: []
+    });
+    assert.equal(fallbackMapped.turns.length, 2);
+    assert.equal(fallbackMapped.checkpoints.length, 0);
 
     // Usage summary Exit -> usage_updated event
     events.length = 0;

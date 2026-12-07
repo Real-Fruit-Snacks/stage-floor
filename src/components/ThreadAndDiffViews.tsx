@@ -10,6 +10,7 @@ interface ThreadProps {
   turns: ThreadTurn[];
   checkpoints: Checkpoint[];
   pendingGates: ApprovalGate[];
+  isHydrating?: boolean;
   onSendTurn: (text: string, attachments?: TurnAttachment[]) => Promise<boolean> | boolean;
   onInterrupt: () => void;
   onRunInTerminal: (cmd: string) => void;
@@ -24,6 +25,7 @@ export function ThreadTimelineView({
   turns,
   checkpoints,
   pendingGates,
+  isHydrating = false,
   onSendTurn,
   onInterrupt,
   onRunInTerminal,
@@ -37,11 +39,12 @@ export function ThreadTimelineView({
   const [dragOver, setDragOver] = useState(false);
   const agentTurns = turns.filter((t) => t.agentId === agent.id);
   const agentCkpts = checkpoints.filter((c) => c.agentId === agent.id);
+  const hasCheckpoints = agentCkpts.length > 0;
   const activeGate = pendingGates.find((g) => g.agentId === agent.id && g.status === "pending");
 
   return (
     <div className="page-wrap">
-      <div className="thread-split">
+      <div className={hasCheckpoints ? "thread-split" : "thread-split is-single"}>
         <div style={{ display: "grid", gap: 12 }}>
           <div className="rfs-card">
             <div className="rfs-card-head">
@@ -70,7 +73,9 @@ export function ThreadTimelineView({
           {agentTurns.length === 0 ? (
             <div className="rfs-card">
               <div className="rfs-card-body mono mute">
-                [empty] 0 turns recorded for {agent.name} yet — send a turn below to start.
+                {isHydrating
+                  ? `[sync] Loading live thread history for ${agent.name}...`
+                  : `[empty] 0 turns recorded for ${agent.name} yet — send a turn below to start.`}
               </div>
             </div>
           ) : (
@@ -87,8 +92,13 @@ export function ThreadTimelineView({
                     <span className={`rfs-badge ${t.role === "operator" ? "b-steel" : "b-beacon"}`}>
                       <span className="k">[{t.role}]</span> {t.timestamp}
                     </span>
+                    {t.streaming && (
+                      <span className="rfs-badge b-beacon">
+                        <span className="k">[live]</span> streaming
+                      </span>
+                    )}
                   </div>
-                  <div style={{ whiteSpace: "pre-line" }}>{t.text}</div>
+                  {t.text && <div style={{ whiteSpace: "pre-line" }}>{t.text}</div>}
                   {t.attachments && t.attachments.length > 0 && (
                     <AttachmentTray attachments={t.attachments} />
                   )}
@@ -228,21 +238,17 @@ export function ThreadTimelineView({
           </form>
         </div>
 
-        {/* Durable Checkpoints Rail */}
-        <aside className="rfs-card">
-          <div className="rfs-card-head">
-            <h2 className="rfs-card-title">CHECKPOINTS</h2>
-            <span className="rfs-badge b-steel">
-              <span className="k">[git]</span> durable
-            </span>
-          </div>
-          <div className="rfs-card-body" style={{ display: "grid", gap: 8 }}>
-            {agentCkpts.length === 0 ? (
-              <div className="mono mute" style={{ fontSize: 12, padding: "12px 4px" }}>
-                No git checkpoints recorded yet for {agent.worktree}.
-              </div>
-            ) : (
-              agentCkpts.map((c) => (
+        {/* Durable Checkpoints Rail — only shown when checkpoints exist for this thread */}
+        {hasCheckpoints && (
+          <aside className="rfs-card">
+            <div className="rfs-card-head">
+              <h2 className="rfs-card-title">CHECKPOINTS</h2>
+              <span className="rfs-badge b-steel">
+                <span className="k">[git]</span> durable
+              </span>
+            </div>
+            <div className="rfs-card-body" style={{ display: "grid", gap: 8 }}>
+              {agentCkpts.map((c) => (
                 <div
                   key={c.id}
                   style={{
@@ -269,10 +275,10 @@ export function ThreadTimelineView({
                   <div className="mute" style={{ fontSize: 12 }}>{c.summary}</div>
                   <div className="mono mute" style={{ fontSize: 11 }}>{c.stats}</div>
                 </div>
-              ))
-            )}
-          </div>
-        </aside>
+              ))}
+            </div>
+          </aside>
+        )}
       </div>
     </div>
   );

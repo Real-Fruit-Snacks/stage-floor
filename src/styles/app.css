@@ -760,6 +760,7 @@
 .two-col > * { min-width: 0; max-width: 100%; }
 @media (max-width: 860px) { .two-col { grid-template-columns: 1fr; } }
 .thread-split { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(260px, 310px); gap: 14px; align-items: start; }
+.thread-split.is-single { grid-template-columns: minmax(0, 1fr); }
 .thread-split > * { min-width: 0; }
 .diff-split { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 12px; align-items: start; }
 .diff-split > * { min-width: 0; }

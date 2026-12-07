@@ -88,6 +88,7 @@ export interface ThreadTurn {
   role: "operator" | "agent";
   timestamp: string;
   text: string;
+  streaming?: boolean;
   attachments?: TurnAttachment[];
   thinking?: string;
   tools?: Array<{
@@ -103,6 +104,7 @@ export interface Checkpoint {
   id: string;
   num: number;
   agentId: string;
+  scopeId?: string;
   time: string;
   summary: string;
   stats: string;
@@ -190,6 +192,8 @@ export interface StageTransport {
   rollbackCheckpoint(agentId: string, checkpointId: string): Promise<boolean>;
   sendTerminalInput(agentId: string, data: string): Promise<boolean>;
   attachTerminal?(agentId: string): void;
+  subscribeThread?(agentId: string): void;
+  unsubscribeThread?(): void;
   requestUsageSummary?(): void;
   onEvent(listener: (ev: TransportEvent) => void): () => void;
 }
@@ -206,4 +210,6 @@ export type TransportEvent =
   | { type: "gate_added"; gate: ApprovalGate }
   | { type: "gate_resolved"; gateId: string; status: "approved" | "denied" }
   | { type: "turn_added"; turn: ThreadTurn }
+  | { type: "turn_upserted"; turn: ThreadTurn }
+  | { type: "thread_hydrated"; agentId: string; turns: ThreadTurn[]; checkpoints: Checkpoint[] }
   | { type: "toast"; message: string };

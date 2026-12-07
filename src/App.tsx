@@ -144,7 +144,8 @@ export default function App() {
   const [collapsedFloors, setCollapsedFloors] = useState<Record<string, boolean>>({});
   const [gates, setGates] = useState<ApprovalGate[]>(INITIAL_GATES);
   const [turns, setTurns] = useState<ThreadTurn[]>(INITIAL_TURNS);
-  const [checkpoints] = useState<Checkpoint[]>(INITIAL_CHECKPOINTS);
+  const [checkpoints, setCheckpoints] = useState<Checkpoint[]>(INITIAL_CHECKPOINTS);
+  const [hydratingThreadId, setHydratingThreadId] = useState<string | null>(null);
   const [providers, setProviders] = useState<ProviderQuota[]>(() => initialSaved?.providers ?? INITIAL_PROVIDERS);
   const [tiers, setTiers] = useState<RoleTier[]>(() => initialSaved?.tiers ?? INITIAL_TIERS);
   const [tasks, setTasks] = useState<KanbanTask[]>(() => initialSaved?.tasks ?? INITIAL_TASKS);
@@ -230,6 +231,9 @@ export default function App() {
         const merged = [updatedDirector, ...ev.agents];
         setAgents(merged);
         setGates(ev.gates);
+        const liveIds = new Set(ev.agents.map((a) => a.id));
+        setTurns((prev) => prev.filter((t) => t.agentId === "ORCH-01" || liveIds.has(t.agentId)));
+        setCheckpoints((prev) => prev.filter((c) => liveIds.has(c.agentId)));
         setSelectedId((prev) => (prev && merged.some((a) => a.id === prev) ? prev : null));
         setActiveRepo((prev) => (prev === "all" || liveRepos.includes(prev) ? prev : "all"));
         pushTicker(
@@ -310,6 +314,16 @@ export default function App() {
         }
       } else if (ev.type === "turn_added") {
         setTurns((prev) => [...prev, ev.turn]);
+      } else if (ev.type === "turn_upserted") {
+        setTurns((prev) =>
+          prev.some((t) => t.id === ev.turn.id)
+            ? prev.map((t) => (t.id === ev.turn.id ? ev.turn : t))
+            : [...prev, ev.turn]
+        );
+      } else if (ev.type === "thread_hydrated") {
+        setTurns((prev) => [...prev.filter((t) => t.agentId !== ev.agentId), ...ev.turns]);
+        setCheckpoints((prev) => [...prev.filter((c) => c.agentId !== ev.agentId), ...ev.checkpoints]);
+        setHydratingThreadId((cur) => (cur === ev.agentId ? null : cur));
       } else if (ev.type === "gate_added") {
         setGates((prev) => (prev.some((g) => g.id === ev.gate.id) ? prev : [ev.gate, ...prev]));
         setAgents((prev) =>
@@ -394,6 +408,9 @@ export default function App() {
     mock.connect("demo://local").catch(() => {});
     setAgents(INITIAL_AGENTS);
     setGates(INITIAL_GATES);
+    setTurns(INITIAL_TURNS);
+    setCheckpoints(INITIAL_CHECKPOINTS);
+    setHydratingThreadId(null);
     setProviders(INITIAL_PROVIDERS);
     setSelectedId(null);
     setActiveRepo("all");
@@ -466,6 +483,30 @@ export default function App() {
     () => (selectedId ? agents.find((a) => a.id === selectedId) : undefined) ?? agents[0],
     [agents, selectedId]
   );
+
+  // Automatically subscribe to live t3code thread history & streaming events when viewing Thread Timeline or Split turns
+  const inspectingThread = page === "thread" || (layout === "split" && splitTab === "turns");
+  const liveThreadTarget =
+    connStatus === "connected" &&
+    inspectingThread &&
+    selectedAgent &&
+    selectedAgent.id !== "ORCH-01" &&
+    selectedAgent.id !== "FRONT-01"
+      ? selectedAgent.id
+      : null;
+
+  useEffect(() => {
+    if (!liveThreadTarget) {
+      transportRef.current.unsubscribeThread?.();
+      setHydratingThreadId(null);
+      return;
+    }
+    setHydratingThreadId(liveThreadTarget);
+    transportRef.current.subscribeThread?.(liveThreadTarget);
+    return () => {
+      transportRef.current.unsubscribeThread?.();
+    };
+  }, [liveThreadTarget]);
   const pendingCount = useMemo(() => gates.filter((g) => g.status === "pending").length, [gates]);
 
   const handleResolveGate = async (gateId: string, decision: "approved" | "denied", always = false): Promise<boolean> => {
@@ -758,6 +799,8 @@ export default function App() {
     setAutomations(INITIAL_AUTOMATIONS);
     setGates(INITIAL_GATES);
     setTurns(INITIAL_TURNS);
+    setCheckpoints(INITIAL_CHECKPOINTS);
+    setHydratingThreadId(null);
     showToast("[ok] workspace reset to studio defaults");
   };
 
@@ -1412,6 +1455,7 @@ export default function App() {
                   turns={turns}
                   checkpoints={checkpoints}
                   pendingGates={gates}
+                  isHydrating={hydratingThreadId === selectedAgent.id}
                   onSendTurn={(text, attachments) => sendAgentTurn(selectedAgent.id, text, { stayOnPage: true, attachments })}
                   onToast={showToast}
                   onInterrupt={() => void transportRef.current.interruptTurn(selectedAgent.id)}
@@ -1839,7 +1883,11 @@ export default function App() {
                   return (
                     <div style={{ display: "grid", gap: 8, whiteSpace: "normal" }}>
                       {agentTurns.length === 0 ? (
-                        <div className="mute">No turns recorded yet for {selectedAgent.name} ({selectedAgent.worktree}).</div>
+                        <div className="mute">
+                          {hydratingThreadId === selectedAgent.id
+                            ? `[sync] Loading live thread history for ${selectedAgent.name}...`
+                            : `No turns recorded yet for ${selectedAgent.name} (${selectedAgent.worktree}).`}
+                        </div>
                       ) : (
                         agentTurns.map((t) => (
                           <div key={t.id} style={{ padding: "7px 9px", background: "var(--rfs-surface)", border: "1px solid var(--rfs-line)", borderRadius: 4 }}>
