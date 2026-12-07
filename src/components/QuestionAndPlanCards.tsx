@@ -260,7 +260,7 @@ export function ProposedPlanCard({ plan, onImplement, onRequestRevision }: PlanC
     <div className="t3-plan-card" role="region" aria-label="Proposed implementation plan">
       <div className="row" style={{ justifyContent: "space-between", gap: 8 }}>
         <span className="rfs-badge b-beacon">
-          <span className="k">[plan]</span> {plan.streaming ? "drafting plan..." : isImplemented ? "plan approved" : "proposed plan"}
+          <span className="k">[plan]</span> {plan.streaming ? "drafting plan..." : plan.status === "superseded" ? "plan superseded" : isImplemented ? "plan approved" : "proposed plan"}
         </span>
         <span className="mono mute" style={{ fontSize: 10 }}>{plan.planId}</span>
       </div>

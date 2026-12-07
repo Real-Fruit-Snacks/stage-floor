@@ -48,6 +48,13 @@ import {
   T3CodeTransport
 } from "./transport/t3code-adapter";
 import {
+  mergeQuestionOnAgentUpsert,
+  mergeQuestionsOnShellSnapshot,
+  mergeQuestionsOnThreadHydrated,
+  mergeQuestionUpdate,
+  syncTurnsForQuestionUpdate
+} from "./engine/question-sync";
+import {
   DEFAULT_CLI_CONFIGS,
   fetchHiveConfigs,
   fetchHiveSnapshot,
@@ -202,9 +209,6 @@ export default function App() {
   const [composerDrag, setComposerDrag] = useState(false);
   const [composerFocused, setComposerFocused] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
-  const [composerPerm, setComposerPerm] = useState<PermissionMode>(
-    () => initialSaved?.settings?.defaultPermissionMode ?? DEFAULT_SETTINGS.defaultPermissionMode
-  );
   const [composerWt, setComposerWt] = useState(() => initialSaved?.settings?.defaultWorktreeIsolated ?? true);
   const [splitTab, setSplitTab] = useState<"pty" | "turns" | "diff" | "inbox">("pty");
   const [splitFontPx, setSplitFontPx] = useState(12);
@@ -286,19 +290,7 @@ export default function App() {
         setAgents(merged);
         setGates(ev.gates);
         const liveIds = new Set(ev.agents.map((a) => a.id));
-        setQuestions((prev) => {
-          const retained = prev.filter((q) => liveIds.has(q.agentId));
-          const byId = new Map(retained.map((q) => [q.id, q]));
-          for (const sq of ev.questions ?? []) {
-            const existing = byId.get(sq.id);
-            if (!existing) {
-              byId.set(sq.id, sq);
-            } else if (existing.status === "pending" && (existing.questions[0]?.options.length ?? 0) === 0 && (sq.questions[0]?.options.length ?? 0) > 0) {
-              byId.set(sq.id, sq);
-            }
-          }
-          return [...byId.values()];
-        });
+        setQuestions((prev) => mergeQuestionsOnShellSnapshot(prev, liveIds, ev.questions ?? []));
         setTurns((prev) => prev.filter((t) => t.agentId === "ORCH-01" || liveIds.has(t.agentId)));
         setCheckpoints((prev) => prev.filter((c) => liveIds.has(c.agentId)));
         // Strip untouched Sandbox demo Kanban cards & facts so fresh live workspaces stay clean
@@ -332,17 +324,10 @@ export default function App() {
         } else if (ev.clearGateForAgent) {
           setGates((prev) => prev.filter((g) => !(g.agentId === ev.agent.id && g.status === "pending")));
         }
-        if (ev.question) {
-          const q = ev.question;
-          setQuestions((prev) => {
-            const existing = prev.find((item) => item.id === q.id);
-            if (!existing) return [q, ...prev];
-            if (existing.status !== "pending") return prev;
-            if ((existing.questions[0]?.options.length ?? 0) > 0 && (q.questions[0]?.options.length ?? 0) === 0) return prev;
-            return prev.map((item) => (item.id === q.id ? q : item));
-          });
-        } else if (ev.clearQuestionForAgent) {
-          setQuestions((prev) => prev.filter((q) => !(q.agentId === ev.agent.id && q.status === "pending")));
+        if (ev.question || ev.clearQuestionForAgent) {
+          setQuestions((prev) =>
+            mergeQuestionOnAgentUpsert(prev, ev.agent.id, ev.question, ev.clearQuestionForAgent)
+          );
         }
       } else if (ev.type === "agent_removed") {
         setAgents((prev) => prev.filter((a) => a.id === "ORCH-01" || a.id !== ev.agentId));
@@ -451,7 +436,7 @@ export default function App() {
         setTurns((prev) => [...prev.filter((t) => t.agentId !== ev.agentId), ...ev.turns]);
         setCheckpoints((prev) => [...prev.filter((c) => c.agentId !== ev.agentId), ...ev.checkpoints]);
         if (ev.questions) {
-          setQuestions((prev) => [...prev.filter((q) => q.agentId !== ev.agentId), ...ev.questions!]);
+          setQuestions((prev) => mergeQuestionsOnThreadHydrated(prev, ev.agentId, ev.questions!));
         }
         setHydratingThreadId((cur) => (cur === ev.agentId ? null : cur));
       } else if (ev.type === "diff_loaded") {
@@ -471,11 +456,8 @@ export default function App() {
       } else if (ev.type === "gate_resolved") {
         setGates((prev) => prev.map((g) => (g.id === ev.gateId ? { ...g, status: ev.status } : g)));
       } else if (ev.type === "question_updated") {
-        setQuestions((prev) =>
-          prev.some((q) => q.id === ev.request.id)
-            ? prev.map((q) => (q.id === ev.request.id ? ev.request : q))
-            : [ev.request, ...prev]
-        );
+        setQuestions((prev) => mergeQuestionUpdate(prev, ev.request));
+        setTurns((prev) => syncTurnsForQuestionUpdate(prev, ev.request));
         if (ev.request.status === "pending") {
           setAgents((prev) =>
             prev.map((a) => (a.id === ev.request.agentId ? { ...a, state: "alert", bubble: "? question (!)" } : a))
@@ -772,7 +754,6 @@ export default function App() {
       if (!ok) return false;
     }
     setAgents((prev) => prev.map((a) => (a.id === agentId ? { ...a, permissionMode: mode } : a)));
-    if (selectedId === agentId) setComposerPerm(mode);
     return true;
   };
 
@@ -827,7 +808,8 @@ export default function App() {
       )
     );
     floorRef.current?.spawnFx(agentId, "gear");
-    pushTicker(`${selectedAgent.name} implementing plan ${planId}`);
+    const targetName = agents.find((a) => a.id === agentId)?.name ?? selectedAgent.name;
+    pushTicker(`${targetName} implementing plan ${planId}`);
     return true;
   };
 
@@ -1199,7 +1181,6 @@ export default function App() {
     setSettings(DEFAULT_SETTINGS);
     setWorldId(DEFAULT_SETTINGS.defaultWorldId);
     setSoundOn(DEFAULT_SETTINGS.soundCuesEnabled);
-    setComposerPerm(DEFAULT_SETTINGS.defaultPermissionMode);
     setComposerWt(DEFAULT_SETTINGS.defaultWorktreeIsolated);
     setAgents(INITIAL_AGENTS);
     setSelectedId(null);
@@ -1856,7 +1837,7 @@ export default function App() {
                           const v = composerText.trim();
                           if (!v && composerAtts.length === 0) return;
                           const ok = await sendAgentTurn(selectedAgent.id, v || `Attached ${composerAtts.length} file(s)`, {
-                            permissionMode: composerPerm,
+                            permissionMode: selectedAgent.permissionMode,
                             worktree: composerWt,
                             attachments: composerAtts
                           });
@@ -2557,7 +2538,6 @@ export default function App() {
                     setSettings(next);
                     setSoundOn(next.soundCuesEnabled);
                     setWorldId(next.defaultWorldId);
-                    setComposerPerm(next.defaultPermissionMode);
                     setComposerWt(next.defaultWorktreeIsolated);
                   }}
                   onToggleTheme={(nextLight) => setTheme(nextLight ? "light" : "dark")}

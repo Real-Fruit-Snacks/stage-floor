@@ -14,6 +14,13 @@ import {
   WAR_ROOM_SEATS
 } from "../src/engine/collision.ts";
 import { applyComposerCompletion, detectComposerTrigger } from "../src/engine/composer-assist.ts";
+import {
+  mergeQuestionOnAgentUpsert,
+  mergeQuestionsOnShellSnapshot,
+  mergeQuestionsOnThreadHydrated,
+  mergeQuestionUpdate,
+  syncTurnsForQuestionUpdate
+} from "../src/engine/question-sync.ts";
 import { detectSyntaxLang, tokenizeCode } from "../src/engine/syntax.ts";
 import { getPendingPtyLines, processTerminalChunk, resolveGlobalShortcut } from "../src/engine/shortcuts.ts";
 import {
@@ -2424,14 +2431,15 @@ test("T3 Code native parity: ask-user-question, plan mode, todo list, mid-thread
         repo: "stage-floor",
         providerId: "claudeAgent",
         model: "claude-opus-4-6",
-        permissionMode: "approval-required",
+        permissionMode: "supervised",
         interactionMode: "plan"
       }),
       true
     );
-    const createPlanCmd = JSON.parse(sent[0]) as { payload: { type: string; interactionMode: string } };
+    const createPlanCmd = JSON.parse(sent[0]) as { payload: { type: string; interactionMode: string; runtimeMode: string } };
     assert.equal(createPlanCmd.payload.type, "thread.create");
     assert.equal(createPlanCmd.payload.interactionMode, "plan");
+    assert.equal(createPlanCmd.payload.runtimeMode, "auto-accept-edits");
 
     // 5. Initial shell snapshot with pending user_input emits summary question & auto-subscribes thread stream
     sent.length = 0;
@@ -2452,6 +2460,12 @@ test("T3 Code native parity: ask-user-question, plan mode, todo list, mid-thread
                   title: "Architect",
                   status: "needs_input",
                   pendingRuntimeRequest: { requestId: "req-u2", kind: "user_input", title: "Policy" }
+                },
+                {
+                  id: "th-other",
+                  projectId: "proj-1",
+                  title: "Verifier",
+                  status: "running"
                 }
               ]
             }
@@ -2466,7 +2480,8 @@ test("T3 Code native parity: ask-user-question, plan mode, todo list, mid-thread
     const subThreadFrame = sent.map((s) => JSON.parse(s) as { id: string; tag: string; payload?: { threadId?: string } }).find((f) => f.tag === "orchestration.subscribeThread");
     assert.ok(subThreadFrame && subThreadFrame.payload?.threadId === "th-q2", "Must auto-subscribe thread stream for pending user_input in snapshot");
 
-    // 6. Optimistic respondUserInput stays resolved across subsequent stream updates AND rolls back on Exit Failure
+    // 6. projection.runtimeRequests & runtime-request.updated both resolve `requestId` fallback
+    events.length = 0;
     wsInst!.onmessage?.({
       data: JSON.stringify({
         _tag: "Chunk",
@@ -2484,31 +2499,76 @@ test("T3 Code native parity: ask-user-question, plan mode, todo list, mid-thread
                   questions: [{ id: "policy", header: "Policy", question: "Choose policy", options: [{ label: "Revoke" }] }]
                 }
               ],
-              runtimeRequests: [{ id: "req-u2", kind: "user_input", status: "pending" }]
+              runtimeRequests: [{ requestId: "req-u2", kind: "user_input", status: "resolved", answers: { policy: "Revoke" } }]
             }
           }
         ]
       })
     });
-    sent.length = 0;
-    events.length = 0;
-    assert.equal(await tr.respondUserInput("th-q2", "req-u2", { policy: "Revoke" }), true);
-    const respondRpc = JSON.parse(sent[0]) as { id: string };
-    // Simulate a follow-up message.updated arriving before server marks request resolved
+    const reqIdSnap = events.find((e) => e.type === "thread_hydrated");
+    assert.ok(reqIdSnap && reqIdSnap.type === "thread_hydrated");
+    assert.equal(reqIdSnap.questions?.[0].status, "answered", "projection.runtimeRequests must resolve requestId fallback");
+
+    // runtime-request.updated with requestId resets status back to pending
     events.length = 0;
     wsInst!.onmessage?.({
       data: JSON.stringify({
         _tag: "Chunk",
         requestId: subThreadFrame!.id,
-        values: [{ kind: "event", event: { type: "message.updated", payload: { id: "m-2", role: "assistant", text: "Working..." } } }]
+        values: [
+          {
+            kind: "event",
+            event: {
+              type: "runtime-request.updated",
+              payload: { requestId: "req-u2", kind: "user_input", status: "pending" }
+            }
+          }
+        ]
       })
     });
-    const reHydrated = events.find((e) => e.type === "thread_hydrated");
-    assert.ok(reHydrated && reHydrated.type === "thread_hydrated");
-    assert.equal(reHydrated.questions?.[0].status, "answered", "Optimistic answered status must not revert on subsequent stream updates");
+    const reqIdEv = events.find((e) => e.type === "thread_hydrated");
+    assert.ok(reqIdEv && reqIdEv.type === "thread_hydrated");
+    assert.equal(reqIdEv.questions?.[0].status, "pending", "runtime-request.updated must resolve requestId fallback");
+
+    // 6b. Optimistic respondUserInput stays resolved across message.updated AND fresh thread snapshot, then rolls back on Exit Failure
+    sent.length = 0;
+    events.length = 0;
+    assert.equal(await tr.respondUserInput("th-q2", "req-u2", { policy: "Revoke" }), true);
+    const respondRpc = JSON.parse(sent[0]) as { id: string };
+    // Simulate follow-up message.updated AND a fresh snapshot arriving before server processes command
+    events.length = 0;
+    wsInst!.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: subThreadFrame!.id,
+        values: [
+          { kind: "event", event: { type: "message.updated", payload: { id: "m-2", role: "assistant", text: "Working..." } } },
+          {
+            kind: "snapshot",
+            projection: {
+              turnItems: [
+                {
+                  id: "it-q2",
+                  runId: "run-2",
+                  type: "user_input_request",
+                  requestId: "req-u2",
+                  questions: [{ id: "policy", header: "Policy", question: "Choose policy", options: [{ label: "Revoke" }] }]
+                }
+              ],
+              runtimeRequests: [{ requestId: "req-u2", kind: "user_input", status: "pending" }]
+            }
+          }
+        ]
+      })
+    });
+    const reHydrated = events.filter((e) => e.type === "thread_hydrated");
+    assert.ok(reHydrated.length >= 2);
+    for (const ev of reHydrated) {
+      assert.equal(ev.questions?.[0].status, "answered", "Optimistic answered status must survive stream updates and fresh snapshots");
+    }
     assert.equal(events.some((e) => e.type === "question_updated" && e.request.status === "pending"), false);
 
-    // Now simulate Exit Failure for the respond command -> must roll back mirror to pending!
+    // Exit Failure rolls back mirror to pending
     events.length = 0;
     wsInst!.onmessage?.({
       data: JSON.stringify({
@@ -2522,6 +2582,105 @@ test("T3 Code native parity: ask-user-question, plan mode, todo list, mid-thread
       true,
       "Exit Failure on respondUserInput must roll back question status to pending"
     );
+
+    // 6c. Optimistic dismissUserInput stays dismissed across stream updates and rolls back on Exit Failure
+    sent.length = 0;
+    events.length = 0;
+    assert.equal(await tr.dismissUserInput("th-q2", "req-u2"), true);
+    const dismissRpc = JSON.parse(sent[0]) as { id: string };
+    events.length = 0;
+    wsInst!.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: subThreadFrame!.id,
+        values: [{ kind: "event", event: { type: "message.updated", payload: { id: "m-3", role: "assistant", text: "Idle" } } }]
+      })
+    });
+    const afterDismiss = events.find((e) => e.type === "thread_hydrated");
+    assert.ok(afterDismiss && afterDismiss.type === "thread_hydrated");
+    assert.equal(afterDismiss.questions?.[0].status, "dismissed", "Optimistic dismissUserInput must stay dismissed on stream updates");
+
+    events.length = 0;
+    wsInst!.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Exit",
+        requestId: dismissRpc.id,
+        exit: { _tag: "Failure", cause: { message: "cannot dismiss" } }
+      })
+    });
+    assert.equal(
+      events.some((e) => e.type === "question_updated" && e.request.id === "req-u2" && e.request.status === "pending"),
+      true,
+      "Exit Failure on dismissUserInput must roll back question status to pending"
+    );
+
+    // 6d. Non-mirrored background thread Exit Failure emits rollback only when pendingRuntimeRequest matches requestId
+    tr.subscribeThread("th-other");
+    sent.length = 0;
+    assert.equal(await tr.respondUserInput("th-q2", "req-u2", { policy: "Revoke" }), true);
+    const bgRespondRpc = JSON.parse(sent[0]) as { id: string };
+    events.length = 0;
+    wsInst!.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Exit",
+        requestId: bgRespondRpc.id,
+        exit: { _tag: "Failure", cause: { message: "bg rejected" } }
+      })
+    });
+    assert.equal(
+      events.some((e) => e.type === "question_updated" && e.request.id === "req-u2" && e.request.status === "pending"),
+      true,
+      "Background thread Exit Failure must emit question_updated rollback for matching requestId"
+    );
+
+    // 6e. thread.updated emits summary question on pendingRuntimeRequest and clearQuestionForAgent when cleared
+    events.length = 0;
+    wsInst!.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: shellReq.id,
+        values: [
+          {
+            kind: "thread.updated",
+            thread: {
+              id: "th-other",
+              projectId: "proj-1",
+              title: "Verifier",
+              status: "needs_input",
+              pendingRuntimeRequest: { requestId: "req-bg", kind: "user_input", title: "Background prompt" }
+            }
+          }
+        ]
+      })
+    });
+    const upsertWithQ = events.find((e) => e.type === "agent_upserted" && e.agent.id === "th-other");
+    assert.ok(upsertWithQ && upsertWithQ.type === "agent_upserted");
+    assert.equal(upsertWithQ.question?.id, "req-bg");
+    assert.equal(upsertWithQ.clearQuestionForAgent, false);
+
+    events.length = 0;
+    wsInst!.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: shellReq.id,
+        values: [
+          {
+            kind: "thread.updated",
+            thread: {
+              id: "th-other",
+              projectId: "proj-1",
+              title: "Verifier",
+              status: "running",
+              pendingRuntimeRequest: null
+            }
+          }
+        ]
+      })
+    });
+    const upsertCleared = events.find((e) => e.type === "agent_upserted" && e.agent.id === "th-other");
+    assert.ok(upsertCleared && upsertCleared.type === "agent_upserted");
+    assert.equal(upsertCleared.question, undefined);
+    assert.equal(upsertCleared.clearQuestionForAgent, true);
 
     // 7. socket.onclose immediately resolves pending searchProjectEntries and disconnected implementPlan emits at most 1 toast
     const danglingSearch = tr.searchProjectEntries("th-q2", "App", 10);
@@ -2549,34 +2708,58 @@ test("Cyclorama Dawn syntax highlighter tokenizes JSON, TOML, Markdown, Diff, an
   // Auto-detection WITHOUT filename hint
   assert.equal(detectSyntaxLang('[mcp_servers.stagefloor-hive]\ncommand = "node"'), "toml");
   assert.equal(detectSyntaxLang('[[mcp_servers]]\nname = "hive"'), "toml");
+  assert.equal(detectSyntaxLang('# config\n[mcp_servers.hive]\ncommand = "node"'), "toml");
   assert.equal(detectSyntaxLang("[ok] synced 42 facts"), "shell");
+  assert.equal(detectSyntaxLang("[ok]"), "shell");
+  assert.equal(detectSyntaxLang("[ok]\n$ cargo test"), "shell");
+  assert.equal(detectSyntaxLang("[[bad]"), "shell");
   assert.equal(detectSyntaxLang("# Plan\n- step one\n- step two"), "markdown");
+  assert.equal(detectSyntaxLang("# Heading\n[ok]"), "markdown");
   assert.equal(detectSyntaxLang('["a", "b"]'), "json");
+  assert.equal(detectSyntaxLang("[1]"), "json");
+  assert.equal(detectSyntaxLang("[123]"), "json");
+  assert.equal(detectSyntaxLang("[true]"), "json");
+  assert.equal(detectSyntaxLang("[null]"), "json");
+  assert.equal(detectSyntaxLang("[-1, -2]"), "json");
+  assert.equal(detectSyntaxLang("[[1, 2]]"), "json");
+  assert.equal(detectSyntaxLang('{\n"a":\n[1]\n}'), "json");
 
   const jsonLines = tokenizeCode('  "command": "node",', "json");
   assert.ok(jsonLines[0].some((t) => t.role === "kw" && t.text === '"command"'));
   assert.ok(jsonLines[0].some((t) => t.role === "str" && t.text === '"node"'));
 
-  // Linear-time guard against unclosed escaped JSON string
+  // Linear-time guard against unclosed escaped quote runs in BOTH JSON and Shell (would stall quadratic regex)
+  const evilQuotes = '"\\'.repeat(16000);
   const t0 = Date.now();
-  const pathological = tokenizeCode('"' + "\\".repeat(40000), "json");
-  assert.ok(Date.now() - t0 < 200, "JSON tokenizer must stay linear-time on unclosed escape runs");
-  assert.equal(pathological.length, 1);
+  const pathologicalJson = tokenizeCode(evilQuotes, "json");
+  const jsonElapsed = Date.now() - t0;
+  assert.ok(jsonElapsed < 60, `JSON tokenizer took ${jsonElapsed}ms on repeated escaped quotes (expected < 60ms)`);
+  assert.equal(pathologicalJson.length, 1);
 
-  const tomlLines = tokenizeCode('[[mcp_servers]]\n[server] # port = 80\ncommand = "node" # comment', "toml");
+  const t1 = Date.now();
+  const pathologicalShell = tokenizeCode(evilQuotes, "shell");
+  const shellElapsed = Date.now() - t1;
+  assert.ok(shellElapsed < 60, `Shell tokenizer took ${shellElapsed}ms on repeated escaped quotes (expected < 60ms)`);
+  assert.equal(pathologicalShell.length, 1);
+
+  const tomlLines = tokenizeCode('[[mcp_servers]]\n[server] # port = 80\ncommand = "node" # comment\nflag = untrue\n[1, 2]', "toml");
   assert.equal(tomlLines[0][0].role, "fn");
   assert.equal(tomlLines[1][0].role, "fn");
   assert.ok(tomlLines[1].some((t) => t.role === "com" && t.text.includes("# port = 80")));
   assert.ok(tomlLines[2].some((t) => t.role === "kw" && t.text.trim() === "command"));
   assert.ok(tomlLines[2].some((t) => t.role === "str" && t.text === '"node"'));
   assert.ok(tomlLines[2].some((t) => t.role === "com" && t.text.includes("# comment")));
+  assert.equal(tomlLines[3].some((t) => t.role === "num" && t.text === "true"), false, "TOML boolean scan must not split identifier 'untrue'");
+  assert.equal(tomlLines[4][0].role, "punc", "Standalone array line [1, 2] must not highlight as a TOML table header");
 
-  const diffLines = tokenizeCode("@@ -1,2 +1,2 @@\n--- a/foo.ts\n+++ b/foo.ts\n- old()\n+ new()", "diff");
+  const diffLines = tokenizeCode("@@ -1,2 +1,2 @@\n--- a/foo.ts\n+++ b/foo.ts\n- old()\n+ new()\n---deleted\n+++added", "diff");
   assert.equal(diffLines[0][0].role, "kw");
   assert.equal(diffLines[1][0].role, "com");
   assert.equal(diffLines[2][0].role, "com");
   assert.equal(diffLines[3][0].role, "del");
   assert.equal(diffLines[4][0].role, "add");
+  assert.equal(diffLines[5][0].role, "del", "Diff line ---deleted without trailing space must be del, not header com");
+  assert.equal(diffLines[6][0].role, "add", "Diff line +++added without trailing space must be add, not header com");
 
   const mdLines = tokenizeCode("### Heading\n1. Run `pnpm test` [ok]", "markdown");
   assert.equal(mdLines[0][0].role, "fn");
@@ -2607,12 +2790,14 @@ test("GitHub Pages Light-mode SVG contrast, ARIA/no-innerHTML, docs-to-code pari
   assert.ok(svgMatch[0].includes("var(--rfs-beacon-ink)"));
   assert.ok(svgMatch[0].includes("var(--rfs-signal)"));
 
-  // 2. Zero innerHTML in docs/script.js and proper ARIA roles in docs/index.html
+  // 2. Zero innerHTML in docs/script.js, social-dark.png og:image, no stale CSRF label, and proper ARIA roles
   assert.equal(pagesJs.includes(".innerHTML"), false, "docs/script.js must not use innerHTML");
+  assert.ok(pagesHtml.includes("assets/social-dark.png"), "docs/index.html must reference 1280x640 social-dark.png");
+  assert.equal(pagesHtml.includes("CSRF"), false, "docs/index.html must not claim CSRF token auth");
   assert.ok(pagesHtml.includes('class="surface-tabs" role="group"'));
   assert.ok(pagesHtml.includes('aria-controls="stage-panel-floor"'));
 
-  // 3. Documented MCP tool count & names match live HIVE_MCP_TOOLS (15) with zero stale fake names or 10.10.14.x IPs
+  // 3. Documented MCP tool count & names match live HIVE_MCP_TOOLS (15) with zero stale fake names, accurate shortcuts, and RFC 5737 IPs
   assert.equal(HIVE_MCP_TOOLS.length, 15);
   for (const docText of [pagesHtml, pagesJs, archMd, changelogMd]) {
     assert.ok(docText.includes("15"), "Docs must state 15 MCP tools");
@@ -2621,9 +2806,88 @@ test("GitHub Pages Light-mode SVG contrast, ARIA/no-innerHTML, docs-to-code pari
     }
   }
   assert.equal(usageMd.includes("10.10.14."), false, "docs/USAGE.md must use RFC 5737 / RFC 6598 example IPs");
+  assert.ok(usageMd.includes("F1") && usageMd.includes("Ctrl+K") && usageMd.includes("auto-accept-edits"));
 
   // 4. links.yml pins lychee-action to a 40-hex commit SHA and checks CONTRIBUTING/SECURITY
   assert.match(linksYml, /lycheeverse\/lychee-action@[0-9a-f]{40}\b/);
   assert.ok(linksYml.includes("CONTRIBUTING.md"));
   assert.ok(linksYml.includes("SECURITY.md"));
+});
+
+test("Question synchronization prunes stale pending prompts, preserves hydrated options, and rolls back turns", () => {
+  const richQ = {
+    id: "req-1",
+    agentId: "th-1",
+    agentName: "Architect",
+    worktree: "main",
+    status: "pending" as const,
+    age: "10:00",
+    questions: [
+      {
+        id: "policy",
+        header: "Policy",
+        question: "Choose rotation policy",
+        options: [{ label: "Revoke all" }, { label: "Grace period" }]
+      }
+    ]
+  };
+  const answeredHistory = {
+    ...richQ,
+    id: "req-old",
+    status: "answered" as const,
+    answers: { policy: "Revoke all" }
+  };
+  const summaryQ = {
+    id: "req-1",
+    agentId: "th-1",
+    agentName: "Architect",
+    worktree: "main",
+    status: "pending" as const,
+    age: "10:01",
+    questions: [{ id: "prompt", header: "Policy", question: "Agent needs input", options: [] }]
+  };
+
+  // 1. shell_snapshot prunes stale pending questions absent from server snapshot while keeping answered history
+  const pruned = mergeQuestionsOnShellSnapshot([richQ, answeredHistory], new Set(["th-1"]), []);
+  assert.equal(pruned.length, 1);
+  assert.equal(pruned[0].id, "req-old");
+
+  // 2. shell_snapshot reopens an optimistic answered question if reconnect snapshot shows server still pending, preserving hydrated options
+  const optimisticAnswered = { ...richQ, status: "answered" as const, answers: { policy: "Revoke all" } };
+  const reopened = mergeQuestionsOnShellSnapshot([optimisticAnswered], new Set(["th-1"]), [summaryQ]);
+  assert.equal(reopened.length, 1);
+  assert.equal(reopened[0].status, "pending");
+  assert.equal(reopened[0].answers, undefined);
+  assert.equal(reopened[0].questions[0].options.length, 2, "Must preserve hydrated options on shell_snapshot summary merge");
+
+  // 3. agent_upserted clearPending drops pending without deleting answered history
+  const cleared = mergeQuestionOnAgentUpsert([richQ, answeredHistory], "th-1", undefined, true);
+  assert.equal(cleared.length, 1);
+  assert.equal(cleared[0].id, "req-old");
+
+  // 4. question_updated rollback with empty-options summary preserves hydrated options AND updates turns[].userInputRequest
+  const rolledBackQs = mergeQuestionUpdate([optimisticAnswered], summaryQ);
+  assert.equal(rolledBackQs[0].status, "pending");
+  assert.equal(rolledBackQs[0].questions[0].options.length, 2);
+
+  const turns = [
+    {
+      id: "turn-1",
+      agentId: "th-1",
+      role: "agent" as const,
+      timestamp: "10:00",
+      text: "Waiting for policy",
+      userInputRequest: optimisticAnswered
+    }
+  ];
+  const rolledBackTurns = syncTurnsForQuestionUpdate(turns, summaryQ);
+  assert.equal(rolledBackTurns[0].userInputRequest?.status, "pending");
+  assert.equal(rolledBackTurns[0].userInputRequest?.questions[0].options.length, 2);
+
+  // 5. thread_hydrated with empty questions does not drop an active shell-summary prompt
+  const keptSummary = mergeQuestionsOnThreadHydrated([summaryQ], "th-1", []);
+  assert.equal(keptSummary.length, 1);
+  assert.equal(keptSummary[0].id, "req-1");
+  const upgraded = mergeQuestionsOnThreadHydrated([summaryQ], "th-1", [richQ]);
+  assert.equal(upgraded[0].questions[0].options.length, 2);
 });

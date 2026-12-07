@@ -1609,6 +1609,8 @@ export class T3CodeTransport implements StageTransport {
     {
       threadId: string;
       requestId: string;
+      optimisticStatus: "resolved" | "cancelled";
+      optimisticAnswers?: Record<string, string | string[]>;
       prev: { id?: string; kind?: string; status?: string; answers?: Record<string, string | string[]> } | undefined;
     }
   >();
@@ -2117,6 +2119,21 @@ export class T3CodeTransport implements StageTransport {
         const rrId = rr?.id ?? rr?.requestId;
         if (rrId) runtimeRequests.set(rrId, { ...rr, id: rrId });
       }
+      // Preserve in-flight optimistic question answers/dismissals across fresh thread snapshots
+      for (const pending of this.pendingQuestionCommands.values()) {
+        if (pending.threadId !== threadId) continue;
+        const fresh = runtimeRequests.get(pending.requestId);
+        if (!fresh || !fresh.status || fresh.status === "pending") {
+          pending.prev = fresh ? { ...fresh } : undefined;
+          runtimeRequests.set(pending.requestId, {
+            ...(fresh ?? { id: pending.requestId, kind: "user_input" }),
+            id: pending.requestId,
+            kind: "user_input",
+            status: pending.optimisticStatus,
+            ...(pending.optimisticAnswers ? { answers: pending.optimisticAnswers } : {})
+          });
+        }
+      }
 
       this.threadMirror = { threadId, messages, turnItems, itemOrder, checkpoints, runtimeRequests };
       this.emitHydratedThreadMirror();
@@ -2340,7 +2357,9 @@ export class T3CodeTransport implements StageTransport {
             const proj = th ? this.projects.get(th.projectId) : undefined;
             if (th) {
               const { question } = mapT3ThreadToFloorAgent(th, proj, this.threadSlots.get(th.id) ?? 0);
-              if (question) this.emit({ type: "question_updated", request: question });
+              if (question && question.id === pendingQCmd.requestId) {
+                this.emit({ type: "question_updated", request: question });
+              }
             }
           }
         }
@@ -2592,7 +2611,13 @@ export class T3CodeTransport implements StageTransport {
       this.threadMirror && this.threadMirror.threadId === agentId
         ? this.threadMirror.runtimeRequests.get(requestId)
         : undefined;
-    this.pendingQuestionCommands.set(reqId, { threadId: agentId, requestId, prev: prev ? { ...prev } : undefined });
+    this.pendingQuestionCommands.set(reqId, {
+      threadId: agentId,
+      requestId,
+      optimisticStatus: "resolved",
+      optimisticAnswers: answers,
+      prev: prev ? { ...prev } : undefined
+    });
     if (this.threadMirror && this.threadMirror.threadId === agentId) {
       this.threadMirror.runtimeRequests.set(requestId, {
         ...(prev ?? { id: requestId, kind: "user_input" }),
@@ -2620,7 +2645,12 @@ export class T3CodeTransport implements StageTransport {
       this.threadMirror && this.threadMirror.threadId === agentId
         ? this.threadMirror.runtimeRequests.get(requestId)
         : undefined;
-    this.pendingQuestionCommands.set(reqId, { threadId: agentId, requestId, prev: prev ? { ...prev } : undefined });
+    this.pendingQuestionCommands.set(reqId, {
+      threadId: agentId,
+      requestId,
+      optimisticStatus: "cancelled",
+      prev: prev ? { ...prev } : undefined
+    });
     if (this.threadMirror && this.threadMirror.threadId === agentId) {
       this.threadMirror.runtimeRequests.set(requestId, {
         ...(prev ?? { id: requestId, kind: "user_input" }),
