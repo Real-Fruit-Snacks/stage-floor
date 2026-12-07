@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- **Node.js 22.13+** (required for built-in `node:sqlite` used by `stagefloor-hive` and the test suite)
+- **Node.js 22.18+** (required for built-in `node:sqlite` and unflagged TypeScript test execution used by `stagefloor-hive` and the test suite)
 - **pnpm 9+**
 - **Optional (Desktop/Mobile builds):** Rust toolchain (`rustup`), Tauri CLI (`@tauri-apps/cli`), Visual Studio C++ Build Tools (Windows), and Android SDK + NDK (`aarch64-linux-android`) for APK builds.
 

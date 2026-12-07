@@ -22,13 +22,13 @@
   <meta property="og:title" content="stage-floor — 2D pixel-art studio floor and agent console for T3 Code">
   <meta property="og:description" content="Local-first 2D studio floor, interactive Plan mode, Ask-Question cards, PTY deck, and SQLite FTS5 Hive MCP for T3 Code.">
   <meta property="og:url" content="https://real-fruit-snacks.github.io/stage-floor/">
-  <meta property="og:image" content="https://real-fruit-snacks.github.io/stage-floor/assets/cover-dark.png">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="560">
+  <meta property="og:image" content="https://real-fruit-snacks.github.io/stage-floor/assets/social-dark.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="stage-floor — Real-Fruit-Snacks">
   <meta name="twitter:description" content="2D pixel-art studio floor and agent console for T3 Code">
-  <meta name="twitter:image" content="https://real-fruit-snacks.github.io/stage-floor/assets/cover-dark.png">
+  <meta name="twitter:image" content="https://real-fruit-snacks.github.io/stage-floor/assets/social-dark.png">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="icon" href="favicon.ico" sizes="any">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -114,28 +114,28 @@
         <section class="stage-card" aria-label="Live application screenshots">
           <div class="stage-bar">
             <div class="stage-tabs" role="tablist" aria-label="Studio views">
-              <button class="stage-tab" type="button" role="tab" aria-selected="true" data-stage-tab="floor">2D Studio Floor</button>
-              <button class="stage-tab" type="button" role="tab" aria-selected="false" tabindex="-1" data-stage-tab="thread">Thread &amp; Plans</button>
-              <button class="stage-tab" type="button" role="tab" aria-selected="false" tabindex="-1" data-stage-tab="builder">Character Builder</button>
-              <button class="stage-tab" type="button" role="tab" aria-selected="false" tabindex="-1" data-stage-tab="hq">Directory HQ</button>
+              <button id="stage-tab-floor" class="stage-tab" type="button" role="tab" aria-selected="true" aria-controls="stage-panel-floor" data-stage-tab="floor">2D Studio Floor</button>
+              <button id="stage-tab-thread" class="stage-tab" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="stage-panel-thread" data-stage-tab="thread">Thread &amp; Plans</button>
+              <button id="stage-tab-builder" class="stage-tab" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="stage-panel-builder" data-stage-tab="builder">Character Builder</button>
+              <button id="stage-tab-hq" class="stage-tab" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="stage-panel-hq" data-stage-tab="hq">Directory HQ</button>
             </div>
             <span class="rfs-badge b-steel"><span class="k">[view]</span> auto-adapts to Dark &amp; Light</span>
           </div>
 
           <div class="stage-viewport">
-            <div class="stage-panel" role="tabpanel" data-stage-panel="floor" data-caption="F2 stage-floor suite: recessed architectural windows, 60x34 A* pathfinding, 6 bullpen + 6 War-Room bays, and Build | Plan floor composer.">
+            <div id="stage-panel-floor" class="stage-panel" role="tabpanel" aria-labelledby="stage-tab-floor" data-stage-panel="floor" data-caption="F2 stage-floor suite: recessed architectural windows, 60x34 A* pathfinding, 6 bullpen + 6 War-Room bays, and Build | Plan floor composer.">
               <img class="shot-dark" src="assets/screens/floor-dark.webp" alt="stage-floor 2D pixel-art studio floor in LX 263 Dark mode showing recessed windows, active agent desks, conference room, server rack, and Build or Plan composer" width="1440" height="900" fetchpriority="high">
               <img class="shot-light" src="assets/screens/floor-light.webp" alt="stage-floor 2D pixel-art studio floor in LX 512 Light mode showing bright daytime windows, seated crew sprites, and light alabaster workspace chrome" width="1440" height="900">
             </div>
-            <div class="stage-panel" role="tabpanel" hidden data-stage-panel="thread" data-caption="Thread Timeline: structured todo_list checklist, proposed_plan card with Approve & Implement Plan, interactive user_input_request card, and mid-thread model/thinking switcher.">
-              <img class="shot-dark" src="assets/screens/thread-dark.webp" alt="stage-floor Thread Timeline in dark mode showing ProposedPlanCard, InteractiveQuestionCard with selectable options, ApprovalGate, and mid-thread Build or Plan toolbar" width="1440" height="900" loading="lazy" fetchpriority="low">
-              <img class="shot-light" src="assets/screens/thread-light.webp" alt="stage-floor Thread Timeline in light mode showing structured plan approval, interactive question options, and inline model and thinking controls" width="1440" height="900" loading="lazy" fetchpriority="low">
+            <div id="stage-panel-thread" class="stage-panel" role="tabpanel" aria-labelledby="stage-tab-thread" hidden data-stage-panel="thread" data-caption="Thread Timeline: Cyclorama Dawn syntax-highlighted diffs and tests, todo_list checklist, proposed_plan approval, interactive user_input_request card, and mid-thread model/thinking switcher.">
+              <img class="shot-dark" src="assets/screens/thread-dark.webp" alt="stage-floor Thread Timeline in dark mode showing ProposedPlanCard, InteractiveQuestionCard with selectable options, syntax-highlighted ApprovalGate, and mid-thread Build or Plan toolbar" width="1440" height="900" loading="lazy" fetchpriority="low">
+              <img class="shot-light" src="assets/screens/thread-light.webp" alt="stage-floor Thread Timeline in light mode showing structured plan approval, interactive question options, syntax-highlighted ApprovalGate, and inline model and thinking controls" width="1440" height="900" loading="lazy" fetchpriority="low">
             </div>
-            <div class="stage-panel" role="tabpanel" hidden data-stage-panel="builder" data-caption="Character & Thread Builder (+ Spawn): live 14x13 headshot and sprite preview, hair/clothing swatches, gear toggles, presets, and starting Build or Plan mode.">
+            <div id="stage-panel-builder" class="stage-panel" role="tabpanel" aria-labelledby="stage-tab-builder" hidden data-stage-panel="builder" data-caption="Character & Thread Builder (+ Spawn): live 14x13 headshot and sprite preview, hair/clothing swatches, gear toggles, presets, and starting Build or Plan mode.">
               <img class="shot-dark" src="assets/screens/builder-dark.webp" alt="stage-floor Character and Thread Builder modal in dark mode with enlarged pixel headshot preview, outfit color swatches, hair styles, and Starting Mode selector" width="1440" height="900" loading="lazy" fetchpriority="low">
               <img class="shot-light" src="assets/screens/builder-light.webp" alt="stage-floor Character and Thread Builder modal in light mode with live sprite customization and thread provider, model, and supervision selectors" width="1440" height="900" loading="lazy" fetchpriority="low">
             </div>
-            <div class="stage-panel" role="tabpanel" hidden data-stage-panel="hq" data-caption="Building Directory HQ (F1): live miniature cutaways for every active repository floor, gate counters, clickable crew portraits, and direct floor composer.">
+            <div id="stage-panel-hq" class="stage-panel" role="tabpanel" aria-labelledby="stage-tab-hq" hidden data-stage-panel="hq" data-caption="Building Directory HQ (F1): live miniature cutaways for every active repository floor, gate counters, clickable crew portraits, and direct floor composer.">
               <img class="shot-dark" src="assets/screens/hq-dark.webp" alt="stage-floor Building Directory HQ in dark mode displaying miniature floor cutaways for stage-floor and t3-mcp-hive repositories with running counts and portraits" width="1440" height="900" loading="lazy" fetchpriority="low">
               <img class="shot-light" src="assets/screens/hq-light.webp" alt="stage-floor Building Directory HQ in light mode showing multi-repo suite cards, live crew avatars, and pending gate alerts" width="1440" height="900" loading="lazy" fetchpriority="low">
             </div>
@@ -167,33 +167,26 @@
             </div>
             <div class="topo-diagram">
               <svg class="topo-svg" viewBox="0 0 640 120" role="img" aria-label="Three-stage local topology: T3 Code Server streams Effect-RPC v2 into stage-floor client, which syncs with stagefloor-hive SQLite FTS5 MCP">
-                <defs>
-                  <linearGradient id="pipe-grad" x1="0" y1="0" x2="1" y2="0">
-                    <stop offset="0%" stop-color="#1F547A"/>
-                    <stop offset="52%" stop-color="#F06E2B"/>
-                    <stop offset="100%" stop-color="#3DDC97"/>
-                  </linearGradient>
-                </defs>
-                <rect x="8" y="16" width="176" height="88" rx="8" fill="var(--rfs-code-bg)" stroke="#74B8E8" stroke-width="1.75"/>
-                <text x="24" y="42" fill="#74B8E8" font-family="Azeret Mono, monospace" font-size="11" font-weight="600">[01] T3 CODE HOST</text>
+                <rect x="8" y="16" width="176" height="88" rx="8" fill="var(--rfs-code-bg)" stroke="var(--rfs-steel-ink)" stroke-width="1.75"/>
+                <text x="24" y="42" fill="var(--rfs-steel-ink)" font-family="Azeret Mono, monospace" font-size="11" font-weight="600">[01] T3 CODE HOST</text>
                 <text x="24" y="64" fill="var(--rfs-text)" font-family="Albert Sans, sans-serif" font-size="14" font-weight="700">Effect-RPC v2 /ws</text>
                 <text x="24" y="84" fill="var(--rfs-mute)" font-family="Azeret Mono, monospace" font-size="10">worktrees · PTY · auth</text>
 
-                <line x1="184" y1="60" x2="226" y2="60" stroke="url(#pipe-grad)" stroke-width="2.5"/>
-                <polygon points="224,54 234,60 224,66" fill="#F06E2B"/>
+                <line x1="184" y1="60" x2="226" y2="60" stroke="var(--rfs-beacon-ink)" stroke-width="2.5"/>
+                <polygon points="224,54 234,60 224,66" fill="var(--rfs-beacon-ink)"/>
 
-                <rect x="234" y="16" width="176" height="88" rx="8" fill="var(--rfs-code-bg)" stroke="#F06E2B" stroke-width="1.75"/>
-                <text x="250" y="42" fill="#FF9254" font-family="Azeret Mono, monospace" font-size="11" font-weight="600">[02] STAGE-FLOOR</text>
+                <rect x="234" y="16" width="176" height="88" rx="8" fill="var(--rfs-code-bg)" stroke="var(--rfs-beacon-ink)" stroke-width="1.75"/>
+                <text x="250" y="42" fill="var(--rfs-beacon-ink)" font-family="Azeret Mono, monospace" font-size="11" font-weight="600">[02] STAGE-FLOOR</text>
                 <text x="250" y="64" fill="var(--rfs-text)" font-family="Albert Sans, sans-serif" font-size="14" font-weight="700">2D Floor + Console</text>
                 <text x="250" y="84" fill="var(--rfs-mute)" font-family="Azeret Mono, monospace" font-size="10">Web · Win · Android</text>
 
-                <line x1="410" y1="60" x2="452" y2="60" stroke="url(#pipe-grad)" stroke-width="2.5"/>
-                <polygon points="450,54 460,60 450,66" fill="#3DDC97"/>
+                <line x1="410" y1="60" x2="452" y2="60" stroke="var(--rfs-signal)" stroke-width="2.5"/>
+                <polygon points="450,54 460,60 450,66" fill="var(--rfs-signal)"/>
 
-                <rect x="460" y="16" width="172" height="88" rx="8" fill="var(--rfs-code-bg)" stroke="#3DDC97" stroke-width="1.75"/>
-                <text x="476" y="42" fill="#3DDC97" font-family="Azeret Mono, monospace" font-size="11" font-weight="600">[03] HIVE MCP</text>
+                <rect x="460" y="16" width="172" height="88" rx="8" fill="var(--rfs-code-bg)" stroke="var(--rfs-signal)" stroke-width="1.75"/>
+                <text x="476" y="42" fill="var(--rfs-signal)" font-family="Azeret Mono, monospace" font-size="11" font-weight="600">[03] HIVE MCP</text>
                 <text x="476" y="64" fill="var(--rfs-text)" font-family="Albert Sans, sans-serif" font-size="14" font-weight="700">SQLite WAL + FTS5</text>
-                <text x="476" y="84" fill="var(--rfs-mute)" font-family="Azeret Mono, monospace" font-size="10">127.0.0.1 · 6 tools</text>
+                <text x="476" y="84" fill="var(--rfs-mute)" font-family="Azeret Mono, monospace" font-size="10">127.0.0.1 · 15 tools</text>
               </svg>
 
               <button class="topo-node-btn" type="button" data-topo-node="server" aria-pressed="true">
@@ -256,11 +249,11 @@
           </p>
         </div>
 
-        <div class="surface-tabs" role="tablist" aria-label="Filter capabilities">
-          <button class="stage-tab" type="button" role="tab" aria-selected="true" data-surface-filter="all">All (9)</button>
-          <button class="stage-tab" type="button" role="tab" aria-selected="false" data-surface-filter="floor">Studio Floor</button>
-          <button class="stage-tab" type="button" role="tab" aria-selected="false" data-surface-filter="parity">T3 Code Parity</button>
-          <button class="stage-tab" type="button" role="tab" aria-selected="false" data-surface-filter="hive">Hive &amp; Native</button>
+        <div class="surface-tabs" role="group" aria-label="Filter capabilities">
+          <button class="stage-tab" type="button" aria-pressed="true" data-surface-filter="all">All (9)</button>
+          <button class="stage-tab" type="button" aria-pressed="false" data-surface-filter="floor">Studio Floor</button>
+          <button class="stage-tab" type="button" aria-pressed="false" data-surface-filter="parity">T3 Code Parity</button>
+          <button class="stage-tab" type="button" aria-pressed="false" data-surface-filter="hive">Hive &amp; Native</button>
         </div>
 
         <div class="surface-grid">
@@ -278,8 +271,8 @@
             <span class="rfs-badge b-steel" style="justify-self:start"><span class="k">[hq]</span> directory</span>
             <h3>Building Directory &amp; Classic Split</h3>
             <p>
-              Overview every active repository as live miniature floor cutaways on F1, or switch to Classic Split
-              (<code>Ctrl+Shift+Space</code>) for side-by-side floor + PTY/Turns/Diff/Inbox command center.
+              Overview every active repository as live miniature floor cutaways on F1, or switch to Classic Split from the
+              top bar or Command Palette (<code>Ctrl+K</code>) for side-by-side floor + PTY/Turns/Diff/Inbox controls.
             </p>
             <div class="surface-meta">per-repo accents · live gate badges</div>
           </article>
@@ -338,8 +331,8 @@
             <span class="rfs-badge b-ok" style="justify-self:start"><span class="k">[mcp]</span> FTS5 WAL</span>
             <h3>stagefloor-hive Shared Blackboard</h3>
             <p>
-              Local SQLite FTS5 memory and Kanban board exposed over Stdio MCP (6 tools) and loopback HTTP API for Claude
-              Code, Codex CLI, Gemini, and OpenCode.
+              Local SQLite FTS5 memory, Kanban board, agent handoffs, and cron logs exposed over Stdio MCP (15 tools) and
+              loopback HTTP API for Claude Code, Codex CLI, Gemini, and OpenCode.
             </p>
             <div class="surface-meta">Host/CORS/CSRF hardened · zero cloud DB</div>
           </article>
@@ -412,8 +405,8 @@
           <span class="rfs-badge b-ok" style="justify-self:start"><span class="k">[install]</span> local-first</span>
           <h2 id="install-heading">Run Locally or Install Prebuilt Binaries</h2>
           <p>
-            Requires Node.js 22.13+ (for built-in <code>node:sqlite</code>) and pnpm 9+ when running from source, or grab
-            prebuilt Windows and Android packages directly from Releases.
+            Requires Node.js 22.18+ (for built-in <code>node:sqlite</code> and native TypeScript test execution) and pnpm 9+
+            when running from source, or grab prebuilt Windows and Android packages directly from Releases.
           </p>
         </div>
 

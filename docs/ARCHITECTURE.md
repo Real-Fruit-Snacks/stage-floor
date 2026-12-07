@@ -4,7 +4,7 @@
 
 ```text
   t3code Server (local or private mesh)
-    ├── HTTP Auth (/auth/exchange -> wsTicket)
+    ├── HTTP Auth (/oauth/token + /api/auth/websocket-ticket/rpc -> wsTicket)
     └── Effect-RPC v2 WebSocket (/ws)
           │
           ▼
@@ -36,14 +36,14 @@
 
 - **`collision.ts`:** Defines the `60x34` tile grid (`16x16` base tiles, `480x272` virtual canvas), 6 bullpen desks, 6 War-Room overflow seats, solid furniture bounds, and A* pathfinding for autonomous crew choreography (coffee, server rack, conference table, water cooler).
 - **`sprites-tall.ts`:** Renders tall multi-part pixel-art crew sprites across 4 directions, seated desk occlusion, and integer-scaled `14x13` portrait headshots (`28/56/84/112px`).
-- **`worlds.ts`:** Draws four distinct studio palettes (`Cyclorama`, `Neon`, `Midnight`, `Workshop`) and recessed architectural windows with time-of-day sky gradients (`dawn`, `day`, `dusk`, `night`) and skyline silhouettes.
+- **`worlds.ts`:** Draws four distinct studio palettes (`Cyclorama Studio`, `Starbridge Deck`, `Broadcast Control`, `Alabaster Loft`) and recessed architectural windows with time-of-day sky gradients (`dawn`, `day`, `dusk`, `night`) and skyline silhouettes.
 - **`suites.ts`:** Computes per-repo floor directories, hybrid wing pagination (`12` seats per wing), and live miniature cutaways.
 
 ## Local Hive MCP (`server/hive-mcp/`)
 
 - **Database (`db.mjs`):** Node built-in `node:sqlite` (`DatabaseSync`) with WAL journaling and an FTS5 index over pinned blackboard facts, Kanban tasks, and agent dispatches.
-- **Stdio MCP (`mcp-protocol.mjs`):** JSON-RPC 2.0 server exposing 6 tools: `floor_status`, `memory_pin`, `memory_search`, `kanban_list`, `kanban_upsert`, and `agent_dispatch`.
-- **Hardened HTTP API (`http-api.mjs`):** Loopback-only (`127.0.0.1`) API enforcing `Host` allowlists, explicit localhost/Tauri CORS origins, custom CSRF header enforcement for state-changing requests, UTF-8 validation, and `1 MiB` body limits.
+- **Stdio MCP (`mcp-protocol.mjs`):** JSON-RPC 2.0 server exposing 15 tools: `pin_fact`, `search_facts`, `list_facts`, `list_tasks`, `create_task`, `claim_task`, `advance_task`, `edit_task`, `delete_task`, `post_handoff`, `read_inbox`, `ack_handoff`, `report_status`, `record_cron_run`, and `get_recent_runs`.
+- **Hardened HTTP API (`http-api.mjs`):** Loopback-only (`127.0.0.1`) API enforcing `Host` allowlists, explicit localhost/Tauri CORS origins, strict `Content-Type: application/json` (`415`) checks on write requests, UTF-8 validation, and `1 MiB` body limits.
 
 ## Desktop & Mobile Packaging (`src-tauri/`)
 

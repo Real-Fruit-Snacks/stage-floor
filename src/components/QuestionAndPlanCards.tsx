@@ -176,8 +176,11 @@ export function InteractiveQuestionCard({ request, compact = false, onSubmit, on
             disabled={submitting}
             onClick={async () => {
               setSubmitting(true);
-              await onDismiss(request.id);
-              setSubmitting(false);
+              try {
+                await onDismiss(request.id);
+              } finally {
+                setSubmitting(false);
+              }
             }}
           >
             Dismiss
@@ -190,8 +193,11 @@ export function InteractiveQuestionCard({ request, compact = false, onSubmit, on
           onClick={async () => {
             if (!canSubmit || submitting) return;
             setSubmitting(true);
-            await onSubmit(request.id, buildAnswers());
-            setSubmitting(false);
+            try {
+              await onSubmit(request.id, buildAnswers());
+            } finally {
+              setSubmitting(false);
+            }
           }}
         >
           <span>{submitting ? "Sending..." : "Submit Answer"}</span>
@@ -219,7 +225,7 @@ export function TodoListCard({ todo }: { todo: TodoListItem }) {
           <div key={s.id} className="t3-todo-row">
             <span
               className={`mono ${s.status === "completed" ? "t-ok" : s.status === "running" ? "t-beacon" : "mute"}`}
-              style={{ fontSize: 11, fontWeight: 700, flexShrink: 0 }}
+              style={{ fontSize: 11, fontWeight: 700, flexShrink: 0, whiteSpace: "pre" }}
             >
               {s.status === "completed" ? "[ok]" : s.status === "running" ? "[>>]" : "[  ]"}
             </span>
@@ -247,18 +253,19 @@ interface PlanCardProps {
 
 export function ProposedPlanCard({ plan, onImplement, onRequestRevision }: PlanCardProps) {
   const [approving, setApproving] = useState(false);
-  const [implemented, setImplemented] = useState(plan.status === "completed");
+  const [implemented, setImplemented] = useState(false);
+  const isImplemented = implemented || plan.status === "completed" || plan.status === "superseded";
 
   return (
     <div className="t3-plan-card" role="region" aria-label="Proposed implementation plan">
       <div className="row" style={{ justifyContent: "space-between", gap: 8 }}>
         <span className="rfs-badge b-beacon">
-          <span className="k">[plan]</span> {plan.streaming ? "drafting plan..." : implemented ? "plan approved" : "proposed plan"}
+          <span className="k">[plan]</span> {plan.streaming ? "drafting plan..." : isImplemented ? "plan approved" : "proposed plan"}
         </span>
         <span className="mono mute" style={{ fontSize: 10 }}>{plan.planId}</span>
       </div>
       <RfsCodeBlock code={plan.markdown} lang="markdown" className="t3-plan-body" />
-      {!plan.streaming && !implemented && (
+      {!plan.streaming && !isImplemented && (
         <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
           {onRequestRevision && (
             <button
@@ -275,9 +282,12 @@ export function ProposedPlanCard({ plan, onImplement, onRequestRevision }: PlanC
             disabled={approving}
             onClick={async () => {
               setApproving(true);
-              const res = await onImplement(plan.planId);
-              setApproving(false);
-              if (res !== false) setImplemented(true);
+              try {
+                const res = await onImplement(plan.planId);
+                if (res !== false) setImplemented(true);
+              } finally {
+                setApproving(false);
+              }
             }}
           >
             <span>{approving ? "Starting..." : "Approve & Implement Plan"}</span>

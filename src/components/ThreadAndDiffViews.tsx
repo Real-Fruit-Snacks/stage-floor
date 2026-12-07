@@ -93,13 +93,18 @@ export function ThreadTimelineView({
   const standaloneQuestions = agentPendingQuestions.filter((q) => !renderedQuestionIds.has(q.id));
   const suiteTheme = getRepoSuiteTheme(agent.repo, repoIndex);
   const activeMode: InteractionMode = agent.interactionMode ?? "default";
-  const matchedModelOpt =
-    modelCatalog.find((m) => m.id === agent.model || m.label === agent.model) ??
+  const exactModelOpt =
+    modelCatalog.find(
+      (m) => (m.id === agent.model || m.label === agent.model) && m.providerId === agent.providerId
+    ) ?? modelCatalog.find((m) => m.id === agent.model || m.label === agent.model);
+  const displayModelOpt =
+    exactModelOpt ??
     modelCatalog.find((m) => m.providerId === agent.providerId) ??
     modelCatalog[0];
+  const makeModelSelectKey = (m: ModelOption) => `${m.providerId}::${m.id}`;
   const supportedThinking: ThinkingLevel[] =
-    matchedModelOpt?.thinkingLevels && matchedModelOpt.thinkingLevels.length > 0
-      ? matchedModelOpt.thinkingLevels
+    displayModelOpt?.thinkingLevels && displayModelOpt.thinkingLevels.length > 0
+      ? displayModelOpt.thinkingLevels
       : ["off", "low", "medium", "high"];
   const currentThinking: ThinkingLevel =
     agent.thinkingLevel && supportedThinking.includes(agent.thinkingLevel)
@@ -261,6 +266,7 @@ export function ThreadTimelineView({
 
                   {t.proposedPlan && onImplementPlan && (
                     <ProposedPlanCard
+                      key={t.proposedPlan.planId}
                       plan={t.proposedPlan}
                       onImplement={onImplementPlan}
                       onRequestRevision={() => {
@@ -275,6 +281,7 @@ export function ThreadTimelineView({
                     const liveQ = pendingQuestions.find((q) => q.id === t.userInputRequest!.id) ?? t.userInputRequest;
                     return (
                       <InteractiveQuestionCard
+                        key={liveQ.id}
                         request={liveQ}
                         onSubmit={onRespondQuestion}
                         onDismiss={onDismissQuestion}
@@ -388,19 +395,20 @@ export function ThreadTimelineView({
                     <RfsSelect
                       compact
                       ariaLabel="Thread model"
-                      value={matchedModelOpt?.id ?? modelCatalog[0].id}
+                      value={displayModelOpt ? makeModelSelectKey(displayModelOpt) : makeModelSelectKey(modelCatalog[0])}
                       options={modelCatalog.map((m) => ({
-                        value: m.id,
+                        value: makeModelSelectKey(m),
                         label: m.label,
                         hint: `${m.providerId} · ${m.id}`
                       }))}
-                      onChange={(nextId) => {
-                        const chosen = modelCatalog.find((m) => m.id === nextId);
+                      onChange={(nextKey) => {
+                        const chosen = modelCatalog.find((m) => makeModelSelectKey(m) === nextKey);
+                        if (!chosen) return;
                         const nextThink =
-                          chosen?.thinkingLevels?.includes(currentThinking)
+                          chosen.thinkingLevels?.includes(currentThinking)
                             ? currentThinking
-                            : chosen?.thinkingLevels?.[chosen.thinkingLevels.length - 1] ?? currentThinking;
-                        void onUpdateModel(nextId, nextThink, chosen);
+                            : chosen.thinkingLevels?.[chosen.thinkingLevels.length - 1] ?? currentThinking;
+                        void onUpdateModel(chosen.id, nextThink, chosen);
                       }}
                     />
                   )}
@@ -415,7 +423,7 @@ export function ThreadTimelineView({
                         hint: lvl.hint
                       }))}
                       onChange={(nextThink) =>
-                        void onUpdateModel(matchedModelOpt?.id ?? agent.model, nextThink, matchedModelOpt)
+                        void onUpdateModel(exactModelOpt?.id ?? agent.model, nextThink, exactModelOpt)
                       }
                     />
                   )}

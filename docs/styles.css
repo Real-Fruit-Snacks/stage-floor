@@ -334,7 +334,8 @@ body.rfs-shell {
   border-color: var(--rfs-line-strong);
 }
 
-.stage-tab[aria-selected="true"] {
+.stage-tab[aria-selected="true"],
+.stage-tab[aria-pressed="true"] {
   background: var(--rfs-steel-fill);
   border-color: var(--rfs-steel);
   color: var(--rfs-on-steel);

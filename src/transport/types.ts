@@ -384,8 +384,8 @@ export interface StageTransport {
 
 export type TransportEvent =
   | { type: "status"; status: ConnectionStatus; detail?: string }
-  | { type: "shell_snapshot"; agents: FloorAgent[]; gates: ApprovalGate[]; serverLabel?: string }
-  | { type: "agent_upserted"; agent: FloorAgent; gate?: ApprovalGate; clearGateForAgent?: boolean }
+  | { type: "shell_snapshot"; agents: FloorAgent[]; gates: ApprovalGate[]; questions?: PendingQuestionRequest[]; serverLabel?: string }
+  | { type: "agent_upserted"; agent: FloorAgent; gate?: ApprovalGate; clearGateForAgent?: boolean; question?: PendingQuestionRequest; clearQuestionForAgent?: boolean }
   | { type: "agent_removed"; agentId: string }
   | { type: "usage_updated"; quotas: Array<{ providerId: string; usedPct: number; rateLimited?: boolean }> }
   | { type: "catalog_updated"; providers?: ProviderQuota[]; models: ModelOption[] }

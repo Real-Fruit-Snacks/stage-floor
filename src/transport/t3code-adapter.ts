@@ -38,7 +38,8 @@ export interface T3ProjectShell {
 }
 
 export interface T3PendingRuntimeRequest {
-  id: string;
+  id?: string;
+  requestId?: string;
   kind?: string;
   title?: string;
   prompt?: string;
@@ -47,6 +48,7 @@ export interface T3PendingRuntimeRequest {
   createdAt?: string;
   blocking?: boolean;
   userOnly?: boolean;
+  questions?: T3TurnItem["questions"];
 }
 
 export interface T3ThreadShell {
@@ -153,7 +155,7 @@ export interface T3TurnItem {
   planId?: string;
   markdown?: string;
   explanation?: string;
-  steps?: Array<{ id?: string; text?: string; status?: string }>;
+  steps?: Array<{ id?: string; text?: string; step?: string; status?: string }>;
   requestId?: string;
   questions?: Array<{
     id?: string;
@@ -202,7 +204,7 @@ export interface T3ThreadProjection {
   turnItems?: T3TurnItem[];
   visibleTurnItems?: T3VisibleTurnItem[];
   checkpoints?: T3CheckpointItem[];
-  runtimeRequests?: Array<{ id?: string; kind?: string; status?: string; answers?: Record<string, string | string[]> }>;
+  runtimeRequests?: Array<{ id?: string; requestId?: string; kind?: string; status?: string; answers?: Record<string, string | string[]> }>;
   updatedAt?: string;
 }
 
@@ -738,7 +740,7 @@ export function mapT3ThreadToFloorAgent(
   thread: T3ThreadShell,
   project: T3ProjectShell | undefined,
   slotIndex: number
-): { agent: FloorAgent; gate?: ApprovalGate } {
+): { agent: FloorAgent; gate?: ApprovalGate; question?: PendingQuestionRequest } {
   const repo = projectRepoName(project);
   const prov = normalizeProvider(
     thread.modelSelection?.provider ?? thread.modelSelection?.instanceId ?? thread.providerInstanceId
@@ -764,7 +766,7 @@ export function mapT3ThreadToFloorAgent(
           : (latestText || shortName).slice(0, 26);
 
   const perm: PermissionMode =
-    thread.runtimeMode === "supervised"
+    thread.runtimeMode === "supervised" || thread.runtimeMode === "auto-accept-edits"
       ? "supervised"
       : thread.runtimeMode === "approval-required"
         ? "approval-required"
@@ -820,22 +822,68 @@ export function mapT3ThreadToFloorAgent(
   };
 
   let gate: ApprovalGate | undefined;
-  if (thread.pendingRuntimeRequest && !isUserInputPending) {
+  let question: PendingQuestionRequest | undefined;
+  if (thread.pendingRuntimeRequest) {
     const req = thread.pendingRuntimeRequest;
-    gate = {
-      id: req.id,
-      agentId: thread.id,
-      agentName: shortName,
-      worktree: rawBranch,
-      scope: req.scope ?? req.kind ?? "RuntimeRequestScope",
-      title: req.title ?? req.prompt ?? `Approval requested by ${shortName}`,
-      command: req.command ?? req.prompt ?? `${req.kind ?? "runtime-request"} (${req.id})`,
-      age: "live",
-      status: "pending"
-    };
+    const reqId = (req.id ?? req.requestId)?.trim();
+    if (reqId && isUserInputPending) {
+      const normalizedQs: UserInputQuestion[] =
+        Array.isArray(req.questions) && req.questions.length > 0
+          ? req.questions
+              .filter((q) => q && (q.question || q.header))
+              .map((q, qi) => ({
+                id: q.id || `q-${qi + 1}`,
+                header: q.header?.trim() || `Question ${qi + 1}`,
+                question: q.question?.trim() || q.header?.trim() || "Please choose an option",
+                options: (q.options ?? [])
+                  .filter((o) => o && o.label)
+                  .map((o) => ({
+                    label: String(o.label),
+                    description: o.description ? String(o.description) : undefined,
+                    value: o.value ? String(o.value) : undefined,
+                    preview: o.preview ? String(o.preview) : undefined
+                  })),
+                multiSelect: Boolean(q.multiSelect),
+                minSelections: typeof q.minSelections === "number" ? q.minSelections : undefined,
+                allowCustomAnswer: q.allowCustomAnswer !== false,
+                initialAnswer: q.initialAnswer,
+                required: q.required !== false
+              }))
+          : [
+              {
+                id: "reply",
+                header: req.title?.trim() || "Agent Question",
+                question: req.prompt?.trim() || `${shortName} is waiting for your input.`,
+                options: [],
+                allowCustomAnswer: true,
+                required: true
+              }
+            ];
+      question = {
+        id: reqId,
+        agentId: thread.id,
+        agentName: shortName,
+        worktree: rawBranch,
+        questions: normalizedQs,
+        status: "pending",
+        age: "live"
+      };
+    } else if (reqId && !isUserInputPending) {
+      gate = {
+        id: reqId,
+        agentId: thread.id,
+        agentName: shortName,
+        worktree: rawBranch,
+        scope: req.scope ?? req.kind ?? "RuntimeRequestScope",
+        title: req.title ?? req.prompt ?? `Approval requested by ${shortName}`,
+        command: req.command ?? req.prompt ?? `${req.kind ?? "runtime-request"} (${reqId})`,
+        age: "live",
+        status: "pending"
+      };
+    }
   }
 
-  return { agent, gate };
+  return { agent, gate, question };
 }
 
 /** Summarize T3 Code `server.getUsageSummary` buckets into 0..100 provider meters. */
@@ -1072,7 +1120,8 @@ export function mapT3ThreadProjectionToTimeline(
   const questions: PendingQuestionRequest[] = [];
   const runtimeReqById = new Map<string, { status?: string; answers?: Record<string, string | string[]> }>();
   for (const rr of projection.runtimeRequests ?? []) {
-    if (rr?.id) runtimeReqById.set(rr.id, rr);
+    const rrId = rr?.id ?? rr?.requestId;
+    if (rrId) runtimeReqById.set(rrId, rr);
   }
   const representedMessageIds = new Set<string>();
   const agentTurnByRun = new Map<string, ThreadTurn>();
@@ -1231,9 +1280,13 @@ export function mapT3ThreadProjectionToTimeline(
         explanation: item.explanation?.trim() || undefined,
         steps: item.steps.map((s, idx) => ({
           id: s.id || `step-${idx + 1}`,
-          text: String(s.text ?? "").trim(),
+          text: String(s.text ?? s.step ?? "").trim(),
           status:
-            s.status === "completed" ? "completed" : s.status === "running" ? "running" : "pending"
+            s.status === "completed"
+              ? "completed"
+              : s.status === "running" || s.status === "in_progress"
+                ? "running"
+                : "pending"
         }))
       };
       continue;
@@ -1551,6 +1604,14 @@ export class T3CodeTransport implements StageTransport {
   private checkpointScopes = new Map<string, string>(); // checkpointId -> scopeId
   private pendingDiffRequests = new Map<string, string>(); // requestId -> agentId
   private pendingSearchRequests = new Map<string, (hits: ProjectEntryHit[]) => void>();
+  private pendingQuestionCommands = new Map<
+    string,
+    {
+      threadId: string;
+      requestId: string;
+      prev: { id?: string; kind?: string; status?: string; answers?: Record<string, string | string[]> } | undefined;
+    }
+  >();
   private gitActionStreams = new Map<string, string>(); // requestId -> agentId
   private terminalStreams = new Map<string, string>(); // requestId -> threadId
   private attachedThreadIds = new Set<string>();
@@ -1581,6 +1642,7 @@ export class T3CodeTransport implements StageTransport {
     this.pendingDiffRequests.clear();
     for (const resolve of this.pendingSearchRequests.values()) resolve([]);
     this.pendingSearchRequests.clear();
+    this.pendingQuestionCommands.clear();
     this.gitActionStreams.clear();
     this.terminalStreams.clear();
     this.attachedThreadIds.clear();
@@ -1739,6 +1801,9 @@ export class T3CodeTransport implements StageTransport {
           this.activeThreadStreamId = null;
           this.activeThreadId = null;
           this.pendingDiffRequests.clear();
+          for (const resolve of this.pendingSearchRequests.values()) resolve([]);
+          this.pendingSearchRequests.clear();
+          this.pendingQuestionCommands.clear();
           this.gitActionStreams.clear();
           this.terminalStreams.clear();
           this.attachedThreadIds.clear();
@@ -1852,9 +1917,11 @@ export class T3CodeTransport implements StageTransport {
     const perRepoSlot = new Map<string, number>();
     const agents: FloorAgent[] = [];
     const gates: ApprovalGate[] = [];
+    const questions: PendingQuestionRequest[] = [];
     this.gateToThread.clear();
     this.threadSlots.clear();
 
+    let firstUserInputThreadId: string | null = null;
     activeThreads.forEach((thread) => {
       const proj = this.projects.get(thread.projectId);
       const repoKey = projectRepoName(proj);
@@ -1867,14 +1934,22 @@ export class T3CodeTransport implements StageTransport {
         gates.push(mapped.gate);
         this.gateToThread.set(mapped.gate.id, thread.id);
       }
+      if (mapped.question) {
+        questions.push(mapped.question);
+        if (!firstUserInputThreadId) firstUserInputThreadId = thread.id;
+      }
     });
 
     this.emit({
       type: "shell_snapshot",
       agents,
       gates,
+      questions,
       serverLabel
     });
+    if (firstUserInputThreadId && !this.activeThreadId) {
+      this.openThreadStream(firstUserInputThreadId);
+    }
     // Re-map any scheduled tasks received before projects arrived so repo labels resolve accurately
     if (this.lastRawScheduledTasks && this.projects.size > 0) {
       const remapped = mapT3ScheduledTasksToAutomations(this.lastRawScheduledTasks.tasks, this.projects);
@@ -1935,7 +2010,7 @@ export class T3CodeTransport implements StageTransport {
         while (usedSlots.has(slot)) slot += 1;
         this.threadSlots.set(th.id, slot);
       }
-      const { agent, gate } = mapT3ThreadToFloorAgent(th, proj, slot);
+      const { agent, gate, question } = mapT3ThreadToFloorAgent(th, proj, slot);
       if (gate) {
         this.gateToThread.set(gate.id, th.id);
       }
@@ -1943,7 +2018,9 @@ export class T3CodeTransport implements StageTransport {
         type: "agent_upserted",
         agent,
         gate,
-        clearGateForAgent: !gate
+        clearGateForAgent: !gate,
+        question,
+        clearQuestionForAgent: !question
       });
       if (th.pendingRuntimeRequest?.kind === "user_input" && !this.activeThreadId) {
         this.openThreadStream(th.id);
@@ -2035,9 +2112,10 @@ export class T3CodeTransport implements StageTransport {
       for (const c of proj.checkpoints ?? []) {
         if (c?.id) checkpoints.set(c.id, c);
       }
-      const runtimeRequests = new Map<string, { id?: string; kind?: string; status?: string; answers?: Record<string, string | string[]> }>();
+      const runtimeRequests = new Map<string, { id?: string; requestId?: string; kind?: string; status?: string; answers?: Record<string, string | string[]> }>();
       for (const rr of proj.runtimeRequests ?? []) {
-        if (rr?.id) runtimeRequests.set(rr.id, rr);
+        const rrId = rr?.id ?? rr?.requestId;
+        if (rrId) runtimeRequests.set(rrId, { ...rr, id: rrId });
       }
 
       this.threadMirror = { threadId, messages, turnItems, itemOrder, checkpoints, runtimeRequests };
@@ -2074,9 +2152,10 @@ export class T3CodeTransport implements StageTransport {
           this.emitHydratedThreadMirror();
         }
       } else if (evType === "runtime-request.updated" && ev.payload && typeof ev.payload === "object") {
-        const rr = ev.payload as { id?: string; kind?: string; status?: string; answers?: Record<string, string | string[]> };
-        if (rr.id) {
-          this.threadMirror.runtimeRequests.set(rr.id, rr);
+        const rr = ev.payload as { id?: string; requestId?: string; kind?: string; status?: string; answers?: Record<string, string | string[]> };
+        const rrId = rr.id ?? rr.requestId;
+        if (rrId) {
+          this.threadMirror.runtimeRequests.set(rrId, { ...rr, id: rrId });
           this.emitHydratedThreadMirror();
         }
       } else if (evType === "checkpoint.captured" && ev.payload && typeof ev.payload === "object") {
@@ -2196,6 +2275,8 @@ export class T3CodeTransport implements StageTransport {
       this.pendingDiffRequests.delete(requestId);
       const searchResolve = this.pendingSearchRequests.get(requestId);
       this.pendingSearchRequests.delete(requestId);
+      const pendingQCmd = this.pendingQuestionCommands.get(requestId);
+      this.pendingQuestionCommands.delete(requestId);
       this.gitActionStreams.delete(requestId);
       const exitedTerminalAgentId = this.terminalStreams.get(requestId);
       if (exitedTerminalAgentId) {
@@ -2246,6 +2327,23 @@ export class T3CodeTransport implements StageTransport {
         }
       } else if (exit?._tag === "Failure" && rpcTag) {
         if (searchResolve) searchResolve([]);
+        if (pendingQCmd) {
+          if (this.threadMirror && this.threadMirror.threadId === pendingQCmd.threadId) {
+            if (pendingQCmd.prev) {
+              this.threadMirror.runtimeRequests.set(pendingQCmd.requestId, pendingQCmd.prev);
+            } else {
+              this.threadMirror.runtimeRequests.delete(pendingQCmd.requestId);
+            }
+            this.emitHydratedThreadMirror();
+          } else {
+            const th = this.threads.get(pendingQCmd.threadId);
+            const proj = th ? this.projects.get(th.projectId) : undefined;
+            if (th) {
+              const { question } = mapT3ThreadToFloorAgent(th, proj, this.threadSlots.get(th.id) ?? 0);
+              if (question) this.emit({ type: "question_updated", request: question });
+            }
+          }
+        }
         if (rpcTag === "review.getDiffPreview" && diffAgentId) {
           this.emit({
             type: "diff_loaded",
@@ -2465,7 +2563,7 @@ export class T3CodeTransport implements StageTransport {
   }
 
   async setRuntimeMode(agentId: string, mode: PermissionMode): Promise<boolean> {
-    const wireMode = mode === "supervised" ? "approval-required" : mode;
+    const wireMode = mode === "supervised" ? "auto-accept-edits" : mode;
     const reqId = this.sendRpc("orchestration.dispatchCommand", {
       type: "thread.runtime-mode.set",
       commandId: makeCommandId("cmd-rmode"),
@@ -2490,6 +2588,20 @@ export class T3CodeTransport implements StageTransport {
       answers
     });
     if (!reqId) return false;
+    const prev =
+      this.threadMirror && this.threadMirror.threadId === agentId
+        ? this.threadMirror.runtimeRequests.get(requestId)
+        : undefined;
+    this.pendingQuestionCommands.set(reqId, { threadId: agentId, requestId, prev: prev ? { ...prev } : undefined });
+    if (this.threadMirror && this.threadMirror.threadId === agentId) {
+      this.threadMirror.runtimeRequests.set(requestId, {
+        ...(prev ?? { id: requestId, kind: "user_input" }),
+        id: requestId,
+        kind: "user_input",
+        status: "resolved",
+        answers
+      });
+    }
     this.emit({ type: "question_resolved", requestId, status: "answered", answers });
     this.emit({ type: "agent_bubble", agentId, bubble: "continuing...", state: "typing" });
     this.emit({ type: "toast", message: "[ok] submitted answers to agent" });
@@ -2504,18 +2616,32 @@ export class T3CodeTransport implements StageTransport {
       requestId
     });
     if (!reqId) return false;
+    const prev =
+      this.threadMirror && this.threadMirror.threadId === agentId
+        ? this.threadMirror.runtimeRequests.get(requestId)
+        : undefined;
+    this.pendingQuestionCommands.set(reqId, { threadId: agentId, requestId, prev: prev ? { ...prev } : undefined });
+    if (this.threadMirror && this.threadMirror.threadId === agentId) {
+      this.threadMirror.runtimeRequests.set(requestId, {
+        ...(prev ?? { id: requestId, kind: "user_input" }),
+        id: requestId,
+        kind: "user_input",
+        status: "cancelled"
+      });
+    }
     this.emit({ type: "question_resolved", requestId, status: "dismissed" });
     this.emit({ type: "toast", message: "[ok] dismissed agent question" });
     return true;
   }
 
   async implementPlan(agentId: string, planId: string, prompt?: string): Promise<boolean> {
-    this.sendRpc("orchestration.dispatchCommand", {
+    const modeReqId = this.sendRpc("orchestration.dispatchCommand", {
       type: "thread.interaction-mode.set",
       commandId: makeCommandId("cmd-imode"),
       threadId: agentId,
       interactionMode: "default"
     });
+    if (!modeReqId) return false;
     const text = prompt?.trim() || "Approved. Please implement this plan step by step.";
     const reqId = this.sendRpc("orchestration.dispatchCommand", {
       type: "message.dispatch",
@@ -2655,7 +2781,7 @@ export class T3CodeTransport implements StageTransport {
         model: input.model,
         ...(Object.keys(options).length > 0 ? { options } : {})
       },
-      runtimeMode: input.permissionMode === "supervised" ? "approval-required" : input.permissionMode,
+      runtimeMode: input.permissionMode === "supervised" ? "auto-accept-edits" : input.permissionMode,
       interactionMode: input.interactionMode ?? "default",
       branch: input.branch?.trim() || null,
       worktreePath: null

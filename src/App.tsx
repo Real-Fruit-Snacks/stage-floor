@@ -286,7 +286,19 @@ export default function App() {
         setAgents(merged);
         setGates(ev.gates);
         const liveIds = new Set(ev.agents.map((a) => a.id));
-        setQuestions((prev) => prev.filter((q) => liveIds.has(q.agentId)));
+        setQuestions((prev) => {
+          const retained = prev.filter((q) => liveIds.has(q.agentId));
+          const byId = new Map(retained.map((q) => [q.id, q]));
+          for (const sq of ev.questions ?? []) {
+            const existing = byId.get(sq.id);
+            if (!existing) {
+              byId.set(sq.id, sq);
+            } else if (existing.status === "pending" && (existing.questions[0]?.options.length ?? 0) === 0 && (sq.questions[0]?.options.length ?? 0) > 0) {
+              byId.set(sq.id, sq);
+            }
+          }
+          return [...byId.values()];
+        });
         setTurns((prev) => prev.filter((t) => t.agentId === "ORCH-01" || liveIds.has(t.agentId)));
         setCheckpoints((prev) => prev.filter((c) => liveIds.has(c.agentId)));
         // Strip untouched Sandbox demo Kanban cards & facts so fresh live workspaces stay clean
@@ -320,9 +332,22 @@ export default function App() {
         } else if (ev.clearGateForAgent) {
           setGates((prev) => prev.filter((g) => !(g.agentId === ev.agent.id && g.status === "pending")));
         }
+        if (ev.question) {
+          const q = ev.question;
+          setQuestions((prev) => {
+            const existing = prev.find((item) => item.id === q.id);
+            if (!existing) return [q, ...prev];
+            if (existing.status !== "pending") return prev;
+            if ((existing.questions[0]?.options.length ?? 0) > 0 && (q.questions[0]?.options.length ?? 0) === 0) return prev;
+            return prev.map((item) => (item.id === q.id ? q : item));
+          });
+        } else if (ev.clearQuestionForAgent) {
+          setQuestions((prev) => prev.filter((q) => !(q.agentId === ev.agent.id && q.status === "pending")));
+        }
       } else if (ev.type === "agent_removed") {
         setAgents((prev) => prev.filter((a) => a.id === "ORCH-01" || a.id !== ev.agentId));
         setGates((prev) => prev.filter((g) => g.agentId !== ev.agentId));
+        setQuestions((prev) => prev.filter((q) => q.agentId !== ev.agentId));
       } else if (ev.type === "usage_updated") {
         setProviders((prev) =>
           prev.map((pr) => {
@@ -731,20 +756,23 @@ export default function App() {
   };
 
   const handleSetInteractionMode = async (agentId: string, mode: InteractionMode): Promise<boolean> => {
-    setAgents((prev) => prev.map((a) => (a.id === agentId ? { ...a, interactionMode: mode } : a)));
-    if (agentId !== "ORCH-01" && agentId !== "FRONT-01") {
-      await transportRef.current.setInteractionMode?.(agentId, mode);
+    if (agentId !== "ORCH-01" && agentId !== "FRONT-01" && transportRef.current.setInteractionMode) {
+      const ok = await transportRef.current.setInteractionMode(agentId, mode);
+      if (!ok) return false;
     } else {
       showToast(`[ok] switched mode -> ${mode === "plan" ? "Plan Mode" : "Build Mode"}`);
     }
+    setAgents((prev) => prev.map((a) => (a.id === agentId ? { ...a, interactionMode: mode } : a)));
     return true;
   };
 
   const handleSetRuntimeMode = async (agentId: string, mode: PermissionMode): Promise<boolean> => {
-    setAgents((prev) => prev.map((a) => (a.id === agentId ? { ...a, permissionMode: mode } : a)));
-    if (agentId !== "ORCH-01" && agentId !== "FRONT-01") {
-      await transportRef.current.setRuntimeMode?.(agentId, mode);
+    if (agentId !== "ORCH-01" && agentId !== "FRONT-01" && transportRef.current.setRuntimeMode) {
+      const ok = await transportRef.current.setRuntimeMode(agentId, mode);
+      if (!ok) return false;
     }
+    setAgents((prev) => prev.map((a) => (a.id === agentId ? { ...a, permissionMode: mode } : a)));
+    if (selectedId === agentId) setComposerPerm(mode);
     return true;
   };
 
@@ -765,6 +793,14 @@ export default function App() {
           : pLow.includes("claude")
             ? "claude-code"
             : provId;
+    if (agentId !== "ORCH-01" && agentId !== "FRONT-01" && transportRef.current.updateThreadModel) {
+      const ok = await transportRef.current.updateThreadModel(agentId, modelId, thinkingLevel, {
+        providerId: provId,
+        instanceId: modelOpt?.instanceId,
+        effortKey: modelOpt?.effortKey
+      });
+      if (!ok) return false;
+    }
     setAgents((prev) =>
       prev.map((a) =>
         a.id === agentId
@@ -779,30 +815,20 @@ export default function App() {
           : a
       )
     );
-    if (agentId !== "ORCH-01" && agentId !== "FRONT-01") {
-      return Boolean(
-        await transportRef.current.updateThreadModel?.(agentId, modelId, thinkingLevel, {
-          providerId: provId,
-          instanceId: modelOpt?.instanceId,
-          effortKey: modelOpt?.effortKey
-        })
-      );
-    }
     return true;
   };
 
   const handleImplementPlan = async (agentId: string, planId: string): Promise<boolean> => {
+    const ok = await transportRef.current.implementPlan?.(agentId, planId);
+    if (!ok) return false;
     setAgents((prev) =>
       prev.map((a) =>
         a.id === agentId ? { ...a, interactionMode: "default", hasActionableProposedPlan: false, state: "typing" } : a
       )
     );
-    const ok = await transportRef.current.implementPlan?.(agentId, planId);
-    if (ok) {
-      floorRef.current?.spawnFx(agentId, "gear");
-      pushTicker(`${selectedAgent.name} implementing plan ${planId}`);
-    }
-    return Boolean(ok);
+    floorRef.current?.spawnFx(agentId, "gear");
+    pushTicker(`${selectedAgent.name} implementing plan ${planId}`);
+    return true;
   };
 
   const handleSearchProjectEntries = async (agentIdOrRepo: string, query: string) => {
@@ -1186,6 +1212,7 @@ export default function App() {
     setMcps(INITIAL_MCPS);
     setAutomations(INITIAL_AUTOMATIONS);
     setGates(INITIAL_GATES);
+    setQuestions(INITIAL_QUESTIONS);
     setTurns(INITIAL_TURNS);
     setCheckpoints(INITIAL_CHECKPOINTS);
     setHydratingThreadId(null);
@@ -1244,9 +1271,11 @@ export default function App() {
           label: `Supervision: ${opt.label}`,
           checked: agent.permissionMode === opt.value,
           onSelect: () => {
-            setAgents((prev) => prev.map((a) => (a.id === agent.id ? { ...a, permissionMode: opt.value } : a)));
-            if (selectedId === agent.id) setComposerPerm(opt.value);
-            showToast(`[ok] ${agent.name} set to ${opt.label}`);
+            void handleSetRuntimeMode(agent.id, opt.value).then((ok) => {
+              if (ok && (agent.id === "ORCH-01" || agent.id === "FRONT-01")) {
+                showToast(`[ok] ${agent.name} set to ${opt.label}`);
+              }
+            });
           }
         })),
         { type: "separator" },
@@ -1875,11 +1904,10 @@ export default function App() {
                             </div>
                             <RfsSelect
                               compact
-                              value={composerPerm}
+                              value={selectedAgent.permissionMode}
                               ariaLabel="Agent supervision mode"
                               options={PERMISSION_MODE_OPTIONS}
                               onChange={(mode) => {
-                                setComposerPerm(mode);
                                 void handleSetRuntimeMode(selectedAgent.id, mode);
                               }}
                             />

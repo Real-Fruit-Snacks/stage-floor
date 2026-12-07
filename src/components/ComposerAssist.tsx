@@ -61,9 +61,13 @@ export function useComposerAssist({
     const t = window.setTimeout(() => {
       const fn = searchFilesRef.current;
       if (!fn) return;
-      void fn(trigger.query).then((hits) => {
-        if (alive) setFileHits(hits);
-      });
+      void fn(trigger.query)
+        .then((hits) => {
+          if (alive) setFileHits(hits);
+        })
+        .catch(() => {
+          if (alive) setFileHits([]);
+        });
     }, 75);
     return () => {
       alive = false;
@@ -90,20 +94,29 @@ export function useComposerAssist({
       );
       return [...skillItems, ...cmdItems].slice(0, 8);
     }
-    return fileHits.slice(0, 8).map((f) => ({
-      id: `file-${f.path}`,
-      kind: f.kind,
-      insertText: `@${f.path}`,
-      label: f.path,
-      hint: f.kind === "directory" ? "dir" : "file"
-    }));
+    return fileHits
+      .filter((f) => !q || f.path.toLowerCase().includes(q))
+      .slice(0, 8)
+      .map((f) => ({
+        id: `file-${f.path}`,
+        kind: f.kind,
+        insertText: `@${f.path}`,
+        label: f.path,
+        hint: f.kind === "directory" ? "dir" : "file"
+      }));
   }, [isOpen, trigger, skills, fileHits]);
+
+  const safeActiveIdx = items.length > 0 ? Math.min(activeIdx, items.length - 1) : 0;
 
   const selectItem = (item: AssistItem) => {
     if (!trigger) return;
     if (item.action && onRunCommand) {
-      const { nextText, nextCursor } = applyComposerCompletion(text, trigger, "");
-      onReplaceText(nextText.trimStart(), Math.max(0, nextCursor - 1));
+      const prefix = text.slice(0, trigger.start);
+      const suffix = text.slice(trigger.end);
+      const cleanPrefix = prefix.endsWith(" ") && suffix.startsWith(" ") ? prefix.slice(0, -1) : prefix;
+      const nextText = `${cleanPrefix}${suffix}`;
+      const nextCursor = cleanPrefix.length;
+      onReplaceText(nextText, nextCursor);
       onRunCommand(item.action);
       setDismissedAt(triggerSig);
       return;
@@ -117,12 +130,12 @@ export function useComposerAssist({
     if (!isOpen || items.length === 0) return false;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setActiveIdx((i) => (i + 1) % items.length);
+      setActiveIdx((i) => (Math.min(i, items.length - 1) + 1) % items.length);
       return true;
     }
     if (e.key === "ArrowUp") {
       e.preventDefault();
-      setActiveIdx((i) => (i - 1 + items.length) % items.length);
+      setActiveIdx((i) => (Math.min(i, items.length - 1) - 1 + items.length) % items.length);
       return true;
     }
     if (e.key === "Escape") {
@@ -132,7 +145,7 @@ export function useComposerAssist({
     }
     if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
       e.preventDefault();
-      const picked = items[activeIdx] ?? items[0];
+      const picked = items[safeActiveIdx] ?? items[0];
       if (picked) selectItem(picked);
       return true;
     }
@@ -143,7 +156,7 @@ export function useComposerAssist({
     isOpen: isOpen && items.length > 0,
     triggerKind: trigger?.kind ?? null,
     items,
-    activeIdx,
+    activeIdx: safeActiveIdx,
     setActiveIdx,
     selectItem,
     handleKeyDown

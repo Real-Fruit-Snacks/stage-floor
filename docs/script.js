@@ -73,9 +73,13 @@
   stageTabs.forEach((btn, idx) => {
     btn.addEventListener("click", () => activateStage(btn.getAttribute("data-stage-tab")));
     btn.addEventListener("keydown", (ev) => {
-      if (ev.key !== "ArrowRight" && ev.key !== "ArrowLeft") return;
+      let nextIdx = -1;
+      if (ev.key === "ArrowRight") nextIdx = (idx + 1) % stageTabs.length;
+      else if (ev.key === "ArrowLeft") nextIdx = (idx - 1 + stageTabs.length) % stageTabs.length;
+      else if (ev.key === "Home") nextIdx = 0;
+      else if (ev.key === "End") nextIdx = stageTabs.length - 1;
+      if (nextIdx === -1) return;
       ev.preventDefault();
-      const nextIdx = (idx + (ev.key === "ArrowRight" ? 1 : -1) + stageTabs.length) % stageTabs.length;
       stageTabs[nextIdx].focus();
       activateStage(stageTabs[nextIdx].getAttribute("data-stage-tab"));
     });
@@ -116,9 +120,9 @@
       copy: "Shared local blackboard memory and Kanban board backed by Node built-in SQLite FTS5 so Claude Code, Codex CLI, Gemini, and OpenCode share context without a cloud service.",
       items: [
         "Database: ~/.stage-floor/hive.db (WAL journal + FTS5 full-text search)",
-        "Stdio MCP: floor_status, memory_pin, memory_search, kanban_list, kanban_upsert, agent_dispatch",
+        "Stdio MCP (15 tools): pin_fact, search_facts, list_facts, list_tasks, create_task, claim_task, advance_task, edit_task, delete_task, post_handoff, read_inbox, ack_handoff, report_status, record_cron_run, get_recent_runs",
         "HTTP API: 127.0.0.1:3774 loopback-only with Host allowlist & explicit CORS origins",
-        "Guards: CSRF custom header verification, UTF-8 validation, 1 MiB body limit",
+        "Guards: Content-Type: application/json (415) + Origin/Host checks, UTF-8 validation, 1 MiB body limit",
         "Setup: Built-in copyable JSON/TOML snippets for 4 agent CLIs via pnpm hive:configs"
       ]
     }
@@ -137,17 +141,20 @@
     if (topoBadge) {
       topoBadge.className = `rfs-badge ${spec.badgeClass}`;
       const [tag, ...rest] = spec.badge.split(" ");
-      topoBadge.innerHTML = `<span class="k">${tag}</span> ${rest.join(" ")}`;
+      const kSpan = document.createElement("span");
+      kSpan.className = "k";
+      kSpan.textContent = tag;
+      topoBadge.replaceChildren(kSpan, document.createTextNode(` ${rest.join(" ")}`));
     }
     if (topoTitle) topoTitle.textContent = spec.title;
     if (topoCopy) topoCopy.textContent = spec.copy;
     if (topoList) {
-      topoList.innerHTML = "";
-      spec.items.forEach((line) => {
+      const nodes = spec.items.map((line) => {
         const li = document.createElement("li");
         li.textContent = line;
-        topoList.appendChild(li);
+        return li;
       });
+      topoList.replaceChildren(...nodes);
     }
   };
 
@@ -162,7 +169,7 @@
   filterBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
       const target = btn.getAttribute("data-surface-filter");
-      filterBtns.forEach((b) => b.setAttribute("aria-selected", String(b === btn)));
+      filterBtns.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
       surfaceCards.forEach((card) => {
         const cat = card.getAttribute("data-surface-cat");
         card.hidden = target !== "all" && cat !== target;

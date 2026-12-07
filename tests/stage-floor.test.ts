@@ -2265,12 +2265,31 @@ test("T3 Code native parity: ask-user-question, plan mode, todo list, mid-thread
   });
   assert.equal(hydrated.turns.length, 1);
   assert.equal(hydrated.turns[0].todoList?.steps.length, 2);
+  assert.equal(hydrated.turns[0].todoList?.steps[0].text, "Add RPC codecs");
   assert.equal(hydrated.turns[0].todoList?.steps[0].status, "completed");
+  assert.equal(hydrated.turns[0].todoList?.steps[1].text, "Build interactive cards");
+  assert.equal(hydrated.turns[0].todoList?.steps[1].status, "running");
   assert.equal(hydrated.turns[0].proposedPlan?.planId, "plan-1");
   assert.equal(hydrated.turns[0].userInputRequest?.id, "req-u1");
   assert.equal(hydrated.turns[0].userInputRequest?.status, "pending");
   assert.equal(hydrated.questions.length, 1);
   assert.equal(hydrated.questions[0].questions[0].header, "Scope");
+
+  // Pending runtime request using requestId instead of id maps cleanly for both command gates and user_input
+  const mappedCmdGate = mapT3ThreadToFloorAgent(
+    {
+      id: "th-cmd",
+      projectId: "p-1",
+      title: "Verifier",
+      runtimeMode: "auto-accept-edits",
+      pendingRuntimeRequest: { requestId: "req-cmd-1", kind: "command_approval", command: "cargo test" }
+    },
+    { id: "p-1", title: "stage-floor", workspaceRoot: "/work/stage-floor" },
+    0
+  );
+  assert.equal(mappedCmdGate.gate?.id, "req-cmd-1");
+  assert.equal(mappedCmdGate.agent.permissionMode, "supervised", "auto-accept-edits must round-trip to supervised");
+  assert.equal(mappedQuestion.question?.id, "req-u1");
 
   // 4. T3CodeTransport dispatches exact Effect-RPC v2 wire frames for all new commands
   const origWs = (globalThis as Record<string, unknown>).WebSocket;
@@ -2345,7 +2364,7 @@ test("T3 Code native parity: ask-user-question, plan mode, todo list, mid-thread
     assert.equal(await tr.setRuntimeMode("th-1", "supervised"), true);
     const rtCmd = JSON.parse(sent[0]) as { tag: string; payload: { type: string; threadId: string; runtimeMode: string } };
     assert.equal(rtCmd.payload.type, "thread.runtime-mode.set");
-    assert.equal(rtCmd.payload.runtimeMode, "approval-required");
+    assert.equal(rtCmd.payload.runtimeMode, "auto-accept-edits");
 
     sent.length = 0;
     assert.equal(await tr.respondUserInput("th-1", "req-u1", { "q-scope": "All four" }), true);
@@ -2414,6 +2433,106 @@ test("T3 Code native parity: ask-user-question, plan mode, todo list, mid-thread
     assert.equal(createPlanCmd.payload.type, "thread.create");
     assert.equal(createPlanCmd.payload.interactionMode, "plan");
 
+    // 5. Initial shell snapshot with pending user_input emits summary question & auto-subscribes thread stream
+    sent.length = 0;
+    events.length = 0;
+    wsInst!.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: shellReq.id,
+        values: [
+          {
+            kind: "snapshot",
+            snapshot: {
+              projects: [{ id: "proj-1", title: "stage-floor", workspaceRoot: "C:/work/stage-floor" }],
+              threads: [
+                {
+                  id: "th-q2",
+                  projectId: "proj-1",
+                  title: "Architect",
+                  status: "needs_input",
+                  pendingRuntimeRequest: { requestId: "req-u2", kind: "user_input", title: "Policy" }
+                }
+              ]
+            }
+          }
+        ]
+      })
+    });
+    const snapEv = events.find((e) => e.type === "shell_snapshot");
+    assert.ok(snapEv && snapEv.type === "shell_snapshot");
+    assert.equal(snapEv.questions?.length, 1);
+    assert.equal(snapEv.questions?.[0].id, "req-u2");
+    const subThreadFrame = sent.map((s) => JSON.parse(s) as { id: string; tag: string; payload?: { threadId?: string } }).find((f) => f.tag === "orchestration.subscribeThread");
+    assert.ok(subThreadFrame && subThreadFrame.payload?.threadId === "th-q2", "Must auto-subscribe thread stream for pending user_input in snapshot");
+
+    // 6. Optimistic respondUserInput stays resolved across subsequent stream updates AND rolls back on Exit Failure
+    wsInst!.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: subThreadFrame!.id,
+        values: [
+          {
+            kind: "snapshot",
+            projection: {
+              turnItems: [
+                {
+                  id: "it-q2",
+                  runId: "run-2",
+                  type: "user_input_request",
+                  requestId: "req-u2",
+                  questions: [{ id: "policy", header: "Policy", question: "Choose policy", options: [{ label: "Revoke" }] }]
+                }
+              ],
+              runtimeRequests: [{ id: "req-u2", kind: "user_input", status: "pending" }]
+            }
+          }
+        ]
+      })
+    });
+    sent.length = 0;
+    events.length = 0;
+    assert.equal(await tr.respondUserInput("th-q2", "req-u2", { policy: "Revoke" }), true);
+    const respondRpc = JSON.parse(sent[0]) as { id: string };
+    // Simulate a follow-up message.updated arriving before server marks request resolved
+    events.length = 0;
+    wsInst!.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: subThreadFrame!.id,
+        values: [{ kind: "event", event: { type: "message.updated", payload: { id: "m-2", role: "assistant", text: "Working..." } } }]
+      })
+    });
+    const reHydrated = events.find((e) => e.type === "thread_hydrated");
+    assert.ok(reHydrated && reHydrated.type === "thread_hydrated");
+    assert.equal(reHydrated.questions?.[0].status, "answered", "Optimistic answered status must not revert on subsequent stream updates");
+    assert.equal(events.some((e) => e.type === "question_updated" && e.request.status === "pending"), false);
+
+    // Now simulate Exit Failure for the respond command -> must roll back mirror to pending!
+    events.length = 0;
+    wsInst!.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Exit",
+        requestId: respondRpc.id,
+        exit: { _tag: "Failure", cause: { message: "rejected" } }
+      })
+    });
+    assert.equal(
+      events.some((e) => e.type === "question_updated" && e.request.id === "req-u2" && e.request.status === "pending"),
+      true,
+      "Exit Failure on respondUserInput must roll back question status to pending"
+    );
+
+    // 7. socket.onclose immediately resolves pending searchProjectEntries and disconnected implementPlan emits at most 1 toast
+    const danglingSearch = tr.searchProjectEntries("th-q2", "App", 10);
+    wsInst!.onclose?.();
+    assert.deepEqual(await danglingSearch, [], "socket.onclose must resolve pending searchProjectEntries immediately");
+
+    events.length = 0;
+    assert.equal(await tr.implementPlan("th-q2", "plan-1"), false);
+    const errToasts = events.filter((e) => e.type === "toast");
+    assert.equal(errToasts.length, 1, "Disconnected implementPlan must short-circuit after first failed RPC");
+
     tr.disconnect();
   } finally {
     (globalThis as Record<string, unknown>).WebSocket = origWs;
@@ -2427,20 +2546,37 @@ test("Cyclorama Dawn syntax highlighter tokenizes JSON, TOML, Markdown, Diff, an
   assert.equal(detectSyntaxLang("### Plan\n1. Run `pnpm test`", "brief.md"), "markdown");
   assert.equal(detectSyntaxLang("- old\n+ new", "edit"), "diff");
 
+  // Auto-detection WITHOUT filename hint
+  assert.equal(detectSyntaxLang('[mcp_servers.stagefloor-hive]\ncommand = "node"'), "toml");
+  assert.equal(detectSyntaxLang('[[mcp_servers]]\nname = "hive"'), "toml");
+  assert.equal(detectSyntaxLang("[ok] synced 42 facts"), "shell");
+  assert.equal(detectSyntaxLang("# Plan\n- step one\n- step two"), "markdown");
+  assert.equal(detectSyntaxLang('["a", "b"]'), "json");
+
   const jsonLines = tokenizeCode('  "command": "node",', "json");
   assert.ok(jsonLines[0].some((t) => t.role === "kw" && t.text === '"command"'));
   assert.ok(jsonLines[0].some((t) => t.role === "str" && t.text === '"node"'));
 
-  const tomlLines = tokenizeCode('[mcp_servers.hive]\ncommand = "node" # comment', "toml");
-  assert.equal(tomlLines[0][0].role, "fn");
-  assert.ok(tomlLines[1].some((t) => t.role === "kw" && t.text.trim() === "command"));
-  assert.ok(tomlLines[1].some((t) => t.role === "str" && t.text === '"node"'));
-  assert.ok(tomlLines[1].some((t) => t.role === "com" && t.text.includes("# comment")));
+  // Linear-time guard against unclosed escaped JSON string
+  const t0 = Date.now();
+  const pathological = tokenizeCode('"' + "\\".repeat(40000), "json");
+  assert.ok(Date.now() - t0 < 200, "JSON tokenizer must stay linear-time on unclosed escape runs");
+  assert.equal(pathological.length, 1);
 
-  const diffLines = tokenizeCode("@@ -1,2 +1,2 @@\n- old()\n+ new()", "diff");
+  const tomlLines = tokenizeCode('[[mcp_servers]]\n[server] # port = 80\ncommand = "node" # comment', "toml");
+  assert.equal(tomlLines[0][0].role, "fn");
+  assert.equal(tomlLines[1][0].role, "fn");
+  assert.ok(tomlLines[1].some((t) => t.role === "com" && t.text.includes("# port = 80")));
+  assert.ok(tomlLines[2].some((t) => t.role === "kw" && t.text.trim() === "command"));
+  assert.ok(tomlLines[2].some((t) => t.role === "str" && t.text === '"node"'));
+  assert.ok(tomlLines[2].some((t) => t.role === "com" && t.text.includes("# comment")));
+
+  const diffLines = tokenizeCode("@@ -1,2 +1,2 @@\n--- a/foo.ts\n+++ b/foo.ts\n- old()\n+ new()", "diff");
   assert.equal(diffLines[0][0].role, "kw");
-  assert.equal(diffLines[1][0].role, "del");
-  assert.equal(diffLines[2][0].role, "add");
+  assert.equal(diffLines[1][0].role, "com");
+  assert.equal(diffLines[2][0].role, "com");
+  assert.equal(diffLines[3][0].role, "del");
+  assert.equal(diffLines[4][0].role, "add");
 
   const mdLines = tokenizeCode("### Heading\n1. Run `pnpm test` [ok]", "markdown");
   assert.equal(mdLines[0][0].role, "fn");
@@ -2450,4 +2586,44 @@ test("Cyclorama Dawn syntax highlighter tokenizes JSON, TOML, Markdown, Diff, an
   const shLines = tokenizeCode("git add src/auth/* && sqlx migrate run --dry-run", "shell");
   assert.ok(shLines[0].some((t) => t.role === "fn" && t.text === "git"));
   assert.ok(shLines[0].some((t) => t.role === "kw" && t.text.includes("--dry-run")));
+});
+
+test("GitHub Pages Light-mode SVG contrast, ARIA/no-innerHTML, docs-to-code parity, and SHA-pinned workflows", () => {
+  const root = path.resolve(import.meta.dirname, "..");
+  const pagesHtml = fs.readFileSync(path.join(root, "docs", "index.html"), "utf8");
+  const pagesJs = fs.readFileSync(path.join(root, "docs", "script.js"), "utf8");
+  const archMd = fs.readFileSync(path.join(root, "docs", "ARCHITECTURE.md"), "utf8");
+  const usageMd = fs.readFileSync(path.join(root, "docs", "USAGE.md"), "utf8");
+  const changelogMd = fs.readFileSync(path.join(root, "CHANGELOG.md"), "utf8");
+  const linksYml = fs.readFileSync(path.join(root, ".github", "workflows", "links.yml"), "utf8");
+
+  // 1. Topology SVG must use adaptive CSS vars, never hardcoded dark pastel hexes
+  const svgMatch = pagesHtml.match(/<svg class="topo-svg"[\s\S]*?<\/svg>/);
+  assert.ok(svgMatch, "Expected inline topo-svg in docs/index.html");
+  for (const badHex of ["#74B8E8", "#FF9254", "#3DDC97"]) {
+    assert.equal(svgMatch[0].includes(badHex), false, `topo-svg must not hardcode dark hex ${badHex}`);
+  }
+  assert.ok(svgMatch[0].includes("var(--rfs-steel-ink)"));
+  assert.ok(svgMatch[0].includes("var(--rfs-beacon-ink)"));
+  assert.ok(svgMatch[0].includes("var(--rfs-signal)"));
+
+  // 2. Zero innerHTML in docs/script.js and proper ARIA roles in docs/index.html
+  assert.equal(pagesJs.includes(".innerHTML"), false, "docs/script.js must not use innerHTML");
+  assert.ok(pagesHtml.includes('class="surface-tabs" role="group"'));
+  assert.ok(pagesHtml.includes('aria-controls="stage-panel-floor"'));
+
+  // 3. Documented MCP tool count & names match live HIVE_MCP_TOOLS (15) with zero stale fake names or 10.10.14.x IPs
+  assert.equal(HIVE_MCP_TOOLS.length, 15);
+  for (const docText of [pagesHtml, pagesJs, archMd, changelogMd]) {
+    assert.ok(docText.includes("15"), "Docs must state 15 MCP tools");
+    for (const fakeTool of ["floor_status", "memory_pin", "kanban_upsert", "agent_dispatch"]) {
+      assert.equal(docText.includes(fakeTool), false, `Docs must not reference nonexistent MCP tool ${fakeTool}`);
+    }
+  }
+  assert.equal(usageMd.includes("10.10.14."), false, "docs/USAGE.md must use RFC 5737 / RFC 6598 example IPs");
+
+  // 4. links.yml pins lychee-action to a 40-hex commit SHA and checks CONTRIBUTING/SECURITY
+  assert.match(linksYml, /lycheeverse\/lychee-action@[0-9a-f]{40}\b/);
+  assert.ok(linksYml.includes("CONTRIBUTING.md"));
+  assert.ok(linksYml.includes("SECURITY.md"));
 });

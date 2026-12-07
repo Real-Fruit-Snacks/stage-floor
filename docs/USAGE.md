@@ -17,7 +17,7 @@ Download the Windows x64 installer (`Stage-Floor_0.1.0_x64-setup.exe`) or Androi
 ## Connecting a `t3code` Server
 
 1. Open **Settings** (or click the connection status pill in the top header) to open **Pair Server**.
-2. Enter your `t3code` WebSocket URL (for example `ws://127.0.0.1:3773/ws` locally or `ws://10.10.14.5:3773/ws` over a NetBird/WireGuard mesh) or paste a T3 Code pairing link/code.
+2. Enter your `t3code` WebSocket URL (for example `ws://127.0.0.1:3773/ws` locally or `ws://192.0.2.10:3773/ws` over a NetBird/WireGuard mesh) or paste a T3 Code pairing link/code.
 3. `stage-floor` exchanges bearer credentials for a short-lived `wsTicket`, hydrates live repositories, threads, providers, models, skills, and scheduled tasks, and strips demo placeholders automatically.
 4. Enable **Auto-Connect Saved Server on Launch** in **Settings** to reconnect silently on future launches.
 
@@ -33,17 +33,18 @@ Download the Windows x64 installer (`Stage-Floor_0.1.0_x64-setup.exe`) or Androi
 - **Ask-User-Question (`user_input_request`):** Structured single-select, multi-select, and custom-answer cards render directly inside Thread Timeline, Approval Inbox, and Classic Split.
 - **Plan Mode (`Build | Plan`):** Toggle Plan Mode from `+ Spawn`, the 2D Floor Composer, or the Thread Timeline toolbar. Review structured `todo_list` checklists and `proposed_plan` cards, then click **Approve & Implement Plan** to transition back to Build Mode with `sourcePlanRef` attached.
 - **`/` Skills & `@file` Mentions:** Type `/` in any composer to pick live skills from `tools.list` or Studio commands (`/plan`, `/build`, `/diff`, `/terminal`, `/clear`). Type `@` to search files in the thread's workspace via `projects.searchEntries`.
-- **Mid-Thread Switching:** Change Model, Thinking effort, or Supervision mode (`hands-off`, `auto-edit`, `approval-required`) inline without restarting the thread.
+- **Mid-Thread Switching:** Change Model, Thinking effort, or Supervision mode (`full-access` hands-off, `supervised` / `auto-accept-edits`, or `approval-required` strict gate) inline without restarting the thread.
 
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
 |---|---|
-| `Ctrl+K` | Open Command Palette |
-| `Ctrl+Shift+Space` | Toggle Studio / Classic Split layout |
-| `1` – `9` | Focus visible studio view or agent bay |
-| `Alt+Enter` | Send message in focused composer |
+| `Ctrl+K` | Open Command Palette (switch views, floors, layouts, worlds, or themes) |
+| `Alt+Enter` | Approve top pending gate (when focus is outside an input or dialog) |
+| `1` – `9` | Focus agent bay `1`–`9` (when focus is outside an input or dialog) |
+| `Enter` / `Shift+Enter` | Send composer message / insert newline |
 | `Esc` | Close active modal, popover, or autocomplete |
+| `Ctrl+Shift+Space` | Summon / focus desktop window (Tauri desktop app) |
 
 ## Shared Hive MCP (`stagefloor-hive`)
 
