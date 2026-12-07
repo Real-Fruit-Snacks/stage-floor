@@ -832,6 +832,84 @@ test("T3CodeTransport speaks Effect-RPC v2, exchanges bearer for wsTicket, hydra
     );
     assert.equal(mappedWithThink.agent.thinkingLevel, "xhigh");
 
+    // tools.list + scheduledTasks.subscribe/upsert/setEnabled/runNow/delete live RPCs
+    const toolsReq = sentFrames.find((f) => f.tag === "tools.list");
+    const schedSubReq = sentFrames.find((f) => f.tag === "scheduledTasks.subscribe");
+    assert.ok(toolsReq, "Must request tools.list on connect");
+    assert.ok(schedSubReq, "Must subscribe to scheduledTasks.subscribe on connect");
+
+    events.length = 0;
+    ws1.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Exit",
+        requestId: toolsReq!.id,
+        exit: {
+          _tag: "Success",
+          value: {
+            mcpServers: [{ name: "stagefloor-hive", summary: "Blackboard & Kanban", definedBy: "settings", enabled: true }],
+            skills: [{ name: "rfs-brand", description: "Brand audit", providers: ["claude"], enabled: true }]
+          }
+        }
+      })
+    });
+    const toolsEv = events.find((e) => e.type === "tools_loaded");
+    assert.ok(toolsEv && toolsEv.type === "tools_loaded");
+    assert.equal(toolsEv.tools.mcpServers.length, 1);
+    assert.equal(toolsEv.tools.skills.length, 1);
+
+    events.length = 0;
+    ws1.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: schedSubReq!.id,
+        values: [
+          {
+            tasks: [
+              {
+                id: "st-1",
+                title: "Hourly Lint",
+                prompt: "Run lint check",
+                enabled: true,
+                schedule: { type: "interval", everyMs: 3600000 },
+                projectId: "proj-1",
+                modelSelection: { instanceId: "claudeAgent", model: "claude-sonnet-4-6" },
+                lastRunStatus: "succeeded",
+                runCount: 3
+              }
+            ],
+            timeZone: "America/New_York"
+          }
+        ]
+      })
+    });
+    const schedEv = events.find((e) => e.type === "scheduled_tasks_updated");
+    assert.ok(schedEv && schedEv.type === "scheduled_tasks_updated");
+    assert.equal(schedEv.tasks.length, 1);
+    assert.equal(schedEv.tasks[0].trigger, "every 1h");
+    assert.equal(schedEv.tasks[0].repo, "stage-floor");
+
+    ws1.sent.length = 0;
+    assert.equal(
+      await tr.createScheduledTask({
+        title: "Daily Audit",
+        prompt: "Audit brand tokens",
+        repo: "stage-floor",
+        scheduleKind: "fixed_time",
+        timeOfDay: "03:00"
+      }),
+      true
+    );
+    assert.equal(await tr.toggleScheduledTask("st-1", false), true);
+    assert.equal(await tr.runScheduledTaskNow("st-1"), true);
+    assert.equal(await tr.deleteScheduledTask("st-1"), true);
+    const schedSent = ws1.sent.map((s) => JSON.parse(s) as { tag: string; payload: Record<string, unknown> });
+    assert.equal(schedSent[0].tag, "scheduledTasks.upsert");
+    assert.deepEqual(schedSent[0].payload.schedule, { type: "fixed_time", timeOfDay: "03:00" });
+    assert.equal(schedSent[1].tag, "scheduledTasks.setEnabled");
+    assert.equal(schedSent[1].payload.enabled, false);
+    assert.equal(schedSent[2].tag, "scheduledTasks.runNow");
+    assert.equal(schedSent[3].tag, "scheduledTasks.delete");
+
     // Usage summary Exit -> usage_updated event
     events.length = 0;
     ws1.onmessage?.({

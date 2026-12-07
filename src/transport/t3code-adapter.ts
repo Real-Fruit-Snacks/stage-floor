@@ -4,10 +4,13 @@ import type {
   AgentDiffSnapshot,
   AgentState,
   ApprovalGate,
+  AutomationItem,
   Checkpoint,
+  CreateScheduledTaskInput,
   DiffFileEntry,
   FloorAgent,
   HairStyle,
+  LiveToolInventory,
   ModelOption,
   PermissionMode,
   StageTransport,
@@ -750,6 +753,101 @@ export function mapUsageSummaryToQuotas(
   return out;
 }
 
+export interface T3ScheduledTaskRecord {
+  id: string;
+  title?: string;
+  prompt?: string;
+  enabled?: boolean;
+  schedule?: {
+    type?: string;
+    everyMs?: number;
+    timeOfDay?: string;
+    weekdays?: number[];
+    runAt?: string;
+  };
+  projectId?: string;
+  modelSelection?: { instanceId?: string; provider?: string; model?: string };
+  nextRunAt?: string | null;
+  lastRunAt?: string | null;
+  lastRunStatus?: string;
+  lastRunError?: string | null;
+  runCount?: number;
+}
+
+function formatT3Schedule(sched?: T3ScheduledTaskRecord["schedule"]): string {
+  if (!sched) return "scheduled";
+  if (sched.type === "interval" && typeof sched.everyMs === "number") {
+    const mins = Math.max(1, Math.round(sched.everyMs / 60000));
+    if (mins % 60 === 0) {
+      const hrs = mins / 60;
+      return `every ${hrs}h`;
+    }
+    return `every ${mins}m`;
+  }
+  if (sched.type === "fixed_time" && sched.timeOfDay) {
+    return `daily ${sched.timeOfDay}`;
+  }
+  if (sched.type === "once" && sched.runAt) {
+    return `once ${sched.runAt.slice(0, 16).replace("T", " ")}`;
+  }
+  if (sched.type === "webhook") return "webhook";
+  return sched.type ?? "scheduled";
+}
+
+/** Map live T3 Code `scheduledTasks.subscribe` records into Stage-Floor AutomationItems. */
+export function mapT3ScheduledTasksToAutomations(
+  records: T3ScheduledTaskRecord[],
+  projects: Map<string, T3ProjectShell>
+): AutomationItem[] {
+  return records
+    .filter((r) => r && typeof r.id === "string")
+    .map((r) => {
+      const proj = r.projectId ? projects.get(r.projectId) : undefined;
+      const repo = projectRepoName(proj);
+      const model = r.modelSelection?.model ?? r.modelSelection?.instanceId ?? "default";
+      return {
+        id: r.id,
+        name: r.title?.trim() || r.id,
+        trigger: formatT3Schedule(r.schedule),
+        route: `${repo} · ${model}`,
+        enabled: Boolean(r.enabled),
+        prompt: r.prompt,
+        repo,
+        projectId: r.projectId,
+        lastRunStatus: r.lastRunStatus,
+        lastRunAt: r.lastRunAt,
+        nextRunAt: r.nextRunAt,
+        runCount: r.runCount ?? 0,
+        lastRunError: r.lastRunError,
+        live: true
+      };
+    });
+}
+
+/** Map live T3 Code `tools.list` response into LiveToolInventory. */
+export function mapT3ToolsListToInventory(raw: Record<string, unknown>): LiveToolInventory {
+  const rawMcps = Array.isArray(raw.mcpServers) ? raw.mcpServers : [];
+  const rawSkills = Array.isArray(raw.skills) ? raw.skills : [];
+  return {
+    mcpServers: rawMcps
+      .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === "object"))
+      .map((m) => ({
+        name: String(m.name ?? "mcp"),
+        summary: String(m.summary ?? ""),
+        definedBy: String(m.definedBy ?? "settings"),
+        enabled: Boolean(m.enabled)
+      })),
+    skills: rawSkills
+      .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === "object"))
+      .map((s) => ({
+        name: String(s.name ?? "skill"),
+        description: typeof s.description === "string" ? s.description : undefined,
+        providers: Array.isArray(s.providers) ? s.providers.map(String) : [],
+        enabled: Boolean(s.enabled)
+      }))
+  };
+}
+
 function formatClockTime(iso?: string | null): string {
   if (!iso) return new Date().toTimeString().slice(0, 8);
   const d = new Date(iso);
@@ -1254,6 +1352,7 @@ export class T3CodeTransport implements StageTransport {
   // Live Effect-RPC request & stream registries
   private pendingTags = new Map<string, string>();
   private shellStreamId: string | null = null;
+  private scheduledTasksStreamId: string | null = null;
   private desiredThreadId: string | null = null;
   private activeThreadStreamId: string | null = null;
   private activeThreadId: string | null = null;
@@ -1289,6 +1388,7 @@ export class T3CodeTransport implements StageTransport {
     const prev = this.ws;
     this.ws = null;
     this.shellStreamId = null;
+    this.scheduledTasksStreamId = null;
     this.activeThreadStreamId = null;
     this.activeThreadId = null;
     this.pendingDiffRequests.clear();
@@ -1377,9 +1477,11 @@ export class T3CodeTransport implements StageTransport {
 
           // Subscribe to Orchestration V2 live shell stream (projects + threads + approvals)
           this.shellStreamId = this.sendRpc("orchestration.subscribeShell", {});
-          // Fetch server configuration & live provider usage summary
+          // Subscribe to live scheduled tasks & fetch server config, usage summary, and tool inventory
+          this.scheduledTasksStreamId = this.sendRpc("scheduledTasks.subscribe", {});
           this.sendRpc("server.getConfig", {});
           this.sendRpc("server.getUsageSummary", {});
+          this.sendRpc("tools.list", {});
           // Resume live thread stream if operator is currently viewing a thread
           if (this.desiredThreadId) {
             this.openThreadStream(this.desiredThreadId);
@@ -1408,6 +1510,7 @@ export class T3CodeTransport implements StageTransport {
           window.clearTimeout(timeout);
           this.ws = null;
           this.shellStreamId = null;
+          this.scheduledTasksStreamId = null;
           this.activeThreadStreamId = null;
           this.activeThreadId = null;
           this.pendingDiffRequests.clear();
@@ -1439,6 +1542,9 @@ export class T3CodeTransport implements StageTransport {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       if (this.activeThreadStreamId) {
         this.sendRaw(encodeRpcInterrupt(this.activeThreadStreamId));
+      }
+      if (this.scheduledTasksStreamId) {
+        this.sendRaw(encodeRpcInterrupt(this.scheduledTasksStreamId));
       }
       if (this.shellStreamId) {
         this.sendRaw(encodeRpcInterrupt(this.shellStreamId));
@@ -1764,6 +1870,16 @@ export class T3CodeTransport implements StageTransport {
             this.handleShellStreamItem(val as Record<string, unknown>);
           }
         }
+      } else if (requestId === this.scheduledTasksStreamId) {
+        for (const val of values) {
+          if (val && typeof val === "object") {
+            const snap = val as { tasks?: T3ScheduledTaskRecord[]; timeZone?: string };
+            if (Array.isArray(snap.tasks)) {
+              const mapped = mapT3ScheduledTasksToAutomations(snap.tasks, this.projects);
+              this.emit({ type: "scheduled_tasks_updated", tasks: mapped, timeZone: snap.timeZone });
+            }
+          }
+        }
       } else if (requestId === this.activeThreadStreamId && this.activeThreadId) {
         const tid = this.activeThreadId;
         for (const val of values) {
@@ -1806,6 +1922,15 @@ export class T3CodeTransport implements StageTransport {
           if (quotas.length > 0) {
             this.emit({ type: "usage_updated", quotas });
           }
+        } else if (rpcTag === "tools.list" && value && typeof value === "object") {
+          const tools = mapT3ToolsListToInventory(value as Record<string, unknown>);
+          this.emit({ type: "tools_loaded", tools });
+        } else if (rpcTag === "scheduledTasks.runNow") {
+          this.emit({ type: "toast", message: "[ok] scheduled task triggered on t3code server" });
+        } else if (rpcTag === "scheduledTasks.upsert") {
+          this.emit({ type: "toast", message: "[ok] saved scheduled task on t3code server" });
+        } else if (rpcTag === "scheduledTasks.delete") {
+          this.emit({ type: "toast", message: "[ok] deleted scheduled task on t3code server" });
         } else if (rpcTag === "server.getConfig" && value && typeof value === "object") {
           const cfg = value as Record<string, unknown>;
           if (typeof cfg.hostname === "string" && cfg.hostname) {
@@ -2025,6 +2150,64 @@ export class T3CodeTransport implements StageTransport {
 
   requestUsageSummary(): void {
     this.sendRpc("server.getUsageSummary", {});
+  }
+
+  requestToolsList(): void {
+    this.sendRpc("tools.list", {});
+  }
+
+  async createScheduledTask(input: CreateScheduledTaskInput): Promise<boolean> {
+    const projectEntry =
+      [...this.projects.values()].find((p) => projectRepoName(p) === input.repo) ??
+      [...this.projects.values()][0];
+    if (!projectEntry?.id) {
+      this.emit({ type: "toast", message: "[!] no t3code project found for scheduled task" });
+      return false;
+    }
+    const schedule =
+      input.scheduleKind === "fixed_time"
+        ? { type: "fixed_time", timeOfDay: input.timeOfDay || "09:00" }
+        : { type: "interval", everyMs: Math.max(60_000, Math.round((input.everyMinutes ?? 60) * 60_000)) };
+    const instanceId =
+      input.providerId === "codex"
+        ? "codex"
+        : input.providerId === "ollama"
+          ? "opencode"
+          : input.providerId === "gemini"
+            ? "antigravity"
+            : "claudeAgent";
+    const reqId = this.sendRpc("scheduledTasks.upsert", {
+      commandId: makeCommandId("cmd-sched"),
+      title: input.title.trim(),
+      prompt: input.prompt.trim(),
+      enabled: true,
+      schedule,
+      projectId: projectEntry.id,
+      threadMode: "new_thread",
+      workspaceStrategy: { type: "root" },
+      modelSelection: {
+        instanceId,
+        model: input.model || (instanceId === "codex" ? "gpt-5.4" : "claude-sonnet-4-6")
+      },
+      runtimeMode: "full-access",
+      interactionMode: "default"
+    });
+    return Boolean(reqId);
+  }
+
+  async toggleScheduledTask(id: string, enabled: boolean): Promise<boolean> {
+    const reqId = this.sendRpc("scheduledTasks.setEnabled", { id, enabled });
+    return Boolean(reqId);
+  }
+
+  async runScheduledTaskNow(id: string): Promise<boolean> {
+    const reqId = this.sendRpc("scheduledTasks.runNow", { id });
+    return Boolean(reqId);
+  }
+
+  async deleteScheduledTask(id: string): Promise<boolean> {
+    const reqId = this.sendRpc("scheduledTasks.delete", { id });
+    return Boolean(reqId);
   }
 
   async sendTurn(

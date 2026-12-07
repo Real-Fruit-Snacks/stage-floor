@@ -214,12 +214,51 @@ export interface McpServerItem {
   enabled: boolean;
 }
 
+export interface LiveMcpEntry {
+  name: string;
+  summary: string;
+  definedBy: string;
+  enabled: boolean;
+}
+
+export interface LiveSkillEntry {
+  name: string;
+  description?: string;
+  providers: string[];
+  enabled: boolean;
+}
+
+export interface LiveToolInventory {
+  mcpServers: LiveMcpEntry[];
+  skills: LiveSkillEntry[];
+}
+
 export interface AutomationItem {
   id: string;
   name: string;
   trigger: string;
   route: string;
   enabled: boolean;
+  prompt?: string;
+  repo?: string;
+  projectId?: string;
+  lastRunStatus?: "never" | "running" | "succeeded" | "failed" | string;
+  lastRunAt?: string | null;
+  nextRunAt?: string | null;
+  runCount?: number;
+  lastRunError?: string | null;
+  live?: boolean;
+}
+
+export interface CreateScheduledTaskInput {
+  title: string;
+  prompt: string;
+  repo?: string;
+  scheduleKind: "interval" | "fixed_time";
+  everyMinutes?: number;
+  timeOfDay?: string;
+  model?: string;
+  providerId?: string;
 }
 
 export interface StageTransport {
@@ -248,6 +287,11 @@ export interface StageTransport {
     opts?: { providerId?: string; instanceId?: string; effortKey?: string }
   ): Promise<boolean>;
   requestUsageSummary?(): void;
+  requestToolsList?(): void;
+  createScheduledTask?(input: CreateScheduledTaskInput): Promise<boolean>;
+  toggleScheduledTask?(id: string, enabled: boolean): Promise<boolean>;
+  runScheduledTaskNow?(id: string): Promise<boolean>;
+  deleteScheduledTask?(id: string): Promise<boolean>;
   onEvent(listener: (ev: TransportEvent) => void): () => void;
 }
 
@@ -258,6 +302,8 @@ export type TransportEvent =
   | { type: "agent_removed"; agentId: string }
   | { type: "usage_updated"; quotas: Array<{ providerId: string; usedPct: number; rateLimited?: boolean }> }
   | { type: "catalog_updated"; models: ModelOption[] }
+  | { type: "tools_loaded"; tools: LiveToolInventory }
+  | { type: "scheduled_tasks_updated"; tasks: AutomationItem[]; timeZone?: string }
   | { type: "token_issued"; url: string; accessToken: string }
   | { type: "agent_bubble"; agentId: string; bubble: string; state?: AgentState }
   | { type: "pty_chunk"; agentId: string; chunk: string }

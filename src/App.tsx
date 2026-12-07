@@ -8,6 +8,7 @@ import type {
   FloorAgent,
   ApprovalGate,
   KanbanTask,
+  LiveToolInventory,
   McpServerItem,
   ModelOption,
   PermissionMode,
@@ -160,7 +161,9 @@ export default function App() {
   const [facts, setFacts] = useState<BlackboardFact[]>(() => initialSaved?.facts ?? INITIAL_FACTS);
   const [projectRules, setProjectRules] = useState<Record<string, string>>(() => initialSaved?.projectRules ?? {});
   const [mcps, setMcps] = useState<McpServerItem[]>(() => initialSaved?.mcps ?? INITIAL_MCPS);
+  const [liveTools, setLiveTools] = useState<LiveToolInventory | null>(null);
   const [automations, setAutomations] = useState<AutomationItem[]>(() => initialSaved?.automations ?? INITIAL_AUTOMATIONS);
+  const [liveAutomations, setLiveAutomations] = useState<AutomationItem[] | null>(null);
   const [hiveOnline, setHiveOnline] = useState(false);
   const [hiveDbPath, setHiveDbPath] = useState<string | undefined>(undefined);
   const [hiveHandoffs, setHiveHandoffs] = useState<HiveHandoff[]>([]);
@@ -292,6 +295,10 @@ export default function App() {
           }
           return merged;
         });
+      } else if (ev.type === "tools_loaded") {
+        setLiveTools(ev.tools);
+      } else if (ev.type === "scheduled_tasks_updated") {
+        setLiveAutomations(ev.tasks);
       } else if (ev.type === "token_issued") {
         setSettings((prev) => {
           const exists = prev.serverProfiles.some((p) => p.url === ev.url);
@@ -438,6 +445,8 @@ export default function App() {
     setLoadingDiffAgentId(null);
     setProviders(INITIAL_PROVIDERS);
     setModelCatalog(DEFAULT_MODEL_CATALOG);
+    setLiveTools(null);
+    setLiveAutomations(null);
     setSelectedId(null);
     setActiveRepo("all");
     showToast("[ok] switched to Offline Sandbox");
@@ -1936,23 +1945,61 @@ export default function App() {
 
               {page === "mcp" && (
                 <McpAndAutomationsView
-                  mcps={mcps}
-                  automations={automations}
+                  automations={connStatus === "connected" ? (liveAutomations ?? []) : automations}
+                  repos={repos}
+                  liveTools={liveTools}
+                  isLiveConnected={connStatus === "connected"}
                   cliConfigs={hiveCliConfigs}
                   cronRuns={hiveCronRuns}
                   hiveOnline={hiveOnline}
-                  onToggleMcp={(id) => setMcps((prev) => prev.map((m) => (m.id === id ? { ...m, enabled: !m.enabled } : m)))}
-                  onToggleAutomation={(id) =>
-                    setAutomations((prev) => prev.map((a) => (a.id === id ? { ...a, enabled: !a.enabled } : a)))
-                  }
+                  onRefreshTools={() => transportRef.current.requestToolsList?.()}
+                  onCreateAutomation={(input) => {
+                    if (connStatus === "connected" && transportRef.current.createScheduledTask) {
+                      void transportRef.current.createScheduledTask(input);
+                    } else {
+                      const trigger =
+                        input.scheduleKind === "fixed_time"
+                          ? `daily ${input.timeOfDay || "09:00"}`
+                          : `every ${input.everyMinutes ?? 60}m`;
+                      setAutomations((prev) => [
+                        {
+                          id: `au-${Date.now()}`,
+                          name: input.title,
+                          trigger,
+                          route: `${input.repo ?? "stage-floor"} · local`,
+                          repo: input.repo ?? "stage-floor",
+                          prompt: input.prompt,
+                          enabled: true
+                        },
+                        ...prev
+                      ]);
+                      showToast(`[ok] created scheduled task ${input.title}`);
+                    }
+                  }}
+                  onToggleAutomation={(id, nextEnabled) => {
+                    if (connStatus === "connected" && transportRef.current.toggleScheduledTask) {
+                      setLiveAutomations((prev) =>
+                        prev ? prev.map((a) => (a.id === id ? { ...a, enabled: nextEnabled } : a)) : prev
+                      );
+                      void transportRef.current.toggleScheduledTask(id, nextEnabled);
+                    } else {
+                      setAutomations((prev) => prev.map((a) => (a.id === id ? { ...a, enabled: nextEnabled } : a)));
+                    }
+                  }}
                   onRunAutomation={(a) => {
+                    if (connStatus === "connected" && transportRef.current.runScheduledTaskNow) {
+                      void transportRef.current.runScheduledTaskNow(a.id);
+                    }
                     const run: HiveCronRun = {
                       id: `run-${Date.now()}`,
                       automationId: a.id,
                       name: a.name,
                       route: a.route,
                       outcome: "ok",
-                      summary: `Triggered manually from studio -> ${a.route}`,
+                      summary:
+                        connStatus === "connected"
+                          ? `Dispatched scheduledTasks.runNow -> ${a.route}`
+                          : `Triggered manually from studio -> ${a.route}`,
                       durationMs: 42,
                       ranAt: new Date().toISOString().slice(0, 16).replace("T", " ")
                     };
@@ -1967,7 +2014,18 @@ export default function App() {
                         durationMs: run.durationMs
                       });
                     }
-                    showToast(`[ok] triggered ${a.name} -> ${a.route}`);
+                    if (connStatus !== "connected") {
+                      showToast(`[ok] triggered ${a.name} -> ${a.route}`);
+                    }
+                  }}
+                  onDeleteAutomation={(id) => {
+                    if (connStatus === "connected" && transportRef.current.deleteScheduledTask) {
+                      setLiveAutomations((prev) => (prev ? prev.filter((a) => a.id !== id) : prev));
+                      void transportRef.current.deleteScheduledTask(id);
+                    } else {
+                      setAutomations((prev) => prev.filter((a) => a.id !== id));
+                      showToast(`[ok] removed scheduled task ${id}`);
+                    }
                   }}
                   onToast={showToast}
                 />

@@ -3,8 +3,10 @@ import type {
   ApprovalGate,
   AutomationItem,
   BlackboardFact,
+  CreateScheduledTaskInput,
   FloorAgent,
   KanbanTask,
+  LiveToolInventory,
   McpServerItem,
   ModelOption,
   ProviderQuota,
@@ -1451,50 +1453,158 @@ export function HiveMemoryView({
 }
 
 export function McpAndAutomationsView({
-  mcps,
   automations,
+  repos = [],
+  liveTools,
+  isLiveConnected = false,
   cliConfigs = [],
   cronRuns = [],
   hiveOnline = false,
-  onToggleMcp,
+  onRefreshTools,
+  onCreateAutomation,
   onToggleAutomation,
   onRunAutomation,
+  onDeleteAutomation,
   onToast
 }: {
-  mcps: McpServerItem[];
+  mcps?: McpServerItem[];
   automations: AutomationItem[];
+  repos?: string[];
+  liveTools?: LiveToolInventory | null;
+  isLiveConnected?: boolean;
   cliConfigs?: HiveCliConfig[];
   cronRuns?: HiveCronRun[];
   hiveOnline?: boolean;
-  onToggleMcp: (id: string) => void;
-  onToggleAutomation: (id: string) => void;
+  onRefreshTools?: () => void;
+  onCreateAutomation?: (input: CreateScheduledTaskInput) => void;
+  onToggleAutomation: (id: string, nextEnabled: boolean) => void;
   onRunAutomation: (a: AutomationItem) => void;
+  onDeleteAutomation?: (id: string) => void;
   onToast?: (msg: string) => void;
 }) {
   const [activeCli, setActiveCli] = useState<string>(cliConfigs[0]?.id ?? "claude-code");
   const currentCfg = cliConfigs.find((c) => c.id === activeCli) ?? cliConfigs[0];
+  const [toolTab, setToolTab] = useState<"mcps" | "skills">("mcps");
+  const [creating, setCreating] = useState(false);
+  const [newTitle, setNewTitle] = useState("");
+  const [newPrompt, setNewPrompt] = useState("");
+  const [newRepo, setNewRepo] = useState(repos[0] ?? "stage-floor");
+  const [newSchedPreset, setNewSchedPreset] = useState<"30m" | "1h" | "6h" | "daily">("1h");
+  const [newTimeOfDay, setNewTimeOfDay] = useState("09:00");
+
+  useEffect(() => {
+    if (repos.length > 0 && !repos.includes(newRepo)) {
+      setNewRepo(repos[0]);
+    }
+  }, [repos.join("|")]);
+
+  const mcpCount = liveTools?.mcpServers.length ?? 0;
+  const skillCount = liveTools?.skills.length ?? 0;
 
   return (
     <div className="page-wrap two-col">
       <div style={{ display: "grid", gap: 12 }}>
         <div className="rfs-card">
-          <div className="rfs-card-head">
-            <h2 className="rfs-card-title">MCP SERVERS &amp; SKILLS</h2>
-            <span className="rfs-badge b-ok"><span className="k">[mit]</span> unlimited machines</span>
+          <div className="rfs-card-head" style={{ flexWrap: "wrap", gap: 6 }}>
+            <div className="row" style={{ gap: 6 }}>
+              <h2 className="rfs-card-title">MCP SERVERS &amp; SKILLS</h2>
+              <span className={`rfs-badge ${isLiveConnected ? "b-ok" : "b-steel"}`}>
+                <span className="k">{isLiveConnected ? "[tools.list]" : "[hive]"}</span>{" "}
+                {isLiveConnected ? `${mcpCount} MCP · ${skillCount} skills` : hiveOnline ? "stagefloor-hive online" : "sandbox"}
+              </span>
+            </div>
+            <div className="row" style={{ gap: 6 }}>
+              {isLiveConnected && (
+                <>
+                  <div className="rfs-seg" role="tablist" aria-label="Tool inventory category">
+                    <button className="rfs-seg-btn" type="button" role="tab" aria-selected={toolTab === "mcps"} onClick={() => setToolTab("mcps")}>
+                      MCP ({mcpCount})
+                    </button>
+                    <button className="rfs-seg-btn" type="button" role="tab" aria-selected={toolTab === "skills"} onClick={() => setToolTab("skills")}>
+                      Skills ({skillCount})
+                    </button>
+                  </div>
+                  {onRefreshTools && (
+                    <button className="rfs-btn rfs-btn-outline" type="button" style={{ padding: "2px 7px", fontSize: 11 }} onClick={onRefreshTools}>
+                      Refresh
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
           </div>
           <div className="rfs-card-body" style={{ display: "grid", gap: 8 }}>
-            {mcps.map((m) => (
-              <div key={m.id} className="breaker-row">
-                <div>
-                  <div className="row">
-                    <span className={`rfs-badge ${m.enabled ? "b-ok" : "b-warn"}`}><span className="k">[mcp]</span> {m.name}</span>
-                    <span className="mono mute">{m.transport}</span>
+            {isLiveConnected ? (
+              toolTab === "mcps" ? (
+                liveTools && liveTools.mcpServers.length > 0 ? (
+                  liveTools.mcpServers.map((m) => (
+                    <div key={m.name} className="breaker-row">
+                      <div style={{ minWidth: 0 }}>
+                        <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                          <span className={`rfs-badge ${m.enabled ? "b-ok" : "b-steel"}`}>
+                            <span className="k">[mcp]</span> {m.name}
+                          </span>
+                          <span className="mono mute" style={{ fontSize: 10 }}>{m.definedBy}</span>
+                        </div>
+                        {m.summary && <div className="mute" style={{ fontSize: 12, marginTop: 3 }}>{m.summary}</div>}
+                      </div>
+                      <span className={`rfs-badge ${m.enabled ? "b-ok" : "b-steel"}`}>
+                        <span className="k">{m.enabled ? "[on]" : "[off]"}</span>
+                      </span>
+                    </div>
+                  ))
+                ) : (
+                  <div className="mono mute" style={{ fontSize: 12 }}>
+                    0 MCP servers reported by T3 Code `tools.list`. Register `stagefloor-hive` below to share Blackboard memory &amp; handoffs across CLIs.
                   </div>
-                  <div className="mute" style={{ fontSize: 12, marginTop: 3 }}>{m.desc}</div>
+                )
+              ) : liveTools && liveTools.skills.length > 0 ? (
+                liveTools.skills.map((s) => (
+                  <div key={s.name} className="breaker-row">
+                    <div style={{ minWidth: 0 }}>
+                      <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                        <span className={`rfs-badge ${s.enabled ? "b-beacon" : "b-steel"}`}>
+                          <span className="k">[skill]</span> {s.name}
+                        </span>
+                        {s.providers.length > 0 && (
+                          <span className="mono mute" style={{ fontSize: 10 }}>{s.providers.join(", ")}</span>
+                        )}
+                      </div>
+                      {s.description && <div className="mute" style={{ fontSize: 12, marginTop: 3 }}>{s.description}</div>}
+                    </div>
+                    <span className={`rfs-badge ${s.enabled ? "b-ok" : "b-steel"}`}>
+                      <span className="k">{s.enabled ? "[on]" : "[off]"}</span>
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <div className="mono mute" style={{ fontSize: 12 }}>
+                  0 skills reported by T3 Code `tools.list`.
                 </div>
-                <input type="checkbox" className="rfs-switch" checked={m.enabled} onChange={() => onToggleMcp(m.id)} aria-label={`Toggle ${m.name}`} />
-              </div>
-            ))}
+              )
+            ) : (
+              <>
+                <div className="breaker-row">
+                  <div style={{ minWidth: 0 }}>
+                    <div className="row" style={{ gap: 6 }}>
+                      <span className={`rfs-badge ${hiveOnline ? "b-ok" : "b-warn"}`}>
+                        <span className="k">[mcp]</span> stagefloor-hive
+                      </span>
+                      <span className="mono mute" style={{ fontSize: 11 }}>stdio + HTTP :3774 · 8 tools</span>
+                    </div>
+                    <div className="mute" style={{ fontSize: 12, marginTop: 3 }}>
+                      Local SQLite FTS5 Blackboard, Kanban sync, cross-agent handoffs, and cron run logs.
+                    </div>
+                  </div>
+                  <span className={`rfs-badge ${hiveOnline ? "b-ok" : "b-warn"}`}>
+                    <span className="k">{hiveOnline ? "[live]" : "[offline]"}</span>
+                  </span>
+                </div>
+                <div className="mono mute" style={{ fontSize: 11, padding: "2px 2px" }}>
+                  Connect to a live T3 Code server to inspect all configured MCP servers &amp; skills via `tools.list`.
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -1563,28 +1673,182 @@ export function McpAndAutomationsView({
 
       <div style={{ display: "grid", gap: 12 }}>
         <div className="rfs-card">
-          <div className="rfs-card-head">
-            <h2 className="rfs-card-title">LOCAL AUTOMATIONS &amp; CRON</h2>
-            <span className="rfs-badge b-steel"><span className="k">[scheduledTask]</span> t3code</span>
+          <div className="rfs-card-head" style={{ flexWrap: "wrap", gap: 6 }}>
+            <div className="row" style={{ gap: 6 }}>
+              <h2 className="rfs-card-title">SCHEDULED TASKS &amp; CRON</h2>
+              <span className={`rfs-badge ${isLiveConnected ? "b-ok" : "b-steel"}`}>
+                <span className="k">[scheduledTasks]</span> {isLiveConnected ? "t3code live" : "sandbox"}
+              </span>
+            </div>
+            {onCreateAutomation && (
+              <button
+                type="button"
+                className={`rfs-btn ${creating ? "rfs-btn-outline" : "rfs-btn-steel"}`}
+                style={{ padding: "3px 8px", fontSize: 11 }}
+                onClick={() => setCreating((c) => !c)}
+              >
+                {creating ? (
+                  <span>Cancel</span>
+                ) : (
+                  <>
+                    <UiIcon name="plus" size={11} />
+                    <span>New Task</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
           <div className="rfs-card-body" style={{ display: "grid", gap: 8 }}>
-            {automations.map((a) => (
-              <div key={a.id} className="breaker-row">
-                <div>
-                  <div className="row">
-                    <span className="rfs-badge b-steel"><span className="k">[cron]</span> {a.name}</span>
-                    <span className="mono t-beacon">{a.trigger}</span>
-                  </div>
-                  <div className="mute" style={{ fontSize: 12, marginTop: 3 }}>Route: {a.route}</div>
+            {creating && onCreateAutomation && (
+              <form
+                style={{
+                  background: "var(--rfs-code-bg)",
+                  border: "1px solid var(--rfs-line-strong)",
+                  borderRadius: 6,
+                  padding: 10,
+                  display: "grid",
+                  gap: 8
+                }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!newTitle.trim() || !newPrompt.trim()) return;
+                  onCreateAutomation({
+                    title: newTitle.trim(),
+                    prompt: newPrompt.trim(),
+                    repo: newRepo,
+                    scheduleKind: newSchedPreset === "daily" ? "fixed_time" : "interval",
+                    everyMinutes: newSchedPreset === "30m" ? 30 : newSchedPreset === "6h" ? 360 : 60,
+                    timeOfDay: newSchedPreset === "daily" ? newTimeOfDay : undefined
+                  });
+                  setNewTitle("");
+                  setNewPrompt("");
+                  setCreating(false);
+                }}
+              >
+                <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+                  <input
+                    className="rfs-input"
+                    style={{ flex: 1, minWidth: 160 }}
+                    value={newTitle}
+                    onChange={(e) => setNewTitle(e.target.value)}
+                    placeholder="Task name (e.g. nightly-brand-audit)"
+                    required
+                  />
+                  {repos.length > 0 && (
+                    <RfsSelect
+                      compact
+                      ariaLabel="Scheduled task project"
+                      value={newRepo}
+                      options={repos.map((r, idx) => {
+                        const th = getRepoSuiteTheme(r, idx);
+                        return { value: r, label: `[${th.floorLabel}] ${r}` };
+                      })}
+                      onChange={setNewRepo}
+                    />
+                  )}
+                  <RfsSelect
+                    compact
+                    ariaLabel="Schedule cadence"
+                    value={newSchedPreset}
+                    options={[
+                      { value: "30m", label: "Every 30m" },
+                      { value: "1h", label: "Every 1h" },
+                      { value: "6h", label: "Every 6h" },
+                      { value: "daily", label: "Daily (HH:MM)" }
+                    ]}
+                    onChange={setNewSchedPreset}
+                  />
+                  {newSchedPreset === "daily" && (
+                    <input
+                      className="rfs-input mono"
+                      style={{ width: 82 }}
+                      value={newTimeOfDay}
+                      onChange={(e) => setNewTimeOfDay(e.target.value)}
+                      placeholder="09:00"
+                      pattern="^([01]?[0-9]|2[0-3]):[0-5][0-9]$"
+                    />
+                  )}
                 </div>
-                <div className="row">
-                  <button className="rfs-btn" type="button" style={{ padding: "3px 8px" }} onClick={() => onRunAutomation(a)}>
-                    Run Now
+                <textarea
+                  className="rfs-input"
+                  rows={2}
+                  value={newPrompt}
+                  onChange={(e) => setNewPrompt(e.target.value)}
+                  placeholder="Prompt to execute on schedule..."
+                  required
+                />
+                <div className="row" style={{ justifyContent: "flex-end" }}>
+                  <button type="submit" className="rfs-btn rfs-btn-horizon">
+                    Save Scheduled Task
                   </button>
-                  <input type="checkbox" className="rfs-switch" checked={a.enabled} onChange={() => onToggleAutomation(a.id)} aria-label={`Toggle ${a.name}`} />
                 </div>
+              </form>
+            )}
+
+            {automations.length === 0 ? (
+              <div className="mono mute" style={{ fontSize: 12 }}>
+                0 scheduled tasks configured yet — click `+ New Task` above to create one on T3 Code.
               </div>
-            ))}
+            ) : (
+              automations.map((a) => {
+                const theme = a.repo ? getRepoSuiteTheme(a.repo, Math.max(0, repos.indexOf(a.repo))) : null;
+                return (
+                  <div key={a.id} className="breaker-row" style={{ alignItems: "flex-start" }}>
+                    <div style={{ minWidth: 0, display: "grid", gap: 3 }}>
+                      <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                        {theme && a.repo && (
+                          <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: theme.accent }}>
+                            <span className="k" style={{ color: theme.accent }}>[{theme.floorLabel}]</span> {a.repo}
+                          </span>
+                        )}
+                        <span className="rfs-badge b-steel"><span className="k">[cron]</span> {a.name}</span>
+                        <span className="mono t-beacon" style={{ fontSize: 11 }}>{a.trigger}</span>
+                        {a.lastRunStatus && a.lastRunStatus !== "never" && (
+                          <span className={`rfs-badge ${a.lastRunStatus === "failed" ? "b-fail" : a.lastRunStatus === "running" ? "b-beacon" : "b-ok"}`} style={{ fontSize: 10, padding: "0 5px" }}>
+                            <span className="k">[{a.lastRunStatus}]</span>
+                          </span>
+                        )}
+                      </div>
+                      <div className="mute" style={{ fontSize: 12 }}>
+                        {a.route}
+                        {typeof a.runCount === "number" ? ` · ${a.runCount} run${a.runCount === 1 ? "" : "s"}` : ""}
+                      </div>
+                      {a.prompt && (
+                        <div className="mono mute" style={{ fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={a.prompt}>
+                          {a.prompt}
+                        </div>
+                      )}
+                      {a.lastRunError && (
+                        <div className="mono t-fail" style={{ fontSize: 11 }}>{a.lastRunError}</div>
+                      )}
+                    </div>
+                    <div className="row" style={{ gap: 6, flexShrink: 0 }}>
+                      <button className="rfs-btn" type="button" style={{ padding: "3px 8px" }} onClick={() => onRunAutomation(a)}>
+                        Run Now
+                      </button>
+                      <input
+                        type="checkbox"
+                        className="rfs-switch"
+                        checked={a.enabled}
+                        onChange={() => onToggleAutomation(a.id, !a.enabled)}
+                        aria-label={`Toggle ${a.name}`}
+                      />
+                      {onDeleteAutomation && (
+                        <button
+                          type="button"
+                          className="rfs-btn rfs-btn-outline"
+                          style={{ padding: "3px 5px" }}
+                          aria-label={`Delete ${a.name}`}
+                          onClick={() => onDeleteAutomation(a.id)}
+                        >
+                          <UiIcon name="close" size={11} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
           </div>
         </div>
 
