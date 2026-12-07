@@ -1,0 +1,22 @@
+name        = "stage-floor"
+description = "2D pixel-art studio floor and agent console for T3 Code"
+
+[panel]
+kind   = "flow"
+status = ["ok ws://127.0.0.1:3773/ws · 7 bays · 0 telemetry"]
+
+[panel.input]
+label = "T3 Code /ws"
+note  = "Effect-RPC v2"
+chips = ["threads", "pty", "plans"]
+tone  = "steel-ink"
+
+[panel.tool]
+label = "stage-floor"
+note  = "2D studio + hive"
+
+[panel.output]
+label = "Floor + Console"
+note  = "Web · Win · Android"
+value = "6+6 bays"
+tone  = "mint"

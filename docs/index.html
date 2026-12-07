@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#050507">
+  <script>
+    try {
+      var saved = localStorage.getItem("rfs-theme") || localStorage.getItem("color-scheme");
+      if (saved === "light" || saved === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+        document.querySelector('meta[name="theme-color"]').content = saved === "light" ? "#f5f7f9" : "#050507";
+      }
+    } catch (e) {}
+  </script>
+  <title>stage-floor — 2D pixel-art studio floor and agent console for T3 Code</title>
+  <meta name="description" content="2D pixel-art studio floor and agent console for T3 Code — local-first Web, Windows, and Android client with Effect-RPC v2, Plan mode, and SQLite Hive MCP.">
+  <link rel="canonical" href="https://real-fruit-snacks.github.io/stage-floor/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Real-Fruit-Snacks">
+  <meta property="og:title" content="stage-floor — 2D pixel-art studio floor and agent console for T3 Code">
+  <meta property="og:description" content="Local-first 2D studio floor, interactive Plan mode, Ask-Question cards, PTY deck, and SQLite FTS5 Hive MCP for T3 Code.">
+  <meta property="og:url" content="https://real-fruit-snacks.github.io/stage-floor/">
+  <meta property="og:image" content="https://real-fruit-snacks.github.io/stage-floor/assets/cover-dark.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="560">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="stage-floor — Real-Fruit-Snacks">
+  <meta name="twitter:description" content="2D pixel-art studio floor and agent console for T3 Code">
+  <meta name="twitter:image" content="https://real-fruit-snacks.github.io/stage-floor/assets/cover-dark.png">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <!-- rfs:jsonld -->
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"SoftwareApplication","name":"stage-floor","description":"2D pixel-art studio floor and agent console for T3 Code","url":"https://real-fruit-snacks.github.io/stage-floor/","sameAs":"https://github.com/Real-Fruit-Snacks/stage-floor","applicationCategory":"DeveloperApplication","operatingSystem":"Windows, Android, Web","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Organization","name":"Real-Fruit-Snacks","url":"https://github.com/Real-Fruit-Snacks"}}
+  </script>
+  <!-- /rfs:jsonld -->
+  <link rel="stylesheet" href="assets/rfs.css">
+  <link rel="stylesheet" href="assets/rfs-components.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="rfs-shell">
+  <header class="rfs-shell-header">
+    <div class="wrap hdr-inner">
+      <a class="brand" href="#top">
+        <img src="icon.svg" alt="" width="28" height="28">
+        <span>stage-floor</span>
+      </a>
+      <nav class="hdr-nav" aria-label="Section navigation">
+        <a href="#topology">Topology</a>
+        <a href="#surfaces">Surfaces</a>
+        <a href="#protocol">Protocol</a>
+        <a href="#install">Install</a>
+      </nav>
+      <div class="hdr-actions">
+        <button id="theme-toggle" class="rfs-btn rfs-btn-outline" type="button" data-theme-toggle aria-pressed="false">
+          LX 263 Dark
+        </button>
+        <a class="rfs-btn rfs-btn-outline hdr-gh" href="https://github.com/Real-Fruit-Snacks/stage-floor">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="rfs-scroll-region" id="page-scroll" tabindex="0" role="region" aria-label="Main content">
+    <main class="wrap page-main" id="top">
+      <!-- Hero & Live Proof Stage -->
+      <header class="hero">
+        <div class="hero-top">
+          <div class="hero-copy">
+            <div class="hero-badges">
+              <span class="rfs-badge b-steel"><span class="k">[ws]</span> Effect-RPC v2</span>
+              <span class="rfs-badge b-beacon"><span class="k">[v0.1.0]</span> Web · Win · Android</span>
+              <span class="rfs-badge b-ok"><span class="k">[local]</span> zero telemetry</span>
+            </div>
+            <h1>STAGE-FLOOR</h1>
+            <div class="horizon-rule" aria-hidden="true"></div>
+            <p class="lede">
+              2D pixel-art studio floor and agent console for T3 Code. Connects over WebSocket to a local or private-mesh
+              <code>t3code</code> server while keeping every worktree, PTY, and credential on your own machine.
+            </p>
+            <div class="hero-ctas">
+              <a class="rfs-btn rfs-btn-horizon" href="https://github.com/Real-Fruit-Snacks/stage-floor/releases/latest">
+                Download v0.1.0
+              </a>
+              <a class="rfs-btn rfs-btn-outline" href="#install">Quick Start</a>
+              <a class="rfs-btn rfs-btn-outline" href="https://github.com/Real-Fruit-Snacks/stage-floor">Source on GitHub</a>
+            </div>
+          </div>
+
+          <div class="hero-metrics" aria-label="Measured specifications">
+            <div class="metric-cell">
+              <span class="metric-k">Floor Capacity</span>
+              <span class="metric-v is-beacon">6+6 bays / wing</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-k">Wire Protocol</span>
+              <span class="metric-v is-steel">Effect-RPC v2</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-k">Hive Storage</span>
+              <span class="metric-v is-ok">SQLite WAL + FTS5</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-k">Cloud Accounts</span>
+              <span class="metric-v">0 required</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Interactive Paired Dark/Light Studio Proof Stage -->
+        <section class="stage-card" aria-label="Live application screenshots">
+          <div class="stage-bar">
+            <div class="stage-tabs" role="tablist" aria-label="Studio views">
+              <button class="stage-tab" type="button" role="tab" aria-selected="true" data-stage-tab="floor">2D Studio Floor</button>
+              <button class="stage-tab" type="button" role="tab" aria-selected="false" tabindex="-1" data-stage-tab="thread">Thread &amp; Plans</button>
+              <button class="stage-tab" type="button" role="tab" aria-selected="false" tabindex="-1" data-stage-tab="builder">Character Builder</button>
+              <button class="stage-tab" type="button" role="tab" aria-selected="false" tabindex="-1" data-stage-tab="hq">Directory HQ</button>
+            </div>
+            <span class="rfs-badge b-steel"><span class="k">[view]</span> auto-adapts to Dark &amp; Light</span>
+          </div>
+
+          <div class="stage-viewport">
+            <div class="stage-panel" role="tabpanel" data-stage-panel="floor" data-caption="F2 stage-floor suite: recessed architectural windows, 60x34 A* pathfinding, 6 bullpen + 6 War-Room bays, and Build | Plan floor composer.">
+              <img class="shot-dark" src="assets/screens/floor-dark.webp" alt="stage-floor 2D pixel-art studio floor in LX 263 Dark mode showing recessed windows, active agent desks, conference room, server rack, and Build or Plan composer" width="1440" height="900" fetchpriority="high">
+              <img class="shot-light" src="assets/screens/floor-light.webp" alt="stage-floor 2D pixel-art studio floor in LX 512 Light mode showing bright daytime windows, seated crew sprites, and light alabaster workspace chrome" width="1440" height="900">
+            </div>
+            <div class="stage-panel" role="tabpanel" hidden data-stage-panel="thread" data-caption="Thread Timeline: structured todo_list checklist, proposed_plan card with Approve & Implement Plan, interactive user_input_request card, and mid-thread model/thinking switcher.">
+              <img class="shot-dark" src="assets/screens/thread-dark.webp" alt="stage-floor Thread Timeline in dark mode showing ProposedPlanCard, InteractiveQuestionCard with selectable options, ApprovalGate, and mid-thread Build or Plan toolbar" width="1440" height="900" loading="lazy" fetchpriority="low">
+              <img class="shot-light" src="assets/screens/thread-light.webp" alt="stage-floor Thread Timeline in light mode showing structured plan approval, interactive question options, and inline model and thinking controls" width="1440" height="900" loading="lazy" fetchpriority="low">
+            </div>
+            <div class="stage-panel" role="tabpanel" hidden data-stage-panel="builder" data-caption="Character & Thread Builder (+ Spawn): live 14x13 headshot and sprite preview, hair/clothing swatches, gear toggles, presets, and starting Build or Plan mode.">
+              <img class="shot-dark" src="assets/screens/builder-dark.webp" alt="stage-floor Character and Thread Builder modal in dark mode with enlarged pixel headshot preview, outfit color swatches, hair styles, and Starting Mode selector" width="1440" height="900" loading="lazy" fetchpriority="low">
+              <img class="shot-light" src="assets/screens/builder-light.webp" alt="stage-floor Character and Thread Builder modal in light mode with live sprite customization and thread provider, model, and supervision selectors" width="1440" height="900" loading="lazy" fetchpriority="low">
+            </div>
+            <div class="stage-panel" role="tabpanel" hidden data-stage-panel="hq" data-caption="Building Directory HQ (F1): live miniature cutaways for every active repository floor, gate counters, clickable crew portraits, and direct floor composer.">
+              <img class="shot-dark" src="assets/screens/hq-dark.webp" alt="stage-floor Building Directory HQ in dark mode displaying miniature floor cutaways for stage-floor and t3-mcp-hive repositories with running counts and portraits" width="1440" height="900" loading="lazy" fetchpriority="low">
+              <img class="shot-light" src="assets/screens/hq-light.webp" alt="stage-floor Building Directory HQ in light mode showing multi-repo suite cards, live crew avatars, and pending gate alerts" width="1440" height="900" loading="lazy" fetchpriority="low">
+            </div>
+          </div>
+
+          <div class="stage-caption">
+            <span id="stage-caption-text">F2 stage-floor suite: recessed architectural windows, 60x34 A* pathfinding, 6 bullpen + 6 War-Room bays, and Build | Plan floor composer.</span>
+            <span>Switch LX 263 / LX 512 in header to compare both modes</span>
+          </div>
+        </section>
+      </header>
+
+      <!-- Section 1: Archetype 3 Interactive Topology & Pipeline Workbench -->
+      <section id="topology" aria-labelledby="topo-heading">
+        <div class="sec-head">
+          <span class="rfs-badge b-steel" style="justify-self:start"><span class="k">[topology]</span> Steel &rarr; Beacon &rarr; Mint</span>
+          <h2 id="topo-heading">Signal Pipeline &amp; Trust Boundaries</h2>
+          <p>
+            Select any stage in the pipeline to inspect its exact wire protocol, storage engine, and local security
+            boundaries. Nothing proxies through an external relay.
+          </p>
+        </div>
+
+        <div class="topo-shell">
+          <div class="topo-canvas-card">
+            <div class="topo-card-head">
+              <span>LOCAL MESH TOPOLOGY</span>
+              <span>click a stage to inspect</span>
+            </div>
+            <div class="topo-diagram">
+              <svg class="topo-svg" viewBox="0 0 640 120" role="img" aria-label="Three-stage local topology: T3 Code Server streams Effect-RPC v2 into stage-floor client, which syncs with stagefloor-hive SQLite FTS5 MCP">
+                <defs>
+                  <linearGradient id="pipe-grad" x1="0" y1="0" x2="1" y2="0">
+                    <stop offset="0%" stop-color="#1F547A"/>
+                    <stop offset="52%" stop-color="#F06E2B"/>
+                    <stop offset="100%" stop-color="#3DDC97"/>
+                  </linearGradient>
+                </defs>
+                <rect x="8" y="16" width="176" height="88" rx="8" fill="var(--rfs-code-bg)" stroke="#74B8E8" stroke-width="1.75"/>
+                <text x="24" y="42" fill="#74B8E8" font-family="Azeret Mono, monospace" font-size="11" font-weight="600">[01] T3 CODE HOST</text>
+                <text x="24" y="64" fill="var(--rfs-text)" font-family="Albert Sans, sans-serif" font-size="14" font-weight="700">Effect-RPC v2 /ws</text>
+                <text x="24" y="84" fill="var(--rfs-mute)" font-family="Azeret Mono, monospace" font-size="10">worktrees · PTY · auth</text>
+
+                <line x1="184" y1="60" x2="226" y2="60" stroke="url(#pipe-grad)" stroke-width="2.5"/>
+                <polygon points="224,54 234,60 224,66" fill="#F06E2B"/>
+
+                <rect x="234" y="16" width="176" height="88" rx="8" fill="var(--rfs-code-bg)" stroke="#F06E2B" stroke-width="1.75"/>
+                <text x="250" y="42" fill="#FF9254" font-family="Azeret Mono, monospace" font-size="11" font-weight="600">[02] STAGE-FLOOR</text>
+                <text x="250" y="64" fill="var(--rfs-text)" font-family="Albert Sans, sans-serif" font-size="14" font-weight="700">2D Floor + Console</text>
+                <text x="250" y="84" fill="var(--rfs-mute)" font-family="Azeret Mono, monospace" font-size="10">Web · Win · Android</text>
+
+                <line x1="410" y1="60" x2="452" y2="60" stroke="url(#pipe-grad)" stroke-width="2.5"/>
+                <polygon points="450,54 460,60 450,66" fill="#3DDC97"/>
+
+                <rect x="460" y="16" width="172" height="88" rx="8" fill="var(--rfs-code-bg)" stroke="#3DDC97" stroke-width="1.75"/>
+                <text x="476" y="42" fill="#3DDC97" font-family="Azeret Mono, monospace" font-size="11" font-weight="600">[03] HIVE MCP</text>
+                <text x="476" y="64" fill="var(--rfs-text)" font-family="Albert Sans, sans-serif" font-size="14" font-weight="700">SQLite WAL + FTS5</text>
+                <text x="476" y="84" fill="var(--rfs-mute)" font-family="Azeret Mono, monospace" font-size="10">127.0.0.1 · 6 tools</text>
+              </svg>
+
+              <button class="topo-node-btn" type="button" data-topo-node="server" aria-pressed="true">
+                <span class="topo-node-title">
+                  <strong>01 · T3 Code Server (/ws + wsTicket)</strong>
+                  <span>Worktrees, PTYs, live model catalog, skills &amp; cron</span>
+                </span>
+                <span class="rfs-badge b-steel"><span class="k">[in]</span></span>
+              </button>
+
+              <button class="topo-node-btn is-beacon" type="button" data-topo-node="client" aria-pressed="false">
+                <span class="topo-node-title">
+                  <strong>02 · stage-floor Thin Client</strong>
+                  <span>2D canvas floor, Plan Mode, Ask-Question, Diffs &amp; PTY deck</span>
+                </span>
+                <span class="rfs-badge b-beacon"><span class="k">[ui]</span></span>
+              </button>
+
+              <button class="topo-node-btn is-mint" type="button" data-topo-node="hive" aria-pressed="false">
+                <span class="topo-node-title">
+                  <strong>03 · stagefloor-hive Local MCP</strong>
+                  <span>Loopback SQLite FTS5 blackboard + Kanban across 4 CLIs</span>
+                </span>
+                <span class="rfs-badge b-ok"><span class="k">[db]</span></span>
+              </button>
+            </div>
+          </div>
+
+          <aside class="topo-inspector" aria-live="polite">
+            <div class="topo-card-head">
+              <span>STAGE INSPECTOR</span>
+              <span>verified contract</span>
+            </div>
+            <div class="topo-inspector-body">
+              <span id="topo-badge" class="rfs-badge b-steel" style="justify-self:start"><span class="k">[in]</span> Effect-RPC v2 · /ws</span>
+              <h3 id="topo-title">T3 Code Host (Local or Private Mesh)</h3>
+              <p id="topo-copy">
+                Your existing t3code server stays the single source of truth for git worktrees, live PTYs, provider tokens,
+                skills, and scheduled automations.
+              </p>
+              <ul id="topo-list" class="spec-list">
+                <li>Auth: POST bearer exchange -&gt; short-lived wsTicket (fail-closed)</li>
+                <li>Catalog: server.getConfig, server.getUsageSummary, tools.list</li>
+                <li>Streams: orchestration.subscribeShell, orchestration.subscribeThread, terminal.attach</li>
+                <li>Commands: thread.create, message.dispatch (sourcePlanRef), runtime-request.respond</li>
+                <li>Workspace: projects.searchEntries (@file mentions), review.getDiffPreview</li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- Section 2: Filterable Studio Surfaces -->
+      <section id="surfaces" aria-labelledby="surfaces-heading">
+        <div class="sec-head">
+          <span class="rfs-badge b-beacon" style="justify-self:start"><span class="k">[surfaces]</span> 9 operational views</span>
+          <h2 id="surfaces-heading">Built For Real Multi-Agent Sessions</h2>
+          <p>
+            Every panel maps directly to live T3 Code server state with graceful Sandbox fallback when disconnected.
+          </p>
+        </div>
+
+        <div class="surface-tabs" role="tablist" aria-label="Filter capabilities">
+          <button class="stage-tab" type="button" role="tab" aria-selected="true" data-surface-filter="all">All (9)</button>
+          <button class="stage-tab" type="button" role="tab" aria-selected="false" data-surface-filter="floor">Studio Floor</button>
+          <button class="stage-tab" type="button" role="tab" aria-selected="false" data-surface-filter="parity">T3 Code Parity</button>
+          <button class="stage-tab" type="button" role="tab" aria-selected="false" data-surface-filter="hive">Hive &amp; Native</button>
+        </div>
+
+        <div class="surface-grid">
+          <article class="surface-card" data-surface-cat="floor">
+            <span class="rfs-badge b-beacon" style="justify-self:start"><span class="k">[floor]</span> 60x34 A*</span>
+            <h3>2D Studio &amp; Hybrid Wings</h3>
+            <p>
+              Each repository renders a 16x16 studio floor with recessed architectural windows, 6 bullpen desks, 6 War-Room
+              overflow seats, and automatic multi-wing pagination past 12 agents.
+            </p>
+            <div class="surface-meta">4 palettes · Hide Settled · right-click rename</div>
+          </article>
+
+          <article class="surface-card" data-surface-cat="floor">
+            <span class="rfs-badge b-steel" style="justify-self:start"><span class="k">[hq]</span> directory</span>
+            <h3>Building Directory &amp; Classic Split</h3>
+            <p>
+              Overview every active repository as live miniature floor cutaways on F1, or switch to Classic Split
+              (<code>Ctrl+Shift+Space</code>) for side-by-side floor + PTY/Turns/Diff/Inbox command center.
+            </p>
+            <div class="surface-meta">per-repo accents · live gate badges</div>
+          </article>
+
+          <article class="surface-card" data-surface-cat="floor">
+            <span class="rfs-badge b-beacon" style="justify-self:start"><span class="k">[crew]</span> 14x13 px</span>
+            <h3>Character &amp; Thread Builder</h3>
+            <p>
+              Customize hair, skin, outfit colors, glasses, and headsets with live integer-scaled headshot previews, paired
+              with live server provider/model selection and starting Build or Plan mode.
+            </p>
+            <div class="surface-meta">persisted per-thread appearance keys</div>
+          </article>
+
+          <article class="surface-card" data-surface-cat="parity">
+            <span class="rfs-badge b-steel" style="justify-self:start"><span class="k">[?]</span> user_input</span>
+            <h3>Interactive Ask-User-Question</h3>
+            <p>
+              Hydrates live <code>user_input_request</code> tool calls into single-select, multi-select, and custom-answer
+              cards inside Thread Timeline, Approval Inbox, and Classic Split.
+            </p>
+            <div class="surface-meta">runtime-request.respond · thread.user-input.dismiss</div>
+          </article>
+
+          <article class="surface-card" data-surface-cat="parity">
+            <span class="rfs-badge b-beacon" style="justify-self:start"><span class="k">[plan]</span> sourcePlanRef</span>
+            <h3>Plan Mode, Checklists &amp; Approval</h3>
+            <p>
+              Toggle Build and Plan mode mid-thread, inspect structured <code>todo_list</code> steps and
+              <code>proposed_plan</code> cards, and launch implementation directly with <code>sourcePlanRef</code>.
+            </p>
+            <div class="surface-meta">thread.interaction-mode.set · message.dispatch</div>
+          </article>
+
+          <article class="surface-card" data-surface-cat="parity">
+            <span class="rfs-badge b-steel" style="justify-self:start"><span class="k">[/ @]</span> assist</span>
+            <h3>/skill Picker, @file Search &amp; Switcher</h3>
+            <p>
+              Floating keyboard-navigable autocomplete for live <code>tools.list</code> skills, Studio slash commands, and
+              live <code>projects.searchEntries</code> workspace files, plus inline Model/Thinking/Supervision selectors.
+            </p>
+            <div class="surface-meta">thread.model-selection.set · thread.runtime-mode.set</div>
+          </article>
+
+          <article class="surface-card" data-surface-cat="hive">
+            <span class="rfs-badge b-ok" style="justify-self:start"><span class="k">[pty]</span> xterm.js</span>
+            <h3>Terminal Deck &amp; Git Diffs</h3>
+            <p>
+              Stream live agent PTY output through <code>@xterm/xterm</code> with ANSI handling and font-size controls,
+              plus side-by-side worktree diffs and durable git checkpoints.
+            </p>
+            <div class="surface-meta">terminal.attach · review.getDiffPreview</div>
+          </article>
+
+          <article class="surface-card" data-surface-cat="hive">
+            <span class="rfs-badge b-ok" style="justify-self:start"><span class="k">[mcp]</span> FTS5 WAL</span>
+            <h3>stagefloor-hive Shared Blackboard</h3>
+            <p>
+              Local SQLite FTS5 memory and Kanban board exposed over Stdio MCP (6 tools) and loopback HTTP API for Claude
+              Code, Codex CLI, Gemini, and OpenCode.
+            </p>
+            <div class="surface-meta">Host/CORS/CSRF hardened · zero cloud DB</div>
+          </article>
+
+          <article class="surface-card" data-surface-cat="hive">
+            <span class="rfs-badge b-steel" style="justify-self:start"><span class="k">[bin]</span> Tauri v2</span>
+            <h3>Windows Desktop, Android APK &amp; PWA</h3>
+            <p>
+              Ships as a native Windows x64 NSIS installer, signed Android ARM64 APK, and installable offline PWA tuned
+              down to 390x844 phone screens over private NetBird/WireGuard meshes.
+            </p>
+            <div class="surface-meta">LX 263 Dark default · LX 512 Light opt-in</div>
+          </article>
+        </div>
+      </section>
+
+      <!-- Section 3: Effect-RPC v2 Protocol Matrix -->
+      <section id="protocol" aria-labelledby="proto-heading">
+        <div class="sec-head">
+          <span class="rfs-badge b-steel" style="justify-self:start"><span class="k">[rpc]</span> verified schemas</span>
+          <h2 id="proto-heading">T3 Code Effect-RPC v2 Wire Coverage</h2>
+          <p>
+            Every interactive control maps 1:1 to T3 Code server RPC tags with fail-closed auth and capped reconnect backoff.
+          </p>
+        </div>
+
+        <div class="proto-table-wrap">
+          <table class="proto-table">
+            <thead>
+              <tr>
+                <th>Capability</th>
+                <th>RPC / Command Tag</th>
+                <th>Behavior</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Live Catalog &amp; Skills</td>
+                <td><code>server.getConfig</code> · <code>tools.list</code> · <code>scheduledTasks.subscribe</code></td>
+                <td>Populates enabled providers, models, thinking options, MCP servers, skills, and cron jobs dynamically.</td>
+              </tr>
+              <tr>
+                <td>Ask-User-Question</td>
+                <td><code>runtime-request.respond</code> · <code>thread.user-input.dismiss</code></td>
+                <td>Submits structured <code>answers</code> map (single/multi/custom) or dismisses cleanly; separated from command gates.</td>
+              </tr>
+              <tr>
+                <td>Plan Mode &amp; Implementation</td>
+                <td><code>thread.interaction-mode.set</code> · <code>message.dispatch</code></td>
+                <td>Toggles <code>plan</code> / <code>default</code> and passes <code>sourcePlanRef: { threadId, planId }</code> on plan approval.</td>
+              </tr>
+              <tr>
+                <td>Mid-Thread Controls</td>
+                <td><code>thread.model-selection.set</code> · <code>thread.runtime-mode.set</code></td>
+                <td>Changes model, effort option key, and supervision mode live without recreating the worktree.</td>
+              </tr>
+              <tr>
+                <td>Workspace File Mentions</td>
+                <td><code>projects.searchEntries</code></td>
+                <td>Debounced live file/directory lookup against the thread worktree root for <code>@file</code> completion.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Section 4: Install & Quick Start -->
+      <section id="install" aria-labelledby="install-heading">
+        <div class="sec-head">
+          <span class="rfs-badge b-ok" style="justify-self:start"><span class="k">[install]</span> local-first</span>
+          <h2 id="install-heading">Run Locally or Install Prebuilt Binaries</h2>
+          <p>
+            Requires Node.js 22.13+ (for built-in <code>node:sqlite</code>) and pnpm 9+ when running from source, or grab
+            prebuilt Windows and Android packages directly from Releases.
+          </p>
+        </div>
+
+        <div class="release-strip">
+          <div>
+            <h3>Release v0.1.0 Packages</h3>
+            <p>
+              Includes Windows x64 setup installer (<code>.exe</code>), Android ARM64 package (<code>.apk</code>),
+              source archive (<code>.zip</code>), and verifiable <code>SHA256SUMS.txt</code>.
+            </p>
+          </div>
+          <div class="hero-ctas">
+            <a class="rfs-btn rfs-btn-horizon" href="https://github.com/Real-Fruit-Snacks/stage-floor/releases/latest">
+              Open Releases
+            </a>
+            <a class="rfs-btn rfs-btn-outline" href="https://github.com/Real-Fruit-Snacks/stage-floor/blob/main/CHANGELOG.md">
+              Changelog
+            </a>
+          </div>
+        </div>
+
+        <div class="two-col" style="margin-top:1rem">
+          <div class="rfs-code-card">
+            <div class="rfs-code-head">
+              <span class="rfs-badge b-steel"><span class="k">[shell]</span> Run Web Studio + Hive API</span>
+              <button class="rfs-btn rfs-btn-outline copy-btn" type="button" data-copy-target="cmd-studio">Copy</button>
+            </div>
+            <pre class="rfs-code-block"><code id="cmd-studio"><span class="rfs-tok-fn">git</span> clone https://github.com/Real-Fruit-Snacks/stage-floor.git
+<span class="rfs-tok-kw">cd</span> stage-floor
+<span class="rfs-tok-fn">pnpm</span> install
+<span class="rfs-tok-fn">pnpm</span> studio</code></pre>
+          </div>
+
+          <div class="rfs-code-card">
+            <div class="rfs-code-head">
+              <span class="rfs-badge b-ok"><span class="k">[mcp]</span> Print CLI Registration Snippets</span>
+              <button class="rfs-btn rfs-btn-outline copy-btn" type="button" data-copy-target="cmd-mcp">Copy</button>
+            </div>
+            <pre class="rfs-code-block"><code id="cmd-mcp"><span class="rfs-tok-fn">pnpm</span> hive:configs
+<span class="rfs-tok-cmt"># Outputs ready-to-paste JSON/TOML for:</span>
+<span class="rfs-tok-cmt"># Claude Code · Codex CLI · Gemini · OpenCode</span></code></pre>
+          </div>
+        </div>
+      </section>
+
+      <footer class="site-footer">
+        <div class="footer-inner">
+          <span>Real-Fruit-Snacks · stage-floor · Built local-first.</span>
+          <div class="footer-links">
+            <a href="https://github.com/Real-Fruit-Snacks/stage-floor">Repository</a>
+            <a href="https://github.com/Real-Fruit-Snacks/stage-floor/blob/main/docs/USAGE.md">Usage</a>
+            <a href="https://github.com/Real-Fruit-Snacks/stage-floor/blob/main/docs/ARCHITECTURE.md">Architecture</a>
+            <a href="https://github.com/Real-Fruit-Snacks/stage-floor/blob/main/docs/DEVELOPMENT.md">Development</a>
+            <a href="https://github.com/Real-Fruit-Snacks/stage-floor/issues">Issues</a>
+            <a href="https://github.com/Real-Fruit-Snacks/stage-floor/blob/main/LICENSE">MIT License</a>
+          </div>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <div id="rfs-toast-stack" class="rfs-toast-region" popover="manual" role="region" aria-label="Notifications"></div>
+
+  <script src="assets/rfs-motion.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>

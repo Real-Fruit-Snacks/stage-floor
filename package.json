@@ -2,7 +2,7 @@
   "name": "stage-floor",
   "version": "0.1.0",
   "private": true,
-  "description": "Local 2D studio floor frontend for t3code",
+  "description": "2D pixel-art studio floor and agent console for T3 Code",
   "license": "MIT",
   "type": "module",
   "scripts": {
