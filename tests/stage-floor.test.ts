@@ -2632,6 +2632,29 @@ test("T3 Code native parity: ask-user-question, plan mode, todo list, mid-thread
       true,
       "Background thread Exit Failure must emit question_updated rollback for matching requestId"
     );
+    assert.equal(
+      events.some((e) => e.type === "thread_hydrated"),
+      false,
+      "Background thread Exit Failure must use non-mirrored fallback rather than stale threadMirror"
+    );
+
+    // Negative case: failing command for stale/mismatched requestId must NOT emit question_updated for a different active request
+    sent.length = 0;
+    assert.equal(await tr.respondUserInput("th-q2", "req-stale", { policy: "Revoke" }), true);
+    const staleRespondRpc = JSON.parse(sent[0]) as { id: string };
+    events.length = 0;
+    wsInst!.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Exit",
+        requestId: staleRespondRpc.id,
+        exit: { _tag: "Failure", cause: { message: "stale request" } }
+      })
+    });
+    assert.equal(
+      events.some((e) => e.type === "question_updated"),
+      false,
+      "Background thread Exit Failure must not emit question_updated when pendingRuntimeRequest id differs"
+    );
 
     // 6e. thread.updated emits summary question on pendingRuntimeRequest and clearQuestionForAgent when cleared
     events.length = 0;
@@ -2884,10 +2907,15 @@ test("Question synchronization prunes stale pending prompts, preserves hydrated 
   assert.equal(rolledBackTurns[0].userInputRequest?.status, "pending");
   assert.equal(rolledBackTurns[0].userInputRequest?.questions[0].options.length, 2);
 
-  // 5. thread_hydrated with empty questions does not drop an active shell-summary prompt
+  // 5. thread_hydrated preserves shell-summary prompts when hydrated is empty or omits a newer pending prompt
   const keptSummary = mergeQuestionsOnThreadHydrated([summaryQ], "th-1", []);
   assert.equal(keptSummary.length, 1);
   assert.equal(keptSummary[0].id, "req-1");
+  const keptWithHistory = mergeQuestionsOnThreadHydrated([summaryQ], "th-1", [answeredHistory]);
+  assert.equal(keptWithHistory.length, 2);
+  assert.ok(keptWithHistory.some((q) => q.id === "req-1" && q.status === "pending"));
+  assert.ok(keptWithHistory.some((q) => q.id === "req-old" && q.status === "answered"));
   const upgraded = mergeQuestionsOnThreadHydrated([summaryQ], "th-1", [richQ]);
+  assert.equal(upgraded.length, 1);
   assert.equal(upgraded[0].questions[0].options.length, 2);
 });

@@ -124,10 +124,16 @@ export function mergeQuestionsOnThreadHydrated(
   hydrated: PendingQuestionRequest[]
 ): PendingQuestionRequest[] {
   if (hydrated.length === 0) return prev;
-  const existingById = new Map(prev.filter((q) => q.agentId === agentId).map((q) => [q.id, q]));
+  const existingForAgent = prev.filter((q) => q.agentId === agentId);
+  const existingById = new Map(existingForAgent.map((q) => [q.id, q]));
+  const hydratedIds = new Set(hydrated.map((hq) => hq.id));
   const mergedHydrated = hydrated.map((hq) => {
     const existing = existingById.get(hq.id);
     return existing ? mergePreservingHydratedOptions(existing, hq) : hq;
   });
-  return [...prev.filter((q) => q.agentId !== agentId), ...mergedHydrated];
+  // Keep any active shell-summary pending question not yet reflected in hydrated turnItems
+  const unrepresentedPending = existingForAgent.filter(
+    (q) => q.status === "pending" && !hydratedIds.has(q.id)
+  );
+  return [...prev.filter((q) => q.agentId !== agentId), ...unrepresentedPending, ...mergedHydrated];
 }
