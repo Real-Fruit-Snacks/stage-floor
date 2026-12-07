@@ -216,7 +216,32 @@ export function drawServerGlassWall(ctx: CanvasRenderingContext2D, x: number, y:
   ctx.fillRect(x + 1, y + h - 2, w - 2, 1);
 }
 
-/** Compact under-desk / office steel mesh wastebasket (with optional crumpled paper). */
+/** Local-clock time-of-day sky stops for the studio north windows (dawn, daylight, golden hour, night studio). */
+export function getStudioSkyStops(
+  hour: number,
+  isLight: boolean,
+  suiteHorizon: string
+): { top: string; mid: string; horizon: string; isNight: boolean } {
+  if (hour >= 20 || hour < 5) {
+    return isLight
+      ? { top: "#274162", mid: "#4A698E", horizon: suiteHorizon, isNight: false }
+      : { top: "#060A14", mid: "#0E1B30", horizon: "#1F3554", isNight: true };
+  }
+  if (hour >= 17 && hour < 20) {
+    return isLight
+      ? { top: "#3D6C9E", mid: "#8AA3C4", horizon: suiteHorizon, isNight: false }
+      : { top: "#142642", mid: "#3A4266", horizon: suiteHorizon, isNight: false };
+  }
+  if (hour >= 9 && hour < 17) {
+    return isLight
+      ? { top: "#4D94CC", mid: "#8FC5EA", horizon: "#DCEFFA", isNight: false }
+      : { top: "#15436B", mid: "#2C6B99", horizon: "#5DA2D6", isNight: false };
+  }
+  return isLight
+    ? { top: "#5DA2D6", mid: "#A6D5F4", horizon: suiteHorizon, isNight: false }
+    : { top: "#123450", mid: "#1F547A", horizon: suiteHorizon, isNight: false };
+}
+  /** Compact under-desk / office steel mesh wastebasket (with optional crumpled paper). */
 export function drawTrashCan(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -630,6 +655,11 @@ export function drawBullpenDesk(
     ctx.fillStyle = INK; ctx.fillRect(d.x + hw - 8, d.y - 6, 5, 5);
     ctx.fillStyle = "#E8ECF2"; ctx.fillRect(d.x + hw - 7, d.y - 5, 3, 3);
     ctx.fillStyle = drinkHot ? "#8E4B22" : "#5A5D68"; ctx.fillRect(d.x + hw - 7, d.y - 5, 3, 1);
+    if (drinkHot) {
+      const sp = Math.floor(tSec * 2.2) % 3;
+      ctx.fillStyle = "rgba(255,255,255,0.52)";
+      ctx.fillRect(d.x + hw - 6, d.y - 8 - sp, 1, 1);
+    }
     // Yellow sticky note stuck on left monitor corner
     ctx.fillStyle = "#FFC247"; ctx.fillRect(d.x - 18, d.y - 7, 3, 3);
     drawTrashCan(ctx, d.x + hw + 1, d.y + 3, p, "mesh", true);
@@ -664,6 +694,11 @@ export function drawBullpenDesk(
     ctx.fillStyle = INK; ctx.fillRect(d.x + hw - 7, d.y - 1, 5, 5);
     ctx.fillStyle = "#E8ECF2"; ctx.fillRect(d.x + hw - 6, d.y, 3, 3);
     ctx.fillStyle = "#48A868"; ctx.fillRect(d.x + hw - 6, d.y, 3, 1);
+    if (drinkHot) {
+      const sp = Math.floor(tSec * 2.0 + 1) % 3;
+      ctx.fillStyle = "rgba(255,255,255,0.5)";
+      ctx.fillRect(d.x + hw - 5, d.y - 3 - sp, 1, 1);
+    }
     drawTrashCan(ctx, d.x + hw + 1, d.y + 4, p, "mesh", false);
   } else if (deskIdx === 3) {
     // Bay 4 (Spare/Spawnable): phone tucked left-back, crisp welcome folder right, empty bin left
@@ -685,6 +720,11 @@ export function drawBullpenDesk(
     ctx.fillStyle = INK; ctx.fillRect(d.x + hw - 8, d.y - 4, 5, 5);
     ctx.fillStyle = "#F8FAFC"; ctx.fillRect(d.x + hw - 7, d.y - 3, 3, 3);
     ctx.fillStyle = "#9A5B2C"; ctx.fillRect(d.x + hw - 7, d.y - 3, 3, 1);
+    if (drinkHot) {
+      const sp = Math.floor(tSec * 2.1 + 2) % 3;
+      ctx.fillStyle = "rgba(255,255,255,0.5)";
+      ctx.fillRect(d.x + hw - 6, d.y - 6 - sp, 1, 1);
+    }
     if (ringing) drawDeskPhone(ctx, d.x + hw - 11, d.y - 8, true, tSec, false, "right");
     drawTrashCan(ctx, d.x + hw + 1, d.y + 3, p, "mesh", true);
   } else {
@@ -936,31 +976,40 @@ export function drawStaticRoomBase(
   ctx.fillRect(366, 102, 28, 3);
   ctx.restore();
 
-  // Back wall + Cyclorama sunrise windows (strictly inside room bounds — zero wall overlap)
+  // Back wall + real local-clock time-of-day windows (strictly inside room bounds — zero wall overlap)
   drawWall(ctx, 10, 8, VW - 20, 6, 22, p);
+  const nowHour = new Date().getHours();
+  const sky = getStudioSkyStops(nowHour, p.light, winHorizon);
   const windows: Array<{ x: number; w: number; roomMinX: number; roomMaxX: number }> = [
     { x: 158, w: 40, roomMinX: 142, roomMaxX: 328 },
     { x: 214, w: 40, roomMinX: 142, roomMaxX: 328 },
     { x: 270, w: 40, roomMinX: 142, roomMaxX: 328 },
     { x: 362, w: 64, roomMinX: 338, roomMaxX: 468 }
   ];
-  windows.forEach((win) => {
+  windows.forEach((win, wi) => {
     const { x: wx, w: ww, roomMinX, roomMaxX } = win;
     ctx.fillStyle = INK; ctx.fillRect(wx - 1, 14, ww + 2, 18);
     const g = ctx.createLinearGradient(wx, 15, wx + ww, 31);
-    g.addColorStop(0, p.light ? "#5DA2D6" : "#123450");
-    g.addColorStop(0.62, p.light ? "#A6D5F4" : "#1F547A");
-    g.addColorStop(1, winHorizon);
+    g.addColorStop(0, sky.top);
+    g.addColorStop(0.62, sky.mid);
+    g.addColorStop(1, sky.horizon);
     ctx.fillStyle = g; ctx.fillRect(wx, 15, ww, 16);
+    if (sky.isNight) {
+      // Crisp 1px stars visible through the night studio windows
+      ctx.fillStyle = "rgba(232,240,255,0.75)";
+      ctx.fillRect(wx + 5 + (wi * 3) % 9, 17, 1, 1);
+      ctx.fillRect(wx + ww - 8 - (wi * 2) % 6, 19, 1, 1);
+      ctx.fillRect(wx + Math.floor(ww * 0.35), 22, 1, 1);
+    }
     ctx.fillStyle = p.wallCap; ctx.fillRect(wx + Math.floor(ww / 2), 15, 2, 16); ctx.fillRect(wx - 2, 31, ww + 4, 2);
 
-    // Soft floor sunbeam clipped strictly inside this room's walls (and drawn BEFORE walls/furniture!)
+    // Soft floor sunbeam / moonlight clipped strictly inside this room's walls (and drawn BEFORE walls/furniture!)
     ctx.save();
     ctx.beginPath();
     ctx.rect(roomMinX, 36, roomMaxX - roomMinX, 26);
     ctx.clip();
     const bg = ctx.createLinearGradient(wx, 36, wx, 62);
-    bg.addColorStop(0, p.sunBeam);
+    bg.addColorStop(0, sky.isNight ? "rgba(116,184,232,0.08)" : p.sunBeam);
     bg.addColorStop(1, "rgba(0,0,0,0)");
     ctx.fillStyle = bg;
     ctx.beginPath();
@@ -1240,6 +1289,22 @@ export function drawStaticRoomBase(
   drawTrashCan(ctx, 277, 207, p, "recycle", true);
   drawDualBreakBins(ctx, 451, 157, p);
 
+  // Lobby Coat Rack & Umbrella Stand tucked cleanly in the southwest lobby corner (x=344, y=236)
+  ctx.fillStyle = p.ao; ctx.fillRect(341, 248, 12, 3);
+  ctx.fillStyle = INK; ctx.fillRect(344, 245, 6, 4); // weighted base
+  ctx.fillStyle = "#525C70"; ctx.fillRect(345, 246, 4, 2);
+  ctx.fillStyle = INK; ctx.fillRect(346, 229, 2, 17); // vertical steel pole
+  ctx.fillStyle = "#8C98AC"; ctx.fillRect(346, 230, 1, 15);
+  // Draped charcoal jacket + beacon lanyard on coat hooks
+  ctx.fillStyle = INK; ctx.fillRect(342, 231, 8, 9);
+  ctx.fillStyle = "#2A3446"; ctx.fillRect(343, 232, 6, 7);
+  ctx.fillStyle = "#3E4C66"; ctx.fillRect(343, 232, 3, 6);
+  ctx.fillStyle = suiteAccent; ctx.fillRect(348, 234, 1, 4);
+  // Brass umbrella stand + folded umbrella beside pole
+  ctx.fillStyle = INK; ctx.fillRect(351, 241, 5, 8);
+  ctx.fillStyle = "#6B5232"; ctx.fillRect(352, 242, 3, 6);
+  ctx.fillStyle = "#74B8E8"; ctx.fillRect(353, 238, 1, 4);
+
   // Studio Lobby Sign Plaque (mounted flush on vertical partition wall x=337..342 facing Reception / Elevator)
   ctx.fillStyle = INK; ctx.fillRect(337, 182, 5, 22);
   const sg = ctx.createLinearGradient(338, 183, 338, 203);
@@ -1298,6 +1363,12 @@ export function drawStaticRoomAnimations(
       ctx.fillRect(rx + 4, 41 + u * 5, 2, 2);
     }
   });
+
+  // Cool airflow wisps pulsing gently below the Server Room mini-split AC unit
+  const acTick = Math.floor(tSec * 2.2) % 4;
+  ctx.fillStyle = "rgba(116,184,232,0.45)";
+  ctx.fillRect(439 + acTick * 2, 26 + (acTick % 2), 4, 1);
+  ctx.fillRect(449 + (3 - acTick), 28 + ((acTick + 1) % 2), 4, 1);
 
   // Pulsing elevator call LED on upper repo suites
   if (suite && Math.floor(tSec * 2) % 2 === 0) {

@@ -56,7 +56,7 @@ interface Props {
   pendingGateCount: number;
   worldId: WorldId;
   isLight: boolean;
-  onEnterSuite: (repo: string) => void;
+  onEnterSuite: (repo: string, targetAgentId?: string) => void;
   onSelectAgent: (agentId: string | null) => void;
   onOpenInbox: () => void;
   onOpenSpawn: () => void;
@@ -160,13 +160,11 @@ export function BuildingDirectoryView({
           const overflow = Math.max(0, suite.agents.length - crewPreview.length);
           const hasGates = suite.pendingGates.length > 0;
           return (
-            <button
+            <article
               key={suite.repo}
-              type="button"
               className={`hq-suite-card ${hasGates ? "has-gate" : ""}`}
               style={{ ["--suite-accent" as string]: suite.theme.accent }}
               onClick={() => onEnterSuite(suite.repo)}
-              aria-label={`Enter ${suite.theme.floorLabel} ${suite.repo} suite (${suite.crewCount} bays, ${suite.openTasks} open tasks)`}
             >
               <div className="hq-suite-rule" />
               <div className="hq-suite-head">
@@ -192,13 +190,19 @@ export function BuildingDirectoryView({
                 <div className="row" style={{ gap: 6, minWidth: 0 }}>
                   <div className="hq-avatar-row">
                     {crewPreview.map((a) => (
-                      <span
+                      <button
                         key={a.id}
-                        className={`hq-avatar-wrap ${a.state === "alert" ? "is-alert" : a.state === "typing" ? "is-run" : ""}`}
-                        title={`${a.name} (${a.model}) — ${a.bubble}`}
+                        type="button"
+                        className={`hq-avatar-wrap hq-avatar-btn ${a.state === "alert" ? "is-alert" : a.state === "typing" ? "is-run" : ""}`}
+                        title={`Jump to ${a.name} (${a.model}) in ${suite.repo}`}
+                        aria-label={`Jump to ${a.name} in ${suite.repo}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onEnterSuite(suite.repo, a.id);
+                        }}
                       >
                         <AgentPortrait appearance={a.appearance} size={20} isLight={isLight} />
-                      </span>
+                      </button>
                     ))}
                     {overflow > 0 && <span className="mono mute" style={{ fontSize: 10 }}>+{overflow}</span>}
                   </div>
@@ -208,9 +212,18 @@ export function BuildingDirectoryView({
                     {` · ${suite.openTasks} task${suite.openTasks === 1 ? "" : "s"}`}
                   </span>
                 </div>
-                <span className="hq-enter-cta">Enter Suite -&gt;</span>
+                <button
+                  type="button"
+                  className="hq-enter-cta hq-enter-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onEnterSuite(suite.repo);
+                  }}
+                >
+                  Enter Suite -&gt;
+                </button>
               </div>
-            </button>
+            </article>
           );
         })}
       </div>

@@ -183,8 +183,8 @@ export function SettingsView({
         <section className="rfs-card">
           <div className="rfs-card-head">
             <h2 className="rfs-card-title">STUDIO DEFAULTS &amp; REPO MODELS</h2>
-            <span className="rfs-badge b-ok">
-              <span className="k">[mit]</span> zero cloud lock-in
+            <span className="rfs-badge b-steel">
+              <span className="k">[studio]</span> local preferences
             </span>
           </div>
           <div className="rfs-card-body" style={{ display: "grid", gap: 12 }}>
@@ -232,6 +232,20 @@ export function SettingsView({
                 onChange={(val) =>
                   onUpdateSettings({ ...settings, defaultPermissionMode: val, supervisionDefaultV2: true })
                 }
+              />
+            </div>
+
+            <div className="breaker-row">
+              <div>
+                <div style={{ fontWeight: 600, fontSize: 13 }}>Auto-Connect Saved Server on Launch</div>
+                <div className="mute" style={{ fontSize: 11 }}>Silently reconnects to your last paired T3 Code host when reachable</div>
+              </div>
+              <input
+                type="checkbox"
+                className="rfs-switch"
+                aria-label="Auto-connect saved server on launch"
+                checked={settings.autoConnectLastServer !== false}
+                onChange={(e) => onUpdateSettings({ ...settings, autoConnectLastServer: e.target.checked })}
               />
             </div>
 

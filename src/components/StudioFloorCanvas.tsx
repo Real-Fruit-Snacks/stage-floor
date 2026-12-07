@@ -168,13 +168,15 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     whiteboardNotes: number;
     particles: Particle[];
     badges: ToolBadge[];
+    pulses: Record<string, { start: number; until: number; color: string }>;
   }>({
     ringing: {},
     callArc: null,
     espressoSteamUntil: 0,
     whiteboardNotes: 4,
     particles: [],
-    badges: []
+    badges: [],
+    pulses: {}
   });
 
   const timeRef = useRef(0);
@@ -187,6 +189,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
   const [cardPos, setCardPos] = useState<{ left: number; top: number }>({ left: 16, top: 16 });
   const [activeGatePopover, setActiveGatePopover] = useState<{ gate: ApprovalGate; left: number; top: number } | null>(null);
   const [compactCanvas, setCompactCanvas] = useState(false);
+  const [mobileZoomed, setMobileZoomed] = useState(false);
   const hoveredIdRef = useRef<string | null>(null);
   const hoveredElevatorRef = useRef(false);
   const suiteOptsRef = useRef<SuiteRenderOptions | undefined>(undefined);
@@ -369,6 +372,11 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       const sim = simMapRef.current.get(agentId);
       if (!sim) return;
       const t = timeRef.current;
+      fxRef.current.pulses[agentId] = {
+        start: t,
+        until: t + 0.85,
+        color: kind === "ok" || kind === "confetti" ? "#3DDC97" : kind === "fail" ? "#FFC247" : "#F06E2B"
+      };
       if (kind === "confetti") {
         const cols = ["#74B8E8", "#F06E2B", "#3DDC97", "#FFC247", "#FFFFFF"];
         for (let i = 0; i < 24; i++) {
@@ -846,10 +854,23 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         ctx.restore();
       }
 
-      // Crisp 1px pixel-aligned selection/hover brackets (zero blurry half-alpha strokes!)
+      // Crisp 1px pixel-aligned selection/hover brackets & tactile dispatch pulse rings!
       agentsRef.current.forEach((meta) => {
         const sim = simMapRef.current.get(meta.id);
         if (!sim) return;
+        const pulse = fx.pulses[meta.id];
+        if (pulse && tSec < pulse.until) {
+          const prog = Math.max(0, Math.min(1, (tSec - pulse.start) / Math.max(0.01, pulse.until - pulse.start)));
+          const r = Math.round(10 + prog * 14);
+          drawCrispRectOutline(
+            ctx,
+            Math.round(sim.x - r),
+            Math.round(sim.y - r),
+            r * 2,
+            r * 2,
+            pulse.color
+          );
+        }
         if (meta.id === selectedId || meta.id === hoveredIdRef.current) {
           drawCrispRectOutline(
             ctx,
@@ -1230,6 +1251,15 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
                 [!] {otherRepoGateCount} gate{otherRepoGateCount > 1 ? "s" : ""} on other floors
               </button>
             )}
+            <button
+              type="button"
+              className="rfs-btn rfs-btn-outline mob-only"
+              aria-pressed={mobileZoomed}
+              style={{ padding: "2px 7px", fontSize: 10 }}
+              onClick={() => setMobileZoomed((z) => !z)}
+            >
+              {mobileZoomed ? "1x Fit" : "1.6x Zoom"}
+            </button>
             {onSwitchToHq && (
               <button type="button" className="rfs-btn rfs-btn-outline" style={{ padding: "2px 8px", fontSize: 11 }} onClick={onSwitchToHq}>
                 &lt;- Building Directory HQ
@@ -1238,7 +1268,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
           </div>
         </div>
       )}
-      <div className="canvas-box">
+      <div className={`canvas-box ${mobileZoomed ? "is-mobile-zoomed" : ""}`}>
         <canvas
           ref={canvasRef}
           className="studio-canvas"

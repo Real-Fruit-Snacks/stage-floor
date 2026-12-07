@@ -43,17 +43,17 @@ export function ApprovalInboxView({
           ))}
         </div>
         <span className="rfs-badge b-steel">
-          <span className="k">[gate]</span> t3code permission hooks
+          <span className="k">[Alt+Enter]</span> approve top gate
         </span>
       </div>
 
       {visible.length === 0 ? (
         <div className="rfs-card">
-          <div className="rfs-card-body mono mute" style={{ textAlign: "center", padding: 28 }}>
+          <div className="rfs-card-body mono mute" style={{ textAlign: "center", padding: 32 }}>
             <span className="rfs-badge b-ok">
-              <span className="k">[empty]</span> 0 pending gates
+              <span className="k">[ok]</span> 0 pending gates
             </span>
-            <div style={{ marginTop: 8 }}>All agents are clear to proceed.</div>
+            <div style={{ marginTop: 10 }}>Crew running hands-off — Director will escalate here only if blocked.</div>
           </div>
         </div>
       ) : (

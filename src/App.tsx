@@ -31,7 +31,7 @@ import {
   INITIAL_TURNS,
   MockTransport
 } from "./transport/mock-adapter";
-import { formatShortAgentId, T3CodeTransport } from "./transport/t3code-adapter";
+import { formatShortAgentId, probeT3Server, T3CodeTransport } from "./transport/t3code-adapter";
 import {
   DEFAULT_CLI_CONFIGS,
   DEFAULT_HIVE_URL,
@@ -161,6 +161,8 @@ export default function App() {
   const [composerText, setComposerText] = useState("");
   const [composerAtts, setComposerAtts] = useState<TurnAttachment[]>([]);
   const [composerDrag, setComposerDrag] = useState(false);
+  const [composerFocused, setComposerFocused] = useState(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [composerPerm, setComposerPerm] = useState<PermissionMode>(
     () => initialSaved?.settings?.defaultPermissionMode ?? DEFAULT_SETTINGS.defaultPermissionMode
   );
@@ -267,13 +269,26 @@ export default function App() {
           })
         );
       } else if (ev.type === "token_issued") {
-        setSettings((prev) => ({
-          ...prev,
-          serverProfiles: prev.serverProfiles.map((p) =>
-            p.url === ev.url ? { ...p, token: ev.accessToken } : p
-          )
-        }));
-        showToast("[ok] paired with T3 Code — session bearer token saved to profile");
+        setSettings((prev) => {
+          const exists = prev.serverProfiles.some((p) => p.url === ev.url);
+          const nextProfiles = exists
+            ? prev.serverProfiles.map((p) => (p.url === ev.url ? { ...p, token: ev.accessToken } : p))
+            : [
+                ...prev.serverProfiles,
+                {
+                  id: `host-${Date.now()}`,
+                  label: ev.url.replace(/^wss?:\/\//, "").replace(/\/ws$/, ""),
+                  url: ev.url,
+                  token: ev.accessToken
+                }
+              ];
+          return {
+            ...prev,
+            lastConnectedUrl: ev.url,
+            serverProfiles: nextProfiles
+          };
+        });
+        showToast("[ok] paired with T3 Code — session bearer token saved");
       } else if (ev.type === "agent_bubble") {
         setAgents((prev) =>
           prev.map((a) => (a.id === ev.agentId ? { ...a, bubble: ev.bubble, state: ev.state ?? a.state } : a))
@@ -315,23 +330,60 @@ export default function App() {
   };
 
   useEffect(() => {
+    let cancelled = false;
     const unsub = wireTransport(new MockTransport());
     transportRef.current.connect("demo://local").catch(() => {});
+
+    // Silently auto-connect to last paired server (or local T3 Code :3773) if reachable & authorized
+    const savedSettings = initialSaved?.settings ?? DEFAULT_SETTINGS;
+    if (savedSettings.autoConnectLastServer !== false) {
+      const profiles = savedSettings.serverProfiles ?? DEFAULT_SETTINGS.serverProfiles;
+      const candidates: Array<{ id: string; url: string; token?: string }> = [];
+      if (savedSettings.lastConnectedUrl) {
+        const match = profiles.find((p) => p.url === savedSettings.lastConnectedUrl);
+        candidates.push({
+          id: match?.id ?? "custom",
+          url: savedSettings.lastConnectedUrl,
+          token: match?.token
+        });
+      }
+      const localProf = profiles.find((p) => p.id === "local" || p.url.includes("127.0.0.1:3773"));
+      if (localProf && !candidates.some((c) => c.url === localProf.url)) {
+        candidates.push({ id: localProf.id, url: localProf.url, token: localProf.token });
+      }
+
+      void (async () => {
+        for (const cand of candidates) {
+          if (cancelled) return;
+          const probe = await probeT3Server(cand.url);
+          if (cancelled || !probe.reachable) continue;
+          if (probe.requiresAuth && !cand.token) continue;
+          setActiveProfile(cand.id);
+          await connectLiveServer(cand.url, cand.token, true);
+          return;
+        }
+      })();
+    }
+
     return () => {
+      cancelled = true;
       unsub();
       transportRef.current.disconnect();
     };
   }, []);
 
-  const connectLiveServer = async (url: string, token?: string) => {
+  const connectLiveServer = async (url: string, token?: string, silent = false) => {
     setLastServerUrl(url);
     const live = new T3CodeTransport();
     wireTransport(live);
     try {
       await live.connect(url, token);
-      showToast(`[ok] connected to t3code at ${url}`);
+      setSettings((prev) => ({ ...prev, lastConnectedUrl: url }));
+      const matched = settings.serverProfiles.find((p) => p.url === url);
+      if (matched) setActiveProfile(matched.id);
+      if (!silent) showToast(`[ok] connected to t3code at ${url}`);
     } catch {
-      showToast(`[x] could not reach ${url} — check t3code server or stay in Demo`);
+      if (!silent) showToast(`[x] could not reach ${url} — check t3code server or stay in Sandbox`);
     }
   };
 
@@ -343,9 +395,9 @@ export default function App() {
     setAgents(INITIAL_AGENTS);
     setGates(INITIAL_GATES);
     setProviders(INITIAL_PROVIDERS);
-    setSelectedId("CLAUDE-A");
+    setSelectedId(null);
     setActiveRepo("all");
-    showToast("[ok] switched to Local Demo Mode");
+    showToast("[ok] switched to Offline Sandbox");
   };
 
   const syncFromHive = async (silent = true) => {
@@ -662,9 +714,11 @@ export default function App() {
     [activeRepo, repoSuites]
   );
 
-  const enterRepoSuite = (repo: string) => {
+  const enterRepoSuite = (repo: string, targetAgentId?: string) => {
     setActiveRepo(repo);
-    if (selectedId && selectedId !== "ORCH-01") {
+    if (targetAgentId) {
+      setSelectedId(targetAgentId);
+    } else if (selectedId && selectedId !== "ORCH-01") {
       const cur = agents.find((a) => a.id === selectedId);
       if (!cur || cur.repo !== repo) {
         setSelectedId(null);
@@ -759,6 +813,14 @@ export default function App() {
           </div>
 
           <div className="row">
+            <button
+              className="rfs-btn mob-only"
+              type="button"
+              aria-expanded={mobileDrawerOpen}
+              onClick={() => setMobileDrawerOpen(true)}
+            >
+              Crew ({agents.length})
+            </button>
             <button className="rfs-btn rfs-btn-horizon" type="button" aria-pressed={captureOpen} onClick={() => setCaptureOpen((o) => !o)}>
               Capture
             </button>
@@ -799,8 +861,7 @@ export default function App() {
             <aside className={`sidebar ${sidebarCollapsed ? "is-collapsed" : ""}`}>
               <div className="sb-head">
                 <div className="sb-hide">
-                  <div className="sb-title">STUDIO RAIL</div>
-                  <div className="mono t-ok" style={{ fontSize: 10 }}>[mit] ZERO PAYWALL</div>
+                  <div className="sb-title">WORKSPACE</div>
                 </div>
                 <button
                   className="rfs-btn"
@@ -978,11 +1039,6 @@ export default function App() {
                   })}
                 </div>
               </div>
-
-              <div className="sb-foot sb-hide">
-                <span className="mono">Real-Fruit-Snacks</span>
-                <span className="rfs-badge b-ok"><span className="k">[ok]</span> $0/mo</span>
-              </div>
             </aside>
 
             {/* STUDIO MAIN CONTENT REGION */}
@@ -1030,112 +1086,138 @@ export default function App() {
                     />
                   )}
 
-                  {/* FLOATING T3CODE COMPOSER */}
-                  <form
-                    className={`composer-card ${composerDrag ? "is-drop-active" : ""}`}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      setComposerDrag(true);
-                    }}
-                    onDragLeave={() => setComposerDrag(false)}
-                    onDrop={async (e) => {
-                      e.preventDefault();
-                      setComposerDrag(false);
-                      if (!e.dataTransfer.files?.length) return;
-                      const { attachments, rejected } = await readFilesAsAttachments(e.dataTransfer.files, composerAtts.length);
-                      if (attachments.length > 0) setComposerAtts((prev) => [...prev, ...attachments]);
-                      if (rejected.length > 0) showToast(`[!] skipped: ${rejected.join(", ")}`);
-                    }}
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      const v = composerText.trim();
-                      if (!v && composerAtts.length === 0) return;
-                      const ok = await sendAgentTurn(selectedAgent.id, v || `Attached ${composerAtts.length} file(s)`, {
-                        permissionMode: composerPerm,
-                        worktree: composerWt,
-                        attachments: composerAtts
-                      });
-                      if (!ok) return;
-                      setComposerText("");
-                      setComposerAtts([]);
-                    }}
-                  >
-                    <div className="row" style={{ fontSize: 12 }}>
-                      <span className="mute">Target</span>
-                      <AgentPortrait appearance={selectedAgent.appearance} size={22} isLight={isLight} />
-                      <strong title={selectedAgent.id}>
-                        {selectedId
-                          ? `${selectedAgent.name} (${formatShortAgentId(selectedAgent.id)})`
-                          : `${selectedAgent.name} (default)`}
-                      </strong>
-                      <span className="rfs-badge b-steel"><span className="k">[{selectedAgent.cli}]</span> {selectedAgent.model}</span>
-                      <RfsSelect
-                        compact
-                        value={composerPerm}
-                        ariaLabel="Agent supervision mode"
-                        options={PERMISSION_MODE_OPTIONS}
-                        onChange={(mode) => {
-                          setComposerPerm(mode);
-                          setAgents((prev) =>
-                            prev.map((a) => (a.id === selectedAgent.id ? { ...a, permissionMode: mode } : a))
-                          );
-                        }}
-                      />
-                      <button
-                        className="rfs-btn"
-                        type="button"
-                        aria-pressed={composerWt}
-                        style={{ padding: "3px 7px", fontSize: 11, fontFamily: "var(--rfs-font-mono)" }}
-                        onClick={() => setComposerWt((w) => !w)}
-                      >
-                        {composerWt ? "[wt] isolated" : "[wt] shared"}
-                      </button>
-                      <span className="spacer" />
-                      <AttachButton
-                        currentCount={composerAtts.length}
-                        onAdd={(items) => setComposerAtts((prev) => [...prev, ...items])}
-                        onToast={showToast}
-                      />
-                      <button className="rfs-btn" type="button" style={{ padding: "3px 8px", fontSize: 11 }} onClick={() => setPage("thread")}>
-                        Open Thread -&gt;
-                      </button>
-                    </div>
-                    <AttachmentTray
-                      attachments={composerAtts}
-                      onRemove={(id) => setComposerAtts((prev) => prev.filter((a) => a.id !== id))}
-                    />
-                    <div className="row" style={{ alignItems: "flex-end", gap: 8, flexWrap: "nowrap" }}>
-                      <textarea
-                        className="composer-input"
-                        style={{ flex: 1, minHeight: 36 }}
-                        rows={1}
-                        value={composerText}
-                        onChange={(e) => setComposerText(e.target.value)}
-                        onPaste={(e) =>
-                          void handleClipboardFiles(
-                            e,
-                            composerAtts.length,
-                            (items) => setComposerAtts((prev) => [...prev, ...items]),
-                            showToast
-                          )
-                        }
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
-                            e.preventDefault();
-                            e.currentTarget.form?.requestSubmit();
+                  {/* FLOATING T3CODE COMPOSER (slims to 1 line when idle with no bay selected) */}
+                  {(() => {
+                    const composerExpanded = Boolean(
+                      selectedId || composerFocused || composerText.trim() || composerAtts.length > 0 || composerDrag
+                    );
+                    return (
+                      <form
+                        className={`composer-card ${composerExpanded ? "" : "is-compact"} ${composerDrag ? "is-drop-active" : ""}`}
+                        onFocus={() => setComposerFocused(true)}
+                        onBlur={(e) => {
+                          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                            setComposerFocused(false);
                           }
                         }}
-                        placeholder={
-                          selectedAgent.id === "ORCH-01"
-                            ? 'Ask Director — "triage kanban", "add task: ...", "pin fact: ...", "check approvals"...'
-                            : `Message ${selectedAgent.name} (${selectedAgent.worktree}) — Enter to send, Ctrl+V to paste image...`
-                        }
-                      />
-                      <button className="rfs-btn rfs-btn-horizon" type="submit" style={{ flexShrink: 0 }}>
-                        Send -&gt;
-                      </button>
-                    </div>
-                  </form>
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          setComposerDrag(true);
+                        }}
+                        onDragLeave={() => setComposerDrag(false)}
+                        onDrop={async (e) => {
+                          e.preventDefault();
+                          setComposerDrag(false);
+                          if (!e.dataTransfer.files?.length) return;
+                          const { attachments, rejected } = await readFilesAsAttachments(e.dataTransfer.files, composerAtts.length);
+                          if (attachments.length > 0) setComposerAtts((prev) => [...prev, ...attachments]);
+                          if (rejected.length > 0) showToast(`[!] skipped: ${rejected.join(", ")}`);
+                        }}
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          const v = composerText.trim();
+                          if (!v && composerAtts.length === 0) return;
+                          const ok = await sendAgentTurn(selectedAgent.id, v || `Attached ${composerAtts.length} file(s)`, {
+                            permissionMode: composerPerm,
+                            worktree: composerWt,
+                            attachments: composerAtts
+                          });
+                          if (!ok) return;
+                          setComposerText("");
+                          setComposerAtts([]);
+                        }}
+                      >
+                        {composerExpanded && (
+                          <div className="row" style={{ fontSize: 12 }}>
+                            <span className="mute">Target</span>
+                            <AgentPortrait appearance={selectedAgent.appearance} size={22} isLight={isLight} />
+                            <strong title={selectedAgent.id}>
+                              {selectedId
+                                ? `${selectedAgent.name} (${formatShortAgentId(selectedAgent.id)})`
+                                : `${selectedAgent.name} (default)`}
+                            </strong>
+                            <span className="rfs-badge b-steel"><span className="k">[{selectedAgent.cli}]</span> {selectedAgent.model}</span>
+                            <RfsSelect
+                              compact
+                              value={composerPerm}
+                              ariaLabel="Agent supervision mode"
+                              options={PERMISSION_MODE_OPTIONS}
+                              onChange={(mode) => {
+                                setComposerPerm(mode);
+                                setAgents((prev) =>
+                                  prev.map((a) => (a.id === selectedAgent.id ? { ...a, permissionMode: mode } : a))
+                                );
+                              }}
+                            />
+                            <button
+                              className="rfs-btn"
+                              type="button"
+                              aria-pressed={composerWt}
+                              style={{ padding: "3px 7px", fontSize: 11, fontFamily: "var(--rfs-font-mono)" }}
+                              onClick={() => setComposerWt((w) => !w)}
+                            >
+                              {composerWt ? "[wt] isolated" : "[wt] shared"}
+                            </button>
+                            <span className="spacer" />
+                            <AttachButton
+                              currentCount={composerAtts.length}
+                              onAdd={(items) => setComposerAtts((prev) => [...prev, ...items])}
+                              onToast={showToast}
+                            />
+                            <button className="rfs-btn" type="button" style={{ padding: "3px 8px", fontSize: 11 }} onClick={() => setPage("thread")}>
+                              Open Thread -&gt;
+                            </button>
+                          </div>
+                        )}
+                        <AttachmentTray
+                          attachments={composerAtts}
+                          onRemove={(id) => setComposerAtts((prev) => prev.filter((a) => a.id !== id))}
+                        />
+                        <div className="row" style={{ alignItems: "flex-end", gap: 8, flexWrap: "nowrap" }}>
+                          {!composerExpanded && (
+                            <span
+                              className="row"
+                              style={{ gap: 6, flexShrink: 0, alignSelf: "center" }}
+                              title="Routes to Studio Director unless a specific bay is selected"
+                            >
+                              <AgentPortrait appearance={selectedAgent.appearance} size={20} isLight={isLight} />
+                            </span>
+                          )}
+                          <textarea
+                            className="composer-input"
+                            style={{ flex: 1, minHeight: 34 }}
+                            rows={1}
+                            value={composerText}
+                            onChange={(e) => setComposerText(e.target.value)}
+                            onPaste={(e) =>
+                              void handleClipboardFiles(
+                                e,
+                                composerAtts.length,
+                                (items) => setComposerAtts((prev) => [...prev, ...items]),
+                                showToast
+                              )
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+                                e.preventDefault();
+                                e.currentTarget.form?.requestSubmit();
+                              }
+                            }}
+                            placeholder={
+                              !selectedId
+                                ? 'Message Director (or click any bay to target) — Enter to send...'
+                                : selectedAgent.id === "ORCH-01"
+                                  ? 'Ask Director — "triage kanban", "add task: ...", "pin fact: ...", "check approvals"...'
+                                  : `Message ${selectedAgent.name} (${selectedAgent.worktree}) — Enter to send, Ctrl+V to paste image...`
+                            }
+                          />
+                          <button className="rfs-btn rfs-btn-horizon" type="submit" style={{ flexShrink: 0 }}>
+                            Send -&gt;
+                          </button>
+                        </div>
+                      </form>
+                    );
+                  })()}
                 </>
               )}
 
@@ -1777,6 +1859,122 @@ export default function App() {
           </button>
         ))}
       </nav>
+
+      {/* MOBILE SLIDE-OVER ROSTER & PAGES DRAWER (<= 720px) */}
+      {mobileDrawerOpen && (
+        <div
+          className="mob-drawer-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Crew Roster & Navigation"
+          onClick={() => setMobileDrawerOpen(false)}
+        >
+          <aside className="mob-drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="sb-head">
+              <div className="sb-title">CREW &amp; SUITES</div>
+              <button
+                className="rfs-btn rfs-btn-outline"
+                type="button"
+                style={{ padding: "3px 8px", fontSize: 11 }}
+                onClick={() => setMobileDrawerOpen(false)}
+              >
+                Close
+              </button>
+            </div>
+            <div className="sb-scroll">
+              <div className="row" style={{ gap: 5, flexWrap: "wrap", padding: "4px 2px 8px" }}>
+                {(
+                  [
+                    ["tasks", "Kanban"],
+                    ["diffs", "Diffs"],
+                    ["routing", "Routing"],
+                    ["memory", "Memory"],
+                    ["mcp", "MCP & Cron"]
+                  ] as Array<[PageId, string]>
+                ).map(([pid, lbl]) => (
+                  <button
+                    key={pid}
+                    type="button"
+                    className={`rfs-btn ${page === pid ? "rfs-btn-steel" : "rfs-btn-outline"}`}
+                    style={{ padding: "4px 8px", fontSize: 11 }}
+                    onClick={() => {
+                      setLayout("studio");
+                      setPage(pid);
+                      setMobileDrawerOpen(false);
+                    }}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              <div className="sb-div">
+                <span>FLOORS · {repoSuites.length}</span>
+                <button
+                  className="rfs-btn"
+                  type="button"
+                  style={{ padding: "2px 7px", fontSize: 10 }}
+                  onClick={() => {
+                    setMobileDrawerOpen(false);
+                    setNewAgentOpen(true);
+                  }}
+                >
+                  + Spawn
+                </button>
+              </div>
+              <button
+                type="button"
+                className={`repo-suite-btn ${activeRepo === "all" ? "is-active" : ""}`}
+                onClick={() => {
+                  setActiveRepo("all");
+                  setPage("floor");
+                  setMobileDrawerOpen(false);
+                }}
+              >
+                <span>F1 · Building Directory HQ</span>
+                <span className="t-steel">{repos.length} suites</span>
+              </button>
+              {repoSuites.map((suite) => (
+                <div key={suite.repo} style={{ marginTop: 4 }}>
+                  <button
+                    type="button"
+                    className={`repo-suite-btn ${activeRepo === suite.repo ? "is-active" : ""}`}
+                    style={activeRepo === suite.repo ? { borderColor: suite.theme.accent } : undefined}
+                    onClick={() => {
+                      enterRepoSuite(suite.repo);
+                      setMobileDrawerOpen(false);
+                    }}
+                  >
+                    <span>{suite.theme.floorLabel} · {suite.repo} ({suite.crewCount})</span>
+                    <span className="t-beacon">Enter -&gt;</span>
+                  </button>
+                  {suite.agents.map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      className={`roster-row ${a.id === selectedId ? "is-active" : ""}`}
+                      onClick={() => {
+                        enterRepoSuite(suite.repo, a.id);
+                        setMobileDrawerOpen(false);
+                      }}
+                    >
+                      <AgentPortrait appearance={a.appearance} size={24} isLight={isLight} />
+                      <div style={{ minWidth: 0 }}>
+                        <div className="row" style={{ justifyContent: "space-between", gap: 4 }}>
+                          <strong style={{ fontSize: 12 }}>{a.name}</strong>
+                          <span className="mono mute" style={{ fontSize: 10 }}>
+                            [{a.state === "alert" ? "gate" : a.state === "typing" ? "run" : a.state === "sleeping" ? "zzz" : "idle"}]
+                          </span>
+                        </div>
+                        <div className="mono mute" style={{ fontSize: 10 }}>{a.model} · {a.worktree}</div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </aside>
+        </div>
+      )}
 
       {/* FLOATING LOCAL FIELD CAPTURE WIDGET */}
       <FloatingCaptureWidget

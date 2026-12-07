@@ -22,6 +22,7 @@ export const DEFAULT_SERVER_PROFILES: ServerProfile[] = [
 export const DEFAULT_SETTINGS: StudioSettings = {
   defaultPermissionMode: "full-access",
   supervisionDefaultV2: true,
+  autoConnectLastServer: true,
   defaultWorktreeIsolated: true,
   defaultWorldId: "studio",
   soundCuesEnabled: false,

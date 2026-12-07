@@ -592,6 +592,16 @@
   border-radius: 3px;
   border: 1px solid var(--rfs-line);
   overflow: hidden;
+  padding: 0;
+  background: transparent;
+}
+.hq-avatar-btn {
+  cursor: pointer;
+  transition: transform var(--rfs-dur-fast) var(--rfs-ease), border-color var(--rfs-dur-fast) var(--rfs-ease);
+}
+.hq-avatar-btn:hover {
+  transform: translateY(-1px);
+  border-color: var(--suite-accent, var(--rfs-beacon));
 }
 .hq-avatar-wrap.is-run { border-color: var(--rfs-ok); }
 .hq-avatar-wrap.is-alert { border-color: var(--rfs-warn); }
@@ -601,6 +611,14 @@
   font-weight: 700;
   color: var(--rfs-beacon-ink);
 }
+.hq-enter-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+.hq-enter-btn:hover { text-decoration: underline; }
 @media (max-width: 720px) {
   .hq-dir-grid {
     grid-template-columns: 1fr;
@@ -861,7 +879,44 @@
   cursor: pointer;
 }
 .mobile-nav button[aria-current="page"] { color: var(--rfs-text); box-shadow: inset 0 2px 0 var(--rfs-beacon); }
-@media (max-width: 720px) { .mobile-nav { display: grid; } }
+.mob-only { display: none; }
+@media (max-width: 720px) {
+  .mobile-nav { display: grid; }
+  .mob-only { display: inline-flex; }
+  .canvas-box.is-mobile-zoomed {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .canvas-box.is-mobile-zoomed .studio-canvas {
+    width: 165%;
+    max-width: none;
+  }
+}
+
+.composer-card.is-compact {
+  padding: 6px 10px;
+}
+
+/* Mobile Slide-Over Crew & Suites Drawer */
+.mob-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: rgba(5, 5, 7, 0.72);
+  display: flex;
+  justify-content: flex-start;
+}
+.mob-drawer {
+  width: min(300px, 84vw);
+  height: 100%;
+  background: var(--rfs-rail);
+  border-right: 1px solid var(--rfs-line-strong);
+  display: flex;
+  flex-direction: column;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  box-shadow: var(--rfs-shadow-card);
+}
 
 /* Floating Capture Widget (docked below topbar — never overlaps bottom action buttons) */
 .cap-wrap {
