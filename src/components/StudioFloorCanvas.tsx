@@ -163,7 +163,8 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
   const gridRef = useRef<Uint8Array[]>(buildCollisionGrid());
   const fxRef = useRef<{
     ringing: Record<string, number>;
-    callArc: { x0: number; y0: number; x1: number; y1: number; until: number } | null;
+    onPhoneUntil: Record<string, number>;
+    callArc: { x0: number; y0: number; x1: number; y1: number; start?: number; until: number } | null;
     espressoSteamUntil: number;
     whiteboardNotes: number;
     particles: Particle[];
@@ -171,6 +172,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     pulses: Record<string, { start: number; until: number; color: string }>;
   }>({
     ringing: {},
+    onPhoneUntil: {},
     callArc: null,
     espressoSteamUntil: 0,
     whiteboardNotes: 4,
@@ -338,18 +340,21 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     },
     triggerIntercomCall: () => {
       const t = timeRef.current;
-      fxRef.current.ringing["FRONT-01"] = t + 2.4;
-      fxRef.current.ringing["ORCH-01"] = t + 2.8;
-      fxRef.current.callArc = { x0: 368, y0: 210, x1: 45, y1: 68, until: t + 3.0 };
+      // Phase 1: Ring briefly, Phase 2: Pick up handset and talk on the line!
+      fxRef.current.ringing["FRONT-01"] = t + 1.0;
+      fxRef.current.onPhoneUntil["FRONT-01"] = t + 4.0;
+      fxRef.current.ringing["ORCH-01"] = t + 1.6;
+      fxRef.current.onPhoneUntil["ORCH-01"] = t + 4.4;
+      fxRef.current.callArc = { x0: 368, y0: 210, x1: 45, y1: 68, start: t + 1.6, until: t + 4.2 };
       const r = simMapRef.current.get("FRONT-01");
       const d = simMapRef.current.get("ORCH-01");
       if (r) {
-        r.overrideBubble = "[ext] Patching Ext 100";
-        r.bubbleUntil = t + 3.4;
+        r.overrideBubble = "[call] patching Ext 100";
+        r.bubbleUntil = t + 4.0;
       }
       if (d) {
-        d.overrideBubble = "[ring] Director on line";
-        d.bubbleUntil = t + 3.6;
+        d.overrideBubble = "[call] on the line";
+        d.bubbleUntil = t + 4.4;
       }
       playStudioTone(soundOn, "chirp");
       onToast("[ext] Reception (Ext 000) patched incoming call to Director (Ext 100)");
@@ -448,12 +453,15 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         };
 
         if (stepIdx === 0 && isFree("FRONT-01") && isFree("ORCH-01")) {
-          fx.ringing["FRONT-01"] = tSec + 2.2;
-          fx.ringing["ORCH-01"] = tSec + 2.6;
-          fx.callArc = { x0: 368, y0: 210, x1: 45, y1: 68, until: tSec + 2.8 };
-          speak("FRONT-01", "[ext] patching Ext 100", 3.4);
-          speak("ORCH-01", "[ring] copy, routing", 3.6);
-          floorEventRef.current?.("Reception patched incoming call Ext 000 -> Director");
+          // Ring briefly -> pick up handset -> talk on line -> hang up!
+          fx.ringing["FRONT-01"] = tSec + 1.0;
+          fx.onPhoneUntil["FRONT-01"] = tSec + 4.0;
+          fx.ringing["ORCH-01"] = tSec + 1.6;
+          fx.onPhoneUntil["ORCH-01"] = tSec + 4.4;
+          fx.callArc = { x0: 368, y0: 210, x1: 45, y1: 68, start: tSec + 1.6, until: tSec + 4.2 };
+          speak("FRONT-01", "[call] patching Ext 100", 4.0);
+          speak("ORCH-01", "[call] copy, routing", 4.4);
+          floorEventRef.current?.("Reception answered Ext 000 and patched call to Director");
         } else if (stepIdx === 1 && isFree("WRITER-E")) {
           // Walk directly in front of south-facing Espresso groupheads; steam & mug trigger ON ARRIVAL
           walkAgentTo("WRITER-E", 436, 162, "up", "brewing espresso", 2.8, () => {
@@ -660,6 +668,8 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       // Director Executive Chair (y=54 behind walking/seated Director) & Executive Desk (y=72 in front!)
       const dirMeta = agentsRef.current.find((a) => a.id === "ORCH-01");
       const dirSim = simMapRef.current.get("ORCH-01");
+      const dirRinging = tSec < (fx.ringing["ORCH-01"] ?? 0);
+      const dirOnPhone = Boolean(dirSim?.seated) && !dirRinging && tSec < (fx.onPhoneUntil["ORCH-01"] ?? 0);
       renderables.push({
         y: 54,
         draw: () => {
@@ -671,6 +681,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               dir: dirSim.dir,
               state: dirSim.state,
               seated: true,
+              onPhone: dirOnPhone,
               seed: 0.3,
               appearance: dirMeta.appearance,
               tSec
@@ -686,9 +697,10 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
             dirSim?.seated ? dirSim.state : "idle",
             Boolean(dirSim?.seated),
             dirMeta?.appearance,
-            tSec < (fx.ringing["ORCH-01"] ?? 0),
+            dirRinging,
             p,
-            tSec
+            tSec,
+            dirOnPhone
           );
         }
       });
@@ -717,6 +729,8 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       // Front Reception Chair & Counter (or Suite Branch Telemetry Console on upper repo suites without Receptionist!)
       const recMeta = agentsRef.current.find((a) => a.id === "FRONT-01");
       const recSim = simMapRef.current.get("FRONT-01");
+      const recRinging = tSec < (fx.ringing["FRONT-01"] ?? 0);
+      const recOnPhone = Boolean(recSim?.seated) && !recRinging && tSec < (fx.onPhoneUntil["FRONT-01"] ?? 0);
       if (suiteOpts && !recMeta) {
         renderables.push({
           y: 214,
@@ -734,6 +748,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
                 dir: recSim.dir,
                 state: recSim.state,
                 seated: true,
+                onPhone: recOnPhone,
                 seed: 7.2,
                 appearance: recMeta.appearance,
                 tSec
@@ -749,9 +764,10 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               recSim?.seated ? recSim.state : "idle",
               Boolean(recSim?.seated),
               recMeta?.appearance,
-              tSec < (fx.ringing["FRONT-01"] ?? 0),
+              recRinging,
               p,
-              tSec
+              tSec,
+              recOnPhone
             );
           }
         });
@@ -835,8 +851,8 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       renderables.sort((a, b) => a.y - b.y);
       renderables.forEach((r) => r.draw());
 
-      // Intercom call arc (aligned to +0.5 crisp pixel)
-      if (fx.callArc && tSec < fx.callArc.until) {
+      // Intercom call arc (active once both parties are on the line!)
+      if (fx.callArc && tSec >= (fx.callArc.start ?? 0) && tSec < fx.callArc.until) {
         ctx.save();
         ctx.strokeStyle = "#74B8E8";
         ctx.lineWidth = 1;

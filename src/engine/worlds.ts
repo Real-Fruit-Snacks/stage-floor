@@ -400,30 +400,39 @@ export function drawDeskPhone(
   ringing: boolean,
   tSec: number,
   multiLine = false,
-  facing: "left" | "right" = "left"
+  facing: "left" | "right" = "left",
+  offHook = false
 ) {
-  const j = ringing ? (Math.floor(tSec * 16) % 2 ? -1 : 1) : 0;
+  const j = ringing && !offHook ? (Math.floor(tSec * 16) % 2 ? -1 : 1) : 0;
   const w = multiLine ? 12 : 9;
   ctx.fillStyle = INK; ctx.fillRect(px + j, py, w, 7);
-  ctx.fillStyle = ringing ? "#F06E2B" : "#2D3140"; ctx.fillRect(px + 1 + j, py + 1, w - 2, 5);
+  ctx.fillStyle = ringing && !offHook ? "#F06E2B" : "#2D3140"; ctx.fillRect(px + 1 + j, py + 1, w - 2, 5);
+  const screenCol = offHook ? "#3DDC97" : ringing ? "#FFC247" : "#74B8E8";
   if (facing === "right" && !multiLine) {
-    // Handset docked on the right side, screen & keypad on the left (natural variation!)
-    ctx.fillStyle = "#141620"; ctx.fillRect(px + w - 3 + j, py + 1, 2, 5);
-    ctx.fillStyle = ringing ? "#FFC247" : "#74B8E8"; ctx.fillRect(px + 2 + j, py + 1, 3, 2);
+    // Handset docked on the right side (or empty recessed cradle when picked up / offHook!)
+    ctx.fillStyle = offHook ? "#1C2230" : "#141620"; ctx.fillRect(px + w - 3 + j, py + 1, 2, 5);
+    if (offHook) {
+      ctx.fillStyle = "#3DDC97"; ctx.fillRect(px + w - 2, py + 3, 1, 1);
+    }
+    ctx.fillStyle = screenCol; ctx.fillRect(px + 2 + j, py + 1, 3, 2);
     ctx.fillStyle = "#9BA4B0"; ctx.fillRect(px + 2 + j, py + 4, 1, 1); ctx.fillRect(px + 4 + j, py + 4, 1, 1);
   } else {
-    ctx.fillStyle = "#141620"; ctx.fillRect(px + 1 + j, py + 1, 2, 5);
-    ctx.fillStyle = ringing ? "#FFC247" : "#74B8E8"; ctx.fillRect(px + 4 + j, py + 1, multiLine ? 5 : 3, 2);
+    ctx.fillStyle = offHook ? "#1C2230" : "#141620"; ctx.fillRect(px + 1 + j, py + 1, 2, 5);
+    if (offHook) {
+      // Empty handset cradle notch when picked up
+      ctx.fillStyle = "#3DDC97"; ctx.fillRect(px + 1, py + 3, 1, 1);
+    }
+    ctx.fillStyle = screenCol; ctx.fillRect(px + 4 + j, py + 1, multiLine ? 5 : 3, 2);
     ctx.fillStyle = "#9BA4B0"; ctx.fillRect(px + 4 + j, py + 4, 1, 1); ctx.fillRect(px + 6 + j, py + 4, 1, 1);
   }
   if (multiLine) {
     // Switchboard line LEDs (green/amber)
-    ctx.fillStyle = Math.floor(tSec * 2) % 2 ? "#3DDC97" : "#74B8E8";
+    ctx.fillStyle = offHook || Math.floor(tSec * 2) % 2 ? "#3DDC97" : "#74B8E8";
     ctx.fillRect(px + 9 + j, py + 2, 1, 1);
-    ctx.fillStyle = "#F06E2B";
+    ctx.fillStyle = offHook ? "#3DDC97" : "#F06E2B";
     ctx.fillRect(px + 9 + j, py + 4, 1, 1);
   }
-  if (ringing) {
+  if (ringing && !offHook) {
     ctx.strokeStyle = "#FF9254"; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.arc(px + Math.floor(w / 2), py + 2, 5 + ((tSec * 16) % 7), -Math.PI * 0.85, -Math.PI * 0.15); ctx.stroke();
   }
@@ -745,7 +754,8 @@ export function drawDirectorExecutiveDesk(
   appearance: AgentAppearance | undefined,
   ringing: boolean,
   p: WorldThemePalette,
-  tSec: number
+  tSec: number,
+  onPhone = false
 ) {
   const x = 68;
   const y = 72;
@@ -768,7 +778,7 @@ export function drawDirectorExecutiveDesk(
 
   // Director's bent-elbow shoulder-connected arms resting cleanly on the rear blotter (above the low-profile monitors!)
   if (seated && appearance) {
-    drawSouthDeskHands(ctx, x, y, appearance, state, 0.3, tSec, -1);
+    drawSouthDeskHands(ctx, x, y, appearance, state, 0.3, tSec, -1, onPhone);
   }
 
   // Centered low-profile rear-facing dual monitors on the front-center of the executive desk (y=68..74, clears face & hands!)
@@ -797,8 +807,8 @@ export function drawDirectorExecutiveDesk(
   ctx.fillStyle = "#F06E2B"; ctx.fillRect(x - 10, y + 6, 20, 3);
   ctx.fillStyle = INK; ctx.fillRect(x - 8, y + 7, 16, 1);
 
-  // VoIP desk phone (left wing) & Beacon ceramic coffee mug (right wing)
-  drawDeskPhone(ctx, x - hw + 2, y - 5, ringing, tSec);
+  // VoIP desk phone (left wing — cradle empties when picked up!) & Beacon ceramic coffee mug (right wing)
+  drawDeskPhone(ctx, x - hw + 2, y - 5, ringing, tSec, false, "left", onPhone);
   ctx.fillStyle = INK; ctx.fillRect(x + hw - 7, y - 5, 5, 5);
   ctx.fillStyle = "#E8ECF2"; ctx.fillRect(x + hw - 6, y - 4, 3, 3);
   ctx.fillStyle = active ? "#F06E2B" : "#5A5D68"; ctx.fillRect(x + hw - 6, y - 4, 3, 1);
@@ -812,7 +822,8 @@ export function drawReceptionDesk(
   appearance: AgentAppearance | undefined,
   ringing: boolean,
   p: WorldThemePalette,
-  tSec: number
+  tSec: number,
+  onPhone = false
 ) {
   const x = 398;
   const y = 214;
@@ -854,11 +865,11 @@ export function drawReceptionDesk(
 
   // Receptionist's bent-elbow shoulder-connected arms resting cleanly on mouse & keyboard
   if (seated && appearance) {
-    drawSouthDeskHands(ctx, seatX, y, appearance, state, 7.2, tSec, 0);
+    drawSouthDeskHands(ctx, seatX, y, appearance, state, 7.2, tSec, 0, onPhone);
   }
 
-  // Multi-line switchboard VoIP phone (far left)
-  drawDeskPhone(ctx, x - hw + 3, y - 6, ringing, tSec, true);
+  // Multi-line switchboard VoIP phone (far left — cradle empties when picked up!)
+  drawDeskPhone(ctx, x - hw + 3, y - 6, ringing, tSec, true, "left", onPhone);
 
   // Visitor sign-in clipboard / notepad (right guest ledge)
   ctx.fillStyle = INK; ctx.fillRect(x + hw - 12, y - 2, 9, 6);

@@ -81,6 +81,7 @@ export interface TallSpriteDrawParams {
   state: AgentState;
   seated: boolean;
   holdingCoffee?: boolean;
+  onPhone?: boolean;
   seed: number;
   appearance: AgentAppearance;
   tSec: number;
@@ -179,6 +180,20 @@ export function drawTallCrewSprite(ctx: CanvasRenderingContext2D, p: TallSpriteD
     }
     if (p.holdingCoffee && !p.seated) {
       paintMatrix(ctx, ox + 13, oy + 12, ["ooo", "wmw", "www", "ooo"], pal);
+    }
+    if (p.onPhone) {
+      const talkBob = Math.floor(p.tSec * 4.5) % 2;
+      ctx.fillStyle = INK;
+      ctx.fillRect(ox + 12, oy + 9, 3, 5);
+      ctx.fillRect(ox + 12, oy + 5 + talkBob, 3, 6);
+      ctx.fillStyle = p.appearance.shirt;
+      ctx.fillRect(ox + 13, oy + 10, 1, 3);
+      ctx.fillStyle = p.appearance.skin;
+      ctx.fillRect(ox + 13, oy + 8 + talkBob, 1, 2);
+      ctx.fillStyle = "#2A3040";
+      ctx.fillRect(ox + 13, oy + 6 + talkBob, 1, 4);
+      ctx.fillStyle = "#3DDC97";
+      ctx.fillRect(ox + 15, oy + 7 + talkBob, 1, 1);
     }
     return;
   }
@@ -317,6 +332,25 @@ export function drawTallCrewSprite(ctx: CanvasRenderingContext2D, p: TallSpriteD
   if (p.holdingCoffee && !p.seated) {
     paintMatrix(ctx, ox + 13, oy + 11, ["ooo", "wmw", "www", "ooo"], pal);
   }
+  if (p.onPhone) {
+    const talkBob = Math.floor(p.tSec * 4.5) % 2;
+    // Raised screen-left arm holding VoIP handset against ear (matches left-wing desk phone)
+    ctx.fillStyle = INK;
+    ctx.fillRect(ox + 1, oy + 10, 3, 5);
+    ctx.fillRect(ox + 1, oy + 5 + talkBob, 3, 6);
+    ctx.fillStyle = p.appearance.shirt;
+    ctx.fillRect(ox + 2, oy + 11, 1, 3);
+    ctx.fillStyle = p.appearance.skin;
+    ctx.fillRect(ox + 2, oy + 8 + talkBob, 1, 2);
+    ctx.fillStyle = "#2A3040";
+    ctx.fillRect(ox + 2, oy + 6 + talkBob, 1, 4);
+    ctx.fillStyle = "#3DDC97";
+    ctx.fillRect(ox, oy + 7 + talkBob, 1, 1);
+    // Coiled cord trailing down toward left desk phone
+    ctx.fillStyle = "#181B24";
+    ctx.fillRect(ox, oy + 11 + talkBob, 1, 2);
+    ctx.fillRect(ox - 1, oy + 13, 1, 2);
+  }
 }
 
 /** Deterministic mouse micro-glide offset shared by desk mouse and seated hand so they move in lockstep. */
@@ -341,7 +375,8 @@ export function drawBullpenDeskHands(
   appearance: AgentAppearance,
   state: AgentState,
   seed: number,
-  tSec: number
+  tSec: number,
+  onPhone = false
 ) {
   if (state === "sleeping") return;
   const active = state === "typing" || state === "alert";
@@ -396,10 +431,12 @@ export function drawBullpenDeskHands(
   const ly = Math.round(deskY + 1 + (tap === 0 && active ? -1 : 0));
   drawAngledArm(deskX - 6, deskX - 7, lx, ly, "left");
 
-  // Right arm: shoulder (+4) -> tucked elbow (+6) -> angled hand atop wireless mouse (+6 + mx, deskY + 1 + my)
-  const rx = Math.round(deskX + 6 + mx);
-  const ry = Math.round(deskY + 1 + my);
-  drawAngledArm(deskX + 4, deskX + 6, rx, ry, "right");
+  // Right arm: skipped when raised holding desk handset!
+  if (!onPhone) {
+    const rx = Math.round(deskX + 6 + mx);
+    const ry = Math.round(deskY + 1 + my);
+    drawAngledArm(deskX + 4, deskX + 6, rx, ry, "right");
+  }
 }
 
 /**
@@ -415,7 +452,8 @@ export function drawSouthDeskHands(
   state: AgentState,
   seed: number,
   tSec: number,
-  reachOffset = 0
+  reachOffset = 0,
+  onPhone = false
 ) {
   if (state === "sleeping") return;
   const active = state === "typing" || state === "alert";
@@ -464,10 +502,12 @@ export function drawSouthDeskHands(
     ctx.fillRect(handX + (side === "left" ? 1 : 0), handY, 2, 1);
   };
 
-  // Screen-left arm (operator's right arm): shoulder (-5) -> tucked elbow (-6) -> inward hand on mouse (-5 + mx)
-  const lx = Math.round(seatX - 5 + mx);
-  const ly = Math.round(deskY - 5 + reachOffset + my);
-  drawSouthArm(seatX - 5, seatX - 6, lx, ly, "left");
+  // Screen-left arm (operator's right arm): skipped when raised holding desk handset!
+  if (!onPhone) {
+    const lx = Math.round(seatX - 5 + mx);
+    const ly = Math.round(deskY - 5 + reachOffset + my);
+    drawSouthArm(seatX - 5, seatX - 6, lx, ly, "left");
+  }
 
   // Screen-right arm (operator's left arm): shoulder (+3) -> tucked elbow (+4) -> inward hand on keyboard (+2 + shiftR)
   const rx = Math.round(seatX + 2 + shiftR);
