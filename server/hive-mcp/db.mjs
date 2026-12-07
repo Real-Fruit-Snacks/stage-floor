@@ -46,7 +46,7 @@ function toPlainTask(row) {
     title: String(row.title),
     tag: String(row.tag),
     agentId: row.agent_id ? String(row.agent_id) : undefined,
-    repo: String(row.repo ?? "stage-floor"),
+    repo: String(row.repo ?? "all"),
     priority: String(row.priority ?? "p1"),
     archived: Boolean(row.archived)
   };

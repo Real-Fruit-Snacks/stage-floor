@@ -44,7 +44,6 @@ import {
 } from "./transport/t3code-adapter";
 import {
   DEFAULT_CLI_CONFIGS,
-  DEFAULT_HIVE_URL,
   fetchHiveConfigs,
   fetchHiveSnapshot,
   hiveAckHandoff,
@@ -56,7 +55,9 @@ import {
   hivePostHandoff,
   hiveRecordCronRun,
   hiveSaveProjectRules,
+  normalizeHiveUrl,
   searchHiveFacts,
+  setActiveHiveUrl,
   type HiveCliConfig,
   type HiveCronRun,
   type HiveHandoff
@@ -262,6 +263,11 @@ export default function App() {
         const liveIds = new Set(ev.agents.map((a) => a.id));
         setTurns((prev) => prev.filter((t) => t.agentId === "ORCH-01" || liveIds.has(t.agentId)));
         setCheckpoints((prev) => prev.filter((c) => liveIds.has(c.agentId)));
+        // Strip untouched Sandbox demo Kanban cards & facts so fresh live workspaces stay clean
+        const demoTaskIds = new Set(INITIAL_TASKS.map((t) => t.id));
+        const demoFactIds = new Set(INITIAL_FACTS.map((f) => f.id));
+        setTasks((prev) => (prev.length > 0 && prev.every((t) => demoTaskIds.has(t.id)) ? [] : prev));
+        setFacts((prev) => (prev.length > 0 && prev.every((f) => demoFactIds.has(f.id)) ? [] : prev));
         setSelectedId((prev) => (prev && merged.some((a) => a.id === prev) ? prev : null));
         setActiveRepo((prev) => (prev === "all" || liveRepos.includes(prev) ? prev : "all"));
         pushTicker(
@@ -431,7 +437,9 @@ export default function App() {
           token: match?.token
         });
       }
-      const localProf = profiles.find((p) => p.id === "local" || p.url.includes("127.0.0.1:3773"));
+      const localProf = profiles.find(
+        (p) => p.id === "local" || p.url.includes("127.0.0.1") || p.url.includes("localhost")
+      );
       if (localProf && !candidates.some((c) => c.url === localProf.url)) {
         candidates.push({ id: localProf.id, url: localProf.url, token: localProf.token });
       }
@@ -485,6 +493,8 @@ export default function App() {
     setLoadingDiffAgentId(null);
     setProviders(INITIAL_PROVIDERS);
     setModelCatalog(DEFAULT_MODEL_CATALOG);
+    setTasks((prev) => (prev.length === 0 ? INITIAL_TASKS : prev));
+    setFacts((prev) => (prev.length === 0 ? INITIAL_FACTS : prev));
     setLiveTools(null);
     setLiveAutomations(null);
     setSelectedId(null);
@@ -492,11 +502,15 @@ export default function App() {
     showToast("[ok] switched to Offline Sandbox");
   };
 
-  const syncFromHive = async (silent = true) => {
-    const snap = await fetchHiveSnapshot(DEFAULT_HIVE_URL);
+  const activeHiveUrl = useMemo(() => normalizeHiveUrl(settings.hiveUrl), [settings.hiveUrl]);
+  setActiveHiveUrl(activeHiveUrl);
+
+  const syncFromHive = async (silent = true, urlOverride?: string) => {
+    const targetUrl = normalizeHiveUrl(urlOverride ?? activeHiveUrl);
+    const snap = await fetchHiveSnapshot(targetUrl);
     if (!snap) {
       setHiveOnline(false);
-      if (!silent) showToast("[!] stagefloor-hive HTTP API not reachable on 127.0.0.1:3774 (run `pnpm hive:http`)");
+      if (!silent) showToast(`[!] stagefloor-hive HTTP API not reachable at ${targetUrl} (run \`pnpm hive:http\`)`);
       return false;
     }
     setHiveOnline(true);
@@ -508,7 +522,7 @@ export default function App() {
     }
     setHiveHandoffs(snap.handoffs);
     setHiveCronRuns(snap.cronRuns);
-    const cfgs = await fetchHiveConfigs(DEFAULT_HIVE_URL);
+    const cfgs = await fetchHiveConfigs(targetUrl);
     if (cfgs?.configs?.length) setHiveCliConfigs(cfgs.configs);
     if (!silent) showToast(`[ok] synced with SQLite FTS5 Hive (${snap.facts.length} facts · ${snap.tasks.length} tasks)`);
     return true;
@@ -517,18 +531,18 @@ export default function App() {
   useEffect(() => {
     let es: EventSource | null = null;
     let alive = true;
-    void syncFromHive(true).then((ok) => {
+    void syncFromHive(true, activeHiveUrl).then((ok) => {
       if (!ok || !alive || typeof EventSource === "undefined") return;
-      es = new EventSource(`${DEFAULT_HIVE_URL}/api/hive/events`);
+      es = new EventSource(`${activeHiveUrl}/api/hive/events`);
       es.onmessage = () => {
-        void syncFromHive(true);
+        void syncFromHive(true, activeHiveUrl);
       };
     });
     return () => {
       alive = false;
       es?.close();
     };
-  }, []);
+  }, [activeHiveUrl]);
 
   // Desktop Tauri v2 bridge: headless backend supervisor status updates
   useEffect(() => {
@@ -2201,6 +2215,8 @@ export default function App() {
                   activeProfileId={activeProfile}
                   connStatus={connStatus}
                   desktopBackends={desktopBackends}
+                  hiveOnline={hiveOnline}
+                  onSyncHive={() => void syncFromHive(false)}
                   onEnsureDesktopBackends={(lan) => {
                     void ensureDesktopBackends(lan).then((st) => {
                       if (!st) return;

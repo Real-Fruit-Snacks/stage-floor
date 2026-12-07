@@ -44,12 +44,14 @@ import {
 import { planDirectorTurn, resolveProviderForTier } from "../src/engine/director-brain.ts";
 import {
   clearPersistedWorkspace,
+  DEFAULT_SERVER_PROFILES,
   DEFAULT_SETTINGS,
   formatBytes,
   loadPersistedWorkspace,
   readFilesAsAttachments,
   savePersistedWorkspace
 } from "../src/engine/persistence.ts";
+import { DEFAULT_HIVE_URL, getActiveHiveUrl, normalizeHiveUrl, setActiveHiveUrl } from "../src/transport/hive-client.ts";
 import {
   buildT3WebSocketUrl,
   deriveHttpBaseUrl,
@@ -1567,4 +1569,22 @@ test("Hybrid Floor Scaling: 6 Bullpen + 6 War-Room seats (12 visible), Auto Wing
   assert.equal(filtered.hiddenSettledCount, 4);
   assert.equal(filtered.totalWings, 1);
   assert.equal(filtered.warRoomCount, 5);
+});
+
+test("Public portability: zero personal IPs/hostnames in defaults, clean repo defaults, and configurable Hive URL", () => {
+  // 1. Default profiles contain only universal Sandbox + Local Host (zero personal OMEN/10.10.14.x leaks)
+  assert.equal(DEFAULT_SERVER_PROFILES.length, 2);
+  for (const prof of DEFAULT_SERVER_PROFILES) {
+    assert.equal(/omen|10\.10\.14\./i.test(`${prof.label} ${prof.url}`), false, `Personal host leaked: ${prof.label}`);
+  }
+  assert.deepEqual(DEFAULT_SETTINGS.repoDefaultProviders, {});
+
+  // 2. Configurable Hive URL normalization & active URL state
+  assert.equal(normalizeHiveUrl(""), DEFAULT_HIVE_URL);
+  assert.equal(normalizeHiveUrl("100.64.0.10:3774/"), "http://100.64.0.10:3774");
+  assert.equal(normalizeHiveUrl("https://hive.example.test///"), "https://hive.example.test");
+  assert.equal(setActiveHiveUrl("http://100.64.0.10:3774/"), "http://100.64.0.10:3774");
+  assert.equal(getActiveHiveUrl(), "http://100.64.0.10:3774");
+  setActiveHiveUrl("");
+  assert.equal(getActiveHiveUrl(), DEFAULT_HIVE_URL);
 });

@@ -22,6 +22,8 @@ interface Props {
   desktopBackends?: DesktopBackendStatus | null;
   onEnsureDesktopBackends?: (lanMode: boolean) => void;
   onStopManagedBackends?: () => void;
+  hiveOnline?: boolean;
+  onSyncHive?: () => void;
   onUpdateSettings: (next: StudioSettings) => void;
   onToggleTheme: (nextLight: boolean) => void;
   onConnectProfile: (profile: ServerProfile) => void;
@@ -45,6 +47,8 @@ export function SettingsView({
   desktopBackends,
   onEnsureDesktopBackends,
   onStopManagedBackends,
+  hiveOnline = false,
+  onSyncHive,
   onUpdateSettings,
   onToggleTheme,
   onConnectProfile,
@@ -96,7 +100,7 @@ export function SettingsView({
         <section className="rfs-card" style={{ marginBottom: 14 }}>
           <div className="rfs-card-head">
             <h2 className="rfs-card-title">DESKTOP HEADLESS BACKENDS (TAURI V2)</h2>
-            <span className="rfs-badge b-ok"><span className="k">[tray]</span> Windows native shell</span>
+            <span className="rfs-badge b-ok"><span className="k">[tray]</span> Desktop native shell</span>
           </div>
           <div className="rfs-card-body" style={{ display: "grid", gap: 10 }}>
             <div className="two-col">
@@ -126,7 +130,7 @@ export function SettingsView({
                 Ensure Headless (Loopback)
               </button>
               <button type="button" className="rfs-btn rfs-btn-outline" onClick={() => onEnsureDesktopBackends?.(true)}>
-                Ensure Headless (--lan / NetBird)
+                Ensure Headless (--lan / VPN)
               </button>
               <button type="button" className="rfs-btn rfs-btn-outline" onClick={() => onStopManagedBackends?.()}>
                 Stop Managed Children
@@ -224,12 +228,12 @@ export function SettingsView({
             </div>
 
             <form onSubmit={addProfile} style={{ display: "grid", gap: 7, paddingTop: 6, borderTop: "1px solid var(--rfs-line)" }}>
-              <span className="mono mute" style={{ fontSize: 11 }}>Add remote t3code / NetBird host profile</span>
+              <span className="mono mute" style={{ fontSize: 11 }}>Add remote T3 Code / LAN / VPN host profile</span>
               <input
                 className="rfs-input"
                 value={newLabel}
                 onChange={(e) => setNewLabel(e.target.value)}
-                placeholder="Label (e.g. [net] Lab Pi · 10.10.14.9)"
+                placeholder="Label (e.g. [lan] Studio Workstation · 100.64.0.10)"
               />
               <input
                 className="rfs-input"
@@ -250,7 +254,7 @@ export function SettingsView({
                   style={{ flex: 1 }}
                   value={newUrl}
                   onChange={(e) => setNewUrl(e.target.value)}
-                  placeholder="ws://10.10.14.9:3773/ws"
+                  placeholder="ws://100.64.0.10:3773/ws"
                 />
                 <button className="rfs-btn rfs-btn-horizon" type="submit">
                   <UiIcon name="plus" size={12} />
@@ -426,7 +430,30 @@ export function SettingsView({
             </span>
           </div>
           <div className="rfs-card-body" style={{ display: "grid", gap: 10 }}>
-            <p className="mute" style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>
+            <div style={{ display: "grid", gap: 5 }}>
+              <div className="row" style={{ justifyContent: "space-between", gap: 6 }}>
+                <span className="mono mute" style={{ fontSize: 11 }}>STAGEFLOOR-HIVE API URL</span>
+                <span className={`rfs-badge ${hiveOnline ? "b-ok" : "b-steel"}`} style={{ fontSize: 10, padding: "0 5px" }}>
+                  <span className="k">[{hiveOnline ? "live" : "offline"}]</span>
+                </span>
+              </div>
+              <div className="row" style={{ gap: 6 }}>
+                <input
+                  className="rfs-input"
+                  style={{ flex: 1 }}
+                  aria-label="stagefloor-hive HTTP API URL"
+                  value={settings.hiveUrl ?? ""}
+                  onChange={(e) => onUpdateSettings({ ...settings, hiveUrl: e.target.value })}
+                  placeholder="http://127.0.0.1:3774 (blank = local default)"
+                />
+                {onSyncHive && (
+                  <button type="button" className="rfs-btn rfs-btn-outline" onClick={onSyncHive}>
+                    Sync
+                  </button>
+                )}
+              </div>
+            </div>
+            <p className="mute" style={{ margin: 0, fontSize: 12, lineHeight: 1.5 }}>
               Kanban cards, Hive Memory facts &amp; project rules, spawned crew bays, routing tiers, and saved server profiles are persisted automatically to local storage (<code className="mono">stage-floor:workspace:v1</code>).
             </p>
             <div className="row" style={{ justifyContent: "space-between", paddingTop: 6, borderTop: "1px solid var(--rfs-line)" }}>

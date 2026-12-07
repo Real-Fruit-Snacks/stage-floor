@@ -193,6 +193,7 @@ export interface StudioSettings {
   supervisionDefaultV2?: boolean;
   autoConnectLastServer?: boolean;
   lastConnectedUrl?: string;
+  hiveUrl?: string;
   defaultWorktreeIsolated: boolean;
   defaultWorldId: WorldId;
   soundCuesEnabled: boolean;

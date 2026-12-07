@@ -2,6 +2,23 @@ import type { BlackboardFact, KanbanTask } from "./types";
 
 export const DEFAULT_HIVE_URL = "http://127.0.0.1:3774";
 
+let activeHiveBaseUrl = DEFAULT_HIVE_URL;
+
+export function normalizeHiveUrl(raw?: string | null): string {
+  const trimmed = (raw ?? "").trim().replace(/\/+$/, "");
+  if (!trimmed) return DEFAULT_HIVE_URL;
+  return /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+}
+
+export function setActiveHiveUrl(raw?: string | null): string {
+  activeHiveBaseUrl = normalizeHiveUrl(raw);
+  return activeHiveBaseUrl;
+}
+
+export function getActiveHiveUrl(): string {
+  return activeHiveBaseUrl;
+}
+
 export interface HiveHandoff {
   id: string;
   fromAgent: string;
@@ -111,7 +128,7 @@ export const DEFAULT_CLI_CONFIGS: HiveCliConfig[] = [
   }
 ];
 
-async function hiveFetch<T>(path: string, init?: RequestInit, baseUrl = DEFAULT_HIVE_URL): Promise<T | null> {
+async function hiveFetch<T>(path: string, init?: RequestInit, baseUrl = activeHiveBaseUrl): Promise<T | null> {
   try {
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     const timer = controller ? window.setTimeout(() => controller.abort(), 1600) : null;
@@ -134,19 +151,19 @@ async function hiveFetch<T>(path: string, init?: RequestInit, baseUrl = DEFAULT_
   }
 }
 
-export async function fetchHiveSnapshot(baseUrl = DEFAULT_HIVE_URL): Promise<HiveSnapshot | null> {
+export async function fetchHiveSnapshot(baseUrl = activeHiveBaseUrl): Promise<HiveSnapshot | null> {
   return hiveFetch<HiveSnapshot>("/api/hive/snapshot", undefined, baseUrl);
 }
 
 export async function fetchHiveConfigs(
-  baseUrl = DEFAULT_HIVE_URL
+  baseUrl = activeHiveBaseUrl
 ): Promise<{ dbPath: string; configs: HiveCliConfig[] } | null> {
   return hiveFetch<{ dbPath: string; configs: HiveCliConfig[] }>("/api/hive/configs", undefined, baseUrl);
 }
 
 export async function searchHiveFacts(
   query: string,
-  baseUrl = DEFAULT_HIVE_URL
+  baseUrl = activeHiveBaseUrl
 ): Promise<BlackboardFact[] | null> {
   const res = await hiveFetch<{ facts: BlackboardFact[] }>(
     `/api/hive/facts?q=${encodeURIComponent(query)}`,
@@ -158,7 +175,7 @@ export async function searchHiveFacts(
 
 export async function hivePinFact(
   fact: { id?: string; author: string; text: string; repo?: string; timestamp?: string },
-  baseUrl = DEFAULT_HIVE_URL
+  baseUrl = activeHiveBaseUrl
 ): Promise<BlackboardFact | null> {
   const res = await hiveFetch<{ fact: BlackboardFact }>(
     "/api/hive/facts",
@@ -168,7 +185,7 @@ export async function hivePinFact(
   return res?.fact ?? null;
 }
 
-export async function hiveDeleteFact(id: string, baseUrl = DEFAULT_HIVE_URL): Promise<boolean> {
+export async function hiveDeleteFact(id: string, baseUrl = activeHiveBaseUrl): Promise<boolean> {
   const res = await hiveFetch<{ deleted: boolean }>(
     `/api/hive/facts/${encodeURIComponent(id)}`,
     { method: "DELETE" },
@@ -180,7 +197,7 @@ export async function hiveDeleteFact(id: string, baseUrl = DEFAULT_HIVE_URL): Pr
 export async function hiveSaveProjectRules(
   repo: string,
   rules: string,
-  baseUrl = DEFAULT_HIVE_URL
+  baseUrl = activeHiveBaseUrl
 ): Promise<{ repo: string; rules: string } | null> {
   return hiveFetch<{ repo: string; rules: string }>(
     `/api/hive/rules/${encodeURIComponent(repo)}`,
@@ -191,7 +208,7 @@ export async function hiveSaveProjectRules(
 
 export async function hiveCreateTask(
   task: { id?: string; title: string; repo?: string; priority?: "p0" | "p1" | "p2"; col?: 0 | 1 | 2; tag?: string; agentId?: string },
-  baseUrl = DEFAULT_HIVE_URL
+  baseUrl = activeHiveBaseUrl
 ): Promise<KanbanTask | null> {
   const res = await hiveFetch<{ task: KanbanTask }>(
     "/api/hive/tasks",
@@ -204,7 +221,7 @@ export async function hiveCreateTask(
 export async function hivePatchTask(
   id: string,
   patch: Record<string, unknown>,
-  baseUrl = DEFAULT_HIVE_URL
+  baseUrl = activeHiveBaseUrl
 ): Promise<KanbanTask | null> {
   const res = await hiveFetch<{ task: KanbanTask }>(
     `/api/hive/tasks/${encodeURIComponent(id)}`,
@@ -214,7 +231,7 @@ export async function hivePatchTask(
   return res?.task ?? null;
 }
 
-export async function hiveDeleteTask(id: string, baseUrl = DEFAULT_HIVE_URL): Promise<boolean> {
+export async function hiveDeleteTask(id: string, baseUrl = activeHiveBaseUrl): Promise<boolean> {
   const res = await hiveFetch<{ deleted: boolean }>(
     `/api/hive/tasks/${encodeURIComponent(id)}`,
     { method: "DELETE" },
@@ -225,7 +242,7 @@ export async function hiveDeleteTask(id: string, baseUrl = DEFAULT_HIVE_URL): Pr
 
 export async function hivePostHandoff(
   payload: { fromAgent: string; toAgent: string; repo?: string; kind?: "handoff" | "brief" | "status"; summary: string; body?: string },
-  baseUrl = DEFAULT_HIVE_URL
+  baseUrl = activeHiveBaseUrl
 ): Promise<HiveHandoff | null> {
   const res = await hiveFetch<{ handoff: HiveHandoff }>(
     "/api/hive/handoffs",
@@ -238,7 +255,7 @@ export async function hivePostHandoff(
 export async function hiveAckHandoff(
   id: string,
   status: "read" | "done",
-  baseUrl = DEFAULT_HIVE_URL
+  baseUrl = activeHiveBaseUrl
 ): Promise<boolean> {
   const res = await hiveFetch<{ updated: boolean }>(
     `/api/hive/handoffs/${encodeURIComponent(id)}`,
@@ -250,7 +267,7 @@ export async function hiveAckHandoff(
 
 export async function hiveRecordCronRun(
   payload: { automationId: string; name: string; route: string; outcome?: "ok" | "warn" | "fail"; summary: string; durationMs?: number },
-  baseUrl = DEFAULT_HIVE_URL
+  baseUrl = activeHiveBaseUrl
 ): Promise<HiveCronRun | null> {
   const res = await hiveFetch<{ run: HiveCronRun }>(
     "/api/hive/cron-runs",

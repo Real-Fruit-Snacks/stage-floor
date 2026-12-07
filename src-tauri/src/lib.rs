@@ -25,8 +25,24 @@ use std::os::windows::process::CommandExt;
 #[cfg(all(desktop, target_os = "windows"))]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-const T3_PORT: u16 = 3773;
-const HIVE_PORT: u16 = 3774;
+const DEFAULT_T3_PORT: u16 = 3773;
+const DEFAULT_HIVE_PORT: u16 = 3774;
+
+fn resolve_t3_port() -> u16 {
+    std::env::var("T3CODE_PORT")
+        .ok()
+        .and_then(|v| v.trim().parse::<u16>().ok())
+        .filter(|&p| p > 0)
+        .unwrap_or(DEFAULT_T3_PORT)
+}
+
+fn resolve_hive_port() -> u16 {
+    std::env::var("STAGEFLOOR_HIVE_PORT")
+        .ok()
+        .and_then(|v| v.trim().parse::<u16>().ok())
+        .filter(|&p| p > 0)
+        .unwrap_or(DEFAULT_HIVE_PORT)
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,34 +75,149 @@ fn is_port_open(port: u16) -> bool {
 }
 
 #[cfg(desktop)]
-fn find_installed_t3_headless() -> Option<(PathBuf, PathBuf)> {
-    let mut roots: Vec<PathBuf> = Vec::new();
-    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
-        roots.push(PathBuf::from(local_app).join("Programs").join("t3code"));
-    }
-    if let Ok(custom) = std::env::var("T3CODE_INSTALL_DIR") {
-        roots.insert(0, PathBuf::from(custom));
-    }
+enum T3LaunchSpec {
+    ElectronNode { exe: PathBuf, bin_mjs: PathBuf },
+    CliBin(PathBuf),
+}
 
-    for root in roots {
-        let bin_mjs = root
-            .join("resources")
-            .join("server.asar")
-            .join("apps")
-            .join("server")
-            .join("dist")
-            .join("bin.mjs");
-        if !bin_mjs.exists() {
-            continue;
+#[cfg(all(desktop, not(target_os = "windows")))]
+fn user_home_dir() -> Option<PathBuf> {
+    std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok()
+        .map(PathBuf::from)
+}
+
+#[cfg(desktop)]
+fn find_in_path(names: &[&str]) -> Option<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(path_os) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path_os));
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        dirs.push(PathBuf::from("/opt/homebrew/bin"));
+        dirs.push(PathBuf::from("/usr/local/bin"));
+        if let Some(home) = user_home_dir() {
+            dirs.push(home.join(".local").join("bin"));
+            dirs.push(home.join(".volta").join("bin"));
+            dirs.push(home.join(".npm-global").join("bin"));
         }
-        for exe_name in ["T3 Code (Nightly).exe", "T3 Code.exe"] {
-            let exe = root.join(exe_name);
-            if exe.exists() {
-                return Some((exe, bin_mjs));
+    }
+    for dir in dirs {
+        for name in names {
+            let cand = dir.join(name);
+            if cand.is_file() {
+                return Some(cand);
             }
         }
     }
     None
+}
+
+#[cfg(desktop)]
+fn find_node_binary() -> PathBuf {
+    if let Ok(custom) = std::env::var("STAGEFLOOR_NODE_BIN") {
+        let p = PathBuf::from(custom);
+        if p.is_file() {
+            return p;
+        }
+    }
+    #[cfg(target_os = "windows")]
+    let names = ["node.exe", "node"];
+    #[cfg(not(target_os = "windows"))]
+    let names = ["node"];
+
+    if let Some(found) = find_in_path(&names) {
+        return found;
+    }
+    #[cfg(not(target_os = "windows"))]
+    if let Some(home) = user_home_dir() {
+        let nvm_versions = home.join(".nvm").join("versions").join("node");
+        if let Ok(entries) = std::fs::read_dir(nvm_versions) {
+            let mut versions: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+            versions.sort();
+            if let Some(node_bin) = versions.into_iter().rev().map(|v| v.join("bin").join("node")).find(|p| p.is_file()) {
+                return node_bin;
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    if let Ok(pf) = std::env::var("PROGRAMFILES") {
+        let cand = PathBuf::from(pf).join("nodejs").join("node.exe");
+        if cand.is_file() {
+            return cand;
+        }
+    }
+    PathBuf::from("node")
+}
+
+#[cfg(desktop)]
+fn find_installed_t3_headless() -> Option<T3LaunchSpec> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(custom) = std::env::var("T3CODE_INSTALL_DIR") {
+        if !custom.trim().is_empty() {
+            roots.push(PathBuf::from(custom));
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+            roots.push(PathBuf::from(local_app).join("Programs").join("t3code"));
+        }
+        if let Ok(pf) = std::env::var("PROGRAMFILES") {
+            roots.push(PathBuf::from(&pf).join("t3code"));
+            roots.push(PathBuf::from(&pf).join("T3 Code"));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        roots.push(PathBuf::from("/Applications/T3 Code (Nightly).app"));
+        roots.push(PathBuf::from("/Applications/T3 Code.app"));
+        if let Some(home) = user_home_dir() {
+            roots.push(home.join("Applications").join("T3 Code (Nightly).app"));
+            roots.push(home.join("Applications").join("T3 Code.app"));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        roots.push(PathBuf::from("/opt/T3 Code"));
+        roots.push(PathBuf::from("/opt/t3code"));
+        roots.push(PathBuf::from("/usr/lib/t3code"));
+        if let Some(home) = user_home_dir() {
+            roots.push(home.join(".local").join("share").join("t3code"));
+        }
+    }
+
+    for root in roots {
+        let bin_candidates = [
+            root.join("resources").join("server.asar").join("apps").join("server").join("dist").join("bin.mjs"),
+            root.join("Contents").join("Resources").join("server.asar").join("apps").join("server").join("dist").join("bin.mjs"),
+        ];
+        let Some(bin_mjs) = bin_candidates.into_iter().find(|p| p.exists()) else {
+            continue;
+        };
+        let exe_candidates = [
+            root.join("T3 Code (Nightly).exe"),
+            root.join("T3 Code.exe"),
+            root.join("Contents").join("MacOS").join("T3 Code (Nightly)"),
+            root.join("Contents").join("MacOS").join("T3 Code"),
+            root.join("t3code"),
+            root.join("t3-code"),
+            root.join("T3 Code (Nightly)"),
+            root.join("T3 Code"),
+        ];
+        if let Some(exe) = exe_candidates.into_iter().find(|p| p.is_file()) {
+            return Some(T3LaunchSpec::ElectronNode { exe, bin_mjs });
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    let cli_names = ["t3code.exe", "t3code.cmd", "t3.exe", "t3.cmd"];
+    #[cfg(not(target_os = "windows"))]
+    let cli_names = ["t3code", "t3"];
+
+    find_in_path(&cli_names).map(T3LaunchSpec::CliBin)
 }
 
 #[cfg(desktop)]
@@ -127,13 +258,16 @@ fn configure_hidden(cmd: &mut Command) {
 }
 
 #[cfg(desktop)]
-fn spawn_headless_t3(exe: &Path, bin_mjs: &Path, lan_mode: bool) -> Result<Child, String> {
-    let mut cmd = Command::new(exe);
-    cmd.env("ELECTRON_RUN_AS_NODE", "1")
-        .arg(bin_mjs)
-        .arg("--port")
-        .arg(T3_PORT.to_string())
-        .arg("--no-browser");
+fn spawn_headless_t3(spec: &T3LaunchSpec, port: u16, lan_mode: bool) -> Result<Child, String> {
+    let mut cmd = match spec {
+        T3LaunchSpec::ElectronNode { exe, bin_mjs } => {
+            let mut c = Command::new(exe);
+            c.env("ELECTRON_RUN_AS_NODE", "1").arg(bin_mjs);
+            c
+        }
+        T3LaunchSpec::CliBin(bin) => Command::new(bin),
+    };
+    cmd.arg("--port").arg(port.to_string()).arg("--no-browser");
     if lan_mode {
         cmd.arg("--lan");
     } else {
@@ -145,12 +279,13 @@ fn spawn_headless_t3(exe: &Path, bin_mjs: &Path, lan_mode: bool) -> Result<Child
 }
 
 #[cfg(desktop)]
-fn spawn_hive_http(entry: &Path) -> Result<Child, String> {
-    let mut cmd = Command::new("node");
+fn spawn_hive_http(entry: &Path, port: u16) -> Result<Child, String> {
+    let hive_host = std::env::var("STAGEFLOOR_HIVE_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
+    let mut cmd = Command::new(find_node_binary());
     cmd.arg(entry)
         .arg("--http")
-        .env("STAGEFLOOR_HIVE_PORT", HIVE_PORT.to_string())
-        .env("STAGEFLOOR_HIVE_HOST", "127.0.0.1");
+        .env("STAGEFLOOR_HIVE_PORT", port.to_string())
+        .env("STAGEFLOOR_HIVE_HOST", hive_host);
     configure_hidden(&mut cmd);
     cmd.spawn()
         .map_err(|e| format!("failed to spawn stagefloor-hive: {e}"))
@@ -167,17 +302,19 @@ fn reap_exited(slot: &mut Option<Child>) {
 
 #[cfg(desktop)]
 fn ensure_backends_inner(app: &AppHandle, state: &Mutex<BackendState>, lan_mode: bool) -> DesktopBackendStatus {
+    let t3_port = resolve_t3_port();
+    let hive_port = resolve_hive_port();
     let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
     reap_exited(&mut guard.t3_child);
     reap_exited(&mut guard.hive_child);
 
-    if is_port_open(T3_PORT) {
+    if is_port_open(t3_port) {
         if guard.t3_child.is_none() {
             guard.t3_source = "external".to_string();
         }
     } else if guard.t3_child.is_none() {
-        if let Some((exe, bin_mjs)) = find_installed_t3_headless() {
-            match spawn_headless_t3(&exe, &bin_mjs, lan_mode) {
+        if let Some(spec) = find_installed_t3_headless() {
+            match spawn_headless_t3(&spec, t3_port, lan_mode) {
                 Ok(child) => {
                     guard.t3_child = Some(child);
                     guard.t3_source = "managed-headless".to_string();
@@ -191,13 +328,13 @@ fn ensure_backends_inner(app: &AppHandle, state: &Mutex<BackendState>, lan_mode:
         }
     }
 
-    if is_port_open(HIVE_PORT) {
+    if is_port_open(hive_port) {
         if guard.hive_child.is_none() {
             guard.hive_source = "external".to_string();
         }
     } else if guard.hive_child.is_none() {
         if let Some(entry) = find_hive_entry(app) {
-            match spawn_hive_http(&entry) {
+            match spawn_hive_http(&entry, hive_port) {
                 Ok(child) => {
                     guard.hive_child = Some(child);
                     guard.hive_source = "managed".to_string();
@@ -213,12 +350,12 @@ fn ensure_backends_inner(app: &AppHandle, state: &Mutex<BackendState>, lan_mode:
 
     DesktopBackendStatus {
         is_desktop: true,
-        t3_running: is_port_open(T3_PORT) || guard.t3_child.is_some(),
+        t3_running: is_port_open(t3_port) || guard.t3_child.is_some(),
         t3_source: guard.t3_source.clone(),
-        t3_port: T3_PORT,
-        hive_running: is_port_open(HIVE_PORT) || guard.hive_child.is_some(),
+        t3_port,
+        hive_running: is_port_open(hive_port) || guard.hive_child.is_some(),
         hive_source: guard.hive_source.clone(),
-        hive_port: HIVE_PORT,
+        hive_port,
     }
 }
 
@@ -247,25 +384,27 @@ fn show_main_window(app: &AppHandle) {
 #[cfg(desktop)]
 #[tauri::command]
 fn get_desktop_backend_status(backends: State<'_, ManagedBackends>) -> DesktopBackendStatus {
+    let t3_port = resolve_t3_port();
+    let hive_port = resolve_hive_port();
     let mut guard = backends.0.lock().unwrap_or_else(|e| e.into_inner());
     reap_exited(&mut guard.t3_child);
     reap_exited(&mut guard.hive_child);
     DesktopBackendStatus {
         is_desktop: true,
-        t3_running: is_port_open(T3_PORT) || guard.t3_child.is_some(),
+        t3_running: is_port_open(t3_port) || guard.t3_child.is_some(),
         t3_source: if guard.t3_source.is_empty() {
-            if is_port_open(T3_PORT) { "external".into() } else { "stopped".into() }
+            if is_port_open(t3_port) { "external".into() } else { "stopped".into() }
         } else {
             guard.t3_source.clone()
         },
-        t3_port: T3_PORT,
-        hive_running: is_port_open(HIVE_PORT) || guard.hive_child.is_some(),
+        t3_port,
+        hive_running: is_port_open(hive_port) || guard.hive_child.is_some(),
         hive_source: if guard.hive_source.is_empty() {
-            if is_port_open(HIVE_PORT) { "external".into() } else { "stopped".into() }
+            if is_port_open(hive_port) { "external".into() } else { "stopped".into() }
         } else {
             guard.hive_source.clone()
         },
-        hive_port: HIVE_PORT,
+        hive_port,
     }
 }
 
@@ -293,10 +432,10 @@ fn get_desktop_backend_status() -> DesktopBackendStatus {
         is_desktop: false,
         t3_running: false,
         t3_source: "mobile-remote".into(),
-        t3_port: T3_PORT,
+        t3_port: resolve_t3_port(),
         hive_running: false,
         hive_source: "mobile-remote".into(),
-        hive_port: HIVE_PORT,
+        hive_port: resolve_hive_port(),
     }
 }
 
