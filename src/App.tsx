@@ -275,11 +275,14 @@ export default function App() {
       } else if (ev.type === "shell_snapshot") {
         const director = INITIAL_AGENTS[0];
         const liveRepos = [...new Set(ev.agents.map((a) => a.repo))];
+        const liveStatusLine = `[t3code] connected · ${ev.agents.length} live thread${ev.agents.length === 1 ? "" : "s"} across ${liveRepos.length} repo${liveRepos.length === 1 ? "" : "s"}`;
         const updatedDirector: FloorAgent = {
           ...director,
           repo: liveRepos[0] ?? director.repo,
           bubble: ev.agents.length > 0 ? `routing ${ev.agents.length} live` : "awaiting threads",
-          shipped: `${ev.agents.length} live · ${liveRepos.length} repo${liveRepos.length === 1 ? "" : "s"}`
+          shipped: `${ev.agents.length} live · ${liveRepos.length} repo${liveRepos.length === 1 ? "" : "s"}`,
+          ptyLog: [liveStatusLine],
+          ptyTotal: 1
         };
         const applyAppearanceOverride = (a: FloorAgent): FloorAgent => {
           const map = customAppearancesRef.current;
@@ -287,11 +290,21 @@ export default function App() {
           return hit ? { ...a, appearance: hit } : a;
         };
         const merged = [updatedDirector, ...ev.agents.map(applyAppearanceOverride)];
-        setAgents(merged);
+        setAgents((prev) => {
+          const prevDir = prev.find((a) => a.id === "ORCH-01");
+          const syncedDir =
+            prevDir && prevDir.model !== director.model
+              ? { ...updatedDirector, providerId: prevDir.providerId, cli: prevDir.cli, model: prevDir.model }
+              : updatedDirector;
+          return [syncedDir, ...ev.agents.map(applyAppearanceOverride)];
+        });
         setGates(ev.gates);
         const liveIds = new Set(ev.agents.map((a) => a.id));
+        const demoTurnIds = new Set(INITIAL_TURNS.map((t) => t.id));
         setQuestions((prev) => mergeQuestionsOnShellSnapshot(prev, liveIds, ev.questions ?? []));
-        setTurns((prev) => prev.filter((t) => t.agentId === "ORCH-01" || liveIds.has(t.agentId)));
+        setTurns((prev) =>
+          prev.filter((t) => (!demoTurnIds.has(t.id) && t.agentId === "ORCH-01") || liveIds.has(t.agentId))
+        );
         setCheckpoints((prev) => prev.filter((c) => liveIds.has(c.agentId)));
         // Strip untouched Sandbox demo Kanban cards & facts so fresh live workspaces stay clean
         const demoTaskIds = new Set(INITIAL_TASKS.map((t) => t.id));
@@ -359,15 +372,17 @@ export default function App() {
           const liveProviders = ev.providers;
           setProviders(liveProviders);
           if (liveProviders.length > 0) {
+            const defaultTierById = new Map(INITIAL_TIERS.map((t) => [t.id, t]));
             setTiers((prevTiers) =>
               prevTiers.map((tier) => {
                 const nextPrimary = resolveLiveProviderId(tier.primary, liveProviders);
                 const nextFb1 = resolveLiveProviderId(tier.fallback1, liveProviders);
                 const nextFb2 = resolveLiveProviderId(tier.fallback2, liveProviders);
                 const primaryModels = ev.models.filter((m) => m.providerId === nextPrimary);
-                const matchedModel = primaryModels.find(
-                  (m) => m.id === tier.primaryModel || m.label === tier.primaryModel
-                );
+                const isUntouchedDefault = defaultTierById.get(tier.id)?.primaryModel === tier.primaryModel;
+                const matchedModel = isUntouchedDefault
+                  ? undefined
+                  : primaryModels.find((m) => m.id === tier.primaryModel || m.label === tier.primaryModel);
                 return {
                   ...tier,
                   primary: nextPrimary,
@@ -377,6 +392,16 @@ export default function App() {
                 };
               })
             );
+            const flagship = ev.models[0];
+            if (flagship) {
+              setAgents((prev) =>
+                prev.map((a) =>
+                  a.id === "ORCH-01"
+                    ? { ...a, providerId: flagship.providerId, model: flagship.label }
+                    : a
+                )
+              );
+            }
           }
         }
         setModelCatalog(ev.models);

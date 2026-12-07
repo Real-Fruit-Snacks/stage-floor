@@ -65,6 +65,7 @@ import {
 import { DEFAULT_HIVE_URL, getActiveHiveUrl, normalizeHiveUrl, setActiveHiveUrl } from "../src/transport/hive-client.ts";
 import {
   buildT3WebSocketUrl,
+  buildUsageSummaryPayload,
   deriveHttpBaseUrl,
   exchangeBearerForWsTicket,
   exchangePairingCredentialForBearer,
@@ -374,7 +375,7 @@ test("T3CodeTransport speaks Effect-RPC v2, exchanges bearer for wsTicket, hydra
     const parsedLink = extractPairingInput("http://127.0.0.1:3773/pair?token=PAIR-XYZ-99");
     assert.equal(parsedLink.token, "PAIR-XYZ-99");
     assert.equal(parsedLink.derivedWsUrl, "ws://127.0.0.1:3773/ws");
-    assert.deepEqual(extractPairingInput("BARE-CODE-12"), { token: "BARE-CODE-12" });
+    assert.deepEqual(extractPairingInput("BARE-CODE-12"), { token: "BARE-CODE-12", isPairingCode: true });
 
     const oauthRes = await exchangePairingCredentialForBearer("ws://127.0.0.1:3773/ws", "PAIR-XYZ-99", (async (
       u: string,
@@ -3003,4 +3004,95 @@ test("Repo, Pages, manifest, icon parity, MCP version, strict UTF-8, and CI work
   assert.ok(ciYml.includes("actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"));
   const pagesYml = fs.readFileSync(path.join(root, ".github", "workflows", "pages.yml"), "utf8");
   assert.ok(pagesYml.indexOf("deploy:") < pagesYml.indexOf("pages: write"), "pages: write must be scoped to deploy job");
+});
+
+test("Live T3 Code pairing skips spurious ws-ticket 401 and server.getUsageSummary sends required day/timezone window", async () => {
+  // 1. buildUsageSummaryPayload produces YYYY-MM-DD sinceDay/untilDay + non-empty timeZone
+  const usagePayload = buildUsageSummaryPayload(new Date(2026, 11, 7, 15, 0, 0));
+  assert.equal(usagePayload.sinceDay, "2026-12-07");
+  assert.equal(usagePayload.untilDay, "2026-12-07");
+  assert.ok(usagePayload.timeZone.length > 0);
+
+  // 2. extractPairingInput distinguishes pairing links/codes from long bearer tokens
+  const fromLink = extractPairingInput("http://127.0.0.1:3773/pair#token=S3BFGLS6RZMW");
+  assert.equal(fromLink.token, "S3BFGLS6RZMW");
+  assert.equal(fromLink.derivedWsUrl, "ws://127.0.0.1:3773/ws");
+  assert.equal(fromLink.isPairingCode, true);
+  assert.equal(extractPairingInput("S3BFGLS6RZMW").isPairingCode, true);
+  assert.equal(extractPairingInput("t3_live_bearer_abcdef0123456789abcdef012345").isPairingCode, false);
+
+  // 3. Pairing-code connect calls /oauth/token BEFORE /api/auth/websocket-ticket/rpc (zero spurious 401) and sends valid getUsageSummary payload
+  const origFetch = globalThis.fetch;
+  const origWs = (globalThis as Record<string, unknown>).WebSocket;
+  const origWin = (globalThis as Record<string, unknown>).window;
+  const fetchCalls: string[] = [];
+  const sentFrames: string[] = [];
+  let wsInst: { onopen?: () => void; onclose?: () => void; send: (d: string) => void; close: () => void; readyState: number } | null = null;
+
+  (globalThis as Record<string, unknown>).window = {
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis)
+  };
+  (globalThis as Record<string, unknown>).fetch = async (url: string) => {
+    fetchCalls.push(String(url));
+    if (String(url).endsWith("/oauth/token")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ access_token: "t3_exchanged_bearer_token_9876543210", expires_in: 3600 })
+      };
+    }
+    if (String(url).includes("/api/auth/websocket-ticket")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ticket: "ws-ticket-clean" })
+      };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  (globalThis as Record<string, unknown>).WebSocket = class FakeWs {
+    static OPEN = 1;
+    readyState = 1;
+    onopen?: () => void;
+    onclose?: () => void;
+    constructor() {
+      wsInst = this;
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(d: string) {
+      sentFrames.push(d);
+    }
+    close() {
+      this.readyState = 3;
+    }
+  };
+
+  try {
+    const tr = new T3CodeTransport();
+    await tr.connect("ws://127.0.0.1:3773/ws", "http://127.0.0.1:3773/pair#token=S3BFGLS6RZMW");
+    assert.ok(fetchCalls.length >= 2);
+    assert.ok(fetchCalls[0].endsWith("/oauth/token"), `Expected /oauth/token first, got ${fetchCalls[0]}`);
+    assert.ok(fetchCalls[1].includes("/api/auth/websocket-ticket"), `Expected websocket-ticket second, got ${fetchCalls[1]}`);
+
+    const parsed = sentFrames.map((s) => JSON.parse(s) as { tag?: string; payload?: Record<string, unknown> });
+    const usageOnConnect = parsed.find((f) => f.tag === "server.getUsageSummary");
+    assert.ok(usageOnConnect && usageOnConnect.payload);
+    assert.match(String(usageOnConnect.payload.sinceDay), /^\d{4}-\d{2}-\d{2}$/);
+    assert.match(String(usageOnConnect.payload.untilDay), /^\d{4}-\d{2}-\d{2}$/);
+    assert.ok(typeof usageOnConnect.payload.timeZone === "string" && usageOnConnect.payload.timeZone.length > 0);
+
+    sentFrames.length = 0;
+    tr.requestUsageSummary();
+    const usageOnRefresh = JSON.parse(sentFrames[0]) as { tag?: string; payload?: Record<string, unknown> };
+    assert.equal(usageOnRefresh.tag, "server.getUsageSummary");
+    assert.match(String(usageOnRefresh.payload?.sinceDay), /^\d{4}-\d{2}-\d{2}$/);
+    assert.match(String(usageOnRefresh.payload?.untilDay), /^\d{4}-\d{2}-\d{2}$/);
+    tr.disconnect();
+  } finally {
+    (globalThis as Record<string, unknown>).fetch = origFetch;
+    (globalThis as Record<string, unknown>).WebSocket = origWs;
+    (globalThis as Record<string, unknown>).window = origWin;
+    void wsInst;
+  }
 });

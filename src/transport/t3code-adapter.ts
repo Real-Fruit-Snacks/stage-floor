@@ -340,9 +340,9 @@ export async function probeT3Server(
  * Extract a credential (and optional server WS URL) whether the user pastes a full T3 Code
  * pairing link (http(s)://host:port/pair?token=...) or a bare pairing code / bearer token.
  */
-export function extractPairingInput(rawInput: string): { token: string; derivedWsUrl?: string } {
+export function extractPairingInput(rawInput: string): { token: string; derivedWsUrl?: string; isPairingCode: boolean } {
   const trimmed = rawInput.trim();
-  if (!trimmed) return { token: "" };
+  if (!trimmed) return { token: "", isPairingCode: false };
   try {
     if (/^https?:\/\//i.test(trimmed)) {
       const u = new URL(trimmed);
@@ -357,13 +357,14 @@ export function extractPairingInput(rawInput: string): { token: string; derivedW
       const wsProto = u.protocol === "https:" ? "wss:" : "ws:";
       const derivedWsUrl = `${wsProto}//${u.host}/ws`;
       if (tok.trim()) {
-        return { token: tok.trim(), derivedWsUrl };
+        return { token: tok.trim(), derivedWsUrl, isPairingCode: true };
       }
     }
   } catch {
     /* not a URL; treat as raw credential */
   }
-  return { token: trimmed };
+  const isShortCode = /^[A-Z0-9-]{6,20}$/.test(trimmed);
+  return { token: trimmed, isPairingCode: isShortCode };
 }
 
 /**
@@ -884,6 +885,20 @@ export function mapT3ThreadToFloorAgent(
   }
 
   return { agent, gate, question };
+}
+
+/** Build the required `{ sinceDay, untilDay, timeZone }` payload for T3 Code `server.getUsageSummary`. */
+export function buildUsageSummaryPayload(now: Date = new Date()): {
+  sinceDay: string;
+  untilDay: string;
+  timeZone: string;
+} {
+  const timeZone =
+    typeof Intl !== "undefined" && typeof Intl.DateTimeFormat === "function"
+      ? Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+      : "UTC";
+  const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  return { sinceDay: day, untilDay: day, timeZone };
 }
 
 /** Summarize T3 Code `server.getUsageSummary` buckets into 0..100 provider meters. */
@@ -1684,12 +1699,8 @@ export class T3CodeTransport implements StageTransport {
     if (suppliedToken && token) {
       const parsedCred = extractPairingInput(token);
       let activeBearer = parsedCred.token;
-      wsTicket = await exchangeBearerForWsTicket(url, activeBearer);
-      if (this.manualClose || this.connectGen !== myGen) {
-        throw new Error("Connection aborted before WebSocket open");
-      }
-      if (!wsTicket) {
-        // Not yet a bearer token — try official T3 Code RFC 8693 pairing token exchange via POST /oauth/token
+      if (parsedCred.isPairingCode) {
+        // Pairing links and one-time codes must be exchanged via POST /oauth/token first (avoids spurious 401 on ws-ticket)
         const exchanged = await exchangePairingCredentialForBearer(url, activeBearer);
         if (this.manualClose || this.connectGen !== myGen) {
           throw new Error("Connection aborted before WebSocket open");
@@ -1698,9 +1709,30 @@ export class T3CodeTransport implements StageTransport {
           activeBearer = exchanged.accessToken;
           this.lastToken = activeBearer;
           this.emit({ type: "token_issued", url, accessToken: activeBearer });
-          wsTicket = await exchangeBearerForWsTicket(url, activeBearer);
+        }
+        wsTicket = await exchangeBearerForWsTicket(url, activeBearer);
+        if (this.manualClose || this.connectGen !== myGen) {
+          throw new Error("Connection aborted before WebSocket open");
+        }
+      } else {
+        wsTicket = await exchangeBearerForWsTicket(url, activeBearer);
+        if (this.manualClose || this.connectGen !== myGen) {
+          throw new Error("Connection aborted before WebSocket open");
+        }
+        if (!wsTicket) {
+          // Fallback: credential may still be a one-time pairing code — try RFC 8693 exchange via POST /oauth/token
+          const exchanged = await exchangePairingCredentialForBearer(url, activeBearer);
           if (this.manualClose || this.connectGen !== myGen) {
             throw new Error("Connection aborted before WebSocket open");
+          }
+          if (exchanged?.accessToken) {
+            activeBearer = exchanged.accessToken;
+            this.lastToken = activeBearer;
+            this.emit({ type: "token_issued", url, accessToken: activeBearer });
+            wsTicket = await exchangeBearerForWsTicket(url, activeBearer);
+            if (this.manualClose || this.connectGen !== myGen) {
+              throw new Error("Connection aborted before WebSocket open");
+            }
           }
         }
       }
@@ -1769,7 +1801,7 @@ export class T3CodeTransport implements StageTransport {
           // Subscribe to live scheduled tasks & fetch server config, usage summary, and tool inventory
           this.scheduledTasksStreamId = this.sendRpc("scheduledTasks.subscribe", {});
           this.sendRpc("server.getConfig", {});
-          this.sendRpc("server.getUsageSummary", {});
+          this.sendRpc("server.getUsageSummary", buildUsageSummaryPayload());
           this.sendRpc("tools.list", {});
           // Resume live thread stream if operator is currently viewing a thread
           if (this.desiredThreadId) {
@@ -2726,7 +2758,7 @@ export class T3CodeTransport implements StageTransport {
   }
 
   requestUsageSummary(): void {
-    this.sendRpc("server.getUsageSummary", {});
+    this.sendRpc("server.getUsageSummary", buildUsageSummaryPayload());
   }
 
   requestToolsList(): void {

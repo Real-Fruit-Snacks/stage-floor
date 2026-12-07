@@ -127,7 +127,15 @@ export function useComposerAssist({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent): boolean => {
-    if (!isOpen || items.length === 0) return false;
+    if (!isOpen) return false;
+    if (items.length === 0) {
+      if (trigger?.kind === "mention" && e.key === "Escape") {
+        e.preventDefault();
+        setDismissedAt(triggerSig);
+        return true;
+      }
+      return false;
+    }
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setActiveIdx((i) => (Math.min(i, items.length - 1) + 1) % items.length);
@@ -153,7 +161,7 @@ export function useComposerAssist({
   };
 
   return {
-    isOpen: isOpen && items.length > 0,
+    isOpen: isOpen && (items.length > 0 || trigger?.kind === "mention"),
     triggerKind: trigger?.kind ?? null,
     items,
     activeIdx: safeActiveIdx,
@@ -178,7 +186,7 @@ export function ComposerAssistPopover({
   onHover: (idx: number) => void;
   onSelect: (item: AssistItem) => void;
 }) {
-  if (!isOpen || items.length === 0) return null;
+  if (!isOpen || (items.length === 0 && triggerKind !== "mention")) return null;
   return (
     <div
       className="t3-assist-pop"
@@ -189,7 +197,12 @@ export function ComposerAssistPopover({
         <span>{triggerKind === "slash" ? "SKILLS & COMMANDS" : "WORKSPACE FILES"}</span>
         <span className="mute">↑↓ · Tab/Enter · Esc</span>
       </div>
-      {items.map((it, idx) => (
+      {items.length === 0 ? (
+        <div className="mute" style={{ padding: "8px 10px", fontSize: 11 }}>
+          No matching workspace files — spawn or select a live repo thread to search <code>@files</code>.
+        </div>
+      ) : (
+        items.map((it, idx) => (
         <button
           key={it.id}
           type="button"
@@ -214,7 +227,8 @@ export function ComposerAssistPopover({
             <span className="t3-assist-hint">{it.hint}</span>
           )}
         </button>
-      ))}
+      ))
+      )}
     </div>
   );
 }

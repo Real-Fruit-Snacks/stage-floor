@@ -62,7 +62,7 @@ export function SettingsView({
   const addProfile = (e: React.FormEvent) => {
     e.preventDefault();
     const label = newLabel.trim();
-    const parsedCred = newToken.trim() ? extractPairingInput(newToken) : { token: "" };
+    const parsedCred = extractPairingInput(newToken);
     const url = (newUrl.trim() || parsedCred.derivedWsUrl || "").trim();
     if (!label || !url) return;
     const prof: ServerProfile = {
