@@ -463,7 +463,7 @@ export function DirectorRoutingView({
             </button>
           </div>
           <div className="rfs-card-body" style={{ display: "grid", gap: 8 }}>
-            {agents.map((a) => {
+            {agents.slice(0, 30).map((a) => {
               const theme = getRepoSuiteTheme(a.repo, Math.max(0, repos.indexOf(a.repo)));
               const tierId = tierIdForAgent(a);
               const routeStatus = resolveProviderForTier(tierId, providers, tiers, autoFailover, a.providerId);
@@ -611,7 +611,7 @@ export function TasksKanbanView({
     }
   }, [activeRepo, allRepos.join("|")]);
 
-  const assignableAgents = agents.filter((a) => a.id !== "ORCH-01" && a.id !== "FRONT-01");
+  const assignableAgents = agents.filter((a) => a.id !== "ORCH-01" && a.id !== "FRONT-01").slice(0, 60);
   const agentAssignOptions = [
     { value: "", label: "Unassigned", hint: "No bay assigned yet" },
     ...assignableAgents.map((a) => {
@@ -1104,7 +1104,7 @@ export function HiveMemoryView({
   );
 
   const handoffOptions = [
-    ...agents.map((a) => {
+    ...agents.slice(0, 60).map((a) => {
       const floor = getRepoSuiteTheme(a.repo, Math.max(0, allRepos.indexOf(a.repo))).floorLabel;
       return {
         value: a.id,

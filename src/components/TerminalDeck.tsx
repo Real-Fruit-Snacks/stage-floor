@@ -328,18 +328,29 @@ export function TerminalDeck({
     return map;
   }, [agents]);
 
-  const paneOptions: RfsSelectOption[] = useMemo(
-    () =>
-      terminalAgents.map((a) => {
-        const floor = getRepoSuiteTheme(a.repo, repoIndexMap.get(a.repo) ?? 0).floorLabel;
-        return {
-          value: a.id,
-          label: `${a.name} · ${a.repo}`,
-          hint: `${floor} · ${a.worktree} · ${a.cli}`
-        };
-      }),
-    [terminalAgents, repoIndexMap]
-  );
+  const paneOptions: RfsSelectOption[] = useMemo(() => {
+    const pinned = new Set<string>();
+    const list: FloorAgent[] = [];
+    const pushUnique = (a?: FloorAgent) => {
+      if (!a || pinned.has(a.id)) return;
+      pinned.add(a.id);
+      list.push(a);
+    };
+    pushUnique(primary);
+    if (showSplit) pushUnique(secondary);
+    for (const a of terminalAgents) {
+      if (list.length >= 60) break;
+      pushUnique(a);
+    }
+    return list.map((a) => {
+      const floor = getRepoSuiteTheme(a.repo, repoIndexMap.get(a.repo) ?? 0).floorLabel;
+      return {
+        value: a.id,
+        label: `${a.name} · ${a.repo}`,
+        hint: `${floor} · ${a.worktree} · ${a.cli}`
+      };
+    });
+  }, [terminalAgents, repoIndexMap, primary, secondary, showSplit]);
 
   const visibleRepos = useMemo(
     () => [...new Set([primary?.repo, showSplit ? secondary?.repo : undefined].filter(Boolean))],

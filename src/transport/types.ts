@@ -331,6 +331,7 @@ export interface CreateScheduledTaskInput {
 export interface CreateThreadInput {
   title: string;
   repo: string;
+  workspaceRoot?: string;
   providerId: string;
   instanceId?: string;
   model: string;
@@ -378,13 +379,21 @@ export interface StageTransport {
   toggleScheduledTask?(id: string, enabled: boolean): Promise<boolean>;
   runScheduledTaskNow?(id: string): Promise<boolean>;
   deleteScheduledTask?(id: string): Promise<boolean>;
+  createProject?(title: string, workspaceRoot: string): Promise<string | null>;
   createThread?(input: CreateThreadInput): Promise<boolean>;
   onEvent(listener: (ev: TransportEvent) => void): () => void;
 }
 
 export type TransportEvent =
   | { type: "status"; status: ConnectionStatus; detail?: string }
-  | { type: "shell_snapshot"; agents: FloorAgent[]; gates: ApprovalGate[]; questions?: PendingQuestionRequest[]; serverLabel?: string }
+  | {
+      type: "shell_snapshot";
+      agents: FloorAgent[];
+      gates: ApprovalGate[];
+      questions?: PendingQuestionRequest[];
+      projects?: Array<{ id: string; title: string; workspaceRoot: string }>;
+      serverLabel?: string;
+    }
   | { type: "agent_upserted"; agent: FloorAgent; gate?: ApprovalGate; clearGateForAgent?: boolean; question?: PendingQuestionRequest; clearQuestionForAgent?: boolean }
   | { type: "agent_removed"; agentId: string }
   | { type: "usage_updated"; quotas: Array<{ providerId: string; usedPct: number; rateLimited?: boolean }> }

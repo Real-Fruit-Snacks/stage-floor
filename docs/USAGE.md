@@ -12,7 +12,7 @@ pnpm studio
 `pnpm studio` starts the `stagefloor-hive` localhost SQLite HTTP API (`127.0.0.1:3774`), the Vite web client (`127.0.0.1:5174`), and automatically attaches to or launches a local headless `t3code` daemon on `127.0.0.1:3773` if T3 Code is installed. Pass `--lan` to bind `t3code` and Vite for private-mesh devices, or configure ports/paths via `T3CODE_PORT`, `T3CODE_INSTALL_DIR`, `STAGEFLOOR_HIVE_PORT`, and `STAGEFLOOR_UI_PORT`.
 
 ### Prebuilt Binaries
-Download the Windows x64 installer (`Stage-Floor_0.1.2_x64-setup.exe` or `Stage-Floor_0.1.2_x64_en-US.msi`) or Android ARM64 APK (`Stage-Floor_0.1.2_android-arm64.apk`) from [GitHub Releases](https://github.com/Real-Fruit-Snacks/stage-floor/releases/latest) and verify against `SHA256SUMS.txt`.
+Download the Windows x64 installer (`Stage-Floor_0.1.3_x64-setup.exe` or `Stage-Floor_0.1.3_x64_en-US.msi`) or Android ARM64 APK (`Stage-Floor_0.1.3_android-arm64.apk`) from [GitHub Releases](https://github.com/Real-Fruit-Snacks/stage-floor/releases/latest) and verify against `SHA256SUMS.txt`.
 
 ## Connecting a `t3code` Server
 

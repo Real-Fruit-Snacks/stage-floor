@@ -415,6 +415,17 @@ function providerIdToCli(providerId: string): string {
   return providerId;
 }
 
+function deriveFolderName(rawPath: string): string {
+  return (
+    rawPath
+      .trim()
+      .replace(/[\\/]+$/, "")
+      .split(/[\\/]/)
+      .filter(Boolean)
+      .pop() ?? ""
+  );
+}
+
 export function NewAgentModal({
   open,
   isLight,
@@ -459,6 +470,8 @@ export function NewAgentModal({
     defaultRepo && defaultRepo !== "all" ? defaultRepo : repos[0] ?? "stage-floor";
   const [name, setName] = useState("Sentinel");
   const [repo, setRepo] = useState(initialRepo);
+  const [workspaceRoot, setWorkspaceRoot] = useState("");
+  const [addingProject, setAddingProject] = useState(false);
   const [providerId, setProviderId] = useState(() =>
     resolveLiveProviderId(repoDefaultProviders[initialRepo], providers)
   );
@@ -529,10 +542,12 @@ export function NewAgentModal({
     if (!dlg) return;
     if (open && !dlg.open) {
       const targetRepo =
-        defaultRepo && defaultRepo !== "all"
+        defaultRepo && defaultRepo !== "all" && repos.includes(defaultRepo)
           ? defaultRepo
-          : repos[0] ?? repo;
+          : repos[0] ?? (isLiveConnected ? "" : repo);
       setRepo(targetRepo);
+      setWorkspaceRoot("");
+      setAddingProject(isLiveConnected && repos.length === 0);
       setPerm(defaultPermissionMode);
       setInteractionMode("default");
       setWt(isLiveConnected ? "" : "wt/security-audit");
@@ -551,9 +566,11 @@ export function NewAgentModal({
     const display = resolveFloorDisplayName(r, floorDisplayNames);
     return { value: r, label: `[${theme.floorLabel}] ${display}`, hint: display !== r ? r : undefined };
   });
-  const activeRepoIdx = Math.max(0, repos.indexOf(repo));
-  const activeSuiteTheme = getRepoSuiteTheme(repo || "stage-floor", activeRepoIdx);
-  const activeFloorName = resolveFloorDisplayName(repo || "stage-floor", floorDisplayNames);
+  const isNewWorkspaceMode = isLiveConnected && (addingProject || repoOptions.length === 0);
+  const previewRepo = isNewWorkspaceMode ? deriveFolderName(workspaceRoot) || "new-project" : repo || "stage-floor";
+  const activeRepoIdx = Math.max(0, repos.indexOf(previewRepo));
+  const activeSuiteTheme = getRepoSuiteTheme(previewRepo, activeRepoIdx);
+  const activeFloorName = resolveFloorDisplayName(previewRepo, floorDisplayNames);
   const activeHairSwatch = HAIR_SWATCHES.find((h) => h.base === appearance.hair)?.name ?? "Custom";
   const activeSkinSwatch = SKIN_SWATCHES.find((s) => s.base === appearance.skin)?.name ?? "Custom";
   const activeShirtSwatch = SHIRT_SWATCHES.find((s) => s.base === appearance.shirt)?.name ?? "Custom";
@@ -603,11 +620,15 @@ export function NewAgentModal({
           const cleanName = name.trim() || (isLiveConnected ? "New Thread" : "Agent");
           const cli = providerIdToCli(activeProviderId || "claude");
           if (isLiveConnected && onCreateLiveThread) {
+            const cleanRoot = isNewWorkspaceMode ? workspaceRoot.trim() : "";
+            if (isNewWorkspaceMode && !cleanRoot) return;
+            const effectiveRepo = cleanRoot ? deriveFolderName(cleanRoot) || "workspace" : repo;
             setSubmitting(true);
-            const rollback = onSaveCustomAppearance?.(repo, cleanName, appearance);
+            const rollback = onSaveCustomAppearance?.(effectiveRepo, cleanName, appearance);
             const ok = await onCreateLiveThread({
               title: cleanName,
-              repo,
+              repo: effectiveRepo,
+              ...(cleanRoot ? { workspaceRoot: cleanRoot } : {}),
               providerId: activeProviderId,
               instanceId: activeProvider?.instanceId ?? activeProviderId,
               model: activeModel?.id ?? modelId,
@@ -877,10 +898,39 @@ export function NewAgentModal({
               </label>
 
               <div style={{ display: "grid", gap: 4 }}>
-                <label htmlFor="new-agent-repo" className="mono mute" style={{ fontSize: 11 }}>
-                  PROJECT FLOOR
-                </label>
-                {repoOptions.length > 0 ? (
+                <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                  <label htmlFor={isNewWorkspaceMode ? "new-agent-ws-root" : "new-agent-repo"} className="mono mute" style={{ fontSize: 11 }}>
+                    {isNewWorkspaceMode ? "WORKSPACE FOLDER PATH (NEW PROJECT)" : "PROJECT FLOOR"}
+                  </label>
+                  {isLiveConnected && repoOptions.length > 0 && (
+                    <button
+                      type="button"
+                      className="rfs-btn rfs-btn-outline"
+                      style={{ height: 22, padding: "0 8px", fontSize: 10 }}
+                      onClick={() => setAddingProject((v) => !v)}
+                    >
+                      {addingProject ? "Use Existing Project" : "+ Add Folder"}
+                    </button>
+                  )}
+                </div>
+                {isNewWorkspaceMode ? (
+                  <div style={{ display: "grid", gap: 4 }}>
+                    <input
+                      id="new-agent-ws-root"
+                      className="rfs-input mono"
+                      style={{ width: "100%" }}
+                      value={workspaceRoot}
+                      placeholder="C:\\path\\to\\repo or /home/user/repo"
+                      onChange={(e) => setWorkspaceRoot(e.target.value)}
+                      required
+                    />
+                    <span className="mono mute" style={{ fontSize: 10 }}>
+                      {workspaceRoot.trim()
+                        ? `Registers T3 Code project "${deriveFolderName(workspaceRoot) || "workspace"}" via projects.mutate`
+                        : "No T3 Code project selected — paste a local repo folder path on the server host."}
+                    </span>
+                  </div>
+                ) : repoOptions.length > 0 ? (
                   <RfsSelect
                     id="new-agent-repo"
                     style={{ width: "100%" }}

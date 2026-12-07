@@ -178,6 +178,7 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [searchRoster, setSearchRoster] = useState("");
   const [collapsedFloors, setCollapsedFloors] = useState<Record<string, boolean>>({});
+  const [expandedSuiteLimits, setExpandedSuiteLimits] = useState<Record<string, number>>({});
   const [gates, setGates] = useState<ApprovalGate[]>(INITIAL_GATES);
   const [questions, setQuestions] = useState<PendingQuestionRequest[]>(INITIAL_QUESTIONS);
   const [turns, setTurns] = useState<ThreadTurn[]>(INITIAL_TURNS);
@@ -193,6 +194,7 @@ export default function App() {
   const [projectRules, setProjectRules] = useState<Record<string, string>>(() => initialSaved?.projectRules ?? {});
   const [mcps, setMcps] = useState<McpServerItem[]>(() => initialSaved?.mcps ?? INITIAL_MCPS);
   const [liveTools, setLiveTools] = useState<LiveToolInventory | null>(null);
+  const [liveProjects, setLiveProjects] = useState<Array<{ id: string; title: string; workspaceRoot: string }>>([]);
   const [automations, setAutomations] = useState<AutomationItem[]>(() => initialSaved?.automations ?? INITIAL_AUTOMATIONS);
   const [liveAutomations, setLiveAutomations] = useState<AutomationItem[] | null>(null);
   const [hiveOnline, setHiveOnline] = useState(false);
@@ -273,8 +275,14 @@ export default function App() {
         setConnStatus(ev.status);
         if (ev.detail) setConnDetail(ev.detail);
       } else if (ev.type === "shell_snapshot") {
+        setLiveProjects(ev.projects ?? []);
         const director = INITIAL_AGENTS[0];
-        const liveRepos = [...new Set(ev.agents.map((a) => a.repo))];
+        const liveRepos = [
+          ...new Set([
+            ...(ev.projects ?? []).map((p) => p.title).filter(Boolean),
+            ...ev.agents.map((a) => a.repo)
+          ])
+        ];
         const liveStatusLine = `[t3code] connected · ${ev.agents.length} live thread${ev.agents.length === 1 ? "" : "s"} across ${liveRepos.length} repo${liveRepos.length === 1 ? "" : "s"}`;
         const updatedDirector: FloorAgent = {
           ...director,
@@ -598,6 +606,7 @@ export default function App() {
     setTasks((prev) => (prev.length === 0 ? INITIAL_TASKS : prev));
     setFacts((prev) => (prev.length === 0 ? INITIAL_FACTS : prev));
     setLiveTools(null);
+    setLiveProjects([]);
     setLiveAutomations(null);
     setSelectedId(null);
     setActiveRepo("all");
@@ -1069,9 +1078,27 @@ export default function App() {
 
   const repos = useMemo(() => [...new Set(agents.map((a) => a.repo))], [agents]);
 
+  const prioritizedAgents = useMemo(() => {
+    const rank = (a: FloorAgent) =>
+      a.id === "ORCH-01"
+        ? 0
+        : a.id === selectedId
+          ? 1
+          : a.state === "alert"
+            ? 2
+            : a.state === "typing"
+              ? 3
+              : a.state === "walking"
+                ? 4
+                : a.state === "idle"
+                  ? 5
+                  : 6;
+    return [...agents].sort((a, b) => rank(a) - rank(b));
+  }, [agents, selectedId]);
+
   const paletteActions: PaletteAction[] = useMemo(
     () => [
-      ...agents.map((a) => ({
+      ...prioritizedAgents.slice(0, 60).map((a) => ({
         id: `focus-${a.id}`,
         tag: `[bay ${a.num}]`,
         label: `Focus ${a.name} (${formatShortAgentId(a.id)} · ${a.worktree})`,
@@ -1733,49 +1760,78 @@ export default function App() {
                           )}
                         </button>
                         {!isCollapsed &&
-                          list.map((a) => (
-                            <button
-                              key={a.id}
-                              type="button"
-                              className={`roster-row ${a.id === selectedId ? "is-active" : ""}`}
-                              onClick={() => {
-                                if (a.id === selectedId) {
-                                  setSelectedId(null);
-                                  return;
-                                }
-                                setSelectedId(a.id);
-                                if (activeRepo !== "all" && activeRepo !== a.repo) {
-                                  setActiveRepo(a.repo);
-                                }
-                              }}
-                              onContextMenu={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                openAgentContextMenu(e, a);
-                              }}
-                            >
-                              <AgentPortrait appearance={a.appearance} size={28} isLight={isLight} />
-                              <div style={{ minWidth: 0 }}>
-                                <div className="row" style={{ justifyContent: "space-between", gap: 4 }}>
-                                  <strong style={{ fontSize: 12 }}>{a.name}</strong>
-                                  <span
-                                    className={`rfs-badge ${a.state === "alert" ? "b-warn" : a.state === "typing" ? "b-beacon" : "b-steel"}`}
-                                    style={{ padding: "0 4px", fontSize: 10 }}
+                          (() => {
+                            const defaultLimit = q ? 25 : 10;
+                            const visibleLimit = expandedSuiteLimits[repo] ?? defaultLimit;
+                            let visibleList = list.slice(0, visibleLimit);
+                            if (selectedId && !visibleList.some((a) => a.id === selectedId)) {
+                              const sel = list.find((a) => a.id === selectedId);
+                              if (sel) visibleList = [sel, ...visibleList.slice(0, Math.max(0, visibleLimit - 1))];
+                            }
+                            const remaining = Math.max(0, list.length - visibleList.length);
+                            return (
+                              <>
+                                {visibleList.map((a) => (
+                                  <button
+                                    key={a.id}
+                                    type="button"
+                                    className={`roster-row ${a.id === selectedId ? "is-active" : ""}`}
+                                    onClick={() => {
+                                      if (a.id === selectedId) {
+                                        setSelectedId(null);
+                                        return;
+                                      }
+                                      setSelectedId(a.id);
+                                      if (activeRepo !== "all" && activeRepo !== a.repo) {
+                                        setActiveRepo(a.repo);
+                                      }
+                                    }}
+                                    onContextMenu={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      openAgentContextMenu(e, a);
+                                    }}
                                   >
-                                    <span className="k">
-                                      [{a.state === "alert" ? "gate" : a.state === "typing" ? "run" : a.state === "sleeping" ? "zzz" : "idle"}]
-                                    </span>
-                                  </span>
-                                </div>
-                                <div className="mono mute" style={{ fontSize: 10 }}>
-                                  {a.model} · {a.ctxPct}%
-                                </div>
-                                <div className="ctx-track">
-                                  <div className="ctx-fill" style={{ width: `${a.ctxPct}%` }} />
-                                </div>
-                              </div>
-                            </button>
-                          ))}
+                                    <AgentPortrait appearance={a.appearance} size={28} isLight={isLight} />
+                                    <div style={{ minWidth: 0 }}>
+                                      <div className="row" style={{ justifyContent: "space-between", gap: 4 }}>
+                                        <strong style={{ fontSize: 12 }}>{a.name}</strong>
+                                        <span
+                                          className={`rfs-badge ${a.state === "alert" ? "b-warn" : a.state === "typing" ? "b-beacon" : "b-steel"}`}
+                                          style={{ padding: "0 4px", fontSize: 10 }}
+                                        >
+                                          <span className="k">
+                                            [{a.state === "alert" ? "gate" : a.state === "typing" ? "run" : a.state === "sleeping" ? "zzz" : "idle"}]
+                                          </span>
+                                        </span>
+                                      </div>
+                                      <div className="mono mute" style={{ fontSize: 10 }}>
+                                        {a.model} · {a.ctxPct}%
+                                      </div>
+                                      <div className="ctx-track">
+                                        <div className="ctx-fill" style={{ width: `${a.ctxPct}%` }} />
+                                      </div>
+                                    </div>
+                                  </button>
+                                ))}
+                                {remaining > 0 && (
+                                  <button
+                                    type="button"
+                                    className="rfs-btn rfs-btn-outline"
+                                    style={{ width: "100%", justifyContent: "center", margin: "4px 0 6px", fontSize: 10, height: 26 }}
+                                    onClick={() =>
+                                      setExpandedSuiteLimits((prev) => ({
+                                        ...prev,
+                                        [repo]: (prev[repo] ?? defaultLimit) + 25
+                                      }))
+                                    }
+                                  >
+                                    + Show more ({remaining} remaining)
+                                  </button>
+                                )}
+                              </>
+                            );
+                          })()}
                       </div>
                     );
                   })}
@@ -2631,7 +2687,7 @@ export default function App() {
                 />
               )}
               <div className="agent-strip">
-                {agents.map((a) => {
+                {prioritizedAgents.slice(0, 24).map((a) => {
                   const lit = Math.max(1, Math.round(a.ctxPct / 10));
                   const aSuite = repoSuites.find((s) => s.repo === a.repo);
                   const aTheme = aSuite?.theme ?? getRepoSuiteTheme(a.repo, Math.max(0, repos.indexOf(a.repo)));
@@ -2650,7 +2706,7 @@ export default function App() {
                           : {})
                       }}
                       title={`${aTheme.floorLabel} · ${aFloorName} — ${a.name} (${a.worktree})`}
-                      onClick={() => setSelectedId(a.id === selectedId ? null : a.id)}
+                      onClick={() => setSelectedId(a.id)}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -2707,7 +2763,7 @@ export default function App() {
               const selSuite = repoSuites.find((s) => s.repo === selectedAgent.repo);
               const selTheme = selSuite?.theme ?? getRepoSuiteTheme(selectedAgent.repo, Math.max(0, repos.indexOf(selectedAgent.repo)));
               const selFloorName = selSuite?.displayName ?? resolveFloorDisplayName(selectedAgent.repo, settings.floorDisplayNames);
-              const targetOptions = agents.map((a) => {
+              const targetOptions = prioritizedAgents.slice(0, 60).map((a) => {
                 const st = repoSuites.find((s) => s.repo === a.repo);
                 const fl = st?.theme.floorLabel ?? "F2";
                 const fn = st?.displayName ?? resolveFloorDisplayName(a.repo, settings.floorDisplayNames);
@@ -3215,7 +3271,7 @@ export default function App() {
                       </span>
                     )}
                   </button>
-                  {suite.agents.map((a) => (
+                  {suite.agents.slice(0, 12).map((a) => (
                     <button
                       key={a.id}
                       type="button"
@@ -3237,6 +3293,11 @@ export default function App() {
                       </div>
                     </button>
                   ))}
+                  {suite.agents.length > 12 && (
+                    <div className="mono mute" style={{ fontSize: 10, padding: "4px 8px" }}>
+                      +{suite.agents.length - 12} more in {suite.displayName} (enter suite or filter)
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -3253,7 +3314,7 @@ export default function App() {
         existingAgents={agents}
         providers={providers}
         modelCatalog={modelCatalog}
-        repos={repos}
+        repos={connStatus === "connected" ? [...new Set(liveProjects.map((p) => p.title).filter(Boolean))] : repos}
         floorDisplayNames={settings.floorDisplayNames}
         isLiveConnected={connStatus === "connected"}
         defaultRepo={activeRepo}
@@ -3283,11 +3344,7 @@ export default function App() {
         }}
         onCreateLiveThread={async (input) => {
           if (!transportRef.current.createThread) return false;
-          const ok = await transportRef.current.createThread(input);
-          if (!ok) {
-            showToast(`[x] could not create live thread on ${input.repo}`);
-          }
-          return ok;
+          return transportRef.current.createThread(input);
         }}
         onCreate={(ag) => {
           setAgents((prev) => [...prev, ag]);

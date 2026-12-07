@@ -2,6 +2,19 @@
 
 All notable changes to `stage-floor` are documented in this file.
 
+## 0.1.3 (2026-12-07)
+
+### Live T3 Code v0.1.15 Protocol Parity
+- Added required `createdBy: "user"` and `creationSource: "web"` fields to `thread.create` and `message.dispatch` (`sendTurn` and `implementPlan`), and passed the resolved thread workspace `cwd` into `terminal.attach` for live host PTY sessions.
+- Wired `projects.mutate` (`project.create`) into `T3CodeTransport` and exposed a `WORKSPACE FOLDER PATH (NEW PROJECT)` / `+ Add Folder` flow inside `+ Spawn` (`NewAgentModal`) so operators can register local workspaces directly on fresh or existing T3 Code servers and immediately spawn live threads.
+- Fixed `orchestration.subscribeShell` handling for T3 Code's async `resolvedRepositoryIdentityRoots` enrichment snapshots (`threads: []`) so partial project-identity refreshes merge projects cleanly without wiping live threads or sibling repos, and added live `thread.patched` delta merging.
+- Silenced expected `Exit -> Failure (Interrupt)` responses when intentionally unsubscribing thread streams (eliminating spurious `orchestration.subscribeThread` error toasts on view switches), awaited `thread.create` server `Exit` acknowledgement, and surfaced human-readable Effect-RPC failure reasons in warnings and toasts.
+
+### High-Scale Server Performance & Classic Split Polish
+- Subscribed to `orchestration.subscribeShell` with `{ omitIdleSubagents: true, omitOlderSettled: true }` (matching T3 Code's official client) and sorted active/recent threads ahead of older idle ones.
+- Refactored `AgentPortrait` to render through a single shared offscreen canvas + bounded LRU `<img>` data-URL cache so heavy T3 Code servers with 1,800+ threads mount zero `<canvas>` contexts in the sidebar or `.agent-strip`.
+- Added per-suite sidebar pagination (`10` default + `+ Show more`) and prioritized caps on `.agent-strip` (`24`), `Director Routing` (`30`), and agent selector dropdowns / `Ctrl+K` (`60`), and fixed Classic Split `.agent-strip` clicks so clicking an already-selected agent keeps it locked in the Command Center instead of reverting to `Director`.
+
 ## 0.1.2 (2026-12-07)
 
 ### Live T3 Code Protocol & Studio Parity

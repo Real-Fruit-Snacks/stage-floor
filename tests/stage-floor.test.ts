@@ -891,21 +891,19 @@ test("T3CodeTransport speaks Effect-RPC v2, exchanges bearer for wsTicket, hydra
 
     // createThread dispatches orchestration.dispatchCommand -> thread.create with exact projectId & modelSelection
     ws1.sent.length = 0;
-    assert.equal(
-      await tr.createThread({
-        title: "Audit Auth",
-        repo: "stage-floor",
-        providerId: "claudeAgent",
-        instanceId: "claudeAgent",
-        model: "claude-opus-4-6",
-        thinkingLevel: "xhigh",
-        effortKey: "effort",
-        permissionMode: "full-access",
-        branch: "wt/auth-audit"
-      }),
-      true
-    );
+    const createPromise1 = tr.createThread({
+      title: "Audit Auth",
+      repo: "stage-floor",
+      providerId: "claudeAgent",
+      instanceId: "claudeAgent",
+      model: "claude-opus-4-6",
+      thinkingLevel: "xhigh",
+      effortKey: "effort",
+      permissionMode: "full-access",
+      branch: "wt/auth-audit"
+    });
     const createCmd = JSON.parse(ws1.sent[0]) as {
+      id: string;
       tag: string;
       payload: {
         type: string;
@@ -916,6 +914,10 @@ test("T3CodeTransport speaks Effect-RPC v2, exchanges bearer for wsTicket, hydra
         modelSelection: { instanceId: string; model: string; options?: Record<string, string> };
       };
     };
+    ws1.onmessage?.({
+      data: JSON.stringify({ _tag: "Exit", requestId: createCmd.id, exit: { _tag: "Success", value: { sequence: 1 } } })
+    });
+    assert.equal(await createPromise1, true);
     assert.equal(createCmd.tag, "orchestration.dispatchCommand");
     assert.equal(createCmd.payload.type, "thread.create");
     assert.equal(createCmd.payload.projectId, "proj-1");
@@ -2426,18 +2428,19 @@ test("T3 Code native parity: ask-user-question, plan mode, todo list, mid-thread
     assert.equal(hits[1].kind, "directory");
 
     sent.length = 0;
-    assert.equal(
-      await tr.createThread({
-        title: "Plan Draft",
-        repo: "stage-floor",
-        providerId: "claudeAgent",
-        model: "claude-opus-4-6",
-        permissionMode: "supervised",
-        interactionMode: "plan"
-      }),
-      true
-    );
-    const createPlanCmd = JSON.parse(sent[0]) as { payload: { type: string; interactionMode: string; runtimeMode: string } };
+    const createPlanPromise = tr.createThread({
+      title: "Plan Draft",
+      repo: "stage-floor",
+      providerId: "claudeAgent",
+      model: "claude-opus-4-6",
+      permissionMode: "supervised",
+      interactionMode: "plan"
+    });
+    const createPlanCmd = JSON.parse(sent[0]) as { id: string; payload: { type: string; interactionMode: string; runtimeMode: string } };
+    wsInst!.onmessage?.({
+      data: JSON.stringify({ _tag: "Exit", requestId: createPlanCmd.id, exit: { _tag: "Success", value: { sequence: 2 } } })
+    });
+    assert.equal(await createPlanPromise, true);
     assert.equal(createPlanCmd.payload.type, "thread.create");
     assert.equal(createPlanCmd.payload.interactionMode, "plan");
     assert.equal(createPlanCmd.payload.runtimeMode, "auto-accept-edits");
@@ -3094,5 +3097,287 @@ test("Live T3 Code pairing skips spurious ws-ticket 401 and server.getUsageSumma
     (globalThis as Record<string, unknown>).WebSocket = origWs;
     (globalThis as Record<string, unknown>).window = origWin;
     void wsInst;
+  }
+});
+
+test("T3 Code project.create, thread.create, message.dispatch, and terminal.attach satisfy v0.1.15 wire schemas", async () => {
+  const origWs = (globalThis as Record<string, unknown>).WebSocket;
+  const origWin = (globalThis as Record<string, unknown>).window;
+  const sentFrames: Array<{ id?: string; tag?: string; payload?: Record<string, unknown> }> = [];
+  let wsInst: {
+    onopen?: () => void;
+    onmessage?: (ev: { data: string }) => void;
+    onclose?: () => void;
+    send: (d: string) => void;
+    close: () => void;
+    readyState: number;
+  } | null = null;
+
+  (globalThis as Record<string, unknown>).window = {
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis)
+  };
+  (globalThis as Record<string, unknown>).WebSocket = class FakeWs {
+    static OPEN = 1;
+    readyState = 1;
+    onopen?: () => void;
+    onmessage?: (ev: { data: string }) => void;
+    onclose?: () => void;
+    constructor() {
+      wsInst = this;
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(d: string) {
+      const frame = JSON.parse(d) as { id?: string; tag?: string; payload?: Record<string, unknown> };
+      sentFrames.push(frame);
+      if (frame.tag === "projects.mutate" && frame.id) {
+        const p = frame.payload ?? {};
+        queueMicrotask(() => {
+          this.onmessage?.({
+            data: JSON.stringify({
+              _tag: "Exit",
+              requestId: frame.id,
+              exit: {
+                _tag: "Success",
+                value: {
+                  id: p.projectId,
+                  title: p.title,
+                  workspaceRoot: p.workspaceRoot
+                }
+              }
+            })
+          });
+        });
+      } else if (frame.tag === "orchestration.dispatchCommand" && frame.payload?.type === "thread.create" && frame.id) {
+        queueMicrotask(() => {
+          this.onmessage?.({
+            data: JSON.stringify({
+              _tag: "Exit",
+              requestId: frame.id,
+              exit: { _tag: "Success", value: { sequence: 1 } }
+            })
+          });
+        });
+      }
+    }
+    close() {
+      this.readyState = 3;
+    }
+  };
+
+  try {
+    const tr = new T3CodeTransport();
+    const snapshots: Array<{ projects?: Array<{ id: string; title: string; workspaceRoot: string }> }> = [];
+    tr.onEvent((ev) => {
+      if (ev.type === "shell_snapshot") snapshots.push({ projects: ev.projects });
+    });
+
+    await tr.connect("ws://127.0.0.1:3773/ws");
+    sentFrames.length = 0;
+
+    // 1. createThread with workspaceRoot registers project via projects.mutate then dispatches thread.create with createdBy/creationSource
+    const ok = await tr.createThread({
+      title: "Live QA Scout",
+      repo: "stage-floor",
+      workspaceRoot: "C:\\repos\\stage-floor",
+      providerId: "claudeAgent",
+      instanceId: "claudeAgent",
+      model: "claude-opus-5-5",
+      thinkingLevel: "high",
+      permissionMode: "full-access",
+      interactionMode: "plan"
+    });
+    assert.equal(ok, true);
+    const projMut = sentFrames.find((f) => f.tag === "projects.mutate");
+    assert.ok(projMut && projMut.payload);
+    assert.equal(projMut.payload.type, "project.create");
+    assert.equal(projMut.payload.title, "stage-floor");
+    assert.equal(projMut.payload.workspaceRoot, "C:\\repos\\stage-floor");
+
+    const createCmd = sentFrames.find((f) => f.tag === "orchestration.dispatchCommand" && f.payload?.type === "thread.create");
+    assert.ok(createCmd && createCmd.payload);
+    assert.equal(createCmd.payload.createdBy, "user");
+    assert.equal(createCmd.payload.creationSource, "web");
+    assert.equal(createCmd.payload.interactionMode, "plan");
+    assert.equal(createCmd.payload.projectId, projMut.payload.projectId);
+    assert.ok(snapshots.some((s) => s.projects?.some((p) => p.title === "stage-floor" && p.workspaceRoot === "C:\\repos\\stage-floor")));
+
+    // 2. sendTurn & implementPlan both include createdBy + creationSource
+    sentFrames.length = 0;
+    await tr.sendTurn("th-live-1", "Summarize package.json");
+    const msgCmd = sentFrames.find((f) => f.tag === "orchestration.dispatchCommand" && f.payload?.type === "message.dispatch");
+    assert.ok(msgCmd && msgCmd.payload);
+    assert.equal(msgCmd.payload.createdBy, "user");
+    assert.equal(msgCmd.payload.creationSource, "web");
+
+    sentFrames.length = 0;
+    await tr.implementPlan("th-live-1", "plan-1");
+    const planCmd = sentFrames.find((f) => f.tag === "orchestration.dispatchCommand" && f.payload?.type === "message.dispatch");
+    assert.ok(planCmd && planCmd.payload);
+    assert.equal(planCmd.payload.createdBy, "user");
+    assert.equal(planCmd.payload.creationSource, "web");
+
+    // 3. terminal.attach includes resolved cwd when thread is registered
+    const shellReqId = "1";
+    wsInst?.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: shellReqId,
+        values: [
+          {
+            kind: "thread.updated",
+            thread: {
+              id: "th-live-1",
+              projectId: projMut.payload.projectId,
+              title: "Live QA Scout",
+              status: "idle"
+            }
+          }
+        ]
+      })
+    });
+    sentFrames.length = 0;
+    tr.attachTerminal("th-live-1");
+    const termAttach = sentFrames.find((f) => f.tag === "terminal.attach");
+    assert.ok(termAttach && termAttach.payload);
+    assert.equal(termAttach.payload.cwd, "C:\\repos\\stage-floor");
+    tr.disconnect();
+  } finally {
+    (globalThis as Record<string, unknown>).WebSocket = origWs;
+    (globalThis as Record<string, unknown>).window = origWin;
+  }
+});
+
+test("Shell enrichment snapshots preserve live threads, thread.patched merges updates, and intentional Interrupt stays silent", async () => {
+  const origWs = (globalThis as Record<string, unknown>).WebSocket;
+  const origWin = (globalThis as Record<string, unknown>).window;
+  const sentFrames: Array<{ _tag?: string; id?: string; requestId?: string; tag?: string; payload?: Record<string, unknown> }> = [];
+  let wsInst: {
+    onopen?: () => void;
+    onmessage?: (ev: { data: string }) => void;
+    send: (d: string) => void;
+    close: () => void;
+    readyState: number;
+  } | null = null;
+
+  (globalThis as Record<string, unknown>).window = {
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis)
+  };
+  (globalThis as Record<string, unknown>).WebSocket = class FakeWs {
+    static OPEN = 1;
+    readyState = 1;
+    onopen?: () => void;
+    onmessage?: (ev: { data: string }) => void;
+    constructor() {
+      wsInst = this;
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(d: string) {
+      sentFrames.push(JSON.parse(d));
+    }
+    close() {
+      this.readyState = 3;
+    }
+  };
+
+  try {
+    const tr = new T3CodeTransport();
+    const events: Array<{ type: string; [k: string]: unknown }> = [];
+    tr.onEvent((ev) => events.push(ev as { type: string; [k: string]: unknown }));
+
+    await tr.connect("ws://127.0.0.1:3773/ws");
+    const shellReq = sentFrames.find((f) => f.tag === "orchestration.subscribeShell");
+    assert.ok(shellReq?.id);
+    assert.equal(shellReq.payload?.omitIdleSubagents, true);
+    assert.equal(shellReq.payload?.omitOlderSettled, true);
+
+    // 1. Full snapshot arrives with 2 projects and 1 live thread, IMMEDIATELY followed by T3 Code's
+    // async repository-identity enrichment snapshot (resolvedRepositoryIdentityRoots + threads: [])
+    wsInst!.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: shellReq.id,
+        values: [
+          {
+            kind: "snapshot",
+            snapshot: {
+              projects: [
+                { id: "p-1", title: "pn-selfhost", workspaceRoot: "C:\\repos\\pn-selfhost" },
+                { id: "p-2", title: "stage-floor", workspaceRoot: "C:\\repos\\stage-floor" }
+              ],
+              threads: [
+                { id: "th-scout", projectId: "p-2", title: "Live QA Scout", status: "idle", interactionMode: "plan" }
+              ]
+            }
+          },
+          {
+            kind: "snapshot",
+            resolvedRepositoryIdentityRoots: ["C:\\repos\\stage-floor"],
+            snapshot: {
+              projects: [{ id: "p-2", title: "stage-floor", workspaceRoot: "C:\\repos\\stage-floor" }],
+              threads: [],
+              archivedThreads: []
+            }
+          }
+        ]
+      })
+    });
+
+    const snapshots = events.filter((e) => e.type === "shell_snapshot");
+    assert.equal(snapshots.length, 1, "Unchanged enrichment snapshot must not wipe threads or re-emit empty snapshot");
+    const latestSnap = snapshots[snapshots.length - 1] as {
+      agents: Array<{ id: string }>;
+      projects: Array<{ id: string }>;
+    };
+    assert.equal(latestSnap.projects.length, 2);
+    assert.equal(latestSnap.agents.length, 1);
+    assert.equal(latestSnap.agents[0].id, "th-scout");
+
+    // 2. thread.patched updates an existing thread in place
+    events.length = 0;
+    wsInst!.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: shellReq.id,
+        values: [
+          {
+            kind: "thread.patched",
+            location: "active",
+            threadId: "th-scout",
+            patch: { status: "running", interactionMode: "default" }
+          }
+        ]
+      })
+    });
+    const upserted = events.find((e) => e.type === "agent_upserted") as { agent?: { id: string; state: string; interactionMode?: string } } | undefined;
+    assert.ok(upserted?.agent);
+    assert.equal(upserted.agent.id, "th-scout");
+    assert.equal(upserted.agent.state, "typing");
+    assert.equal(upserted.agent.interactionMode, "default");
+
+    // 3. Intentional unsubscribeThread() -> Interrupt -> server Exit Failure emits ZERO error toasts
+    sentFrames.length = 0;
+    events.length = 0;
+    tr.subscribeThread("th-scout");
+    const subReq = sentFrames.find((f) => f.tag === "orchestration.subscribeThread");
+    assert.ok(subReq?.id);
+    tr.unsubscribeThread();
+    wsInst!.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Exit",
+        requestId: subReq.id,
+        exit: { _tag: "Failure", cause: { _tag: "Interrupt", fiberId: { _tag: "Runtime", id: 1 } } }
+      })
+    });
+    assert.equal(
+      events.some((e) => e.type === "toast"),
+      false,
+      "Intentional stream Interrupt Exit must not emit a spurious RPC error toast"
+    );
+    tr.disconnect();
+  } finally {
+    (globalThis as Record<string, unknown>).WebSocket = origWs;
+    (globalThis as Record<string, unknown>).window = origWin;
   }
 });
