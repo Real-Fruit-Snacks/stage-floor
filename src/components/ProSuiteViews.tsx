@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   ApprovalGate,
   AutomationItem,
@@ -998,6 +998,7 @@ export function FloatingCaptureWidget({
   onClose: () => void;
   onRouteCapture: (text: string) => Promise<boolean>;
 }) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
   const [recording, setRecording] = useState(false);
   const [bars, setBars] = useState<number[]>(Array.from({ length: 20 }, () => 6));
   const [transcript, setTranscript] = useState("Have Architect verify PKCE verifier bounds and ask Designer to audit LX 512.");
@@ -1021,14 +1022,25 @@ export function FloatingCaptureWidget({
         onClose();
       }
     };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (wrapRef.current?.contains(target)) return;
+      if (target.closest("button[aria-pressed]")?.textContent?.trim() === "Capture") return;
+      onClose();
+    };
     window.addEventListener("keydown", onEsc);
-    return () => window.removeEventListener("keydown", onEsc);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      window.removeEventListener("keydown", onEsc);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
   }, [open, onClose]);
 
   if (!open) return null;
 
   return (
-    <div className="cap-wrap">
+    <div ref={wrapRef} className="cap-wrap">
       <div className="cap-deck" role="dialog" aria-label="Local Field Capture">
         <div style={{ height: 3, background: "var(--rfs-horizon-rule)" }} />
         <div style={{ padding: 12, display: "grid", gap: 9 }}>

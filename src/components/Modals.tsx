@@ -1,4 +1,12 @@
+import type React from "react";
 import { useEffect, useRef, useState } from "react";
+
+function dismissOnBackdropPointerDown(e: React.PointerEvent<HTMLDialogElement>, onClose: () => void) {
+  if (e.target !== e.currentTarget) return;
+  const r = e.currentTarget.getBoundingClientRect();
+  const outside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  if (outside) onClose();
+}
 import type { AgentAppearance, FloorAgent, HairStyle, PermissionMode, ServerProfile } from "../transport/types";
 import { extractPairingInput, probeT3Server, type T3ServerProbeResult } from "../transport/t3code-adapter";
 import { DESKS } from "../engine/collision";
@@ -35,6 +43,7 @@ export function DestructiveDialog({
     <dialog
       ref={ref}
       className="rfs-dialog is-destructive"
+      onPointerDown={(e) => dismissOnBackdropPointerDown(e, onClose)}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -124,6 +133,7 @@ export function CommandPalette({
       ref={ref}
       className="rfs-dialog"
       style={{ width: "min(520px, calc(100vw - 28px))" }}
+      onPointerDown={(e) => dismissOnBackdropPointerDown(e, onClose)}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -264,6 +274,7 @@ export function NewAgentModal({
       ref={ref}
       className="rfs-dialog"
       style={{ width: "min(580px, calc(100vw - 28px))" }}
+      onPointerDown={(e) => dismissOnBackdropPointerDown(e, onClose)}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -479,6 +490,7 @@ export function ConnectModal({
     <dialog
       ref={ref}
       className="rfs-dialog"
+      onPointerDown={(e) => dismissOnBackdropPointerDown(e, onClose)}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
