@@ -161,6 +161,12 @@ export function openHiveDb(dbPath = resolveDefaultDbPath()) {
       ran_at TEXT NOT NULL,
       created_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS project_rules (
+      repo TEXT PRIMARY KEY,
+      rules TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
   `);
 
   return {
@@ -387,13 +393,32 @@ export function openHiveDb(dbPath = resolveDefaultDbPath()) {
       return rows.map(toPlainCronRun);
     },
 
+    listProjectRules() {
+      const rows = db.prepare("SELECT repo, rules FROM project_rules ORDER BY repo ASC").all();
+      const out = {};
+      for (const r of rows) {
+        out[String(r.repo)] = String(r.rules);
+      }
+      return out;
+    },
+
+    saveProjectRules(repo, rules) {
+      const key = String(repo ?? "").trim() || "all";
+      const clean = String(rules ?? "");
+      db.prepare(
+        "INSERT OR REPLACE INTO project_rules(repo, rules, updated_at) VALUES (?, ?, ?)"
+      ).run(key, clean, Date.now());
+      return { repo: key, rules: clean };
+    },
+
     getSnapshot() {
       return {
         dbPath,
         facts: this.listFacts({ limit: 80 }),
         tasks: this.listTasks({ includeArchived: true }),
         handoffs: this.readInbox({ limit: 40 }),
-        cronRuns: this.getRecentCronRuns({ limit: 30 })
+        cronRuns: this.getRecentCronRuns({ limit: 30 }),
+        projectRules: this.listProjectRules()
       };
     }
   };

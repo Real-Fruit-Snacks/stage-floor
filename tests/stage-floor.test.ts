@@ -1233,6 +1233,21 @@ test("stagefloor-hive SQLite FTS5 DB, Stdio MCP JSON-RPC, 4-CLI configs, and loc
 
       const cfgsHttp = (await (await fetch(`${url}/api/hive/configs`)).json()) as { configs: Array<{ id: string }> };
       assert.equal(cfgsHttp.configs.length, 4);
+
+      const savedRules = (await (
+        await fetch(`${url}/api/hive/rules/stage-floor`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ rules: "# stage-floor rules\n- Verify tests before Ready." })
+        })
+      ).json()) as { repo: string; rules: string };
+      assert.equal(savedRules.repo, "stage-floor");
+      assert.match(savedRules.rules, /Verify tests/);
+
+      const snapHttp = (await (await fetch(`${url}/api/hive/snapshot`)).json()) as {
+        projectRules?: Record<string, string>;
+      };
+      assert.match(snapHttp.projectRules?.["stage-floor"] ?? "", /Verify tests/);
     } finally {
       await httpSrv.close();
     }

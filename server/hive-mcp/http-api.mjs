@@ -34,7 +34,7 @@ function sendJson(res, status, data) {
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "access-control-allow-origin": "*",
-    "access-control-allow-methods": "GET,POST,PATCH,DELETE,OPTIONS",
+    "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
     "access-control-allow-headers": "content-type"
   });
   res.end(payload);
@@ -63,7 +63,7 @@ export function createHiveHttpServer(hive, { entryScriptPath, host = "127.0.0.1"
     if (method === "OPTIONS") {
       res.writeHead(204, {
         "access-control-allow-origin": "*",
-        "access-control-allow-methods": "GET,POST,PATCH,DELETE,OPTIONS",
+        "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
         "access-control-allow-headers": "content-type"
       });
       res.end();
@@ -198,6 +198,20 @@ export function createHiveHttpServer(hive, { entryScriptPath, host = "127.0.0.1"
         const updated = hive.ackHandoff(id, body.status ?? "read");
         broadcastUpdate("handoffs");
         sendJson(res, 200, { updated, id });
+        return;
+      }
+
+      /* ---- Per-Project Instructions / Rules ---- */
+      if (method === "GET" && pathname === "/api/hive/rules") {
+        sendJson(res, 200, { projectRules: hive.listProjectRules() });
+        return;
+      }
+      if (method === "PUT" && pathname.startsWith("/api/hive/rules/")) {
+        const repo = decodeURIComponent(pathname.slice("/api/hive/rules/".length));
+        const body = await readJsonBody(req);
+        const saved = hive.saveProjectRules(repo, body.rules ?? "");
+        broadcastUpdate("rules");
+        sendJson(res, 200, saved);
         return;
       }
 

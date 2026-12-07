@@ -38,6 +38,7 @@ export interface PersistedWorkspace {
   version: 1;
   tasks?: KanbanTask[];
   facts?: BlackboardFact[];
+  projectRules?: Record<string, string>;
   providers?: ProviderQuota[];
   tiers?: RoleTier[];
   mcps?: McpServerItem[];

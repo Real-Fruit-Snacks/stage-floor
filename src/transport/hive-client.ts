@@ -39,6 +39,7 @@ export interface HiveSnapshot {
   tasks: KanbanTask[];
   handoffs: HiveHandoff[];
   cronRuns: HiveCronRun[];
+  projectRules?: Record<string, string>;
 }
 
 export const DEFAULT_CLI_CONFIGS: HiveCliConfig[] = [
@@ -165,6 +166,27 @@ export async function hivePinFact(
     baseUrl
   );
   return res?.fact ?? null;
+}
+
+export async function hiveDeleteFact(id: string, baseUrl = DEFAULT_HIVE_URL): Promise<boolean> {
+  const res = await hiveFetch<{ deleted: boolean }>(
+    `/api/hive/facts/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+    baseUrl
+  );
+  return Boolean(res?.deleted);
+}
+
+export async function hiveSaveProjectRules(
+  repo: string,
+  rules: string,
+  baseUrl = DEFAULT_HIVE_URL
+): Promise<{ repo: string; rules: string } | null> {
+  return hiveFetch<{ repo: string; rules: string }>(
+    `/api/hive/rules/${encodeURIComponent(repo)}`,
+    { method: "PUT", body: JSON.stringify({ rules }) },
+    baseUrl
+  );
 }
 
 export async function hiveCreateTask(

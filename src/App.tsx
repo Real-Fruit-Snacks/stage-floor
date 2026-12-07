@@ -42,11 +42,13 @@ import {
   fetchHiveSnapshot,
   hiveAckHandoff,
   hiveCreateTask,
+  hiveDeleteFact,
   hiveDeleteTask,
   hivePatchTask,
   hivePinFact,
   hivePostHandoff,
   hiveRecordCronRun,
+  hiveSaveProjectRules,
   searchHiveFacts,
   type HiveCliConfig,
   type HiveCronRun,
@@ -156,6 +158,7 @@ export default function App() {
   const [tiers, setTiers] = useState<RoleTier[]>(() => initialSaved?.tiers ?? INITIAL_TIERS);
   const [tasks, setTasks] = useState<KanbanTask[]>(() => initialSaved?.tasks ?? INITIAL_TASKS);
   const [facts, setFacts] = useState<BlackboardFact[]>(() => initialSaved?.facts ?? INITIAL_FACTS);
+  const [projectRules, setProjectRules] = useState<Record<string, string>>(() => initialSaved?.projectRules ?? {});
   const [mcps, setMcps] = useState<McpServerItem[]>(() => initialSaved?.mcps ?? INITIAL_MCPS);
   const [automations, setAutomations] = useState<AutomationItem[]>(() => initialSaved?.automations ?? INITIAL_AUTOMATIONS);
   const [hiveOnline, setHiveOnline] = useState(false);
@@ -451,6 +454,9 @@ export default function App() {
     setHiveDbPath(snap.dbPath);
     if (snap.facts.length > 0) setFacts(snap.facts);
     if (snap.tasks.length > 0) setTasks(snap.tasks);
+    if (snap.projectRules && Object.keys(snap.projectRules).length > 0) {
+      setProjectRules((prev) => ({ ...prev, ...snap.projectRules }));
+    }
     setHiveHandoffs(snap.handoffs);
     setHiveCronRuns(snap.cronRuns);
     const cfgs = await fetchHiveConfigs(DEFAULT_HIVE_URL);
@@ -773,6 +779,7 @@ export default function App() {
     savePersistedWorkspace({
       tasks,
       facts,
+      projectRules,
       providers,
       tiers,
       mcps,
@@ -780,7 +787,7 @@ export default function App() {
       spawnedAgents,
       settings
     });
-  }, [tasks, facts, providers, tiers, mcps, automations, agents, settings]);
+  }, [tasks, facts, projectRules, providers, tiers, mcps, automations, agents, settings]);
 
   const repoSuites = useMemo(
     () => buildRepoDirectorySummaries(agents, gates, tasks),
@@ -838,6 +845,7 @@ export default function App() {
     setTiers(INITIAL_TIERS);
     setTasks(INITIAL_TASKS);
     setFacts(INITIAL_FACTS);
+    setProjectRules({});
     setMcps(INITIAL_MCPS);
     setAutomations(INITIAL_AUTOMATIONS);
     setGates(INITIAL_GATES);
@@ -1829,24 +1837,34 @@ export default function App() {
               {page === "memory" && (
                 <HiveMemoryView
                   facts={facts}
+                  agents={agents}
+                  tasks={tasks}
+                  activeRepo={activeRepo}
                   handoffs={hiveHandoffs}
+                  projectRules={projectRules}
                   hiveOnline={hiveOnline}
                   hiveDbPath={hiveDbPath}
-                  onAddFact={(text) => {
+                  onAddFact={(text, repo) => {
                     const id = `f-${Date.now()}`;
                     const timestamp = new Date().toTimeString().slice(0, 5);
-                    setFacts((prev) => [{ id, author: "OPERATOR", text, timestamp }, ...prev]);
+                    setFacts((prev) => [{ id, author: "OPERATOR", repo, text, timestamp }, ...prev]);
                     if (hiveOnline) {
-                      void hivePinFact({ id, author: "OPERATOR", text, repo: activeRepo, timestamp });
+                      void hivePinFact({ id, author: "OPERATOR", text, repo, timestamp });
                     }
+                    showToast(`[ok] pinned fact (${repo === "all" ? "global" : repo})`);
+                  }}
+                  onDeleteFact={(id) => {
+                    setFacts((prev) => prev.filter((f) => f.id !== id));
+                    if (hiveOnline) void hiveDeleteFact(id);
+                    showToast(`[ok] removed fact ${id}`);
                   }}
                   onSearchFacts={(q) => searchHiveFacts(q)}
-                  onPostHandoff={(toAgent, summary) => {
+                  onPostHandoff={(toAgent, summary, repo) => {
                     const localItem: HiveHandoff = {
                       id: `ho-${Date.now()}`,
                       fromAgent: "OPERATOR",
                       toAgent,
-                      repo: activeRepo,
+                      repo,
                       kind: "handoff",
                       summary,
                       body: "",
@@ -1855,7 +1873,7 @@ export default function App() {
                     };
                     setHiveHandoffs((prev) => [localItem, ...prev]);
                     if (hiveOnline) {
-                      void hivePostHandoff({ fromAgent: "OPERATOR", toAgent, repo: activeRepo, kind: "handoff", summary });
+                      void hivePostHandoff({ fromAgent: "OPERATOR", toAgent, repo, kind: "handoff", summary });
                     }
                     showToast(`[ok] posted handoff -> ${toAgent}`);
                   }}
@@ -1863,7 +1881,56 @@ export default function App() {
                     setHiveHandoffs((prev) => prev.map((h) => (h.id === id ? { ...h, status } : h)));
                     if (hiveOnline) void hiveAckHandoff(id, status);
                   }}
+                  onSaveProjectRules={(repo, rules) => {
+                    setProjectRules((prev) => ({ ...prev, [repo]: rules }));
+                    if (hiveOnline) void hiveSaveProjectRules(repo, rules);
+                    showToast(`[ok] saved project rules for ${repo}`);
+                  }}
+                  onSendBriefToAgent={(brief) => {
+                    setComposerText(brief);
+                    setPage("floor");
+                    showToast(`[ok] loaded Context Brief into ${selectedAgent.name} composer`);
+                  }}
+                  onContextFact={(e, fact) => {
+                    setCtxMenu({
+                      x: e.clientX,
+                      y: e.clientY,
+                      header: `${fact.author} · ${fact.repo && fact.repo !== "all" ? fact.repo : "global"}`,
+                      items: [
+                        {
+                          id: "hf-copy",
+                          label: "Copy Fact",
+                          onSelect: () => {
+                            void navigator.clipboard?.writeText(fact.text);
+                            showToast("[ok] copied fact to clipboard");
+                          }
+                        },
+                        {
+                          id: "hf-send",
+                          label: `Load into ${selectedAgent.name} Composer`,
+                          icon: "arrow-right",
+                          onSelect: () => {
+                            setComposerText(`Context fact [${fact.author}]: ${fact.text}`);
+                            setPage("floor");
+                          }
+                        },
+                        { type: "separator" },
+                        {
+                          id: "hf-del",
+                          label: "Delete Fact",
+                          icon: "close",
+                          danger: true,
+                          onSelect: () => {
+                            setFacts((prev) => prev.filter((f) => f.id !== fact.id));
+                            if (hiveOnline) void hiveDeleteFact(fact.id);
+                            showToast(`[ok] removed fact ${fact.id}`);
+                          }
+                        }
+                      ]
+                    });
+                  }}
                   onRefreshHive={() => void syncFromHive(false)}
+                  onToast={showToast}
                 />
               )}
 

@@ -509,9 +509,9 @@ export const INITIAL_TASKS: KanbanTask[] = [
 ];
 
 export const INITIAL_FACTS: BlackboardFact[] = [
-  { id: "f-14", author: "ORCH-01", text: "t3code server owns all PTYs, worktrees, and credentials; stage-floor remains a thin /ws client.", timestamp: "10:14" },
-  { id: "f-13", author: "CLAUDE-A", text: "RFC 7636 PKCE verifier length must enforce 43..=128 unreserved characters.", timestamp: "10:18" },
-  { id: "f-12", author: "GEMINI-C", text: "All Cyclorama Dawn gradients strictly use Cartesian `in oklab` with zero blue-slate tint.", timestamp: "10:21" }
+  { id: "f-14", author: "ORCH-01", repo: "stage-floor", text: "t3code server owns all PTYs, worktrees, and credentials; stage-floor remains a thin /ws client.", timestamp: "10:14" },
+  { id: "f-13", author: "CLAUDE-A", repo: "stage-floor", text: "RFC 7636 PKCE verifier length must enforce 43..=128 unreserved characters.", timestamp: "10:18" },
+  { id: "f-12", author: "GEMINI-C", repo: "stage-floor", text: "All Cyclorama Dawn gradients strictly use Cartesian `in oklab` with zero blue-slate tint.", timestamp: "10:21" }
 ];
 
 export const INITIAL_MCPS: McpServerItem[] = [

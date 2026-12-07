@@ -201,6 +201,7 @@ export interface StudioSettings {
 export interface BlackboardFact {
   id: string;
   author: string;
+  repo?: string;
   text: string;
   timestamp: string;
 }

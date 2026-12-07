@@ -13,11 +13,7 @@ import type {
 } from "../transport/types";
 import { THINKING_LEVELS } from "../transport/mock-adapter";
 import type { HiveCliConfig, HiveCronRun, HiveHandoff } from "../transport/hive-client";
-import {
-  DIRECTOR_AGENTS_MD,
-  DIRECTOR_T3_JSON,
-  resolveProviderForTier
-} from "../engine/director-brain";
+import { resolveProviderForTier } from "../engine/director-brain";
 import { getRepoSuiteTheme } from "../engine/suites";
 import { UiIcon } from "./NavIcon";
 import { RfsSelect } from "./RfsSelect";
@@ -951,31 +947,83 @@ export function TasksKanbanView({
 
 export function HiveMemoryView({
   facts,
+  agents,
+  tasks,
+  activeRepo,
   handoffs = [],
+  projectRules = {},
   hiveOnline = false,
   hiveDbPath,
   onAddFact,
+  onDeleteFact,
   onSearchFacts,
   onPostHandoff,
   onAckHandoff,
-  onRefreshHive
+  onSaveProjectRules,
+  onSendBriefToAgent,
+  onContextFact,
+  onRefreshHive,
+  onToast
 }: {
   facts: BlackboardFact[];
+  agents: FloorAgent[];
+  tasks: KanbanTask[];
+  activeRepo: string | "all";
   handoffs?: HiveHandoff[];
+  projectRules?: Record<string, string>;
   hiveOnline?: boolean;
   hiveDbPath?: string;
-  onAddFact: (text: string) => void;
+  onAddFact: (text: string, repo: string) => void;
+  onDeleteFact: (id: string) => void;
   onSearchFacts?: (query: string) => Promise<BlackboardFact[] | null>;
-  onPostHandoff?: (toAgent: string, summary: string) => void;
+  onPostHandoff?: (toAgent: string, summary: string, repo: string) => void;
   onAckHandoff?: (id: string, status: "read" | "done") => void;
+  onSaveProjectRules: (repo: string, rules: string) => void;
+  onSendBriefToAgent?: (brief: string) => void;
+  onContextFact?: (e: React.MouseEvent, fact: BlackboardFact) => void;
   onRefreshHive?: () => void;
+  onToast?: (msg: string) => void;
 }) {
+  const allRepos = [
+    ...new Set([
+      ...agents.map((a) => a.repo),
+      ...facts.map((f) => f.repo).filter((r): r is string => Boolean(r && r !== "all")),
+      ...Object.keys(projectRules).filter((r) => r && r !== "all")
+    ])
+  ];
+  const [repoFilter, setRepoFilter] = useState<string | "all">(activeRepo);
+  const [pinRepo, setPinRepo] = useState<string>(activeRepo !== "all" ? activeRepo : allRepos[0] ?? "all");
   const [search, setSearch] = useState("");
   const [ftsHits, setFtsHits] = useState<BlackboardFact[] | null>(null);
   const [draft, setDraft] = useState("");
-  const [handoffTo, setHandoffTo] = useState("ORCH-01");
+  const [handoffTo, setHandoffTo] = useState<string>(() => agents[0]?.id ?? "ORCH-01");
   const [handoffText, setHandoffText] = useState("");
-  const [docTab, setDocTab] = useState<"t3" | "agents">("t3");
+  const [docTab, setDocTab] = useState<"rules" | "brief">("rules");
+  const [rulesRepo, setRulesRepo] = useState<string>(() => (activeRepo !== "all" ? activeRepo : allRepos[0] ?? "stage-floor"));
+
+  const defaultRulesFor = (repo: string) =>
+    `# ${repo} — Project Instructions\n\n- Keep worktrees isolated per task and verify tests before marking Ready.\n- Pin key architecture invariants and gotchas to Hive Memory via stagefloor-hive MCP.\n- Post a cross-agent handoff when handing work to another specialist bay.\n`;
+
+  const savedRulesText = projectRules[rulesRepo] ?? defaultRulesFor(rulesRepo);
+  const [rulesDraft, setRulesDraft] = useState<string>(savedRulesText);
+
+  useEffect(() => {
+    setRulesDraft(projectRules[rulesRepo] ?? defaultRulesFor(rulesRepo));
+  }, [rulesRepo, projectRules[rulesRepo]]);
+
+  useEffect(() => {
+    if (activeRepo !== "all") {
+      setRepoFilter(activeRepo);
+      setPinRepo(activeRepo);
+      setRulesRepo(activeRepo);
+    }
+  }, [activeRepo]);
+
+  useEffect(() => {
+    if (handoffTo !== "all" && !agents.some((a) => a.id === handoffTo) && agents[0]) {
+      setHandoffTo(agents[0].id);
+    }
+  }, [agents, handoffTo]);
 
   useEffect(() => {
     if (!hiveOnline || !onSearchFacts || !search.trim()) {
@@ -994,15 +1042,65 @@ export function HiveMemoryView({
     };
   }, [search, hiveOnline, onSearchFacts]);
 
-  const filtered =
+  const baseFacts =
     ftsHits !== null
       ? ftsHits
       : facts.filter(
           (f) =>
             !search.trim() ||
             f.text.toLowerCase().includes(search.toLowerCase()) ||
-            f.author.toLowerCase().includes(search.toLowerCase())
+            f.author.toLowerCase().includes(search.toLowerCase()) ||
+            (f.repo ?? "").toLowerCase().includes(search.toLowerCase())
         );
+
+  const filtered = baseFacts.filter(
+    (f) => repoFilter === "all" || !f.repo || f.repo === "all" || f.repo === repoFilter
+  );
+
+  const handoffOptions = [
+    ...agents.map((a) => {
+      const floor = getRepoSuiteTheme(a.repo, Math.max(0, allRepos.indexOf(a.repo))).floorLabel;
+      return {
+        value: a.id,
+        label: a.name,
+        hint: `${floor} · ${a.repo} · ${a.worktree}`
+      };
+    }),
+    { value: "all", label: "@all", hint: "Broadcast to every studio bay" }
+  ];
+
+  // Live-compiled Context Brief for the chosen project floor
+  const briefFacts = facts.filter((f) => !f.repo || f.repo === "all" || f.repo === rulesRepo);
+  const briefTasks = tasks.filter((t) => !t.archived && (!t.repo || t.repo === rulesRepo));
+  const briefHandoffs = handoffs.filter((h) => h.status !== "done" && (!h.repo || h.repo === "all" || h.repo === rulesRepo));
+  const compiledBrief = [
+    `# Project Context Brief · ${rulesRepo}`,
+    "",
+    "## Project Rules",
+    savedRulesText.trim(),
+    "",
+    `## Pinned Hive Facts (${briefFacts.length})`,
+    ...(briefFacts.length > 0
+      ? briefFacts.map((f) => `- [${f.author} ${f.timestamp}] ${f.text}`)
+      : ["- (none pinned yet)"]),
+    "",
+    `## Open Kanban Tasks (${briefTasks.length})`,
+    ...(briefTasks.length > 0
+      ? briefTasks.map((t) => {
+          const colLabel = t.col === 0 ? "Queued" : t.col === 1 ? "In Worktrees" : "Ready";
+          return `- [${t.priority ?? "p1"} · ${colLabel}] ${t.title} (${t.tag})`;
+        })
+      : ["- (no open tasks)"]),
+    ...(briefHandoffs.length > 0
+      ? [
+          "",
+          `## Active Handoffs (${briefHandoffs.length})`,
+          ...briefHandoffs.map((h) => `- [${h.fromAgent} -> ${h.toAgent}] ${h.summary}`)
+        ]
+      : [])
+  ].join("\n");
+
+  const rulesDirty = rulesDraft !== savedRulesText;
 
   return (
     <div className="page-wrap two-col">
@@ -1023,11 +1121,44 @@ export function HiveMemoryView({
             </div>
           </div>
           <div className="rfs-card-body" style={{ display: "grid", gap: 10 }}>
-            <div className="mono mute" style={{ fontSize: 11 }}>
-              {hiveOnline
-                ? `WAL DB: ${hiveDbPath ?? "~/.stage-floor/hive.db"} · BM25 FTS5 search active`
-                : "Run `pnpm hive:http` to sync live with ~/.stage-floor/hive.db across Claude, Codex, Antigravity & OpenCode."}
+            <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+              <div className="row" style={{ gap: 5, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className={`rfs-btn ${repoFilter === "all" ? "rfs-btn-steel" : "rfs-btn-outline"}`}
+                  style={{ padding: "2px 7px", fontSize: 11 }}
+                  aria-pressed={repoFilter === "all"}
+                  onClick={() => setRepoFilter("all")}
+                >
+                  All Floors ({facts.length})
+                </button>
+                {allRepos.map((repo, idx) => {
+                  const theme = getRepoSuiteTheme(repo, idx);
+                  const isAct = repoFilter === repo;
+                  return (
+                    <button
+                      key={repo}
+                      type="button"
+                      className={`rfs-btn ${isAct ? "rfs-btn-steel" : "rfs-btn-outline"}`}
+                      style={{ padding: "2px 7px", fontSize: 11, borderColor: isAct ? theme.accent : undefined }}
+                      aria-pressed={isAct}
+                      onClick={() => {
+                        setRepoFilter(repo);
+                        setPinRepo(repo);
+                        setRulesRepo(repo);
+                      }}
+                    >
+                      <span className="mono" style={{ color: isAct ? "#FFFFFF" : theme.accent }}>[{theme.floorLabel}]</span>
+                      <span>{repo}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="mono mute" style={{ fontSize: 10 }}>
+                {hiveOnline ? `WAL: ${hiveDbPath ?? "~/.stage-floor/hive.db"}` : "Browser storage"}
+              </span>
             </div>
+
             <input
               className="rfs-input"
               value={search}
@@ -1036,26 +1167,77 @@ export function HiveMemoryView({
             />
             <form
               className="row"
+              style={{ flexWrap: "wrap", gap: 6 }}
               onSubmit={(e) => {
                 e.preventDefault();
                 const v = draft.trim();
                 if (!v) return;
-                onAddFact(v);
+                onAddFact(v, pinRepo);
                 setDraft("");
               }}
             >
-              <input className="rfs-input" style={{ flex: 1 }} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Pin new shared fact..." />
+              <RfsSelect
+                compact
+                ariaLabel="Fact project floor"
+                value={pinRepo}
+                options={[
+                  { value: "all", label: "[global]", hint: "Applies to every floor" },
+                  ...allRepos.map((repo, idx) => {
+                    const theme = getRepoSuiteTheme(repo, idx);
+                    return { value: repo, label: `[${theme.floorLabel}] ${repo}`, hint: `Floor ${theme.floorNum}` };
+                  })
+                ]}
+                onChange={setPinRepo}
+              />
+              <input className="rfs-input" style={{ flex: 1, minWidth: 160 }} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Pin new shared fact..." />
               <button className="rfs-btn rfs-btn-steel" type="submit">Pin Fact</button>
             </form>
             <div style={{ display: "grid", gap: 7 }}>
-              {filtered.map((f) => (
-                <div key={f.id} className="breaker-row">
-                  <div>
-                    <span className="rfs-badge b-steel"><span className="k">[{f.author}]</span> {f.timestamp}</span>
-                    <span style={{ marginLeft: 8 }}>{f.text}</span>
+              {filtered.map((f) => {
+                const hasRepo = Boolean(f.repo && f.repo !== "all");
+                const theme = hasRepo ? getRepoSuiteTheme(f.repo!, Math.max(0, allRepos.indexOf(f.repo!))) : null;
+                return (
+                  <div
+                    key={f.id}
+                    className="breaker-row"
+                    style={{ alignItems: "flex-start" }}
+                    onContextMenu={(e) => {
+                      if (!onContextFact) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onContextFact(e, f);
+                    }}
+                  >
+                    <div style={{ display: "grid", gap: 4, minWidth: 0 }}>
+                      <div className="row" style={{ gap: 5, flexWrap: "wrap" }}>
+                        {theme && f.repo ? (
+                          <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: theme.accent }}>
+                            <span className="k" style={{ color: theme.accent }}>[{theme.floorLabel}]</span> {f.repo}
+                          </span>
+                        ) : (
+                          <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px" }}>
+                            <span className="k t-steel">[global]</span>
+                          </span>
+                        )}
+                        <span className="rfs-badge b-steel" style={{ fontSize: 10, padding: "0 5px" }}>
+                          <span className="k">[{f.author}]</span> {f.timestamp}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 12, lineHeight: 1.45 }}>{f.text}</div>
+                    </div>
+                    <button
+                      type="button"
+                      className="rfs-btn rfs-btn-outline"
+                      style={{ padding: "3px 5px", flexShrink: 0 }}
+                      aria-label={`Delete fact ${f.id}`}
+                      title="Delete fact (or right-click for more actions)"
+                      onClick={() => onDeleteFact(f.id)}
+                    >
+                      <UiIcon name="close" size={11} />
+                    </button>
                   </div>
-                </div>
-              ))}
+                );
+              })}
               {filtered.length === 0 && (
                 <div className="mono mute" style={{ fontSize: 12 }}>0 matching facts</div>
               )}
@@ -1075,30 +1257,26 @@ export function HiveMemoryView({
             {onPostHandoff && (
               <form
                 className="row"
+                style={{ flexWrap: "wrap", gap: 6 }}
                 onSubmit={(e) => {
                   e.preventDefault();
                   const s = handoffText.trim();
                   if (!s) return;
-                  onPostHandoff(handoffTo, s);
+                  const target = agents.find((a) => a.id === handoffTo);
+                  onPostHandoff(target?.name ?? handoffTo, s, target?.repo ?? (repoFilter === "all" ? "all" : repoFilter));
                   setHandoffText("");
                 }}
               >
                 <RfsSelect
+                  compact
                   value={handoffTo}
                   ariaLabel="Handoff recipient"
-                  style={{ width: 122 }}
-                  options={[
-                    { value: "ORCH-01", label: "ORCH-01" },
-                    { value: "CLAUDE-A", label: "CLAUDE-A" },
-                    { value: "CODEX-B", label: "CODEX-B" },
-                    { value: "GEMINI-C", label: "GEMINI-C" },
-                    { value: "all", label: "@all" }
-                  ]}
+                  options={handoffOptions}
                   onChange={setHandoffTo}
                 />
                 <input
                   className="rfs-input"
-                  style={{ flex: 1 }}
+                  style={{ flex: 1, minWidth: 160 }}
                   value={handoffText}
                   onChange={(e) => setHandoffText(e.target.value)}
                   placeholder="Post handoff note or review brief..."
@@ -1111,45 +1289,162 @@ export function HiveMemoryView({
                 No cross-agent handoffs yet. Agents write here via MCP `post_handoff` and `report_status`.
               </div>
             ) : (
-              handoffs.map((h) => (
-                <div key={h.id} className="breaker-row" style={{ opacity: h.status === "done" ? 0.62 : 1 }}>
-                  <div style={{ minWidth: 0 }}>
-                    <div className="row" style={{ gap: 6 }}>
-                      <span className={`rfs-badge ${h.status === "unread" ? "b-beacon" : "b-steel"}`}>
-                        <span className="k">[{h.kind}]</span> {h.fromAgent} -&gt; {h.toAgent}
-                      </span>
-                      <span className="mono mute" style={{ fontSize: 10 }}>{h.timestamp}</span>
+              handoffs.map((h) => {
+                const hasRepo = Boolean(h.repo && h.repo !== "all");
+                const theme = hasRepo ? getRepoSuiteTheme(h.repo, Math.max(0, allRepos.indexOf(h.repo))) : null;
+                return (
+                  <div key={h.id} className="breaker-row" style={{ opacity: h.status === "done" ? 0.62 : 1 }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div className="row" style={{ gap: 5, flexWrap: "wrap" }}>
+                        {theme && (
+                          <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: theme.accent }}>
+                            <span className="k" style={{ color: theme.accent }}>[{theme.floorLabel}]</span> {h.repo}
+                          </span>
+                        )}
+                        <span className={`rfs-badge ${h.status === "unread" ? "b-beacon" : "b-steel"}`}>
+                          <span className="k">[{h.kind}]</span> {h.fromAgent} -&gt; {h.toAgent}
+                        </span>
+                        <span className="mono mute" style={{ fontSize: 10 }}>{h.timestamp}</span>
+                      </div>
+                      <div style={{ marginTop: 4, fontSize: 12 }}>{h.summary}</div>
                     </div>
-                    <div style={{ marginTop: 4, fontSize: 12 }}>{h.summary}</div>
+                    {onAckHandoff && h.status !== "done" && (
+                      <button
+                        type="button"
+                        className="rfs-btn rfs-btn-outline"
+                        style={{ padding: "2px 7px", fontSize: 11 }}
+                        onClick={() => onAckHandoff(h.id, "done")}
+                      >
+                        Done
+                      </button>
+                    )}
                   </div>
-                  {onAckHandoff && h.status !== "done" && (
-                    <button
-                      type="button"
-                      className="rfs-btn rfs-btn-outline"
-                      style={{ padding: "2px 7px", fontSize: 11 }}
-                      onClick={() => onAckHandoff(h.id, "done")}
-                    >
-                      Done
-                    </button>
-                  )}
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
       </div>
 
+      {/* Right Card: Real Editable Per-Project Rules + Live Context Brief */}
       <div className="rfs-card">
-        <div className="rfs-card-head">
-          <h2 className="rfs-card-title">PROJECT INSTRUCTIONS</h2>
-          <div className="rfs-seg" role="group" aria-label="Project instruction files">
-            <button className="rfs-seg-btn" aria-pressed={docTab === "t3"} type="button" onClick={() => setDocTab("t3")}>t3.json</button>
-            <button className="rfs-seg-btn" aria-pressed={docTab === "agents"} type="button" onClick={() => setDocTab("agents")}>AGENTS.md</button>
+        <div className="rfs-card-head" style={{ flexWrap: "wrap", gap: 8 }}>
+          <div className="row" style={{ gap: 6 }}>
+            <h2 className="rfs-card-title">PROJECT RULES &amp; BRIEF</h2>
+            {allRepos.length > 0 && (
+              <RfsSelect
+                compact
+                ariaLabel="Select project rules floor"
+                value={rulesRepo}
+                options={allRepos.map((repo, idx) => {
+                  const theme = getRepoSuiteTheme(repo, idx);
+                  return { value: repo, label: `[${theme.floorLabel}] ${repo}`, hint: `Floor ${theme.floorNum} rules & brief` };
+                })}
+                onChange={setRulesRepo}
+              />
+            )}
+          </div>
+          <div className="rfs-seg" role="group" aria-label="Project memory views">
+            <button className="rfs-seg-btn" aria-pressed={docTab === "rules"} type="button" onClick={() => setDocTab("rules")}>
+              Rules
+            </button>
+            <button className="rfs-seg-btn" aria-pressed={docTab === "brief"} type="button" onClick={() => setDocTab("brief")}>
+              Context Brief
+            </button>
           </div>
         </div>
-        <pre className="mono" style={{ margin: 0, padding: 14, background: "var(--rfs-code-bg)", fontSize: 12, lineHeight: 1.6, whiteSpace: "pre-wrap" }}>
-          {docTab === "t3" ? DIRECTOR_T3_JSON : DIRECTOR_AGENTS_MD}
-        </pre>
+
+        {docTab === "rules" ? (
+          <div className="rfs-card-body" style={{ display: "grid", gap: 10 }}>
+            <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+              <span className="mono mute" style={{ fontSize: 11 }}>
+                Editable instructions for <strong>{rulesRepo}</strong> ({hiveOnline ? "saved to SQLite hive.db" : "saved locally"})
+              </span>
+              <div className="row" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="rfs-btn rfs-btn-steel"
+                  disabled={!rulesDirty}
+                  onClick={() => onSaveProjectRules(rulesRepo, rulesDraft)}
+                >
+                  {rulesDirty ? "Save Rules" : "Saved"}
+                </button>
+                <button
+                  type="button"
+                  className="rfs-btn rfs-btn-outline"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(compiledBrief);
+                    onToast?.(`[ok] copied ${rulesRepo} Context Brief (${briefFacts.length} facts · ${briefTasks.length} tasks)`);
+                  }}
+                >
+                  Copy Brief
+                </button>
+              </div>
+            </div>
+            <textarea
+              className="rfs-input mono"
+              aria-label={`Project rules for ${rulesRepo}`}
+              value={rulesDraft}
+              onChange={(e) => setRulesDraft(e.target.value)}
+              rows={16}
+              style={{
+                width: "100%",
+                resize: "vertical",
+                fontSize: 12,
+                lineHeight: 1.55,
+                background: "var(--rfs-code-bg)",
+                padding: 12
+              }}
+            />
+          </div>
+        ) : (
+          <div className="rfs-card-body" style={{ display: "grid", gap: 10 }}>
+            <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+              <span className="mono mute" style={{ fontSize: 11 }}>
+                Live bundle: rules + {briefFacts.length} facts + {briefTasks.length} open tasks + {briefHandoffs.length} handoffs
+              </span>
+              <div className="row" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="rfs-btn rfs-btn-steel"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(compiledBrief);
+                    onToast?.(`[ok] copied ${rulesRepo} Context Brief to clipboard`);
+                  }}
+                >
+                  Copy Context Brief
+                </button>
+                {onSendBriefToAgent && (
+                  <button
+                    type="button"
+                    className="rfs-btn rfs-btn-horizon"
+                    onClick={() => onSendBriefToAgent(compiledBrief)}
+                  >
+                    <span>Load in Composer</span>
+                    <UiIcon name="arrow-right" size={12} />
+                  </button>
+                )}
+              </div>
+            </div>
+            <pre
+              className="mono"
+              style={{
+                margin: 0,
+                padding: 12,
+                background: "var(--rfs-code-bg)",
+                border: "1px solid var(--rfs-line)",
+                borderRadius: 5,
+                fontSize: 12,
+                lineHeight: 1.55,
+                whiteSpace: "pre-wrap",
+                maxHeight: 420,
+                overflowY: "auto"
+              }}
+            >
+              {compiledBrief}
+            </pre>
+          </div>
+        )}
       </div>
     </div>
   );
