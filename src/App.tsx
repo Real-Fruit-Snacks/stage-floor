@@ -73,7 +73,12 @@ import {
   savePersistedWorkspace
 } from "./engine/persistence";
 import { resolveGlobalShortcut } from "./engine/shortcuts";
-import { buildRepoDirectorySummaries, getRepoSuiteTheme } from "./engine/suites";
+import {
+  buildRepoDirectorySummaries,
+  getRepoSuiteTheme,
+  HQ_FLOOR_KEY,
+  resolveFloorDisplayName
+} from "./engine/suites";
 import { BuildingDirectoryView } from "./components/BuildingDirectoryView";
 import { StudioFloorCanvas, type StudioFloorHandle } from "./components/StudioFloorCanvas";
 import { AgentPortrait } from "./components/AgentPortrait";
@@ -96,8 +101,10 @@ import {
   ConnectModal,
   DestructiveDialog,
   NewAgentModal,
+  RenameFloorModal,
   type DestructiveRequest,
-  type PaletteAction
+  type PaletteAction,
+  type RenameFloorRequest
 } from "./components/Modals";
 
 type PageId = StudioPageId;
@@ -187,6 +194,7 @@ export default function App() {
   const [newAgentOpen, setNewAgentOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const [destructive, setDestructive] = useState<DestructiveRequest | null>(null);
+  const [renameFloorReq, setRenameFloorReq] = useState<RenameFloorRequest | null>(null);
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [ticker, setTicker] = useState<{ time: string; text: string }>({
@@ -701,7 +709,8 @@ export default function App() {
         paletteOpen ||
         newAgentOpen ||
         connectOpen ||
-        Boolean(destructive);
+        Boolean(destructive) ||
+        Boolean(renameFloorReq);
 
       const action = resolveGlobalShortcut({
         key: e.key,
@@ -735,7 +744,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [agents, gates, soundOn, paletteOpen, newAgentOpen, connectOpen, destructive]);
+  }, [agents, gates, soundOn, paletteOpen, newAgentOpen, connectOpen, destructive, renameFloorReq]);
 
   const repos = useMemo(() => [...new Set(agents.map((a) => a.repo))], [agents]);
 
@@ -758,11 +767,11 @@ export default function App() {
       { id: "p-memory", tag: "[view]", label: "Open Hive Memory & Project Instructions", hint: "Nav", run: () => { setLayout("studio"); setPage("memory"); } },
       { id: "p-mcp", tag: "[view]", label: "Open MCP Servers & Cron Automations", hint: "Nav", run: () => { setLayout("studio"); setPage("mcp"); } },
       { id: "p-settings", tag: "[view]", label: "Open Studio Settings & Saved Servers", hint: "Nav", run: () => { setLayout("studio"); setPage("settings"); } },
-      { id: "p-suite-hq", tag: "[suite]", label: "Open F1 Building Directory HQ (All Repos)", hint: activeRepo === "all" ? "Active" : "F1 HQ", run: () => { setActiveRepo("all"); setPage("floor"); } },
+      { id: "p-suite-hq", tag: "[suite]", label: `Open F1 ${resolveFloorDisplayName(HQ_FLOOR_KEY, settings.floorDisplayNames)} (All Repos)`, hint: activeRepo === "all" ? "Active" : "F1 HQ", run: () => { setActiveRepo("all"); setPage("floor"); } },
       ...repos.map((r, idx) => ({
         id: `suite-${r}`,
         tag: `[F${idx + 2}]`,
-        label: `Enter Repo Suite: ${r}`,
+        label: `Enter Repo Suite: ${resolveFloorDisplayName(r, settings.floorDisplayNames)}`,
         hint: activeRepo === r ? "Active" : `F${idx + 2}`,
         run: () => enterRepoSuite(r)
       })),
@@ -800,10 +809,35 @@ export default function App() {
     });
   }, [tasks, facts, projectRules, providers, tiers, mcps, automations, agents, settings]);
 
-  const repoSuites = useMemo(
-    () => buildRepoDirectorySummaries(agents, gates, tasks),
-    [agents, gates, tasks]
+  const hqDisplayName = useMemo(
+    () => resolveFloorDisplayName(HQ_FLOOR_KEY, settings.floorDisplayNames),
+    [settings.floorDisplayNames]
   );
+
+  const repoSuites = useMemo(
+    () => buildRepoDirectorySummaries(agents, gates, tasks, settings.floorDisplayNames),
+    [agents, gates, tasks, settings.floorDisplayNames]
+  );
+
+  const saveFloorDisplayName = (repoKey: string, nextName: string) => {
+    const clean = nextName.trim();
+    const defaultName = repoKey === HQ_FLOOR_KEY ? "Building Directory HQ" : repoKey;
+    setSettings((prev) => {
+      const nextMap = { ...(prev.floorDisplayNames ?? {}) };
+      if (!clean || clean === defaultName) {
+        delete nextMap[repoKey];
+      } else {
+        nextMap[repoKey] = clean;
+      }
+      return { ...prev, floorDisplayNames: nextMap };
+    });
+    setRenameFloorReq(null);
+    showToast(
+      !clean || clean === defaultName
+        ? `[ok] reset floor name to ${defaultName}`
+        : `[ok] renamed floor -> ${clean}`
+    );
+  };
 
   const activeSuiteSummary = useMemo(
     () => (activeRepo === "all" ? undefined : repoSuites.find((s) => s.repo === activeRepo)),
@@ -940,14 +974,57 @@ export default function App() {
     });
   };
 
+  const openHqContextMenu = (e: React.MouseEvent) => {
+    const isCustom = Boolean(settings.floorDisplayNames?.[HQ_FLOOR_KEY]?.trim());
+    setCtxMenu({
+      x: e.clientX,
+      y: e.clientY,
+      header: `F1 · ${hqDisplayName}`,
+      items: [
+        {
+          id: "ctx-open-hq",
+          label: `Open F1 ${hqDisplayName}`,
+          icon: "arrow-right",
+          onSelect: () => {
+            setActiveRepo("all");
+            if (page !== "floor" && page !== "tasks") setPage("floor");
+          }
+        },
+        {
+          id: "ctx-rename-hq",
+          label: "Rename Floor...",
+          onSelect: () =>
+            setRenameFloorReq({
+              repoKey: HQ_FLOOR_KEY,
+              floorLabel: "F1",
+              defaultName: "Building Directory HQ",
+              currentName: hqDisplayName,
+              accent: "#74B8E8"
+            })
+        },
+        ...(isCustom
+          ? [
+              {
+                id: "ctx-reset-hq",
+                label: "Reset Floor Name",
+                onSelect: () => saveFloorDisplayName(HQ_FLOOR_KEY, "")
+              }
+            ]
+          : [])
+      ]
+    });
+  };
+
   const openSuiteContextMenu = (e: React.MouseEvent, repo: string, showCollapseToggle = false) => {
     const suite = repoSuites.find((s) => s.repo === repo);
     const label = suite?.theme.floorLabel ?? "Suite";
+    const displayName = suite?.displayName ?? resolveFloorDisplayName(repo, settings.floorDisplayNames);
+    const isCustom = Boolean(settings.floorDisplayNames?.[repo]?.trim());
     const isCollapsed = Boolean(collapsedFloors[repo]);
     setCtxMenu({
       x: e.clientX,
       y: e.clientY,
-      header: `${label} · ${repo}`,
+      header: `${label} · ${displayName}`,
       items: [
         {
           id: "ctx-enter-suite",
@@ -962,6 +1039,27 @@ export default function App() {
                 label: isCollapsed ? "Expand Floor Roster" : "Collapse Floor Roster",
                 icon: (isCollapsed ? "chevron-right" : "chevron-left") as "chevron-right" | "chevron-left",
                 onSelect: () => setCollapsedFloors((prev) => ({ ...prev, [repo]: !prev[repo] }))
+              }
+            ]
+          : []),
+        {
+          id: "ctx-rename-floor",
+          label: "Rename Floor...",
+          onSelect: () =>
+            setRenameFloorReq({
+              repoKey: repo,
+              floorLabel: label,
+              defaultName: repo,
+              currentName: displayName,
+              accent: suite?.theme.accent
+            })
+        },
+        ...(isCustom
+          ? [
+              {
+                id: "ctx-reset-floor",
+                label: "Reset Floor Name",
+                onSelect: () => saveFloorDisplayName(repo, "")
               }
             ]
           : []),
@@ -986,21 +1084,36 @@ export default function App() {
   };
 
   const openWorkspaceContextMenu = (e: React.MouseEvent, onCanvas = false) => {
+    const activeDisplay =
+      activeRepo !== "all" ? resolveFloorDisplayName(activeRepo, settings.floorDisplayNames) : "";
+    const activeSuite = activeRepo !== "all" ? repoSuites.find((s) => s.repo === activeRepo) : undefined;
     setCtxMenu({
       x: e.clientX,
       y: e.clientY,
-      header: onCanvas && activeRepo !== "all" ? `SUITE · ${activeRepo}` : "STAGE-FLOOR",
+      header: onCanvas && activeRepo !== "all" ? `${activeSuite?.theme.floorLabel ?? "SUITE"} · ${activeDisplay}` : "STAGE-FLOOR",
       items: [
         ...(activeRepo !== "all"
           ? [
               {
                 id: "ctx-hq",
-                label: "Building Directory HQ",
+                label: hqDisplayName,
                 icon: "arrow-left" as const,
                 onSelect: () => {
                   setActiveRepo("all");
                   setPage("floor");
                 }
+              },
+              {
+                id: "ctx-rename-active",
+                label: "Rename Floor...",
+                onSelect: () =>
+                  setRenameFloorReq({
+                    repoKey: activeRepo,
+                    floorLabel: activeSuite?.theme.floorLabel ?? "F2",
+                    defaultName: activeRepo,
+                    currentName: activeDisplay,
+                    accent: activeSuite?.theme.accent
+                  })
               }
             ]
           : []),
@@ -1203,13 +1316,20 @@ export default function App() {
                     type="button"
                     className={`repo-suite-btn ${activeRepo === "all" ? "is-active" : ""}`}
                     style={{ marginBottom: 4 }}
-                    title="Open F1 Building Directory HQ (All Repo Suites)"
+                    title={`Open F1 ${hqDisplayName} (right-click to rename)`}
                     onClick={() => {
                       setActiveRepo("all");
                       if (page !== "floor" && page !== "tasks") setPage("floor");
                     }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      openHqContextMenu(e);
+                    }}
                   >
-                    <span>F1 · Building Directory HQ</span>
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      F1 · {hqDisplayName}
+                    </span>
                     <span className="t-steel">{repos.length} suites</span>
                   </button>
                   {repoSuites.map((suite) => {
@@ -1231,7 +1351,11 @@ export default function App() {
                           className={`repo-suite-btn ${isSuiteActive ? "is-active" : ""}`}
                           style={isSuiteActive ? { borderColor: suite.theme.accent } : undefined}
                           aria-expanded={!isCollapsed}
-                          title={isCollapsed ? `Expand ${suite.theme.floorLabel} · ${repo}` : `Collapse ${suite.theme.floorLabel} · ${repo}`}
+                          title={
+                            isCollapsed
+                              ? `Expand ${suite.theme.floorLabel} · ${suite.displayName} (right-click to rename)`
+                              : `Collapse ${suite.theme.floorLabel} · ${suite.displayName} (right-click to rename)`
+                          }
                           onClick={() =>
                             setCollapsedFloors((prev) => ({
                               ...prev,
@@ -1272,7 +1396,7 @@ export default function App() {
                               }}
                             />
                             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                              {suite.theme.floorLabel} · {repo} ({list.length})
+                              {suite.theme.floorLabel} · {suite.displayName} ({list.length})
                             </span>
                           </span>
                           {repoGates > 0 ? (
@@ -1345,6 +1469,7 @@ export default function App() {
                       pendingGateCount={pendingCount}
                       worldId={worldId}
                       isLight={isLight}
+                      hqDisplayName={hqDisplayName}
                       onEnterSuite={enterRepoSuite}
                       onSelectAgent={setSelectedId}
                       onOpenInbox={() => setPage("inbox")}
@@ -1359,6 +1484,8 @@ export default function App() {
                       selectedId={selectedId}
                       activeRepo={activeRepo}
                       suiteTheme={activeSuiteSummary?.theme}
+                      suiteDisplayName={activeSuiteSummary?.displayName}
+                      hqDisplayName={hqDisplayName}
                       suiteOpenTasks={activeSuiteSummary?.openTasks}
                       suiteBranch={activeSuiteSummary?.primaryBranch}
                       otherRepoGateCount={otherRepoGateCount}
@@ -2089,6 +2216,7 @@ export default function App() {
                   pendingGateCount={pendingCount}
                   worldId={worldId}
                   isLight={isLight}
+                  hqDisplayName={hqDisplayName}
                   onEnterSuite={enterRepoSuite}
                   onSelectAgent={setSelectedId}
                   onOpenInbox={() => {
@@ -2106,6 +2234,8 @@ export default function App() {
                   selectedId={selectedId}
                   activeRepo={activeRepo}
                   suiteTheme={activeSuiteSummary?.theme}
+                  suiteDisplayName={activeSuiteSummary?.displayName}
+                  hqDisplayName={hqDisplayName}
                   suiteOpenTasks={activeSuiteSummary?.openTasks}
                   suiteBranch={activeSuiteSummary?.primaryBranch}
                   otherRepoGateCount={otherRepoGateCount}
@@ -2558,8 +2688,13 @@ export default function App() {
                   setPage("floor");
                   setMobileDrawerOpen(false);
                 }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openHqContextMenu(e);
+                }}
               >
-                <span>F1 · Building Directory HQ</span>
+                <span>F1 · {hqDisplayName}</span>
                 <span className="t-steel">{repos.length} suites</span>
               </button>
               {repoSuites.map((suite) => (
@@ -2572,8 +2707,13 @@ export default function App() {
                       enterRepoSuite(suite.repo);
                       setMobileDrawerOpen(false);
                     }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      openSuiteContextMenu(e, suite.repo, false);
+                    }}
                   >
-                    <span>{suite.theme.floorLabel} · {suite.repo} ({suite.crewCount})</span>
+                    <span>{suite.theme.floorLabel} · {suite.displayName} ({suite.crewCount})</span>
                     <span className="t-beacon row" style={{ gap: 3 }}>
                       <span>Enter</span>
                       <UiIcon name="arrow-right" size={11} />
@@ -2636,6 +2776,11 @@ export default function App() {
         onUseDemo={switchToDemo}
       />
       <DestructiveDialog request={destructive} onClose={() => setDestructive(null)} />
+      <RenameFloorModal
+        req={renameFloorReq}
+        onCancel={() => setRenameFloorReq(null)}
+        onSave={saveFloorDisplayName}
+      />
       <RfsContextMenu menu={ctxMenu} onClose={() => setCtxMenu(null)} />
 
       {toast && (

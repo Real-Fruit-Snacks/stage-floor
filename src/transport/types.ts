@@ -195,6 +195,7 @@ export interface StudioSettings {
   soundCuesEnabled: boolean;
   desktopGateNotifications: boolean;
   repoDefaultProviders: Record<string, string>;
+  floorDisplayNames?: Record<string, string>;
   serverProfiles: ServerProfile[];
 }
 

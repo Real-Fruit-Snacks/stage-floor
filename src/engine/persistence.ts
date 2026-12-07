@@ -94,6 +94,9 @@ export function loadPersistedWorkspace(storage?: StorageLike | null): PersistedW
               ...DEFAULT_SETTINGS.repoDefaultProviders,
               ...(parsed.settings.repoDefaultProviders ?? {})
             },
+            floorDisplayNames: {
+              ...(parsed.settings.floorDisplayNames ?? {})
+            },
             serverProfiles:
               Array.isArray(parsed.settings.serverProfiles) && parsed.settings.serverProfiles.length > 0
                 ? parsed.settings.serverProfiles

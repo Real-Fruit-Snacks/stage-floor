@@ -14,8 +14,20 @@ export interface SuiteVisualTheme {
   windowHorizonLight: string;
 }
 
+export const HQ_FLOOR_KEY = "__hq__";
+
+export function resolveFloorDisplayName(
+  repo: string,
+  floorDisplayNames?: Record<string, string>
+): string {
+  const custom = floorDisplayNames?.[repo]?.trim();
+  if (custom) return custom;
+  return repo === HQ_FLOOR_KEY ? "Building Directory HQ" : repo;
+}
+
 export interface RepoSuiteSummary {
   repo: string;
+  displayName: string;
   theme: SuiteVisualTheme;
   agents: FloorAgent[];
   crewCount: number;
@@ -127,7 +139,8 @@ export function getRepoSuiteTheme(repo: string, repoIndex: number): SuiteVisualT
 export function buildRepoDirectorySummaries(
   agents: FloorAgent[],
   gates: ApprovalGate[],
-  tasks: KanbanTask[]
+  tasks: KanbanTask[],
+  floorDisplayNames?: Record<string, string>
 ): RepoSuiteSummary[] {
   const repoOrder: string[] = [];
   agents.forEach((a) => {
@@ -152,6 +165,7 @@ export function buildRepoDirectorySummaries(
 
     return {
       repo,
+      displayName: resolveFloorDisplayName(repo, floorDisplayNames),
       theme: getRepoSuiteTheme(repo, idx),
       agents: repoAgents,
       crewCount: repoAgents.length,

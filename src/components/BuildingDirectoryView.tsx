@@ -88,6 +88,7 @@ interface Props {
   pendingGateCount: number;
   worldId: WorldId;
   isLight: boolean;
+  hqDisplayName?: string;
   onEnterSuite: (repo: string, targetAgentId?: string) => void;
   onSelectAgent: (agentId: string | null) => void;
   onOpenInbox: () => void;
@@ -102,6 +103,7 @@ export function BuildingDirectoryView({
   pendingGateCount,
   worldId,
   isLight,
+  hqDisplayName = "Building Directory HQ",
   onEnterSuite,
   onSelectAgent,
   onOpenInbox,
@@ -116,7 +118,7 @@ export function BuildingDirectoryView({
       <div className="suite-bar">
         <div className="row" style={{ gap: 7 }}>
           <span className="rfs-badge b-beacon">
-            <span className="k">[hq]</span> BUILDING DIRECTORY
+            <span className="k">[hq]</span> {hqDisplayName.toUpperCase()}
           </span>
           <span className="mono mute" style={{ fontSize: 11 }}>
             {suites.length} repo suite{suites.length === 1 ? "" : "s"} · {agents.length} bays · {totalOpenTasks} open task{totalOpenTasks === 1 ? "" : "s"}
@@ -198,7 +200,9 @@ export function BuildingDirectoryView({
               <div className="hq-suite-head">
                 <div className="row" style={{ gap: 6, minWidth: 0 }}>
                   <span className="hq-floor-tag">{suite.theme.floorLabel}</span>
-                  <strong className="hq-repo-name">{suite.repo}</strong>
+                  <strong className="hq-repo-name" title={suite.displayName !== suite.repo ? `${suite.displayName} (${suite.repo})` : suite.repo}>
+                    {suite.displayName}
+                  </strong>
                 </div>
                 <div className="row" style={{ gap: 5 }}>
                   <span className="hq-branch-pill">{suite.primaryBranch}</span>

@@ -79,6 +79,111 @@ export function DestructiveDialog({
   );
 }
 
+export interface RenameFloorRequest {
+  repoKey: string;
+  floorLabel: string;
+  defaultName: string;
+  currentName: string;
+  accent?: string;
+}
+
+export function RenameFloorModal({
+  req,
+  onCancel,
+  onSave
+}: {
+  req: RenameFloorRequest | null;
+  onCancel: () => void;
+  onSave: (repoKey: string, nextName: string) => void;
+}) {
+  const ref = useRef<HTMLDialogElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [draft, setDraft] = useState("");
+
+  useEffect(() => {
+    const dlg = ref.current;
+    if (!dlg) return;
+    if (req) {
+      setDraft(req.currentName);
+      if (!dlg.open) dlg.showModal();
+      window.requestAnimationFrame(() => {
+        inputRef.current?.focus();
+        inputRef.current?.select();
+      });
+    } else if (dlg.open) {
+      dlg.close();
+    }
+  }, [req]);
+
+  const isCustom = Boolean(req && req.currentName.trim() && req.currentName.trim() !== req.defaultName);
+
+  return (
+    <dialog
+      ref={ref}
+      className="rfs-dialog"
+      style={{ width: "min(440px, calc(100vw - 28px))" }}
+      onPointerDown={(e) => dismissOnBackdropPointerDown(e, onCancel)}
+      onCancel={(e) => {
+        e.preventDefault();
+        onCancel();
+      }}
+    >
+      <div className="rfs-dialog-bar" aria-hidden="true" />
+      {req && (
+        <form
+          className="rfs-dialog-body"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onSave(req.repoKey, draft.trim());
+          }}
+        >
+          <div className="row" style={{ justifyContent: "space-between", gap: 8 }}>
+            <h2 className="rfs-dialog-title">RENAME FLOOR</h2>
+            <span className="rfs-badge" style={{ borderColor: req.accent ?? "var(--rfs-beacon)" }}>
+              <span className="k" style={{ color: req.accent ?? "var(--rfs-beacon)" }}>[{req.floorLabel}]</span> {req.defaultName}
+            </span>
+          </div>
+          <label className="mono mute" style={{ fontSize: 11, display: "grid", gap: 5 }}>
+            FLOOR DISPLAY NAME
+            <input
+              ref={inputRef}
+              className="rfs-input"
+              maxLength={42}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder={req.defaultName}
+            />
+          </label>
+          <div className="mono mute" style={{ fontSize: 11 }}>
+            Saved locally — underlying repository and git paths stay unchanged.
+          </div>
+          <div className="rfs-dialog-actions" style={{ justifyContent: "space-between" }}>
+            <div>
+              {isCustom && (
+                <button
+                  type="button"
+                  className="rfs-btn rfs-btn-outline"
+                  onClick={() => onSave(req.repoKey, "")}
+                >
+                  Reset to Default
+                </button>
+              )}
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <button type="button" className="rfs-btn rfs-btn-outline" onClick={onCancel}>
+                Cancel
+              </button>
+              <button type="submit" className="rfs-btn rfs-btn-horizon">
+                Save Name
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+    </dialog>
+  );
+}
+
 /* --------------------------------------------------------------------------
    2. CTRL+K COMMAND PALETTE
    -------------------------------------------------------------------------- */

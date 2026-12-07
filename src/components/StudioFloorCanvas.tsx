@@ -104,6 +104,8 @@ interface Props {
   selectedId: string | null;
   activeRepo?: string | "all";
   suiteTheme?: SuiteVisualTheme;
+  suiteDisplayName?: string;
+  hqDisplayName?: string;
   suiteOpenTasks?: number;
   suiteBranch?: string;
   otherRepoGateCount?: number;
@@ -137,6 +139,8 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     selectedId,
     activeRepo = "all",
     suiteTheme,
+    suiteDisplayName,
+    hqDisplayName = "Building Directory HQ",
     suiteOpenTasks,
     suiteBranch,
     otherRepoGateCount = 0,
@@ -1307,7 +1311,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               <span className="k" style={{ color: suiteTheme?.accent ?? "var(--rfs-beacon)" }}>
                 [{suiteTheme?.floorLabel ?? "suite"}]
               </span>{" "}
-              {activeRepo}
+              {suiteDisplayName ?? activeRepo}
             </span>
             {suiteBranch && (
               <span className="mono mute" style={{ fontSize: 11 }}>
@@ -1342,7 +1346,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
             {onSwitchToHq && (
               <button type="button" className="rfs-btn rfs-btn-outline" style={{ padding: "2px 8px", fontSize: 11 }} onClick={onSwitchToHq}>
                 <UiIcon name="arrow-left" size={12} />
-                <span>Building Directory HQ</span>
+                <span>{hqDisplayName}</span>
               </button>
             )}
           </div>

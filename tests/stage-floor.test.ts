@@ -17,7 +17,13 @@ import {
   isGoHomePathBlocked
 } from "../src/engine/sim-helpers.ts";
 import { drawBullpenDeskHands, drawTallCrewSprite } from "../src/engine/sprites-tall.ts";
-import { buildRepoDirectorySummaries, getRepoSuiteTheme, isPointInElevator } from "../src/engine/suites.ts";
+import {
+  buildRepoDirectorySummaries,
+  getRepoSuiteTheme,
+  HQ_FLOOR_KEY,
+  isPointInElevator,
+  resolveFloorDisplayName
+} from "../src/engine/suites.ts";
 import { drawMiniSuiteCutaway } from "../src/engine/worlds.ts";
 import { openHiveDb } from "../server/hive-mcp/db.mjs";
 import { buildCliRegistrationConfigs, handleMcpMessage, HIVE_MCP_TOOLS } from "../server/hive-mcp/mcp-protocol.mjs";
@@ -1139,6 +1145,16 @@ test("Building Directory groups repo suites with distinct themes, live gates, el
   assert.equal(t4.floorLabel, "F4");
   assert.equal(t5.floorLabel, "F5");
   assert.notEqual(t4.accent, t5.accent);
+
+  // Custom floor display names override UI labels without mutating repo keys
+  const renamedSummaries = buildRepoDirectorySummaries(INITIAL_AGENTS, INITIAL_GATES, INITIAL_TASKS, {
+    "stage-floor": "Core Studio"
+  });
+  assert.equal(renamedSummaries[0].repo, "stage-floor");
+  assert.equal(renamedSummaries[0].displayName, "Core Studio");
+  assert.equal(renamedSummaries[1].displayName, "t3-mcp-hive");
+  assert.equal(resolveFloorDisplayName(HQ_FLOOR_KEY, { [HQ_FLOOR_KEY]: "Main Lobby" }), "Main Lobby");
+  assert.equal(resolveFloorDisplayName(HQ_FLOOR_KEY, {}), "Building Directory HQ");
 
   // Elevator Bay hitbox accurately targets bottom-right brushed-steel doors/mat
   assert.equal(isPointInElevator(398, 244), true, "Center of elevator landing mat must hit Elevator Bay");
