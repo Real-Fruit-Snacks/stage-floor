@@ -15,6 +15,7 @@ import {
   DIRECTOR_T3_JSON,
   resolveProviderForTier
 } from "../engine/director-brain";
+import { getRepoSuiteTheme } from "../engine/suites";
 import { UiIcon } from "./NavIcon";
 import { RfsSelect } from "./RfsSelect";
 
@@ -23,15 +24,20 @@ import { RfsSelect } from "./RfsSelect";
    -------------------------------------------------------------------------- */
 export function ApprovalInboxView({
   gates,
-  onResolve
+  agents,
+  onResolve,
+  onJumpToFloor
 }: {
   gates: ApprovalGate[];
+  agents: FloorAgent[];
   onResolve: (id: string, decision: "approved" | "denied", always?: boolean) => void;
+  onJumpToFloor?: (repo: string, agentId: string) => void;
 }) {
   const [filter, setFilter] = useState<"pending" | "resolved" | "all">("pending");
   const visible = gates.filter((g) =>
     filter === "all" ? true : filter === "pending" ? g.status === "pending" : g.status !== "pending"
   );
+  const repos = [...new Set(agents.map((a) => a.repo))];
 
   return (
     <div className="page-wrap">
@@ -58,51 +64,67 @@ export function ApprovalInboxView({
           </div>
         </div>
       ) : (
-        visible.map((g) => (
-          <div
-            key={g.id}
-            className="rfs-card"
-            style={{
-              borderLeft: `3px solid ${g.status === "pending" ? "var(--rfs-warn)" : g.status === "approved" ? "var(--rfs-ok)" : "var(--rfs-fail)"}`,
-              opacity: g.status === "pending" ? 1 : 0.72
-            }}
-          >
-            <div className="rfs-card-body" style={{ display: "grid", gap: 9 }}>
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <div className="row">
-                  <span className={`rfs-badge ${g.status === "pending" ? "b-warn" : g.status === "approved" ? "b-ok" : "b-fail"}`}>
-                    <span className="k">{g.status === "pending" ? "[!]" : g.status === "approved" ? "[ok]" : "[x]"}</span> {g.agentName}
+        visible.map((g) => {
+          const agent = agents.find((a) => a.id === g.agentId);
+          const repo = agent?.repo;
+          const theme = repo ? getRepoSuiteTheme(repo, Math.max(0, repos.indexOf(repo))) : null;
+          return (
+            <div
+              key={g.id}
+              className="rfs-card"
+              style={{
+                borderLeft: `3px solid ${g.status === "pending" ? "var(--rfs-warn)" : g.status === "approved" ? "var(--rfs-ok)" : "var(--rfs-fail)"}`,
+                opacity: g.status === "pending" ? 1 : 0.72
+              }}
+            >
+              <div className="rfs-card-body" style={{ display: "grid", gap: 9 }}>
+                <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+                  <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+                    {theme && repo && (
+                      <button
+                        type="button"
+                        className="rfs-badge"
+                        style={{ borderColor: theme.accent, cursor: onJumpToFloor ? "pointer" : "default" }}
+                        title={onJumpToFloor ? `Jump to ${g.agentName} on ${theme.floorLabel} · ${repo}` : `${theme.floorLabel} · ${repo}`}
+                        onClick={() => onJumpToFloor?.(repo, g.agentId)}
+                      >
+                        <span className="k" style={{ color: theme.accent }}>[{theme.floorLabel}]</span> {repo}
+                      </button>
+                    )}
+                    <span className={`rfs-badge ${g.status === "pending" ? "b-warn" : g.status === "approved" ? "b-ok" : "b-fail"}`}>
+                      <span className="k">{g.status === "pending" ? "[!]" : g.status === "approved" ? "[ok]" : "[x]"}</span> {g.agentName}
+                    </span>
+                    <span className="mono mute">{g.worktree} · {g.age}</span>
+                  </div>
+                  <span className="rfs-badge b-steel">
+                    <span className="k">[scope]</span> {g.scope}
                   </span>
-                  <span className="mono mute">{g.worktree} · {g.age}</span>
                 </div>
-                <span className="rfs-badge b-steel">
-                  <span className="k">[scope]</span> {g.scope}
-                </span>
+                <strong>{g.title}</strong>
+                <div className="mono t-beacon" style={{ padding: "7px 9px", background: "var(--rfs-code-bg)", border: "1px solid var(--rfs-line)", borderRadius: 4 }}>
+                  {g.command}
+                </div>
+                {g.status === "pending" ? (
+                  <div className="row">
+                    <button className="rfs-btn rfs-btn-steel" type="button" onClick={() => onResolve(g.id, "approved", false)}>
+                      Approve Once
+                    </button>
+                    <button className="rfs-btn" type="button" onClick={() => onResolve(g.id, "approved", true)}>
+                      Always Allow in Thread
+                    </button>
+                    <button className="rfs-btn rfs-btn-outline" type="button" onClick={() => onResolve(g.id, "denied")}>
+                      Deny
+                    </button>
+                  </div>
+                ) : (
+                  <div className="mono mute" style={{ fontSize: 11 }}>
+                    resolved as {g.status}
+                  </div>
+                )}
               </div>
-              <strong>{g.title}</strong>
-              <div className="mono t-beacon" style={{ padding: "7px 9px", background: "var(--rfs-code-bg)", border: "1px solid var(--rfs-line)", borderRadius: 4 }}>
-                {g.command}
-              </div>
-              {g.status === "pending" ? (
-                <div className="row">
-                  <button className="rfs-btn rfs-btn-steel" type="button" onClick={() => onResolve(g.id, "approved", false)}>
-                    Approve Once
-                  </button>
-                  <button className="rfs-btn" type="button" onClick={() => onResolve(g.id, "approved", true)}>
-                    Always Allow in Thread
-                  </button>
-                  <button className="rfs-btn rfs-btn-outline" type="button" onClick={() => onResolve(g.id, "denied")}>
-                    Deny
-                  </button>
-                </div>
-              ) : (
-                <div className="mono mute" style={{ fontSize: 11 }}>
-                  resolved as {g.status}
-                </div>
-              )}
             </div>
-          </div>
-        ))
+          );
+        })
       )}
     </div>
   );
@@ -458,6 +480,9 @@ export function TasksKanbanView({
               </div>
               {list.map((t) => {
                 const owner = t.agentId ? agents.find((a) => a.id === t.agentId) : undefined;
+                const taskRepo = t.repo ?? owner?.repo;
+                const allRepos = [...new Set(agents.map((a) => a.repo))];
+                const repoTheme = taskRepo ? getRepoSuiteTheme(taskRepo, Math.max(0, allRepos.indexOf(taskRepo))) : null;
                 const isEditing = editingId === t.id;
                 return (
                   <div
@@ -472,8 +497,8 @@ export function TasksKanbanView({
                       opacity: t.archived ? 0.62 : 1
                     }}
                   >
-                    <div className="row" style={{ justifyContent: "space-between", gap: 4 }}>
-                      <div className="row" style={{ gap: 5 }}>
+                    <div className="row" style={{ justifyContent: "space-between", gap: 4, flexWrap: "wrap" }}>
+                      <div className="row" style={{ gap: 5, flexWrap: "wrap" }}>
                         <button
                           type="button"
                           className={`rfs-badge ${prioBadge(t.priority)}`}
@@ -483,8 +508,12 @@ export function TasksKanbanView({
                         >
                           <span className="k">[{t.priority ?? "p1"}]</span>
                         </button>
+                        {repoTheme && taskRepo && (
+                          <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: repoTheme.accent }}>
+                            <span className="k" style={{ color: repoTheme.accent }}>[{repoTheme.floorLabel}]</span> {taskRepo}
+                          </span>
+                        )}
                         <span className="mono mute" style={{ fontSize: 10 }}>{t.id}</span>
-                        {t.repo && <span className="mono mute" style={{ fontSize: 10 }}>· {t.repo}</span>}
                       </div>
                       <div className="row" style={{ gap: 4 }}>
                         {owner ? (

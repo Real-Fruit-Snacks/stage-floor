@@ -68,7 +68,7 @@ import {
   savePersistedWorkspace
 } from "./engine/persistence";
 import { resolveGlobalShortcut } from "./engine/shortcuts";
-import { buildRepoDirectorySummaries } from "./engine/suites";
+import { buildRepoDirectorySummaries, getRepoSuiteTheme } from "./engine/suites";
 import { BuildingDirectoryView } from "./components/BuildingDirectoryView";
 import { StudioFloorCanvas, type StudioFloorHandle } from "./components/StudioFloorCanvas";
 import { AgentPortrait } from "./components/AgentPortrait";
@@ -1569,7 +1569,16 @@ export default function App() {
               )}
 
               {page === "inbox" && (
-                <ApprovalInboxView gates={gates} onResolve={(id, d, always) => void handleResolveGate(id, d, always)} />
+                <ApprovalInboxView
+                  gates={gates}
+                  agents={agents}
+                  onResolve={(id, d, always) => void handleResolveGate(id, d, always)}
+                  onJumpToFloor={(repo, agentId) => {
+                    setLayout("studio");
+                    setPage("floor");
+                    enterRepoSuite(repo, agentId);
+                  }}
+                />
               )}
 
               {page === "routing" && (
@@ -2022,24 +2031,36 @@ export default function App() {
                 })()}
                 {splitTab === "inbox" && (
                   <div style={{ display: "grid", gap: 8, whiteSpace: "normal" }}>
-                    {gates.map((g) => (
-                      <div key={g.id} style={{ padding: "8px 10px", background: "var(--rfs-surface)", border: "1px solid var(--rfs-line)", borderLeft: `3px solid ${g.status === "pending" ? "var(--rfs-warn)" : g.status === "approved" ? "var(--rfs-ok)" : "var(--rfs-fail)"}`, borderRadius: 4, display: "grid", gap: 6 }}>
-                        <div className="row" style={{ justifyContent: "space-between" }}>
-                          <strong>{g.agentName}</strong>
-                          <span className={g.status === "pending" ? "t-warn" : g.status === "approved" ? "t-ok" : "t-fail"}>[{g.status}]</span>
-                        </div>
-                        <div style={{ fontSize: 12 }}>{g.title}</div>
-                        <div className="mute" style={{ fontSize: 10 }}>Scope: {g.scope}</div>
-                        <div className="mono" style={{ wordBreak: "break-word" }}>$ {g.command}</div>
-                        {g.status === "pending" && (
-                          <div className="row">
-                            <button className="rfs-btn rfs-btn-steel" type="button" style={{ padding: "3px 8px", fontSize: 11 }} onClick={() => void handleResolveGate(g.id, "approved", false)}>Approve</button>
-                            <button className="rfs-btn" type="button" style={{ padding: "3px 8px", fontSize: 11 }} onClick={() => void handleResolveGate(g.id, "approved", true)}>Always</button>
-                            <button className="rfs-btn rfs-btn-fault" type="button" style={{ padding: "3px 8px", fontSize: 11 }} onClick={() => void handleResolveGate(g.id, "denied", false)}>Deny</button>
+                    {gates.map((g) => {
+                      const gateAgent = agents.find((a) => a.id === g.agentId);
+                      const gateRepo = gateAgent?.repo;
+                      const gateTheme = gateRepo ? getRepoSuiteTheme(gateRepo, Math.max(0, repos.indexOf(gateRepo))) : null;
+                      return (
+                        <div key={g.id} style={{ padding: "8px 10px", background: "var(--rfs-surface)", border: "1px solid var(--rfs-line)", borderLeft: `3px solid ${g.status === "pending" ? "var(--rfs-warn)" : g.status === "approved" ? "var(--rfs-ok)" : "var(--rfs-fail)"}`, borderRadius: 4, display: "grid", gap: 6 }}>
+                          <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 4 }}>
+                            <div className="row" style={{ gap: 5, flexWrap: "wrap" }}>
+                              {gateTheme && gateRepo && (
+                                <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: gateTheme.accent }}>
+                                  <span className="k" style={{ color: gateTheme.accent }}>[{gateTheme.floorLabel}]</span> {gateRepo}
+                                </span>
+                              )}
+                              <strong>{g.agentName}</strong>
+                            </div>
+                            <span className={g.status === "pending" ? "t-warn" : g.status === "approved" ? "t-ok" : "t-fail"}>[{g.status}]</span>
                           </div>
-                        )}
-                      </div>
-                    ))}
+                          <div style={{ fontSize: 12 }}>{g.title}</div>
+                          <div className="mute" style={{ fontSize: 10 }}>Worktree: {g.worktree} · Scope: {g.scope}</div>
+                          <div className="mono" style={{ wordBreak: "break-word" }}>$ {g.command}</div>
+                          {g.status === "pending" && (
+                            <div className="row">
+                              <button className="rfs-btn rfs-btn-steel" type="button" style={{ padding: "3px 8px", fontSize: 11 }} onClick={() => void handleResolveGate(g.id, "approved", false)}>Approve</button>
+                              <button className="rfs-btn" type="button" style={{ padding: "3px 8px", fontSize: 11 }} onClick={() => void handleResolveGate(g.id, "approved", true)}>Always</button>
+                              <button className="rfs-btn rfs-btn-fault" type="button" style={{ padding: "3px 8px", fontSize: 11 }} onClick={() => void handleResolveGate(g.id, "denied", false)}>Deny</button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
