@@ -378,7 +378,7 @@ export function DiffViewer({
   const totalDel = files.reduce((s, f) => s + f.deletions, 0);
   const canDropWorktree = isLiveConnected
     ? Boolean(agent.hasIsolatedWorktree)
-    : agent.worktree !== "main (ro)" && agent.worktree !== "main";
+    : !agent.worktree.startsWith("main");
   const suiteTheme = getRepoSuiteTheme(agent.repo, repoIndex);
 
   return (

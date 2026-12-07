@@ -27,7 +27,7 @@ export const INITIAL_AGENTS: FloorAgent[] = [
     providerId: "claude",
     cli: "claude-code",
     model: "Opus 4.6",
-    worktree: "main (ro)",
+    worktree: "main · read-only",
     permissionMode: "full-access",
     ctxPct: 24,
     uptime: "42m",
