@@ -567,7 +567,7 @@ export function NewAgentModal({
           </span>
         </div>
 
-        <div className="two-col" style={{ gap: 12 }}>
+        <div className={isLiveConnected ? "" : "two-col"} style={{ display: "grid", gap: 12 }}>
           <div style={{ display: "grid", gap: 9 }}>
             <label className="mono mute" style={{ fontSize: 11 }}>
               THREAD / AGENT NAME
@@ -640,7 +640,7 @@ export function NewAgentModal({
                 }}
               />
             </div>
-            <div className="two-col" style={{ gap: 8 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 0.85fr) minmax(0, 1.15fr)", gap: 8 }}>
               <div style={{ display: "grid", gap: 4 }}>
                 <label htmlFor="new-agent-thinking" className="mono mute" style={{ fontSize: 11 }}>
                   THINKING
@@ -684,52 +684,54 @@ export function NewAgentModal({
             </label>
           </div>
 
-          <div style={{ display: "grid", gap: 10, alignContent: "start" }}>
-            <div style={{ display: "grid", placeItems: "center", padding: 12, background: "var(--rfs-code-bg)", border: "1px solid var(--rfs-line)", borderRadius: 6 }}>
-              <AgentPortrait appearance={appearance} size={96} isLight={isLight} />
+          {!isLiveConnected && (
+            <div style={{ display: "grid", gap: 10, alignContent: "start" }}>
+              <div style={{ display: "grid", placeItems: "center", padding: 12, background: "var(--rfs-code-bg)", border: "1px solid var(--rfs-line)", borderRadius: 6 }}>
+                <AgentPortrait appearance={appearance} size={96} isLight={isLight} />
+              </div>
+              <div className="row">
+                {HAIRS.map((h) => (
+                  <button
+                    key={h.style}
+                    type="button"
+                    className={`rfs-btn ${appearance.hairStyle === h.style ? "rfs-btn-steel" : ""}`}
+                    style={{ padding: "3px 7px", fontSize: 11 }}
+                    onClick={() => setAppearance({ ...appearance, hairStyle: h.style })}
+                  >
+                    {h.label}
+                  </button>
+                ))}
+              </div>
+              <div className="row">
+                {SHIRT_SWATCHES.map((sw) => (
+                  <button
+                    key={sw.base}
+                    type="button"
+                    aria-label={`Jacket ${sw.base}`}
+                    onClick={() => setAppearance({ ...appearance, shirt: sw.base, shirtHi: sw.hi, shirtSh: sw.sh })}
+                    style={{
+                      width: 24,
+                      height: 24,
+                      borderRadius: 4,
+                      background: sw.base,
+                      border: appearance.shirt === sw.base ? "2px solid var(--rfs-beacon)" : "1px solid var(--rfs-line-strong)",
+                      cursor: "pointer"
+                    }}
+                  />
+                ))}
+              </div>
+              <div className="row">
+                <label className="row" style={{ cursor: "pointer", fontSize: 12 }}>
+                  <input type="checkbox" className="rfs-switch" checked={appearance.glasses} onChange={(e) => setAppearance({ ...appearance, glasses: e.target.checked })} />
+                  Glasses
+                </label>
+                <label className="row" style={{ cursor: "pointer", fontSize: 12 }}>
+                  <input type="checkbox" className="rfs-switch" checked={appearance.headset} onChange={(e) => setAppearance({ ...appearance, headset: e.target.checked })} />
+                  Headset
+                </label>
+              </div>
             </div>
-            <div className="row">
-              {HAIRS.map((h) => (
-                <button
-                  key={h.style}
-                  type="button"
-                  className={`rfs-btn ${appearance.hairStyle === h.style ? "rfs-btn-steel" : ""}`}
-                  style={{ padding: "3px 7px", fontSize: 11 }}
-                  onClick={() => setAppearance({ ...appearance, hairStyle: h.style })}
-                >
-                  {h.label}
-                </button>
-              ))}
-            </div>
-            <div className="row">
-              {SHIRT_SWATCHES.map((sw) => (
-                <button
-                  key={sw.base}
-                  type="button"
-                  aria-label={`Jacket ${sw.base}`}
-                  onClick={() => setAppearance({ ...appearance, shirt: sw.base, shirtHi: sw.hi, shirtSh: sw.sh })}
-                  style={{
-                    width: 24,
-                    height: 24,
-                    borderRadius: 4,
-                    background: sw.base,
-                    border: appearance.shirt === sw.base ? "2px solid var(--rfs-beacon)" : "1px solid var(--rfs-line-strong)",
-                    cursor: "pointer"
-                  }}
-                />
-              ))}
-            </div>
-            <div className="row">
-              <label className="row" style={{ cursor: "pointer", fontSize: 12 }}>
-                <input type="checkbox" className="rfs-switch" checked={appearance.glasses} onChange={(e) => setAppearance({ ...appearance, glasses: e.target.checked })} />
-                Glasses
-              </label>
-              <label className="row" style={{ cursor: "pointer", fontSize: 12 }}>
-                <input type="checkbox" className="rfs-switch" checked={appearance.headset} onChange={(e) => setAppearance({ ...appearance, headset: e.target.checked })} />
-                Headset
-              </label>
-            </div>
-          </div>
+          )}
         </div>
 
         <div className="rfs-dialog-actions">

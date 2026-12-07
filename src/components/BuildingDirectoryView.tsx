@@ -187,7 +187,7 @@ export function BuildingDirectoryView({
             <article
               key={suite.repo}
               className={`hq-suite-card ${hasGates ? "has-gate" : ""}`}
-              style={{ ["--suite-accent" as string]: suite.theme.accent }}
+              style={{ ["--suite-accent" as string]: suite.theme.inkVar }}
               onClick={() => onEnterSuite(suite.repo)}
               onContextMenu={(e) => {
                 if (!onContextSuite) return;

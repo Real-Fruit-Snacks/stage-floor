@@ -1824,9 +1824,11 @@ export function drawConferenceRoomSuite(
     ctx.fillStyle = "#1E222E"; ctx.fillRect(194, 59, 12, 8); ctx.fillStyle = "#74B8E8"; ctx.fillRect(196, 60, 8, 4);
   }
   ctx.fillStyle = "#1B1E28"; ctx.fillRect(228, 62, 8, 6); ctx.fillStyle = "#3DDC97"; ctx.fillRect(231, 64, 2, 2);
-  ctx.fillStyle = "#B84A20"; ctx.fillRect(256, 63, 6, 4);
-  ctx.fillStyle = "#29845E"; ctx.fillRect(255, 60, 8, 3);
-  ctx.fillStyle = "#63CF9E"; ctx.fillRect(257, 59, 4, 2);
+  // Shift centerpiece plant left when wr-n4 is occupied so its laptop (x=255..265, y=56..62) never overlaps the plant
+  const plantX = occupants?.has("wr-n4") ? 243 : 256;
+  ctx.fillStyle = "#B84A20"; ctx.fillRect(plantX, 63, 6, 4);
+  ctx.fillStyle = "#29845E"; ctx.fillRect(plantX - 1, 60, 8, 3);
+  ctx.fillStyle = "#63CF9E"; ctx.fillRect(plantX + 1, 59, 4, 2);
 
   // 3. Open glowing War-Room laptops on table in front of each occupied seat
   if (occupants) {

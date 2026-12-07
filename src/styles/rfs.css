@@ -25,7 +25,14 @@
   --rfs-line-strong: #393946;
   --rfs-text: #F2F3F7;
   --rfs-mute: #9B9DA8;
-  --rfs-subtle: #6A6C78;
+  --rfs-subtle: #828594;
+
+  /* Repo Suite High-Contrast Ink Poles (Dark) */
+  --rfs-suite-0: #F06E2B;
+  --rfs-suite-1: #3DDC97;
+  --rfs-suite-2: #74B8E8;
+  --rfs-suite-3: #FFC247;
+  --rfs-suite-4: #FF6B7A;
 
   /* Chromatic Poles */
   --rfs-steel: #1F547A;
@@ -76,6 +83,13 @@ html[data-rfs-theme="light"] {
   --rfs-text: #121417;
   --rfs-mute: #434C59;
   --rfs-subtle: #5D6777;
+
+  /* Repo Suite High-Contrast Ink Poles (LX 512 Light, all >= 5.8:1 on #FFF & #F2F5F9) */
+  --rfs-suite-0: #9A3708;
+  --rfs-suite-1: #0B6B44;
+  --rfs-suite-2: #155787;
+  --rfs-suite-3: #855300;
+  --rfs-suite-4: #A61D33;
 
   --rfs-steel-ink: #164669;
   --rfs-steel-wash: rgba(31, 84, 122, 0.12);
@@ -229,9 +243,31 @@ html, body, #root {
 .rfs-btn:hover { background: var(--rfs-surface-2); border-color: var(--rfs-steel-ink); }
 .rfs-btn:active { transform: translateY(1px); }
 .rfs-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.rfs-btn:focus-visible, .rfs-seg-btn:focus-visible, .rfs-nav-btn:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+.rfs-btn:focus-visible,
+.rfs-seg-btn:focus-visible,
+.rfs-nav-btn:focus-visible,
+.rfs-select-trigger:focus-visible,
+.roster-row:focus-visible,
+.repo-suite-btn:focus-visible,
+.mobile-nav button:focus-visible,
+.hq-avatar-btn:focus-visible,
+.strip-card:focus-visible,
+.cc-tab:focus-visible,
+.rfs-ctx-item:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
   outline: 2px solid var(--rfs-beacon);
   outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 .rfs-btn-horizon { background: var(--rfs-horizon-btn); border-color: rgba(255,255,255,0.18); color: #FFFFFF; }
 .rfs-btn-horizon:hover { filter: brightness(1.08); background: var(--rfs-horizon-btn); }

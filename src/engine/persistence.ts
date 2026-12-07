@@ -59,6 +59,19 @@ function getStorage(override?: StorageLike | null): StorageLike | null {
   return null;
 }
 
+function isPlainObj(v: unknown): v is Record<string, unknown> {
+  return Boolean(v && typeof v === "object" && !Array.isArray(v));
+}
+
+function sanitizeStringRecord(raw: unknown): Record<string, string> {
+  if (!isPlainObj(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === "string") out[k] = v;
+  }
+  return out;
+}
+
 export function loadPersistedWorkspace(storage?: StorageLike | null): PersistedWorkspace | null {
   const s = getStorage(storage);
   if (!s) return null;
@@ -66,37 +79,106 @@ export function loadPersistedWorkspace(storage?: StorageLike | null): PersistedW
     const raw = s.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PersistedWorkspace>;
-    if (parsed.version !== 1) return null;
+    if (!isPlainObj(parsed) || parsed.version !== 1) return null;
+
+    const validTasks = Array.isArray(parsed.tasks)
+      ? parsed.tasks
+          .filter(
+            (t): t is KanbanTask =>
+              isPlainObj(t) &&
+              typeof t.id === "string" &&
+              typeof t.title === "string" &&
+              typeof t.col === "number" &&
+              Number.isFinite(t.col)
+          )
+          .map((t) => ({
+            ...t,
+            col: Math.max(0, Math.min(2, Math.trunc(t.col))) as 0 | 1 | 2
+          }))
+      : undefined;
+
+    const validFacts = Array.isArray(parsed.facts)
+      ? parsed.facts.filter(
+          (f): f is BlackboardFact =>
+            isPlainObj(f) && typeof f.id === "string" && typeof f.text === "string" && typeof f.author === "string"
+        )
+      : undefined;
+
+    const validProviders = Array.isArray(parsed.providers)
+      ? parsed.providers.filter(
+          (p): p is ProviderQuota =>
+            isPlainObj(p) && typeof p.id === "string" && typeof p.name === "string" && typeof p.usedPct === "number"
+        )
+      : undefined;
+
+    const validTiers = Array.isArray(parsed.tiers)
+      ? parsed.tiers.filter(
+          (t): t is RoleTier =>
+            isPlainObj(t) && typeof t.id === "string" && typeof t.name === "string" && typeof t.primary === "string"
+        )
+      : undefined;
+
+    const validMcps = Array.isArray(parsed.mcps)
+      ? parsed.mcps.filter((m): m is McpServerItem => isPlainObj(m) && typeof m.id === "string" && typeof m.name === "string")
+      : undefined;
+
+    const validAutos = Array.isArray(parsed.automations)
+      ? parsed.automations.filter(
+          (a): a is AutomationItem => isPlainObj(a) && typeof a.id === "string" && typeof a.name === "string"
+        )
+      : undefined;
+
+    const validAgents = Array.isArray(parsed.spawnedAgents)
+      ? parsed.spawnedAgents.filter(
+          (a): a is FloorAgent =>
+            isPlainObj(a) &&
+            typeof a.id === "string" &&
+            typeof a.name === "string" &&
+            typeof a.repo === "string" &&
+            isPlainObj(a.appearance)
+        )
+      : undefined;
+
+    const rawSettings = isPlainObj(parsed.settings) ? (parsed.settings as Partial<StudioSettings>) : undefined;
+    const validProfiles =
+      rawSettings && Array.isArray(rawSettings.serverProfiles)
+        ? rawSettings.serverProfiles.filter(
+            (p): p is ServerProfile =>
+              isPlainObj(p) && typeof p.id === "string" && typeof p.label === "string" && typeof p.url === "string"
+          )
+        : [];
+
+    const projectRules = isPlainObj(parsed.projectRules) ? sanitizeStringRecord(parsed.projectRules) : undefined;
+
     return {
       version: 1,
-      tasks: Array.isArray(parsed.tasks) ? parsed.tasks : undefined,
-      facts: Array.isArray(parsed.facts) ? parsed.facts : undefined,
-      providers: Array.isArray(parsed.providers) ? parsed.providers : undefined,
-      tiers: Array.isArray(parsed.tiers) ? parsed.tiers : undefined,
-      mcps: Array.isArray(parsed.mcps) ? parsed.mcps : undefined,
-      automations: Array.isArray(parsed.automations) ? parsed.automations : undefined,
-      spawnedAgents: Array.isArray(parsed.spawnedAgents) ? parsed.spawnedAgents : undefined,
-      settings: parsed.settings
+      tasks: validTasks,
+      facts: validFacts,
+      projectRules,
+      providers: validProviders,
+      tiers: validTiers,
+      mcps: validMcps,
+      automations: validAutos,
+      spawnedAgents: validAgents,
+      settings: rawSettings
         ? {
             ...DEFAULT_SETTINGS,
-            ...parsed.settings,
+            ...rawSettings,
+            // Coerce string fields defensively so hostile/corrupt persisted shapes never crash render
+            lastConnectedUrl: typeof rawSettings.lastConnectedUrl === "string" ? rawSettings.lastConnectedUrl : undefined,
+            hiveUrl: typeof rawSettings.hiveUrl === "string" ? rawSettings.hiveUrl : undefined,
             // Migrate legacy untouched v1 workspaces from "supervised" to hands-off "full-access" once
             defaultPermissionMode:
-              !parsed.settings.supervisionDefaultV2 && parsed.settings.defaultPermissionMode === "supervised"
+              !rawSettings.supervisionDefaultV2 && rawSettings.defaultPermissionMode === "supervised"
                 ? "full-access"
-                : (parsed.settings.defaultPermissionMode ?? DEFAULT_SETTINGS.defaultPermissionMode),
+                : (rawSettings.defaultPermissionMode ?? DEFAULT_SETTINGS.defaultPermissionMode),
             supervisionDefaultV2: true,
             repoDefaultProviders: {
               ...DEFAULT_SETTINGS.repoDefaultProviders,
-              ...(parsed.settings.repoDefaultProviders ?? {})
+              ...sanitizeStringRecord(rawSettings.repoDefaultProviders)
             },
-            floorDisplayNames: {
-              ...(parsed.settings.floorDisplayNames ?? {})
-            },
-            serverProfiles:
-              Array.isArray(parsed.settings.serverProfiles) && parsed.settings.serverProfiles.length > 0
-                ? parsed.settings.serverProfiles
-                : DEFAULT_SERVER_PROFILES
+            floorDisplayNames: sanitizeStringRecord(rawSettings.floorDisplayNames),
+            serverProfiles: validProfiles.length > 0 ? validProfiles : DEFAULT_SERVER_PROFILES
           }
         : undefined
     };

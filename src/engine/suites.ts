@@ -6,6 +6,7 @@ export interface SuiteVisualTheme {
   floorNum: number;
   floorLabel: string;
   accent: string;
+  inkVar: string;
   rugADark: string;
   rugBDark: string;
   rugALight: string;
@@ -119,13 +120,15 @@ export function isPointInElevator(vx: number, vy: number): boolean {
 /** Deterministic suite theme for any repository name and 0-based repo index (F2, F3, ...). */
 export function getRepoSuiteTheme(repo: string, repoIndex: number): SuiteVisualTheme {
   const safeIdx = Math.max(0, repoIndex);
-  const spec = SUITE_PALETTES[safeIdx % SUITE_PALETTES.length];
+  const paletteIdx = safeIdx % SUITE_PALETTES.length;
+  const spec = SUITE_PALETTES[paletteIdx];
   const floorNum = safeIdx + 2;
   return {
     repo,
     floorNum,
     floorLabel: `F${floorNum}`,
     accent: spec.accent,
+    inkVar: `var(--rfs-suite-${paletteIdx})`,
     rugADark: spec.rugADark,
     rugBDark: spec.rugBDark,
     rugALight: spec.rugALight,
@@ -263,7 +266,7 @@ export function computeFloorWingLayout(
     const gatedCount = slice.filter((a) => a.state === "alert" || gatedIds.has(a.id)).length;
     wings.push({
       index: w,
-      label: `Wing ${String.fromCharCode(65 + w)}`,
+      label: w < 26 ? `Wing ${String.fromCharCode(65 + w)}` : `Wing ${w + 1}`,
       count: slice.length,
       bullpenCount,
       warRoomCount,
@@ -319,9 +322,30 @@ export function computeFloorWingLayout(
     };
   });
 
-  // Assign War-Room overflow agents (slots 7..12) to the 6 Conference War-Room seats
+  // Assign War-Room overflow agents (slots 7..12), preserving existing War-Room seat affinity to minimize seat churn
+  const assignedWarByAgent = new Map<string, (typeof WAR_ROOM_SEATS)[number]>();
+  const claimedWarIds = new Set<string>();
+  const unseatedWar: FloorAgent[] = [];
+
+  for (const a of warRoomSlice) {
+    const preferred = WAR_ROOM_SEATS.find((w) => w.id === a.deskId && !claimedWarIds.has(w.id));
+    if (preferred) {
+      assignedWarByAgent.set(a.id, preferred);
+      claimedWarIds.add(preferred.id);
+    } else {
+      unseatedWar.push(a);
+    }
+  }
+  for (const a of unseatedWar) {
+    const free = WAR_ROOM_SEATS.find((w) => !claimedWarIds.has(w.id));
+    if (free) {
+      assignedWarByAgent.set(a.id, free);
+      claimedWarIds.add(free.id);
+    }
+  }
+
   const seatedWarRoom: FloorAgent[] = warRoomSlice.map((a, idx) => {
-    const seat = WAR_ROOM_SEATS[idx % WAR_ROOM_SEATS.length];
+    const seat = assignedWarByAgent.get(a.id) ?? WAR_ROOM_SEATS[idx % WAR_ROOM_SEATS.length];
     return {
       ...a,
       seatType: "war-room",

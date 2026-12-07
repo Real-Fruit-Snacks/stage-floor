@@ -85,11 +85,11 @@ export function ApprovalInboxView({
                       <button
                         type="button"
                         className="rfs-badge"
-                        style={{ borderColor: theme.accent, cursor: onJumpToFloor ? "pointer" : "default" }}
+                        style={{ borderColor: theme.inkVar, cursor: onJumpToFloor ? "pointer" : "default" }}
                         title={onJumpToFloor ? `Jump to ${g.agentName} on ${theme.floorLabel} · ${repo}` : `${theme.floorLabel} · ${repo}`}
                         onClick={() => onJumpToFloor?.(repo, g.agentId)}
                       >
-                        <span className="k" style={{ color: theme.accent }}>[{theme.floorLabel}]</span> {repo}
+                        <span className="k" style={{ color: theme.inkVar }}>[{theme.floorLabel}]</span> {repo}
                       </button>
                     )}
                     <span className={`rfs-badge ${g.status === "pending" ? "b-warn" : g.status === "approved" ? "b-ok" : "b-fail"}`}>
@@ -467,8 +467,8 @@ export function DirectorRoutingView({
                 >
                   <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
                     <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-                      <span className="rfs-badge" style={{ borderColor: theme.accent }}>
-                        <span className="k" style={{ color: theme.accent }}>[{theme.floorLabel}]</span> {a.repo}
+                      <span className="rfs-badge" style={{ borderColor: theme.inkVar }}>
+                        <span className="k" style={{ color: theme.inkVar }}>[{theme.floorLabel}]</span> {a.repo}
                       </span>
                       <strong>{a.name}</strong>
                       <span className="rfs-badge">
@@ -647,12 +647,12 @@ export function TasksKanbanView({
                   style={{
                     padding: "3px 8px",
                     fontSize: 11,
-                    borderColor: isActive ? theme.accent : undefined
+                    borderColor: isActive ? theme.inkVar : undefined
                   }}
                   aria-pressed={isActive}
                   onClick={() => onSelectRepoScope(repo)}
                 >
-                  <span className="mono" style={{ color: isActive ? "#FFFFFF" : theme.accent }}>[{theme.floorLabel}]</span>
+                  <span className="mono" style={{ color: isActive ? "#FFFFFF" : theme.inkVar }}>[{theme.floorLabel}]</span>
                   <span>{repo} ({count})</span>
                 </button>
               );
@@ -827,8 +827,8 @@ export function TasksKanbanView({
                             <span className="k">[{t.priority ?? "p1"}]</span>
                           </button>
                           {repoTheme && taskRepo && (
-                            <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: repoTheme.accent }}>
-                              <span className="k" style={{ color: repoTheme.accent }}>[{repoTheme.floorLabel}]</span> {taskRepo}
+                            <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: repoTheme.inkVar }}>
+                              <span className="k" style={{ color: repoTheme.inkVar }}>[{repoTheme.floorLabel}]</span> {taskRepo}
                             </span>
                           )}
                         </div>
@@ -903,6 +903,17 @@ export function TasksKanbanView({
                           )}
                         </div>
                         <div className="row" style={{ gap: 4 }}>
+                          {c.col > 0 && (
+                            <button
+                              className="rfs-btn rfs-btn-outline"
+                              type="button"
+                              style={{ padding: "2px 6px", fontSize: 10 }}
+                              aria-label={`Move ${t.id} back`}
+                              onClick={() => onMoveTaskToCol(t.id, (c.col - 1) as 0 | 1)}
+                            >
+                              <UiIcon name="arrow-left" size={10} />
+                            </button>
+                          )}
                           {c.col === 0 && (
                             <button className="rfs-btn rfs-btn-steel" type="button" style={{ padding: "2px 7px", fontSize: 11 }} onClick={() => onDirectorAssignTask(t)}>
                               Director Assign
@@ -924,17 +935,24 @@ export function TasksKanbanView({
                               {t.archived ? "Restore" : "Archive"}
                             </button>
                           )}
-                          {!onContextTask && (
-                            <button
-                              className="rfs-btn rfs-btn-outline"
-                              type="button"
-                              style={{ padding: "3px 5px", fontSize: 10 }}
-                              aria-label={`Delete ${t.id}`}
-                              onClick={() => onDeleteTask(t.id)}
-                            >
-                              <UiIcon name="close" size={11} />
-                            </button>
-                          )}
+                          <button
+                            className="rfs-btn rfs-btn-outline"
+                            type="button"
+                            style={{ padding: "2px 6px", fontSize: 10 }}
+                            aria-label={`Edit ${t.id}`}
+                            onClick={startEdit}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            className="rfs-btn rfs-btn-outline"
+                            type="button"
+                            style={{ padding: "3px 5px", fontSize: 10 }}
+                            aria-label={`Delete ${t.id}`}
+                            onClick={() => onDeleteTask(t.id)}
+                          >
+                            <UiIcon name="close" size={11} />
+                          </button>
                         </div>
                       </div>
                     </div>
@@ -1144,7 +1162,7 @@ export function HiveMemoryView({
                       key={repo}
                       type="button"
                       className={`rfs-btn ${isAct ? "rfs-btn-steel" : "rfs-btn-outline"}`}
-                      style={{ padding: "2px 7px", fontSize: 11, borderColor: isAct ? theme.accent : undefined }}
+                      style={{ padding: "2px 7px", fontSize: 11, borderColor: isAct ? theme.inkVar : undefined }}
                       aria-pressed={isAct}
                       onClick={() => {
                         setRepoFilter(repo);
@@ -1152,7 +1170,7 @@ export function HiveMemoryView({
                         setRulesRepo(repo);
                       }}
                     >
-                      <span className="mono" style={{ color: isAct ? "#FFFFFF" : theme.accent }}>[{theme.floorLabel}]</span>
+                      <span className="mono" style={{ color: isAct ? "#FFFFFF" : theme.inkVar }}>[{theme.floorLabel}]</span>
                       <span>{repo}</span>
                     </button>
                   );
@@ -1215,8 +1233,8 @@ export function HiveMemoryView({
                     <div style={{ display: "grid", gap: 4, minWidth: 0 }}>
                       <div className="row" style={{ gap: 5, flexWrap: "wrap" }}>
                         {theme && f.repo ? (
-                          <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: theme.accent }}>
-                            <span className="k" style={{ color: theme.accent }}>[{theme.floorLabel}]</span> {f.repo}
+                          <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: theme.inkVar }}>
+                            <span className="k" style={{ color: theme.inkVar }}>[{theme.floorLabel}]</span> {f.repo}
                           </span>
                         ) : (
                           <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px" }}>
@@ -1301,8 +1319,8 @@ export function HiveMemoryView({
                     <div style={{ minWidth: 0 }}>
                       <div className="row" style={{ gap: 5, flexWrap: "wrap" }}>
                         {theme && (
-                          <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: theme.accent }}>
-                            <span className="k" style={{ color: theme.accent }}>[{theme.floorLabel}]</span> {h.repo}
+                          <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: theme.inkVar }}>
+                            <span className="k" style={{ color: theme.inkVar }}>[{theme.floorLabel}]</span> {h.repo}
                           </span>
                         )}
                         <span className={`rfs-badge ${h.status === "unread" ? "b-beacon" : "b-steel"}`}>
@@ -1592,7 +1610,7 @@ export function McpAndAutomationsView({
                       <span className={`rfs-badge ${hiveOnline ? "b-ok" : "b-warn"}`}>
                         <span className="k">[mcp]</span> stagefloor-hive
                       </span>
-                      <span className="mono mute" style={{ fontSize: 11 }}>stdio + HTTP :3774 · 8 tools</span>
+                      <span className="mono mute" style={{ fontSize: 11 }}>stdio + HTTP :3774 · 15 tools</span>
                     </div>
                     <div className="mute" style={{ fontSize: 12, marginTop: 3 }}>
                       Local SQLite FTS5 Blackboard, Kanban sync, cross-agent handoffs, and cron run logs.
@@ -1799,8 +1817,8 @@ export function McpAndAutomationsView({
                     <div style={{ minWidth: 0, display: "grid", gap: 3 }}>
                       <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                         {theme && a.repo && (
-                          <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: theme.accent }}>
-                            <span className="k" style={{ color: theme.accent }}>[{theme.floorLabel}]</span> {a.repo}
+                          <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: theme.inkVar }}>
+                            <span className="k" style={{ color: theme.inkVar }}>[{theme.floorLabel}]</span> {a.repo}
                           </span>
                         )}
                         <span className="rfs-badge b-steel"><span className="k">[cron]</span> {a.name}</span>

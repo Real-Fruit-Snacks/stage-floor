@@ -211,9 +211,13 @@ export default function App() {
 
   const floorRef = useRef<StudioFloorHandle | null>(null);
   const transportRef = useRef<StageTransport>(new MockTransport());
+  const transportUnsubRef = useRef<(() => void) | null>(null);
+  const userSwitchedTransportRef = useRef(false);
   const toastTimer = useRef<number | null>(null);
   const desktopGateNotificationsRef = useRef(settings.desktopGateNotifications);
   desktopGateNotificationsRef.current = settings.desktopGateNotifications;
+  const connStatusRef = useRef(connStatus);
+  connStatusRef.current = connStatus;
 
   const pushTicker = (text: string) => {
     setTicker({ time: new Date().toTimeString().slice(0, 5), text });
@@ -240,11 +244,13 @@ export default function App() {
     }
   }, [theme]);
 
-  // Subscribe to active transport events
+  // Subscribe to active transport events (always unsubscribing the previous transport cleanly)
   const wireTransport = (t: StageTransport) => {
+    transportUnsubRef.current?.();
+    transportUnsubRef.current = null;
     transportRef.current.disconnect();
     transportRef.current = t;
-    return t.onEvent((ev) => {
+    const unsub = t.onEvent((ev) => {
       if (ev.type === "status") {
         setConnStatus(ev.status);
         if (ev.detail) setConnDetail(ev.detail);
@@ -316,31 +322,31 @@ export default function App() {
           })
         );
       } else if (ev.type === "catalog_updated") {
-        if (ev.providers && ev.providers.length > 0) {
+        if (ev.providers) {
           const liveProviders = ev.providers;
           setProviders(liveProviders);
-          setTiers((prevTiers) =>
-            prevTiers.map((tier) => {
-              const nextPrimary = resolveLiveProviderId(tier.primary, liveProviders);
-              const nextFb1 = resolveLiveProviderId(tier.fallback1, liveProviders);
-              const nextFb2 = resolveLiveProviderId(tier.fallback2, liveProviders);
-              const primaryModels = ev.models.filter((m) => m.providerId === nextPrimary);
-              const matchedModel = primaryModels.find(
-                (m) => m.id === tier.primaryModel || m.label === tier.primaryModel
-              );
-              return {
-                ...tier,
-                primary: nextPrimary,
-                fallback1: nextFb1,
-                fallback2: nextFb2,
-                primaryModel: matchedModel?.id ?? primaryModels[0]?.id
-              };
-            })
-          );
+          if (liveProviders.length > 0) {
+            setTiers((prevTiers) =>
+              prevTiers.map((tier) => {
+                const nextPrimary = resolveLiveProviderId(tier.primary, liveProviders);
+                const nextFb1 = resolveLiveProviderId(tier.fallback1, liveProviders);
+                const nextFb2 = resolveLiveProviderId(tier.fallback2, liveProviders);
+                const primaryModels = ev.models.filter((m) => m.providerId === nextPrimary);
+                const matchedModel = primaryModels.find(
+                  (m) => m.id === tier.primaryModel || m.label === tier.primaryModel
+                );
+                return {
+                  ...tier,
+                  primary: nextPrimary,
+                  fallback1: nextFb1,
+                  fallback2: nextFb2,
+                  primaryModel: matchedModel?.id ?? primaryModels[0]?.id
+                };
+              })
+            );
+          }
         }
-        if (ev.models.length > 0) {
-          setModelCatalog(ev.models);
-        }
+        setModelCatalog(ev.models);
       } else if (ev.type === "tools_loaded") {
         setLiveTools(ev.tools);
       } else if (ev.type === "scheduled_tasks_updated") {
@@ -417,6 +423,8 @@ export default function App() {
         showToast(ev.message);
       }
     });
+    transportUnsubRef.current = unsub;
+    return unsub;
   };
 
   useEffect(() => {
@@ -446,9 +454,9 @@ export default function App() {
 
       void (async () => {
         for (const cand of candidates) {
-          if (cancelled) return;
+          if (cancelled || userSwitchedTransportRef.current) return;
           const probe = await probeT3Server(cand.url);
-          if (cancelled || !probe.reachable) continue;
+          if (cancelled || userSwitchedTransportRef.current || !probe.reachable) continue;
           if (probe.requiresAuth && !cand.token) continue;
           setActiveProfile(cand.id);
           await connectLiveServer(cand.url, cand.token, true);
@@ -460,11 +468,14 @@ export default function App() {
     return () => {
       cancelled = true;
       unsub();
+      transportUnsubRef.current?.();
+      transportUnsubRef.current = null;
       transportRef.current.disconnect();
     };
   }, []);
 
   const connectLiveServer = async (url: string, token?: string, silent = false) => {
+    if (!silent) userSwitchedTransportRef.current = true;
     setLastServerUrl(url);
     const live = new T3CodeTransport();
     wireTransport(live);
@@ -480,6 +491,7 @@ export default function App() {
   };
 
   const switchToDemo = () => {
+    userSwitchedTransportRef.current = true;
     setActiveProfile("demo");
     const mock = new MockTransport();
     wireTransport(mock);
@@ -503,7 +515,10 @@ export default function App() {
   };
 
   const activeHiveUrl = useMemo(() => normalizeHiveUrl(settings.hiveUrl), [settings.hiveUrl]);
-  setActiveHiveUrl(activeHiveUrl);
+
+  useEffect(() => {
+    setActiveHiveUrl(activeHiveUrl);
+  }, [activeHiveUrl]);
 
   const syncFromHive = async (silent = true, urlOverride?: string) => {
     const targetUrl = normalizeHiveUrl(urlOverride ?? activeHiveUrl);
@@ -515,8 +530,12 @@ export default function App() {
     }
     setHiveOnline(true);
     setHiveDbPath(snap.dbPath);
-    if (snap.facts.length > 0) setFacts(snap.facts);
-    if (snap.tasks.length > 0) setTasks(snap.tasks);
+    if (connStatusRef.current === "connected" || snap.facts.length > 0) {
+      setFacts(snap.facts);
+    }
+    if (connStatusRef.current === "connected" || snap.tasks.length > 0) {
+      setTasks(snap.tasks);
+    }
     if (snap.projectRules && Object.keys(snap.projectRules).length > 0) {
       setProjectRules((prev) => ({ ...prev, ...snap.projectRules }));
     }
@@ -647,8 +666,24 @@ export default function App() {
     text: string,
     opts?: { permissionMode?: PermissionMode; worktree?: boolean; attachments?: TurnAttachment[]; stayOnPage?: boolean }
   ): Promise<boolean> => {
-    const ok = await transportRef.current.sendTurn(agentId, text, opts);
-    if (!ok) return false;
+    // Synthetic Director (ORCH-01) is local to Stage-Floor; never dispatch an invalid thread ID to a live T3 Code server
+    if (agentId === "ORCH-01" && transportRef.current.mode === "t3code") {
+      const nowOp = new Date().toTimeString().slice(0, 8);
+      setTurns((prev) => [
+        ...prev,
+        {
+          id: `turn-op-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          agentId: "ORCH-01",
+          role: "operator",
+          timestamp: nowOp,
+          text,
+          attachments: opts?.attachments && opts.attachments.length > 0 ? opts.attachments : undefined
+        }
+      ]);
+    } else {
+      const ok = await transportRef.current.sendTurn(agentId, text, opts);
+      if (!ok) return false;
+    }
     const targetName = agents.find((a) => a.id === agentId)?.name ?? agentId;
     floorRef.current?.spawnFx(agentId, "gear");
     floorRef.current?.sayTransient(agentId, text.slice(0, 24), 3.4);
@@ -682,18 +717,17 @@ export default function App() {
 
       for (const eff of plan.effects) {
         if (eff.type === "add_task") {
-          setTasks((prev) => [
-            {
-              id: `tsk-${prev.length + 1}-${Date.now().toString().slice(-3)}`,
-              col: eff.col,
-              title: eff.title,
-              tag: eff.tag,
-              agentId: eff.agentId,
-              repo: activeRepo === "all" ? "stage-floor" : activeRepo,
-              priority: "p1"
-            },
-            ...prev
-          ]);
+          const newTask: KanbanTask = {
+            id: `tsk-${tasks.length + 1}-${Date.now().toString().slice(-3)}`,
+            col: eff.col,
+            title: eff.title,
+            tag: eff.tag,
+            agentId: eff.agentId,
+            repo: activeRepo === "all" ? "stage-floor" : activeRepo,
+            priority: "p1"
+          };
+          setTasks((prev) => [newTask, ...prev]);
+          if (hiveOnline) void hiveCreateTask(newTask);
         } else if (eff.type === "move_task") {
           setTasks((prev) =>
             prev.map((t) =>
@@ -702,6 +736,13 @@ export default function App() {
                 : t
             )
           );
+          if (hiveOnline) {
+            void hivePatchTask(eff.taskId, {
+              col: eff.col,
+              agentId: eff.agentId,
+              ...(eff.tag ? { tag: eff.tag } : {})
+            });
+          }
         } else if (eff.type === "dispatch_agent") {
           void transportRef.current.sendTurn(eff.agentId, eff.prompt).then((subOk) => {
             if (!subOk) return;
@@ -711,10 +752,20 @@ export default function App() {
         } else if (eff.type === "terminal_cmd") {
           void transportRef.current.sendTerminalInput(eff.agentId, eff.command);
         } else if (eff.type === "pin_fact") {
-          setFacts((prev) => [
-            { id: `f-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, author: "ORCH-01", text: eff.text, timestamp: shortTime },
-            ...prev
-          ]);
+          const newFact: BlackboardFact = {
+            id: `f-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            author: "ORCH-01",
+            text: eff.text,
+            timestamp: shortTime
+          };
+          setFacts((prev) => [newFact, ...prev]);
+          if (hiveOnline) {
+            void hivePinFact({
+              author: newFact.author,
+              text: newFact.text,
+              repo: activeRepo === "all" ? "stage-floor" : activeRepo
+            });
+          }
         } else if (eff.type === "toggle_mcp") {
           setMcps((prev) => prev.map((m) => (m.id === eff.mcpId ? { ...m, enabled: eff.enabled } : m)));
         } else if (eff.type === "run_automation") {
@@ -749,10 +800,12 @@ export default function App() {
         tag === "SELECT" ||
         Boolean((e.target as HTMLElement | null)?.isContentEditable);
       const modalOpen =
-        Boolean(document.querySelector('dialog[open], [role="dialog"]')) ||
+        Boolean(document.querySelector('dialog[open], [role="dialog"], [role="menu"]')) ||
         paletteOpen ||
         newAgentOpen ||
         connectOpen ||
+        mobileDrawerOpen ||
+        Boolean(ctxMenu) ||
         Boolean(destructive) ||
         Boolean(renameFloorReq);
 
@@ -788,7 +841,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [agents, gates, soundOn, paletteOpen, newAgentOpen, connectOpen, destructive, renameFloorReq]);
+  }, [agents, gates, soundOn, paletteOpen, newAgentOpen, connectOpen, mobileDrawerOpen, ctxMenu, destructive, renameFloorReq]);
 
   const repos = useMemo(() => [...new Set(agents.map((a) => a.repo))], [agents]);
 
@@ -837,21 +890,25 @@ export default function App() {
     [agents, pendingCount, layout, isLight, soundOn, worldId, activeRepo, tasks, gates, providers, tiers, facts, mcps, automations]
   );
 
-  // Auto-persist workspace state (Kanban, Hive Memory, Providers/Tiers, MCP/Cron, Spawned Agents & Settings)
+  // Auto-persist workspace state — NEVER persist live T3 Code threads or live provider catalog into Offline Sandbox storage!
   useEffect(() => {
-    const spawnedAgents = agents.filter((a) => !BASE_AGENT_IDS.has(a.id));
+    const isLiveTransport = transportRef.current.mode === "t3code" || connStatus === "connected" || connStatus === "connecting";
+    const prior = loadPersistedWorkspace();
+    const spawnedAgents = isLiveTransport
+      ? (prior?.spawnedAgents ?? [])
+      : agents.filter((a) => !BASE_AGENT_IDS.has(a.id));
     savePersistedWorkspace({
       tasks,
       facts,
       projectRules,
-      providers,
-      tiers,
+      providers: isLiveTransport ? (prior?.providers ?? INITIAL_PROVIDERS) : providers,
+      tiers: isLiveTransport ? (prior?.tiers ?? INITIAL_TIERS) : tiers,
       mcps,
       automations,
       spawnedAgents,
       settings
     });
-  }, [tasks, facts, projectRules, providers, tiers, mcps, automations, agents, settings]);
+  }, [tasks, facts, projectRules, providers, tiers, mcps, automations, agents, settings, connStatus]);
 
   const hqDisplayName = useMemo(
     () => resolveFloorDisplayName(HQ_FLOOR_KEY, settings.floorDisplayNames),
@@ -1043,7 +1100,7 @@ export default function App() {
               floorLabel: "F1",
               defaultName: "Building Directory HQ",
               currentName: hqDisplayName,
-              accent: "#74B8E8"
+              accent: "var(--rfs-steel-ink)"
             })
         },
         ...(isCustom
@@ -1095,7 +1152,7 @@ export default function App() {
               floorLabel: label,
               defaultName: repo,
               currentName: displayName,
-              accent: suite?.theme.accent
+              accent: suite?.theme.inkVar
             })
         },
         ...(isCustom
@@ -1156,7 +1213,7 @@ export default function App() {
                     floorLabel: activeSuite?.theme.floorLabel ?? "F2",
                     defaultName: activeRepo,
                     currentName: activeDisplay,
-                    accent: activeSuite?.theme.accent
+                    accent: activeSuite?.theme.inkVar
                   })
               }
             ]
@@ -1647,7 +1704,7 @@ export default function App() {
                           )}
                           <textarea
                             className="composer-input"
-                            style={{ flex: 1, minHeight: 34 }}
+                            style={{ flex: 1, minHeight: 36 }}
                             rows={1}
                             value={composerText}
                             onChange={(e) => setComposerText(e.target.value)}
@@ -1667,10 +1724,10 @@ export default function App() {
                             }}
                             placeholder={
                               !selectedId
-                                ? 'Message Director (or click any bay to target) — Enter to send...'
+                                ? "Message Director or click a bay..."
                                 : selectedAgent.id === "ORCH-01"
-                                  ? 'Ask Director — "triage kanban", "add task: ...", "pin fact: ...", "check approvals"...'
-                                  : `Message ${selectedAgent.name} (${selectedAgent.worktree}) — Enter to send, Ctrl+V to paste image...`
+                                  ? 'Ask Director — "triage kanban", "add task: ..."...'
+                                  : `Message ${selectedAgent.name} (${selectedAgent.worktree})...`
                             }
                           />
                           <button className="rfs-btn rfs-btn-horizon" type="submit" style={{ flexShrink: 0 }}>
@@ -2336,7 +2393,7 @@ export default function App() {
                           style={{
                             fontSize: 9,
                             fontWeight: 700,
-                            color: aTheme.accent,
+                            color: aTheme.inkVar,
                             overflow: "hidden",
                             textOverflow: "ellipsis",
                             whiteSpace: "nowrap"
@@ -2400,11 +2457,11 @@ export default function App() {
                       <button
                         type="button"
                         className="rfs-badge"
-                        style={{ borderColor: selTheme.accent, cursor: "pointer", padding: "0 6px", fontSize: 10 }}
+                        style={{ borderColor: selTheme.inkVar, cursor: "pointer", padding: "0 6px", fontSize: 10 }}
                         title={`Jump to ${selTheme.floorLabel} · ${selFloorName}`}
                         onClick={() => enterRepoSuite(selectedAgent.repo, selectedAgent.id)}
                       >
-                        <span className="k" style={{ color: selTheme.accent }}>[{selTheme.floorLabel}]</span> {selFloorName}
+                        <span className="k" style={{ color: selTheme.inkVar }}>[{selTheme.floorLabel}]</span> {selFloorName}
                       </button>
                       <RfsSelect
                         compact
@@ -2450,7 +2507,9 @@ export default function App() {
               </div>
               {splitTab !== "inbox" && (
                 <div className="row" style={{ justifyContent: "space-between", padding: "6px 12px", borderBottom: "1px dashed var(--rfs-line-strong)", background: "var(--rfs-code-bg)", fontFamily: "var(--rfs-font-mono)", fontSize: 11 }}>
-                  <span className="t-ok">[live] {selectedAgent.cli}</span>
+                  <span className={connStatus === "connected" ? "t-ok" : "t-steel"}>
+                    [{connStatus === "connected" ? "live" : "sandbox"}] {selectedAgent.cli}
+                  </span>
                   <span className="row" style={{ gap: 4 }}>
                     <button className="rfs-btn" type="button" style={{ padding: "1px 6px" }} aria-label="Decrease font size" onClick={() => setSplitFontPx((n) => Math.max(10, n - 1))}>-</button>
                     <span>{splitFontPx}px</span>
@@ -2552,8 +2611,8 @@ export default function App() {
                           <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 4 }}>
                             <div className="row" style={{ gap: 5, flexWrap: "wrap" }}>
                               {gateTheme && gateRepo && (
-                                <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: gateTheme.accent }}>
-                                  <span className="k" style={{ color: gateTheme.accent }}>[{gateTheme.floorLabel}]</span> {gateRepo}
+                                <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: gateTheme.inkVar }}>
+                                  <span className="k" style={{ color: gateTheme.inkVar }}>[{gateTheme.floorLabel}]</span> {gateRepo}
                                 </span>
                               )}
                               <strong>{g.agentName}</strong>
@@ -2608,8 +2667,8 @@ export default function App() {
                 <div className="row" style={{ justifyContent: "space-between", gap: 6, fontSize: 11 }}>
                   <div className="row" style={{ gap: 5, minWidth: 0 }}>
                     <span className="mono mute" style={{ fontSize: 10 }}>Target</span>
-                    <span className="rfs-badge" style={{ borderColor: selTheme.accent, fontSize: 10, padding: "0 5px" }}>
-                      <span className="k" style={{ color: selTheme.accent }}>[{selTheme.floorLabel}]</span> {selFloorName}
+                    <span className="rfs-badge" style={{ borderColor: selTheme.inkVar, fontSize: 10, padding: "0 5px" }}>
+                      <span className="k" style={{ color: selTheme.inkVar }}>[{selTheme.floorLabel}]</span> {selFloorName}
                     </span>
                     <strong style={{ fontSize: 11 }}>
                       {selectedAgent.name}
@@ -2752,6 +2811,13 @@ export default function App() {
           role="dialog"
           aria-modal="true"
           aria-label="Crew Roster & Navigation"
+          tabIndex={-1}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              setMobileDrawerOpen(false);
+            }
+          }}
           onClick={() => setMobileDrawerOpen(false)}
         >
           <aside className="mob-drawer" onClick={(e) => e.stopPropagation()}>
@@ -2760,6 +2826,7 @@ export default function App() {
               <button
                 className="rfs-btn rfs-btn-outline"
                 type="button"
+                autoFocus
                 style={{ padding: "3px 8px", fontSize: 11 }}
                 onClick={() => setMobileDrawerOpen(false)}
               >
@@ -2840,10 +2907,16 @@ export default function App() {
                     }}
                   >
                     <span>{suite.theme.floorLabel} · {suite.displayName} ({suite.crewCount})</span>
-                    <span className="t-beacon row" style={{ gap: 3 }}>
-                      <span>Enter</span>
-                      <UiIcon name="arrow-right" size={11} />
-                    </span>
+                    {suite.pendingGates.length > 0 ? (
+                      <span className="t-warn mono" style={{ fontSize: 10 }}>
+                        [!] {suite.pendingGates.length}
+                      </span>
+                    ) : (
+                      <span className="t-beacon row" style={{ gap: 3 }}>
+                        <span>Enter</span>
+                        <UiIcon name="arrow-right" size={11} />
+                      </span>
+                    )}
                   </button>
                   {suite.agents.map((a) => (
                     <button

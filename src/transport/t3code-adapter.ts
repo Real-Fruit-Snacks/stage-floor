@@ -1443,6 +1443,10 @@ export class T3CodeTransport implements StageTransport {
   private lastUrl = "ws://127.0.0.1:3773/ws";
   private lastToken?: string;
   private manualClose = false;
+  private connectGen = 0;
+  private pendingConnectReject: ((err: Error) => void) | null = null;
+  private lastRawScheduledTasks: { tasks: T3ScheduledTaskRecord[]; timeZone?: string } | null = null;
+  private liveCatalog: { providers: ProviderQuota[]; models: ModelOption[] } = { providers: [], models: [] };
 
   // Live Effect-RPC request & stream registries
   private pendingTags = new Map<string, string>();
@@ -1467,6 +1471,7 @@ export class T3CodeTransport implements StageTransport {
   // Local mirror of live T3 Code projects, threads, and gate -> thread mappings
   private projects = new Map<string, T3ProjectShell>();
   private threads = new Map<string, T3ThreadShell>();
+  private threadSlots = new Map<string, number>(); // threadId -> stable per-repo slot index
   private gateToThread = new Map<string, string>();
 
   private emit(ev: TransportEvent) {
@@ -1504,6 +1509,12 @@ export class T3CodeTransport implements StageTransport {
 
   async connect(url: string, token?: string, isRetry = false): Promise<void> {
     this.manualClose = false;
+    const myGen = ++this.connectGen;
+    if (this.pendingConnectReject) {
+      const rejectPrev = this.pendingConnectReject;
+      this.pendingConnectReject = null;
+      rejectPrev(new Error("Superseded by a newer connect() call"));
+    }
     this.lastUrl = url;
     this.lastToken = token;
     this.clearReconnect();
@@ -1515,20 +1526,39 @@ export class T3CodeTransport implements StageTransport {
 
     // Exchange bearer token (or one-time pairing code/link) for short-lived wsTicket via HTTP headers
     let wsTicket: string | undefined;
-    if (token && token.trim()) {
+    const suppliedToken = Boolean(token && token.trim());
+    if (suppliedToken && token) {
       const parsedCred = extractPairingInput(token);
       let activeBearer = parsedCred.token;
       wsTicket = await exchangeBearerForWsTicket(url, activeBearer);
+      if (this.manualClose || this.connectGen !== myGen) {
+        throw new Error("Connection aborted before WebSocket open");
+      }
       if (!wsTicket) {
         // Not yet a bearer token — try official T3 Code RFC 8693 pairing token exchange via POST /oauth/token
         const exchanged = await exchangePairingCredentialForBearer(url, activeBearer);
+        if (this.manualClose || this.connectGen !== myGen) {
+          throw new Error("Connection aborted before WebSocket open");
+        }
         if (exchanged?.accessToken) {
           activeBearer = exchanged.accessToken;
           this.lastToken = activeBearer;
           this.emit({ type: "token_issued", url, accessToken: activeBearer });
           wsTicket = await exchangeBearerForWsTicket(url, activeBearer);
+          if (this.manualClose || this.connectGen !== myGen) {
+            throw new Error("Connection aborted before WebSocket open");
+          }
         }
       }
+      if (!wsTicket) {
+        const err = new Error(`Authentication failed for ${url} — check bearer token or pairing link`);
+        this.emit({ type: "status", status: "disconnected", detail: err.message });
+        this.emit({ type: "toast", message: "[x] T3 Code auth failed — invalid or expired token" });
+        throw err;
+      }
+    }
+    if (this.manualClose || this.connectGen !== myGen) {
+      throw new Error("Connection aborted before WebSocket open");
     }
     const targetUrl = buildT3WebSocketUrl(url, wsTicket);
 
@@ -1537,13 +1567,16 @@ export class T3CodeTransport implements StageTransport {
       const doneResolve = () => {
         if (settled) return;
         settled = true;
+        if (this.pendingConnectReject === doneReject) this.pendingConnectReject = null;
         resolve();
       };
       const doneReject = (err: Error) => {
         if (settled) return;
         settled = true;
+        if (this.pendingConnectReject === doneReject) this.pendingConnectReject = null;
         reject(err);
       };
+      this.pendingConnectReject = doneReject;
 
       try {
         const socket = new WebSocket(targetUrl);
@@ -1565,9 +1598,16 @@ export class T3CodeTransport implements StageTransport {
         }, 4500);
 
         socket.onopen = () => {
-          if (this.ws !== socket) return;
+          if (this.ws !== socket || this.manualClose || this.connectGen !== myGen) {
+            try {
+              socket.close();
+            } catch {
+              /* ignore */
+            }
+            doneReject(new Error("Connection aborted"));
+            return;
+          }
           window.clearTimeout(timeout);
-          this.reconnectAttempts = 0;
           this.emit({ type: "status", status: "connected", detail: url });
 
           // Subscribe to Orchestration V2 live shell stream (projects + threads + approvals)
@@ -1586,6 +1626,7 @@ export class T3CodeTransport implements StageTransport {
 
         socket.onmessage = (msg) => {
           if (this.ws !== socket) return;
+          this.reconnectAttempts = 0;
           this.handleIncoming(msg.data);
         };
 
@@ -1612,6 +1653,7 @@ export class T3CodeTransport implements StageTransport {
           this.gitActionStreams.clear();
           this.terminalStreams.clear();
           this.attachedThreadIds.clear();
+          this.pendingTags.clear();
           if (!this.manualClose) {
             this.emit({
               type: "status",
@@ -1631,6 +1673,12 @@ export class T3CodeTransport implements StageTransport {
 
   disconnect(): void {
     this.manualClose = true;
+    this.connectGen += 1;
+    if (this.pendingConnectReject) {
+      const rejectPrev = this.pendingConnectReject;
+      this.pendingConnectReject = null;
+      rejectPrev(new Error("Disconnected"));
+    }
     this.desiredThreadId = null;
     this.threadMirror = null;
     this.clearReconnect();
@@ -1716,12 +1764,14 @@ export class T3CodeTransport implements StageTransport {
     const agents: FloorAgent[] = [];
     const gates: ApprovalGate[] = [];
     this.gateToThread.clear();
+    this.threadSlots.clear();
 
     activeThreads.forEach((thread) => {
       const proj = this.projects.get(thread.projectId);
       const repoKey = projectRepoName(proj);
       const slot = perRepoSlot.get(repoKey) ?? 0;
       perRepoSlot.set(repoKey, slot + 1);
+      this.threadSlots.set(thread.id, slot);
       const mapped = mapT3ThreadToFloorAgent(thread, proj, slot);
       agents.push(mapped.agent);
       if (mapped.gate) {
@@ -1736,6 +1786,15 @@ export class T3CodeTransport implements StageTransport {
       gates,
       serverLabel
     });
+    // Re-map any scheduled tasks received before projects arrived so repo labels resolve accurately
+    if (this.lastRawScheduledTasks && this.projects.size > 0) {
+      const remapped = mapT3ScheduledTasksToAutomations(this.lastRawScheduledTasks.tasks, this.projects);
+      this.emit({
+        type: "scheduled_tasks_updated",
+        tasks: remapped,
+        timeZone: this.lastRawScheduledTasks.timeZone
+      });
+    }
   }
 
   private handleShellStreamItem(item: Record<string, unknown>) {
@@ -1766,15 +1825,27 @@ export class T3CodeTransport implements StageTransport {
       if (!th.id) return;
       if (item.location === "archive" || th.archivedAt) {
         this.threads.delete(th.id);
+        this.threadSlots.delete(th.id);
         this.emit({ type: "agent_removed", agentId: th.id });
         return;
       }
       this.threads.set(th.id, th);
       const proj = this.projects.get(th.projectId);
-      const sameRepoIds = [...this.threads.values()]
-        .filter((x) => !x.archivedAt && x.projectId === th.projectId)
-        .map((x) => x.id);
-      const slot = Math.max(0, sameRepoIds.indexOf(th.id));
+      const repoKey = projectRepoName(proj);
+      let slot = this.threadSlots.get(th.id);
+      if (slot === undefined) {
+        const usedSlots = new Set<number>();
+        for (const other of this.threads.values()) {
+          if (other.id === th.id || other.archivedAt) continue;
+          if (projectRepoName(this.projects.get(other.projectId)) === repoKey) {
+            const s = this.threadSlots.get(other.id);
+            if (s !== undefined) usedSlots.add(s);
+          }
+        }
+        slot = 0;
+        while (usedSlots.has(slot)) slot += 1;
+        this.threadSlots.set(th.id, slot);
+      }
       const { agent, gate } = mapT3ThreadToFloorAgent(th, proj, slot);
       if (gate) {
         this.gateToThread.set(gate.id, th.id);
@@ -1787,6 +1858,7 @@ export class T3CodeTransport implements StageTransport {
       });
     } else if (kind === "thread.removed" && typeof item.threadId === "string") {
       this.threads.delete(item.threadId);
+      this.threadSlots.delete(item.threadId);
       this.emit({ type: "agent_removed", agentId: item.threadId });
     }
   }
@@ -1970,6 +2042,7 @@ export class T3CodeTransport implements StageTransport {
           if (val && typeof val === "object") {
             const snap = val as { tasks?: T3ScheduledTaskRecord[]; timeZone?: string };
             if (Array.isArray(snap.tasks)) {
+              this.lastRawScheduledTasks = { tasks: snap.tasks, timeZone: snap.timeZone };
               const mapped = mapT3ScheduledTasksToAutomations(snap.tasks, this.projects);
               this.emit({ type: "scheduled_tasks_updated", tasks: mapped, timeZone: snap.timeZone });
             }
@@ -2004,6 +2077,11 @@ export class T3CodeTransport implements StageTransport {
       const diffAgentId = this.pendingDiffRequests.get(requestId);
       this.pendingDiffRequests.delete(requestId);
       this.gitActionStreams.delete(requestId);
+      const exitedTerminalAgentId = this.terminalStreams.get(requestId);
+      if (exitedTerminalAgentId) {
+        this.terminalStreams.delete(requestId);
+        this.attachedThreadIds.delete(exitedTerminalAgentId);
+      }
       const exit = msg.exit as Record<string, unknown> | undefined;
       if (exit?._tag === "Success") {
         const value = exit.value;
@@ -2032,9 +2110,8 @@ export class T3CodeTransport implements StageTransport {
             this.emit({ type: "status", status: "connected", detail: `${cfg.hostname} (${this.lastUrl})` });
           }
           const { providers, models } = mapServerConfigToCatalog(cfg);
-          if (providers.length > 0 || models.length > 0) {
-            this.emit({ type: "catalog_updated", providers, models });
-          }
+          this.liveCatalog = { providers, models };
+          this.emit({ type: "catalog_updated", providers, models });
         }
       } else if (exit?._tag === "Failure" && rpcTag) {
         if (rpcTag === "review.getDiffPreview" && diffAgentId) {
@@ -2252,25 +2329,29 @@ export class T3CodeTransport implements StageTransport {
   }
 
   async createScheduledTask(input: CreateScheduledTaskInput): Promise<boolean> {
-    const projectEntry =
-      [...this.projects.values()].find((p) => projectRepoName(p) === input.repo) ??
-      [...this.projects.values()][0];
+    const allProjects = [...this.projects.values()];
+    const projectEntry = input.repo?.trim()
+      ? allProjects.find((p) => projectRepoName(p) === input.repo?.trim())
+      : allProjects[0];
     if (!projectEntry?.id) {
-      this.emit({ type: "toast", message: "[!] no t3code project found for scheduled task" });
+      this.emit({
+        type: "toast",
+        message: `[!] no matching t3code project found for "${input.repo || "workspace"}"`
+      });
       return false;
     }
     const schedule =
       input.scheduleKind === "fixed_time"
         ? { type: "fixed_time", timeOfDay: input.timeOfDay || "09:00" }
         : { type: "interval", everyMs: Math.max(60_000, Math.round((input.everyMinutes ?? 60) * 60_000)) };
-    const instanceId =
-      input.providerId === "codex"
-        ? "codex"
-        : input.providerId === "ollama"
-          ? "opencode"
-          : input.providerId === "gemini"
-            ? "antigravity"
-            : "claudeAgent";
+    const resolvedProvId = resolveLiveProviderId(input.providerId, this.liveCatalog.providers);
+    const liveProv = this.liveCatalog.providers.find((p) => p.id === resolvedProvId);
+    const instanceId = liveProv?.instanceId || resolvedProvId || input.providerId || "claudeAgent";
+    const liveModel =
+      input.model ||
+      this.liveCatalog.models.find((m) => m.providerId === resolvedProvId)?.id ||
+      this.liveCatalog.models[0]?.id ||
+      "";
     const reqId = this.sendRpc("scheduledTasks.upsert", {
       commandId: makeCommandId("cmd-sched"),
       title: input.title.trim(),
@@ -2280,10 +2361,7 @@ export class T3CodeTransport implements StageTransport {
       projectId: projectEntry.id,
       threadMode: "new_thread",
       workspaceStrategy: { type: "root" },
-      modelSelection: {
-        instanceId,
-        model: input.model || (instanceId === "codex" ? "gpt-5.4" : "claude-sonnet-4-6")
-      },
+      ...(liveModel ? { modelSelection: { instanceId, model: liveModel } } : {}),
       runtimeMode: "full-access",
       interactionMode: "default"
     });
@@ -2306,11 +2384,15 @@ export class T3CodeTransport implements StageTransport {
   }
 
   async createThread(input: CreateThreadInput): Promise<boolean> {
-    const projectEntry =
-      [...this.projects.values()].find((p) => projectRepoName(p) === input.repo) ??
-      [...this.projects.values()][0];
+    const allProjects = [...this.projects.values()];
+    const projectEntry = input.repo?.trim()
+      ? allProjects.find((p) => projectRepoName(p) === input.repo.trim())
+      : allProjects[0];
     if (!projectEntry?.id) {
-      this.emit({ type: "toast", message: "[!] no t3code project found for thread creation" });
+      this.emit({
+        type: "toast",
+        message: `[!] no matching t3code project found for "${input.repo || "workspace"}"`
+      });
       return false;
     }
     const instanceId = input.instanceId || input.providerId || "claudeAgent";
@@ -2345,13 +2427,20 @@ export class T3CodeTransport implements StageTransport {
     opts?: { permissionMode?: PermissionMode; worktree?: boolean; attachments?: TurnAttachment[] }
   ): Promise<boolean> {
     const attachments = opts?.attachments && opts.attachments.length > 0 ? opts.attachments : undefined;
+    const wireAttachments = (attachments ?? []).map((a) => ({
+      id: a.id,
+      name: a.name,
+      mimeType: a.mime,
+      sizeBytes: a.sizeBytes,
+      ...(a.dataUrl ? { dataUrl: a.dataUrl } : {})
+    }));
     const reqId = this.sendRpc("orchestration.dispatchCommand", {
       type: "message.dispatch",
       commandId: makeCommandId("cmd-msg"),
       threadId: agentId,
       messageId: makeCommandId("msg"),
       text,
-      attachments: [],
+      attachments: wireAttachments,
       dispatchMode: { type: "start_immediately" }
     });
     if (!reqId) return false;

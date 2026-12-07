@@ -53,8 +53,8 @@ export function ThreadTimelineView({
           <div className="rfs-card">
             <div className="rfs-card-head">
               <div className="row">
-                <span className="rfs-badge" style={{ borderColor: suiteTheme.accent }}>
-                  <span className="k" style={{ color: suiteTheme.accent }}>[{suiteTheme.floorLabel}]</span> {agent.repo}
+                <span className="rfs-badge" style={{ borderColor: suiteTheme.inkVar }}>
+                  <span className="k" style={{ color: suiteTheme.inkVar }}>[{suiteTheme.floorLabel}]</span> {agent.repo}
                 </span>
                 <span className="rfs-badge b-beacon" title={agent.id}>
                   <span className="k">[{agent.state}]</span> {agent.name} · {formatShortAgentId(agent.id)}
@@ -387,8 +387,8 @@ export function DiffViewer({
       <div className="rfs-card">
         <div className="rfs-card-head">
           <div className="row">
-            <span className="rfs-badge" style={{ borderColor: suiteTheme.accent }}>
-              <span className="k" style={{ color: suiteTheme.accent }}>[{suiteTheme.floorLabel}]</span> {agent.repo}
+            <span className="rfs-badge" style={{ borderColor: suiteTheme.inkVar }}>
+              <span className="k" style={{ color: suiteTheme.inkVar }}>[{suiteTheme.floorLabel}]</span> {agent.repo}
             </span>
             <span className="rfs-badge b-beacon">
               <span className="k">[wt]</span> {agent.worktree}

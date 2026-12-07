@@ -4,8 +4,8 @@ export const DEFAULT_HIVE_URL = "http://127.0.0.1:3774";
 
 let activeHiveBaseUrl = DEFAULT_HIVE_URL;
 
-export function normalizeHiveUrl(raw?: string | null): string {
-  const trimmed = (raw ?? "").trim().replace(/\/+$/, "");
+export function normalizeHiveUrl(raw?: unknown): string {
+  const trimmed = (typeof raw === "string" ? raw : "").trim().replace(/\/+$/, "");
   if (!trimmed) return DEFAULT_HIVE_URL;
   return /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
 }

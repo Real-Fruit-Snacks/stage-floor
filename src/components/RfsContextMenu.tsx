@@ -53,6 +53,7 @@ export function RfsContextMenu({
 
   useEffect(() => {
     if (!menu) return;
+    ref.current?.focus();
 
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
@@ -103,6 +104,7 @@ export function RfsContextMenu({
   return (
     <div
       ref={ref}
+      tabIndex={-1}
       role="menu"
       aria-label={menu.header ?? "Context menu"}
       className="rfs-ctx-menu"

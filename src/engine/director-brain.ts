@@ -137,6 +137,13 @@ export function resolveProviderForTier(
   }
 
   const localFallback = providers.find((p) => p.local) ?? providers[providers.length - 1];
+  if (!localFallback) {
+    return {
+      prov: { id: "none", name: "No Provider Configured", models: "none", usedPct: 0, softCap: 100, rateLimited: false, local: true },
+      reason: "no active provider",
+      failover: false
+    };
+  }
   return { prov: localFallback, reason: "emergency local fallback", failover: true };
 }
 
@@ -525,15 +532,24 @@ export function planDirectorTurn(rawPrompt: string, snap: StudioSnapshot): Direc
 
   // 10. GIT & DIFFS REVIEW
   if (/(diff|diffs|git|worktree changes|review changes|pr diff)/i.test(q)) {
+    const activeTrees = snap.agents.filter((a) => a.id !== "ORCH-01" && a.id !== "FRONT-01");
+    const summaryList =
+      activeTrees.length > 0
+        ? activeTrees.slice(0, 3).map((a) => `${a.worktree} on ${a.name}`).join(", ")
+        : "active threads";
+    const bodyLines =
+      activeTrees.length > 0
+        ? activeTrees.map((a) => `${a.name} (${a.repo} · ${a.worktree})`).join("\n")
+        : "No active crew threads with worktrees yet.";
     return {
       thinking: "Reviewing active isolated worktree diffs across crew bays.",
-      replyText: "Active worktree diffs are ready in Git & Diffs (wt/auth-pkce on Architect, wt/test-suite on Verifier). Opening the diff viewer now.",
+      replyText: `Opening Git & Diffs to inspect ${summaryList}.`,
       tools: [
         {
           kind: "read",
           label: "diffs.review",
-          summary: "2 active worktrees",
-          body: "CLAUDE-A (wt/auth-pkce): src/auth/pkce.rs (+9 -2)\nCODEX-B (wt/test-suite): tests/pkce_flow_integration.rs (+38 -0)"
+          summary: `${activeTrees.length} active bay${activeTrees.length === 1 ? "" : "s"}`,
+          body: bodyLines
         }
       ],
       effects: [{ type: "navigate", page: "diffs" }]

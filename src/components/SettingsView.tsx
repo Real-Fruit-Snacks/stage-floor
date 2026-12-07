@@ -237,6 +237,8 @@ export function SettingsView({
               />
               <input
                 className="rfs-input"
+                type="password"
+                autoComplete="off"
                 value={newToken}
                 onChange={(e) => {
                   const raw = e.target.value;
@@ -358,8 +360,8 @@ export function SettingsView({
                 const theme = getRepoSuiteTheme(repo, idx);
                 return (
                   <div key={repo} className="breaker-row">
-                    <span className="rfs-badge" style={{ borderColor: theme.accent }}>
-                      <span className="k" style={{ color: theme.accent }}>[{theme.floorLabel}]</span> {repo}
+                    <span className="rfs-badge" style={{ borderColor: theme.inkVar }}>
+                      <span className="k" style={{ color: theme.inkVar }}>[{theme.floorLabel}]</span> {repo}
                     </span>
                     <RfsSelect
                       align="end"

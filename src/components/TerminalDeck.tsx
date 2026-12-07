@@ -174,15 +174,15 @@ function XtermPane({
   }, [agent.ptyLog, agent.ptyTotal]);
 
   return (
-    <div className="rfs-card" style={{ display: "flex", flexDirection: "column", borderTop: `2px solid ${suiteTheme.accent}` }}>
+    <div className="rfs-card" style={{ display: "flex", flexDirection: "column", minWidth: 0, maxWidth: "100%", borderTop: `2px solid ${suiteTheme.accent}` }}>
       <div className="rfs-card-head" style={{ gap: 8 }}>
-        <div className="row" style={{ gap: 6, minWidth: 0 }}>
+        <div className="row" style={{ gap: 6, minWidth: 0, flexWrap: "wrap" }}>
           <span
             className="rfs-badge"
-            style={{ borderColor: suiteTheme.accent }}
+            style={{ borderColor: suiteTheme.inkVar }}
             title={`Project: ${agent.repo} (${suiteTheme.floorLabel})`}
           >
-            <span className="k" style={{ color: suiteTheme.accent }}>[{suiteTheme.floorLabel}]</span> {agent.repo}
+            <span className="k" style={{ color: suiteTheme.inkVar }}>[{suiteTheme.floorLabel}]</span> {agent.repo}
           </span>
           <RfsSelect
             ariaLabel={`Select agent for ${paneLabel}`}
@@ -227,14 +227,14 @@ function XtermPane({
         title={agent.cwd ? `${agent.repo} — ${agent.cwd}` : `${agent.repo} · ${agent.worktree}`}
       >
         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          <strong className="t-steel">[cwd]</strong> {agent.cwd ?? `${agent.repo} (${agent.worktree})`}
+          <strong className="t-steel">[cwd]</strong> {agent.cwd ?? agent.repo}
         </span>
         <span style={{ flexShrink: 0 }}>[wt] {agent.worktree}</span>
       </div>
       <div ref={hostRef} style={{ height: 320, width: "100%", minWidth: 0, overflow: "hidden", padding: 8, background: "var(--rfs-code-bg)" }} />
       <form
         className="row"
-        style={{ padding: "8px 10px", borderTop: "1px solid var(--rfs-line)", background: "var(--rfs-rail)" }}
+        style={{ padding: "8px 10px", borderTop: "1px solid var(--rfs-line)", background: "var(--rfs-rail)", flexWrap: "nowrap", minWidth: 0 }}
         onSubmit={async (e) => {
           e.preventDefault();
           const trimmed = cmd.trim();
@@ -246,12 +246,12 @@ function XtermPane({
         <span className="mono t-beacon">&gt;</span>
         <input
           className="rfs-input"
-          style={{ flex: 1, border: 0, padding: "4px 6px" }}
+          style={{ flex: 1, minWidth: 0, border: 0, padding: "4px 6px" }}
           value={cmd}
           onChange={(e) => setCmd(e.target.value)}
-          placeholder={`Write to ${agent.repo} · ${agent.name} PTY (terminal.write)...`}
+          placeholder={`Write to ${agent.name} PTY...`}
         />
-        <button className="rfs-btn rfs-btn-steel" type="submit">
+        <button className="rfs-btn rfs-btn-steel" type="submit" style={{ flexShrink: 0 }}>
           Run
         </button>
       </form>
@@ -270,7 +270,7 @@ export function TerminalDeck({
   onSendCommand,
   onFeedToThread
 }: Props) {
-  const [split, setSplit] = useState(true);
+  const [split, setSplit] = useState(() => (typeof window !== "undefined" ? window.innerWidth > 720 : true));
 
   // Skip local persona bays (Director ORCH-01 / Reception FRONT-01) since only real thread bays own host PTYs
   const terminalAgents = useMemo(
@@ -385,7 +385,7 @@ export function TerminalDeck({
         )}
       </div>
 
-      <div className={showSplit ? "two-col" : undefined}>
+      <div className={showSplit ? "two-col" : undefined} style={{ minWidth: 0, maxWidth: "100%" }}>
         <XtermPane
           key={primary.id}
           agent={primary}

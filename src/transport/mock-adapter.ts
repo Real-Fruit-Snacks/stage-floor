@@ -515,7 +515,7 @@ export const INITIAL_FACTS: BlackboardFact[] = [
 ];
 
 export const INITIAL_MCPS: McpServerItem[] = [
-  { id: "m-1", name: "stagefloor-hive", transport: "stdio · 6 tools", desc: "Floor status, shared blackboard memory, cross-thread dispatch", enabled: true },
+  { id: "m-1", name: "stagefloor-hive", transport: "stdio · 15 tools", desc: "Floor status, shared blackboard memory, cross-thread dispatch", enabled: true },
   { id: "m-2", name: "git-worktree", transport: "stdio · 8 tools", desc: "Isolated worktree lifecycle, dry-run merges, diff streaming", enabled: true },
   { id: "m-3", name: "sqlite-blackboard", transport: "FTS5 + WAL", desc: "Persistent local memory searchable by every t3code agent", enabled: true },
   { id: "m-4", name: "chrome-devtools", transport: "standby", desc: "Automated Desktop 1440px & Mobile 390px visual QA", enabled: false }

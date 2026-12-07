@@ -15,7 +15,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 #[cfg(desktop)]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 #[cfg(desktop)]
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 #[cfg(desktop)]
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
@@ -265,7 +265,23 @@ fn spawn_headless_t3(spec: &T3LaunchSpec, port: u16, lan_mode: bool) -> Result<C
             c.env("ELECTRON_RUN_AS_NODE", "1").arg(bin_mjs);
             c
         }
-        T3LaunchSpec::CliBin(bin) => Command::new(bin),
+        T3LaunchSpec::CliBin(bin) => {
+            #[cfg(target_os = "windows")]
+            {
+                let lower = bin.to_string_lossy().to_ascii_lowercase();
+                if lower.ends_with(".cmd") || lower.ends_with(".bat") {
+                    let mut c = Command::new("cmd.exe");
+                    c.arg("/C").arg(bin);
+                    c
+                } else {
+                    Command::new(bin)
+                }
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                Command::new(bin)
+            }
+        }
     };
     cmd.arg("--port").arg(port.to_string()).arg("--no-browser");
     if lan_mode {
@@ -360,15 +376,29 @@ fn ensure_backends_inner(app: &AppHandle, state: &Mutex<BackendState>, lan_mode:
 }
 
 #[cfg(desktop)]
+fn kill_child_tree(child: &mut Child) {
+    #[cfg(target_os = "windows")]
+    {
+        let pid = child.id();
+        let mut tk = Command::new("taskkill");
+        tk.args(["/PID", &pid.to_string(), "/T", "/F"]);
+        configure_hidden(&mut tk);
+        let _ = tk.status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(desktop)]
 fn shutdown_managed_inner(state: &Mutex<BackendState>) {
     let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(mut child) = guard.t3_child.take() {
-        let _ = child.kill();
-        let _ = child.wait();
+        kill_child_tree(&mut child);
+        guard.t3_source = "stopped".to_string();
     }
     if let Some(mut child) = guard.hive_child.take() {
-        let _ = child.kill();
-        let _ = child.wait();
+        kill_child_tree(&mut child);
+        guard.hive_source = "stopped".to_string();
     }
 }
 
@@ -383,46 +413,81 @@ fn show_main_window(app: &AppHandle) {
 
 #[cfg(desktop)]
 #[tauri::command]
-fn get_desktop_backend_status(backends: State<'_, ManagedBackends>) -> DesktopBackendStatus {
-    let t3_port = resolve_t3_port();
-    let hive_port = resolve_hive_port();
-    let mut guard = backends.0.lock().unwrap_or_else(|e| e.into_inner());
-    reap_exited(&mut guard.t3_child);
-    reap_exited(&mut guard.hive_child);
-    DesktopBackendStatus {
-        is_desktop: true,
-        t3_running: is_port_open(t3_port) || guard.t3_child.is_some(),
-        t3_source: if guard.t3_source.is_empty() {
-            if is_port_open(t3_port) { "external".into() } else { "stopped".into() }
-        } else {
-            guard.t3_source.clone()
-        },
-        t3_port,
-        hive_running: is_port_open(hive_port) || guard.hive_child.is_some(),
-        hive_source: if guard.hive_source.is_empty() {
-            if is_port_open(hive_port) { "external".into() } else { "stopped".into() }
-        } else {
-            guard.hive_source.clone()
-        },
-        hive_port,
-    }
+async fn get_desktop_backend_status(app: AppHandle) -> Result<DesktopBackendStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let backends = app.state::<ManagedBackends>();
+        let t3_port = resolve_t3_port();
+        let hive_port = resolve_hive_port();
+        let mut guard = backends.0.lock().unwrap_or_else(|e| e.into_inner());
+        reap_exited(&mut guard.t3_child);
+        reap_exited(&mut guard.hive_child);
+        DesktopBackendStatus {
+            is_desktop: true,
+            t3_running: is_port_open(t3_port) || guard.t3_child.is_some(),
+            t3_source: if guard.t3_source.is_empty() {
+                if is_port_open(t3_port) { "external".into() } else { "stopped".into() }
+            } else {
+                guard.t3_source.clone()
+            },
+            t3_port,
+            hive_running: is_port_open(hive_port) || guard.hive_child.is_some(),
+            hive_source: if guard.hive_source.is_empty() {
+                if is_port_open(hive_port) { "external".into() } else { "stopped".into() }
+            } else {
+                guard.hive_source.clone()
+            },
+            hive_port,
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(desktop)]
 #[tauri::command]
-fn ensure_headless_backends(
+async fn ensure_headless_backends(
     app: AppHandle,
-    backends: State<'_, ManagedBackends>,
     lan_mode: Option<bool>,
-) -> DesktopBackendStatus {
-    ensure_backends_inner(&app, &backends.0, lan_mode.unwrap_or(false))
+) -> Result<DesktopBackendStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let backends = app.state::<ManagedBackends>();
+        let mut status = ensure_backends_inner(&app, &backends.0, lan_mode.unwrap_or(false));
+        if status.hive_source == "managed" && !is_port_open(status.hive_port) {
+            for _ in 0..8 {
+                std::thread::sleep(Duration::from_millis(180));
+                if is_port_open(status.hive_port) {
+                    status.hive_running = true;
+                    break;
+                }
+            }
+        }
+        status
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(desktop)]
 #[tauri::command]
-fn stop_managed_backends(backends: State<'_, ManagedBackends>) -> DesktopBackendStatus {
-    shutdown_managed_inner(&backends.0);
-    get_desktop_backend_status(backends)
+async fn stop_managed_backends(app: AppHandle) -> Result<DesktopBackendStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let backends = app.state::<ManagedBackends>();
+        shutdown_managed_inner(&backends.0);
+        let t3_port = resolve_t3_port();
+        let hive_port = resolve_hive_port();
+        let guard = backends.0.lock().unwrap_or_else(|e| e.into_inner());
+        DesktopBackendStatus {
+            is_desktop: true,
+            t3_running: is_port_open(t3_port),
+            t3_source: if is_port_open(t3_port) { "external".into() } else { guard.t3_source.clone() },
+            t3_port,
+            hive_running: is_port_open(hive_port),
+            hive_source: if is_port_open(hive_port) { "external".into() } else { guard.hive_source.clone() },
+            hive_port,
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(mobile)]
@@ -521,7 +586,16 @@ pub fn run() {
             let bg_handle = handle.clone();
             std::thread::spawn(move || {
                 let managed = bg_handle.state::<ManagedBackends>();
-                let status = ensure_backends_inner(&bg_handle, &managed.0, false);
+                let mut status = ensure_backends_inner(&bg_handle, &managed.0, false);
+                if status.hive_source == "managed" && !is_port_open(status.hive_port) {
+                    for _ in 0..8 {
+                        std::thread::sleep(Duration::from_millis(180));
+                        if is_port_open(status.hive_port) {
+                            status.hive_running = true;
+                            break;
+                        }
+                    }
+                }
                 let _ = bg_handle.emit("stagefloor://backends-updated", status);
             });
 

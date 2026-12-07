@@ -52,7 +52,15 @@ type AgentJob =
       idx?: number;
     }
   | { type: "wait"; left: number; state?: AgentState; face?: FacingDir }
-  | { type: "go-home"; pts?: Point2D[]; idx?: number; returnPts?: Point2D[]; returnIdx?: number };
+  | {
+      type: "go-home";
+      pts?: Point2D[];
+      idx?: number;
+      returnPts?: Point2D[];
+      returnIdx?: number;
+      targetSeatX?: number;
+      targetSeatY?: number;
+    };
 
 interface AgentSim {
   id: string;
@@ -180,17 +188,29 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     setActiveWing(0);
   }, [activeRepo]);
 
-  // Auto-follow selected agent to its wing ONLY when selectedId changes (never override manual Wing tab clicks!)
-  const prevSelectedIdRef = useRef<string | null>(selectedId);
+  // Auto-follow selected agent to its wing on mount or when selectedId changes (never overrides manual Wing tab clicks!)
+  const prevSelectedIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (prevSelectedIdRef.current === selectedId) return;
     prevSelectedIdRef.current = selectedId;
     if (!selectedId) return;
+    // If selected agent was hidden by Hide Settled, reveal settled threads automatically
+    if (hideSettled && agents.some((a) => a.id === selectedId) && !wingLayout.wings.some((w) => w.agentIds.includes(selectedId))) {
+      setHideSettled(false);
+      return;
+    }
     const targetWing = wingLayout.wings.find((w) => w.agentIds.includes(selectedId));
     if (targetWing) {
       setActiveWing(targetWing.index);
     }
-  }, [selectedId, wingLayout.wings]);
+  }, [selectedId, wingLayout.wings, hideSettled, agents]);
+
+  // Keep activeWing clamped if Hide Settled collapses totalWings
+  useEffect(() => {
+    if (activeWing >= wingLayout.totalWings) {
+      setActiveWing(Math.max(0, wingLayout.totalWings - 1));
+    }
+  }, [activeWing, wingLayout.totalWings]);
 
   const agentsRef = useRef<FloorAgent[]>(seatedAgents);
   agentsRef.current = seatedAgents;
@@ -321,6 +341,9 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
           existing.y = a.seatY;
           existing.dir = a.homeFace;
         }
+      } else if (a.state === "alert") {
+        // Gate alerts must surface immediately even if the agent is mid-walk or waiting
+        existing.state = "alert";
       }
     });
   }, [seatedAgents]);
@@ -680,11 +703,20 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
             sim.y += (dy / d) * speed * dt;
           }
         } else if (job.type === "wait") {
-          sim.state = job.state ?? "idle";
+          sim.state = meta.state === "alert" ? "alert" : (job.state ?? "idle");
           if (job.face) sim.dir = job.face;
           job.left -= dt;
           if (job.left <= 0) sim.jobs.shift();
         } else if (job.type === "go-home") {
+          // If active-first seating reassigned this agent mid-return, re-plan A* to the new home exit so it never clips walls!
+          if (job.targetSeatX !== meta.seatX || job.targetSeatY !== meta.seatY) {
+            job.pts = undefined;
+            job.returnPts = undefined;
+            job.idx = 0;
+            job.returnIdx = 0;
+            job.targetSeatX = meta.seatX;
+            job.targetSeatY = meta.seatY;
+          }
           if (!job.pts) {
             job.pts = findAStar(grid, sim.x, sim.y, meta.exitX, meta.exitY);
             job.idx = 0;
@@ -756,7 +788,8 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         suiteOpts && typeof suiteNotesRef.current === "number"
           ? Math.max(1, Math.min(5, suiteNotesRef.current))
           : fx.whiteboardNotes;
-      const sKey = `${worldId}|${isLight ? "L" : "D"}|${wbNotes}|${suiteOpts ? `${suiteOpts.repo}:${suiteOpts.accent}` : "hq"}`;
+      const hourBucket = Math.floor(new Date().getHours() / 2);
+      const sKey = `${worldId}|${isLight ? "L" : "D"}|${wbNotes}|h${hourBucket}|${suiteOpts ? `${suiteOpts.repo}:${suiteOpts.accent}:${suiteOpts.hasReceptionist ? "r" : "c"}` : "hq"}`;
       if (staticKeyRef.current !== sKey) {
         const sctx = staticOffRef.current!.getContext("2d")!;
         sctx.imageSmoothingEnabled = false;
@@ -1362,12 +1395,12 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               <span
                 className="rfs-badge"
                 style={{
-                  borderColor: suiteTheme?.accent ?? "var(--rfs-beacon)",
-                  color: isLight ? "var(--rfs-text)" : (suiteTheme?.accent ?? "var(--rfs-beacon-ink)"),
+                  borderColor: suiteTheme?.inkVar ?? "var(--rfs-beacon)",
+                  color: isLight ? "var(--rfs-text)" : (suiteTheme?.inkVar ?? "var(--rfs-beacon-ink)"),
                   background: isLight ? "var(--rfs-surface)" : "rgba(255,255,255,0.03)"
                 }}
               >
-                <span className="k" style={{ color: suiteTheme?.accent ?? "var(--rfs-beacon)" }}>
+                <span className="k" style={{ color: suiteTheme?.inkVar ?? "var(--rfs-beacon)" }}>
                   [{suiteTheme?.floorLabel ?? "suite"}]
                 </span>{" "}
                 {suiteDisplayName ?? activeRepo}
@@ -1379,7 +1412,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               </span>
             )}
             <span className="mono mute" style={{ fontSize: 11 }}>
-              · {wingLayout.totalWings > 1 || wingLayout.hiddenSettledCount > 0 ? `${seatedAgents.length}/${agents.length}` : agents.length} bay{agents.length === 1 ? "" : "s"}
+              {wingLayout.totalWings > 1 || wingLayout.hiddenSettledCount > 0 ? `${seatedAgents.length}/${agents.length}` : agents.length} bay{agents.length === 1 ? "" : "s"}
               {typeof suiteOpenTasks === "number" ? ` · ${suiteOpenTasks} open task${suiteOpenTasks === 1 ? "" : "s"}` : ""}
             </span>
             {wingLayout.warRoomCount > 0 && (

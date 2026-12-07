@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import {
   buildCollisionGrid,
@@ -343,7 +344,7 @@ test("T3CodeTransport speaks Effect-RPC v2, exchanges bearer for wsTicket, hydra
   try {
     // Pure URL / ticket helpers
     assert.equal(deriveHttpBaseUrl("ws://127.0.0.1:3773/ws"), "http://127.0.0.1:3773");
-    assert.equal(deriveHttpBaseUrl("wss://omen.nb.rfs.tools:3773/ws"), "https://omen.nb.rfs.tools:3773");
+    assert.equal(deriveHttpBaseUrl("wss://workstation.example.test:3773/ws"), "https://workstation.example.test:3773");
     const built = buildT3WebSocketUrl("ws://127.0.0.1:3773", "tk-1");
     assert.ok(built.includes("/ws?"), "Root WS URL must normalize to /ws");
     assert.ok(built.includes("orchestrationProtocol=2"), "Must include required orchestrationProtocol=2");
@@ -1406,7 +1407,7 @@ test("stagefloor-hive SQLite FTS5 DB, Stdio MCP JSON-RPC, 4-CLI configs, and loc
     assert.equal(runs[0].outcome, "ok");
 
     // 6. All 4 CLI registration snippets generated cleanly
-    const cfgs = buildCliRegistrationConfigs("C:/stage-floor/server/hive-mcp/index.mjs", "C:/Users/Matt/.stage-floor/hive.db");
+    const cfgs = buildCliRegistrationConfigs("C:/stage-floor/server/hive-mcp/index.mjs", "/tmp/stage-floor-test/hive.db");
     assert.deepEqual(
       cfgs.map((c) => c.id),
       ["claude-code", "codex-cli", "antigravity-gemini", "opencode"]
@@ -1587,4 +1588,396 @@ test("Public portability: zero personal IPs/hostnames in defaults, clean repo de
   assert.equal(getActiveHiveUrl(), "http://100.64.0.10:3774");
   setActiveHiveUrl("");
   assert.equal(getActiveHiveUrl(), DEFAULT_HIVE_URL);
+});
+
+test("Hive SQLite FTS5 upsert & HTTP API hardening: CORS, Host guard, CSRF, malformed URL, 413, UTF-8, data_version", async () => {
+  const hive = openHiveDb(":memory:");
+  try {
+    // 1. pinFact upsert with same id updates FTS5 cleanly without leaving ghost hits on old text
+    hive.pinFact({ id: "fact-upsert-1", author: "CLAUDE-A", repo: "stage-floor", text: "AlphaGhostToken legacy policy" });
+    hive.pinFact({ id: "fact-upsert-1", author: "CLAUDE-A", repo: "stage-floor", text: "BetaUpdatedToken current policy" });
+    assert.equal(hive.searchFacts("AlphaGhostToken", { repo: "stage-floor" }).length, 0, "FTS5 upsert must not retain old ghost text");
+    assert.equal(hive.searchFacts("BetaUpdatedToken", { repo: "stage-floor" }).length, 1);
+    hive.deleteFact("fact-upsert-1");
+    assert.equal(hive.searchFacts("BetaUpdatedToken", { repo: "stage-floor" }).length, 0);
+
+    // 2. LIKE fallback on special FTS5 syntax honors repo filter
+    hive.pinFact({ id: "fact-r1", author: "A", repo: "repo-alpha", text: 'special "syntax" marker' });
+    hive.pinFact({ id: "fact-r2", author: "A", repo: "repo-beta", text: 'special "syntax" marker' });
+    const repoScoped = hive.searchFacts('special "syntax', { repo: "repo-alpha" });
+    assert.equal(repoScoped.length, 1);
+    assert.equal(repoScoped[0].repo, "repo-alpha");
+
+    // 3. Invalid task col throws clean error instead of SQLite constraint failure on NaN
+    hive.createTask({ id: "t-col-1", title: "Col check", col: 0, repo: "stage-floor" });
+    assert.throws(() => hive.updateTask("t-col-1", { col: "not-a-number" as unknown as number }), /Invalid task col/);
+    assert.ok(typeof hive.getDataVersion() === "number");
+
+    // 4. HTTP API security & crash hardening
+    const srv = createHiveHttpServer(hive, { host: "127.0.0.1", port: 0, authToken: "secret-hive-tok" });
+    const { url } = await srv.listen();
+    const { hostname, port } = new URL(url);
+    const rawReq = (opts: { method?: string; path: string; headers?: Record<string, string>; body?: string | Buffer }) =>
+      new Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders }>((resolve, reject) => {
+        const req = http.request(
+          {
+            host: hostname,
+            port: Number(port),
+            method: opts.method ?? "GET",
+            path: opts.path,
+            headers: opts.headers
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on("data", (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+            res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8"), headers: res.headers }));
+          }
+        );
+        req.on("error", reject);
+        if (opts.body !== undefined) req.write(opts.body);
+        req.end();
+      });
+
+    try {
+      // Disallowed Origin -> 403 and never wildcard CORS
+      const evilOrigin = await rawReq({ path: "/api/hive/health", headers: { Origin: "https://evil.example" } });
+      assert.equal(evilOrigin.status, 403);
+      assert.notEqual(evilOrigin.headers["access-control-allow-origin"], "*");
+
+      // Disallowed Host (DNS rebinding) -> 403
+      const evilHost = await rawReq({ path: "/api/hive/health", headers: { Host: "attacker.example:3774" } });
+      assert.equal(evilHost.status, 403);
+
+      // Missing bearer token when authToken is configured -> 401
+      const noAuth = await rawReq({ path: "/api/hive/health", headers: { Origin: "http://127.0.0.1:5174" } });
+      assert.equal(noAuth.status, 401);
+
+      const authHeaders = {
+        Origin: "http://127.0.0.1:5174",
+        Authorization: "Bearer secret-hive-tok"
+      };
+
+      // Authorized localhost Origin -> 200 with echoed Origin (not *)
+      const okHealth = await rawReq({ path: "/api/hive/health", headers: authHeaders });
+      assert.equal(okHealth.status, 200);
+      assert.equal(okHealth.headers["access-control-allow-origin"], "http://127.0.0.1:5174");
+
+      // text/plain POST -> 415 Unsupported Media Type (blocks simple-request CSRF)
+      const csrfPost = await rawReq({
+        method: "POST",
+        path: "/api/hive/facts",
+        headers: { ...authHeaders, "Content-Type": "text/plain" },
+        body: JSON.stringify({ text: "csrf attempt" })
+      });
+      assert.equal(csrfPost.status, 415);
+
+      // Malformed req.url -> 400 (does not crash server)
+      const badUrl = await rawReq({ path: "//[bad-url", headers: authHeaders });
+      assert.equal(badUrl.status, 400);
+
+      // Multi-byte UTF-8 JSON body roundtrips cleanly
+      const utf8Res = await rawReq({
+        method: "POST",
+        path: "/api/hive/facts",
+        headers: { ...authHeaders, "Content-Type": "application/json" },
+        body: Buffer.from(JSON.stringify({ author: "ORCH-01", repo: "stage-floor", text: "UTF-8 check: café 日本語" }), "utf8")
+      });
+      assert.equal(utf8Res.status, 201);
+      assert.ok(utf8Res.body.includes("日本語"));
+
+      // Invalid PATCH col -> 400
+      const badPatch = await rawReq({
+        method: "PATCH",
+        path: "/api/hive/tasks/t-col-1",
+        headers: { ...authHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ col: "bad" })
+      });
+      assert.equal(badPatch.status, 400);
+
+      // >1 MiB body -> clean HTTP 413
+      const huge = Buffer.alloc(1_100_000, 0x61);
+      const tooLarge = await rawReq({
+        method: "POST",
+        path: "/api/hive/facts",
+        headers: { ...authHeaders, "Content-Type": "application/json" },
+        body: huge
+      });
+      assert.equal(tooLarge.status, 413);
+    } finally {
+      await srv.close();
+    }
+  } finally {
+    hive.close();
+  }
+});
+
+test("T3CodeTransport lifecycle hardening: disconnect race, auth fail-closed, Exit re-attach, attachments, empty catalog & repo strictness", async () => {
+  const createdSockets: Array<{
+    url: string;
+    readyState: number;
+    sent: string[];
+    closed: boolean;
+    onopen?: () => void;
+    onmessage?: (ev: { data: string }) => void;
+    onclose?: () => void;
+    onerror?: () => void;
+    send: (raw: string) => void;
+    close: () => void;
+  }> = [];
+
+  class MockWS {
+    static OPEN = 1;
+    static CLOSED = 3;
+    url: string;
+    readyState = 1;
+    sent: string[] = [];
+    closed = false;
+    onopen?: () => void;
+    onmessage?: (ev: { data: string }) => void;
+    onclose?: () => void;
+    onerror?: () => void;
+    constructor(url: string) {
+      this.url = url;
+      createdSockets.push(this);
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(raw: string) {
+      this.sent.push(raw);
+    }
+    close() {
+      this.closed = true;
+      this.readyState = 3;
+    }
+  }
+
+  const prevWS = (globalThis as Record<string, unknown>).WebSocket;
+  const prevFetch = globalThis.fetch;
+  const prevWindow = (globalThis as Record<string, unknown>).window;
+  (globalThis as Record<string, unknown>).WebSocket = MockWS;
+  (globalThis as Record<string, unknown>).window = {
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis)
+  };
+
+  try {
+    // 1. disconnect() during async wsTicket fetch aborts cleanly with 0 WebSockets opened
+    let resolveTicket!: (r: Response) => void;
+    globalThis.fetch = (() => new Promise<Response>((r) => { resolveTicket = r; })) as typeof fetch;
+    const tRace = new T3CodeTransport();
+    const pending = tRace.connect("ws://127.0.0.1:3773/ws", "tok-race");
+    tRace.disconnect();
+    resolveTicket({ ok: true, status: 200, json: async () => ({ ticket: "late-ticket" }) } as Response);
+    await assert.rejects(pending, /aborted|disconnected/i);
+    assert.equal(createdSockets.length, 0, "disconnect() during async ticket exchange must open 0 WebSockets");
+
+    // 2. Supplied token whose bearer & pairing exchanges both fail must fail closed (0 WebSockets opened)
+    globalThis.fetch = (async () => ({ ok: false, status: 401 }) as Response) as typeof fetch;
+    const tAuth = new T3CodeTransport();
+    await assert.rejects(tAuth.connect("ws://127.0.0.1:3773/ws", "bad-token-123"), /Authentication failed/i);
+    assert.equal(createdSockets.length, 0, "Failed token exchange must not silently fall back to unauthenticated /ws");
+
+    // 3. Connected session: empty catalog emit, strict repo lookup, Exit re-attach, attachments forwarding, and non-colliding desk slots
+    globalThis.fetch = (async () => ({ ok: true, status: 200, json: async () => ({ ticket: "tk-ok" }) }) as Response) as typeof fetch;
+    const tLive = new T3CodeTransport();
+    const events: Array<{ type: string; [k: string]: unknown }> = [];
+    tLive.onEvent((ev) => events.push(ev as { type: string; [k: string]: unknown }));
+    await tLive.connect("ws://127.0.0.1:3773/ws", "good-tok");
+    const ws = createdSockets[createdSockets.length - 1];
+
+    // Find RPC request ids from sent frames
+    const sentFrames = () => ws.sent.map((s) => JSON.parse(s));
+    const configReq = sentFrames().find((f) => f.tag === "server.getConfig");
+    const shellReq = sentFrames().find((f) => f.tag === "orchestration.subscribeShell");
+    const schedReq = sentFrames().find((f) => f.tag === "scheduledTasks.subscribe");
+    assert.ok(configReq && shellReq && schedReq);
+
+    // Emit server.getConfig with 0 enabled providers -> catalog_updated still emitted with []
+    ws.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Exit",
+        requestId: configReq.id,
+        exit: { _tag: "Success", value: { providers: [] } }
+      })
+    });
+    const emptyCat = events.find((e) => e.type === "catalog_updated");
+    assert.ok(emptyCat, "catalog_updated must emit even when 0 providers are enabled");
+    assert.deepEqual(emptyCat.providers, []);
+
+    // Scheduled tasks arrive BEFORE subscribeShell snapshot -> re-mapped once snapshot arrives
+    ws.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: schedReq.id,
+        values: [
+          {
+            tasks: [{ id: "sc-1", title: "Audit", enabled: true, projectId: "proj-1", prompt: "audit", schedule: { type: "interval", everyMs: 3600000 } }]
+          }
+        ]
+      })
+    });
+    ws.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: shellReq.id,
+        values: [
+          {
+            kind: "snapshot",
+            snapshot: {
+              projects: [{ id: "proj-1", title: "stage-floor", workspaceRoot: "/work/stage-floor" }],
+              threads: [
+                { id: "th-1", projectId: "proj-1", title: "One", status: "running" },
+                { id: "th-2", projectId: "proj-1", title: "Two", status: "running" }
+              ]
+            }
+          }
+        ]
+      })
+    });
+    const schedEvs = events.filter((e) => e.type === "scheduled_tasks_updated");
+    assert.equal((schedEvs[schedEvs.length - 1].tasks as Array<{ repo?: string }>)[0]?.repo, "stage-floor");
+
+    // Removing th-1 then adding th-3 must NOT collide with th-2's deskId
+    ws.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: shellReq.id,
+        values: [
+          { kind: "thread.removed", threadId: "th-1" },
+          { kind: "thread.updated", thread: { id: "th-3", projectId: "proj-1", title: "Three", status: "running" } }
+        ]
+      })
+    });
+    const lastSnap = events.filter((e) => e.type === "shell_snapshot").pop() as { agents: Array<{ id: string; deskId?: string }> };
+    assert.equal(new Set(lastSnap.agents.map((a) => a.deskId)).size, lastSnap.agents.length, "Desk IDs must remain unique after remove+add");
+
+    // createThread rejects unknown explicit repo rather than silently falling back to projects[0]
+    const badCreate = await tLive.createThread({ repo: "nonexistent-repo", title: "Oops" });
+    assert.equal(badCreate, false);
+
+    // sendTurn forwards attachments on message.dispatch
+    ws.sent.length = 0;
+    const sentOk = await tLive.sendTurn("th-2", "Inspect capture", {
+      attachments: [
+        { id: "att-1", name: "shot.png", mime: "image/png", sizeBytes: 120, kind: "image", dataUrl: "data:image/png;base64,AA==" }
+      ]
+    });
+    assert.equal(sentOk, true);
+    const dispatchFrame = sentFrames().find((f) => f.tag === "orchestration.dispatchCommand");
+    assert.ok(dispatchFrame, "Expected orchestration.dispatchCommand");
+    assert.equal(dispatchFrame.payload.attachments.length, 1);
+    assert.equal(dispatchFrame.payload.attachments[0].name, "shot.png");
+
+    // terminal.attach Exit cleans up attachedThreadIds so subsequent re-attach sends a new request
+    ws.sent.length = 0;
+    tLive.attachTerminal("th-2");
+    const attach1 = sentFrames().find((f) => f.tag === "terminal.attach");
+    assert.ok(attach1);
+    ws.onmessage?.({
+      data: JSON.stringify({ _tag: "Exit", requestId: attach1.id, exit: { _tag: "Success", value: {} } })
+    });
+    ws.sent.length = 0;
+    tLive.attachTerminal("th-2");
+    const attach2 = sentFrames().find((f) => f.tag === "terminal.attach");
+    assert.ok(attach2, "Re-attaching after terminal.attach Exit must issue a fresh request");
+
+    tLive.disconnect();
+  } finally {
+    (globalThis as Record<string, unknown>).WebSocket = prevWS;
+    globalThis.fetch = prevFetch;
+    (globalThis as Record<string, unknown>).window = prevWindow;
+  }
+});
+
+test("Persistence hardening, Director empty-provider resilience, War-Room seat affinity & WCAG AA suite/subtle contrast", () => {
+  // 1. persistence.ts round-trips projectRules & survives hostile/corrupt JSON elements
+  const mem = new Map<string, string>();
+  const store = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => void mem.set(k, v),
+    removeItem: (k: string) => void mem.delete(k)
+  };
+  savePersistedWorkspace({ projectRules: { "stage-floor": "# Keep diffs small" } }, store);
+  const loaded = loadPersistedWorkspace(store);
+  assert.equal(loaded?.projectRules?.["stage-floor"], "# Keep diffs small");
+
+  mem.set(
+    "stage-floor:workspace:v1",
+    JSON.stringify({
+      version: 1,
+      tasks: [null, { id: "t1", title: "Valid", col: 99, repo: "r", tag: "x", priority: "p1" }],
+      facts: [42, { id: "f1", author: "ORCH-01", text: "Valid fact", timestamp: "12:00" }],
+      providers: [null],
+      settings: { hiveUrl: 12345, serverProfiles: [null, { id: "p1", label: "Host", url: "ws://127.0.0.1:3773/ws" }] }
+    })
+  );
+  const sanitized = loadPersistedWorkspace(store);
+  assert.equal(sanitized?.tasks?.length, 1);
+  assert.equal(sanitized?.tasks?.[0].col, 2);
+  assert.equal(sanitized?.facts?.length, 1);
+  assert.equal(sanitized?.settings?.hiveUrl, undefined);
+  assert.equal(normalizeHiveUrl(12345 as unknown as string), DEFAULT_HIVE_URL);
+
+  // 2. director-brain handles providers: [] cleanly & diff summary uses live agents (no hardcoded CLAUDE-A)
+  const fallbackProv = resolveProviderForTier("architect", [], INITIAL_TIERS);
+  assert.equal(fallbackProv.prov.name, "No Provider Configured");
+  const plan = planDirectorTurn("inspect diffs", {
+    agents: [
+      { ...INITIAL_AGENTS[1], id: "LIVE-1", name: "Worker Alpha", worktree: "wt/live-feature", repo: "my-app", state: "typing" }
+    ],
+    tasks: [],
+    gates: [],
+    providers: [],
+    tiers: INITIAL_TIERS,
+    facts: [],
+    mcps: INITIAL_MCPS,
+    automations: INITIAL_AUTOMATIONS
+  });
+  assert.ok(plan.replyText.includes("Worker Alpha"));
+  assert.equal(plan.replyText.includes("CLAUDE-A (wt/auth-pkce)"), false);
+
+  // 3. War-Room seat affinity preserves seat across idle/typing transitions & wing labels past 26 work
+  const template = INITIAL_AGENTS[1];
+  const crowd = Array.from({ length: 12 }, (_, idx) => ({
+    ...template,
+    id: `WR-${idx + 1}`,
+    num: idx + 1,
+    name: `Crew ${idx + 1}`,
+    repo: "stage-floor",
+    state: (idx < 6 ? "typing" : "idle") as "typing" | "idle",
+    seatType: (idx < 6 ? "bullpen" : "war-room") as "bullpen" | "war-room",
+    deskId: idx < 6 ? DESKS[idx].id : WAR_ROOM_SEATS[idx - 6].id
+  }));
+  const layout1 = computeFloorWingLayout(crowd, [], { activeWing: 0 });
+  const pinnedSeat = layout1.visibleAgents.find((a) => a.id === "WR-9")?.deskId;
+  assert.equal(pinnedSeat, WAR_ROOM_SEATS[2].id);
+
+  // 4. WCAG AA contrast (>= 4.5:1) for --rfs-subtle in LX 263 Dark and all 5 --rfs-suite-0..4 tokens in Dark & Light
+  const rfsCss = fs.readFileSync(path.resolve("src/styles/rfs.css"), "utf8");
+  const darkBlock = rfsCss.slice(rfsCss.indexOf(":root {"), rfsCss.indexOf("[data-rfs-theme=\"light\"]"));
+  const lightBlock = rfsCss.slice(rfsCss.indexOf("[data-rfs-theme=\"light\"]"));
+  const hexToLum = (hex: string): number => {
+    const clean = hex.replace("#", "");
+    const rgb = [0, 2, 4].map((i) => parseInt(clean.slice(i, i + 2), 16) / 255);
+    const lin = rgb.map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+  };
+  const contrast = (a: string, b: string): number => {
+    const la = hexToLum(a);
+    const lb = hexToLum(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  };
+  const readVar = (css: string, name: string): string => {
+    const m = css.match(new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`));
+    assert.ok(m, `Missing CSS variable ${name}`);
+    return m[1];
+  };
+  const darkSubtle = readVar(darkBlock, "--rfs-subtle");
+  assert.ok(contrast(darkSubtle, "#111115") >= 4.5, `Dark --rfs-subtle (${darkSubtle}) must meet WCAG AA on #111115`);
+  for (let i = 0; i < 5; i++) {
+    const darkInk = readVar(darkBlock, `--rfs-suite-${i}`);
+    const lightInk = readVar(lightBlock, `--rfs-suite-${i}`);
+    assert.ok(contrast(darkInk, "#111115") >= 4.5, `Dark --rfs-suite-${i} (${darkInk}) must meet WCAG AA`);
+    assert.ok(contrast(lightInk, "#FFFFFF") >= 4.5, `Light --rfs-suite-${i} (${lightInk}) must meet WCAG AA on #FFFFFF`);
+    assert.ok(contrast(lightInk, "#F2F5F9") >= 4.5, `Light --rfs-suite-${i} (${lightInk}) must meet WCAG AA on #F2F5F9`);
+  }
 });

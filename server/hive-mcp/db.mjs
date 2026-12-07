@@ -175,6 +175,11 @@ export function openHiveDb(dbPath = resolveDefaultDbPath()) {
       db.close();
     },
 
+    getDataVersion() {
+      const row = db.prepare("PRAGMA data_version").get();
+      return Number(row?.data_version ?? 0);
+    },
+
     /* ---- 1. HIVE MEMORY BLACKBOARD (FTS5) ---- */
     listFacts({ repo, limit = 50 } = {}) {
       const cap = Math.max(1, Math.min(200, Number(limit) || 50));
@@ -193,7 +198,14 @@ export function openHiveDb(dbPath = resolveDefaultDbPath()) {
       const factId = id ? String(id) : makeId("f");
       const now = Date.now();
       db.prepare(
-        "INSERT OR REPLACE INTO facts(id, author, repo, text, timestamp, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+        `INSERT INTO facts(id, author, repo, text, timestamp, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           author = excluded.author,
+           repo = excluded.repo,
+           text = excluded.text,
+           timestamp = excluded.timestamp,
+           created_at = excluded.created_at`
       ).run(factId, String(author), String(repo || "all"), clean, String(timestamp), now);
       return { id: factId, author: String(author), repo: String(repo || "all"), text: clean, timestamp: String(timestamp) };
     },
@@ -231,9 +243,16 @@ export function openHiveDb(dbPath = resolveDefaultDbPath()) {
         return rows.map(toPlainFact);
       } catch {
         const like = `%${String(query).trim()}%`;
-        const rows = db
-          .prepare("SELECT * FROM facts WHERE text LIKE ? OR author LIKE ? ORDER BY created_at DESC LIMIT ?")
-          .all(like, like, cap);
+        const rows =
+          repo && repo !== "all"
+            ? db
+                .prepare(
+                  "SELECT * FROM facts WHERE (text LIKE ? OR author LIKE ?) AND (repo = ? OR repo = 'all') ORDER BY created_at DESC LIMIT ?"
+                )
+                .all(like, like, repo, cap)
+            : db
+                .prepare("SELECT * FROM facts WHERE text LIKE ? OR author LIKE ? ORDER BY created_at DESC LIMIT ?")
+                .all(like, like, cap);
         return rows.map(toPlainFact);
       }
     },
@@ -282,7 +301,14 @@ export function openHiveDb(dbPath = resolveDefaultDbPath()) {
     updateTask(id, patch = {}) {
       const existing = this.getTask(id);
       if (!existing) return null;
-      const col = patch.col !== undefined ? Math.max(0, Math.min(2, Number(patch.col))) : existing.col;
+      let col = existing.col;
+      if (patch.col !== undefined) {
+        const parsedCol = Number(patch.col);
+        if (!Number.isFinite(parsedCol)) {
+          throw new Error("Invalid task col: must be 0, 1, or 2");
+        }
+        col = Math.max(0, Math.min(2, Math.trunc(parsedCol)));
+      }
       const title = patch.title !== undefined ? String(patch.title).trim() || existing.title : existing.title;
       const tag = patch.tag !== undefined ? String(patch.tag) : existing.tag;
       const agentId = patch.agentId !== undefined ? (patch.agentId ? String(patch.agentId) : null) : existing.agentId ?? null;

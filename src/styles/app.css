@@ -206,7 +206,8 @@
 .stage-main > * { flex-shrink: 0; }
 .choreo-card { width: min(1140px, 100%, calc((100dvh - 238px) * 480 / 272)); max-width: 100%; }
 
-.page-wrap { width: 100%; max-width: min(1240px, 100%); min-width: 0; display: grid; gap: 14px; }
+.page-wrap { width: 100%; max-width: min(1240px, 100%); min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.page-wrap > * { min-width: 0; }
 .rfs-card {
   background: var(--rfs-surface);
   border: 1px solid var(--rfs-line);
@@ -661,13 +662,19 @@
 .composer-input {
   width: 100%;
   min-height: 36px;
+  max-height: 96px;
   resize: none;
   border: 0;
   background: transparent;
   color: var(--rfs-text);
   font-family: var(--rfs-font-sans);
   font-size: 13px;
-  padding: 2px 0;
+  line-height: 1.4;
+  padding: 8px 2px;
+  overflow-y: hidden;
+}
+.composer-input:focus {
+  overflow-y: auto;
 }
 
 /* Classic Split Layout */
@@ -884,6 +891,9 @@
 @media (max-width: 720px) {
   .mobile-nav { display: grid; }
   .mob-only { display: inline-flex; }
+  .page-wrap {
+    padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  }
   .canvas-box.is-mobile-zoomed {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
@@ -891,6 +901,10 @@
   .canvas-box.is-mobile-zoomed .studio-canvas {
     width: 165%;
     max-width: none;
+  }
+  .rfs-toast {
+    bottom: calc(58px + env(safe-area-inset-bottom, 0px));
+    max-width: calc(100vw - 24px);
   }
 }
 

@@ -1,53 +1,157 @@
 import http from "node:http";
 import { buildCliRegistrationConfigs } from "./mcp-protocol.mjs";
 
+const MAX_SSE_CLIENTS = 32;
+
+class HttpError extends Error {
+  constructor(statusCode, message) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+}
+
 function readJsonBody(req, maxBytes = 1024 * 1024) {
   return new Promise((resolve, reject) => {
-    let raw = "";
+    const chunks = [];
     let size = 0;
+    let settled = false;
     req.on("data", (chunk) => {
-      size += chunk.length;
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += buf.length;
       if (size > maxBytes) {
-        reject(new Error("Request body too large"));
-        req.destroy();
+        settled = true;
+        req.pause();
+        reject(new HttpError(413, "Request body too large"));
         return;
       }
-      raw += chunk.toString("utf8");
+      chunks.push(buf);
     });
     req.on("end", () => {
+      if (settled) return;
+      settled = true;
+      const raw = Buffer.concat(chunks).toString("utf8");
       if (!raw.trim()) {
         resolve({});
         return;
       }
       try {
-        resolve(JSON.parse(raw));
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          reject(new HttpError(400, "JSON body must be an object"));
+          return;
+        }
+        resolve(parsed);
       } catch {
-        reject(new Error("Invalid JSON body"));
+        reject(new HttpError(400, "Invalid JSON body"));
       }
     });
-    req.on("error", reject);
+    req.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
-function sendJson(res, status, data) {
+function isAllowedOrigin(origin, extraAllowed = []) {
+  if (!origin) return true;
+  if (extraAllowed.includes(origin)) return true;
+  try {
+    const u = new URL(origin);
+    if (u.protocol === "tauri:" && u.hostname === "localhost") return true;
+    if ((u.protocol === "http:" || u.protocol === "https:") && u.hostname === "tauri.localhost") return true;
+    if (
+      (u.protocol === "http:" || u.protocol === "https:") &&
+      (u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "::1" || u.hostname === "[::1]")
+    ) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function isAllowedHostHeader(hostHeader, bindHost, extraHosts = []) {
+  if (!hostHeader) return true;
+  const raw = String(hostHeader).trim().toLowerCase();
+  // Strip optional :port (handling IPv6 [::1]:3774)
+  const hostname = raw.startsWith("[")
+    ? raw.slice(0, raw.indexOf("]") + 1)
+    : raw.split(":")[0];
+  if (
+    hostname === "127.0.0.1" ||
+    hostname === "localhost" ||
+    hostname === "[::1]" ||
+    hostname === "::1" ||
+    extraHosts.includes(hostname)
+  ) {
+    return true;
+  }
+  // When explicitly bound to a non-loopback interface (e.g. 0.0.0.0 or LAN IP), allow matching bindHost or numeric LAN IP
+  if (bindHost !== "127.0.0.1" && bindHost !== "localhost" && bindHost !== "::1") {
+    if (hostname === bindHost.toLowerCase()) return true;
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname)) return true;
+  }
+  return false;
+}
+
+function corsHeadersFor(origin, extraAllowed) {
+  const headers = {
+    vary: "Origin",
+    "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+    "access-control-allow-headers": "content-type,authorization"
+  };
+  if (origin && isAllowedOrigin(origin, extraAllowed)) {
+    headers["access-control-allow-origin"] = origin;
+  }
+  return headers;
+}
+
+function sendJson(res, status, data, origin, extraAllowed = []) {
+  if (res.writableEnded) return;
   const payload = JSON.stringify(data);
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
-    "access-control-allow-origin": "*",
-    "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
-    "access-control-allow-headers": "content-type"
+    ...corsHeadersFor(origin, extraAllowed)
   });
   res.end(payload);
 }
 
 /**
  * Local loopback HTTP/JSON API for stage-floor UI live sync with ~/.stage-floor/hive.db.
- * Binds strictly to 127.0.0.1 by default so the local SQLite database is never exposed to LAN/internet.
+ * Binds strictly to 127.0.0.1 by default, enforces Host/Origin allowlists and JSON Content-Type
+ * on mutations so arbitrary websites cannot read or mutate the local SQLite database.
  */
-export function createHiveHttpServer(hive, { entryScriptPath, host = "127.0.0.1", port = 3774 } = {}) {
+export function createHiveHttpServer(
+  hive,
+  {
+    entryScriptPath,
+    host = "127.0.0.1",
+    port = 3774,
+    allowedOrigins = (process.env.STAGEFLOOR_HIVE_ALLOWED_ORIGINS || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+    allowedHosts = (process.env.STAGEFLOOR_HIVE_ALLOWED_HOSTS || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+    authToken = (process.env.STAGEFLOOR_HIVE_TOKEN || "").trim()
+  } = {}
+) {
   const sseClients = new Set();
+  let lastDataVersion = typeof hive.getDataVersion === "function" ? hive.getDataVersion() : 0;
 
   const broadcastUpdate = (kind) => {
+    if (typeof hive.getDataVersion === "function") {
+      try {
+        lastDataVersion = hive.getDataVersion();
+      } catch {
+        /* ignore */
+      }
+    }
     const line = `data: ${JSON.stringify({ kind, at: Date.now() })}\n\n`;
     for (const res of sseClients) {
       try {
@@ -58,57 +162,122 @@ export function createHiveHttpServer(hive, { entryScriptPath, host = "127.0.0.1"
     }
   };
 
+  // Detect out-of-process SQLite writes (e.g. from Stdio MCP) via PRAGMA data_version while SSE clients are connected
+  const dataVersionTimer = setInterval(() => {
+    if (sseClients.size === 0 || typeof hive.getDataVersion !== "function") return;
+    try {
+      const nextVer = hive.getDataVersion();
+      if (nextVer !== lastDataVersion) {
+        lastDataVersion = nextVer;
+        broadcastUpdate("external_write");
+      }
+    } catch {
+      /* ignore closed db */
+    }
+  }, 1500);
+  if (typeof dataVersionTimer.unref === "function") dataVersionTimer.unref();
+
   const server = http.createServer(async (req, res) => {
     const method = (req.method || "GET").toUpperCase();
-    if (method === "OPTIONS") {
-      res.writeHead(204, {
-        "access-control-allow-origin": "*",
-        "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
-        "access-control-allow-headers": "content-type"
-      });
-      res.end();
-      return;
-    }
-
-    const url = new URL(req.url || "/", `http://${host}:${port}`);
-    const pathname = url.pathname;
+    const origin = typeof req.headers.origin === "string" ? req.headers.origin : "";
 
     try {
+      // 1. Prevent DNS rebinding via Host header check
+      if (!isAllowedHostHeader(req.headers.host, host, allowedHosts)) {
+        sendJson(res, 403, { error: "Forbidden Host header" }, origin, allowedOrigins);
+        return;
+      }
+
+      // 2. Reject browser requests from disallowed origins
+      if (origin && !isAllowedOrigin(origin, allowedOrigins)) {
+        sendJson(res, 403, { error: "Forbidden Origin" }, "", allowedOrigins);
+        return;
+      }
+
+      if (method === "OPTIONS") {
+        res.writeHead(204, corsHeadersFor(origin, allowedOrigins));
+        res.end();
+        return;
+      }
+
+      // 3. Optional bearer token guard (recommended whenever binding beyond loopback)
+      if (authToken) {
+        const auth = String(req.headers.authorization || "");
+        if (auth !== `Bearer ${authToken}`) {
+          sendJson(res, 401, { error: "Unauthorized" }, origin, allowedOrigins);
+          return;
+        }
+      }
+
+      // 4. Require application/json Content-Type on body-bearing mutations (blocks simple text/plain CSRF)
+      if (method === "POST" || method === "PUT" || method === "PATCH") {
+        const ct = String(req.headers["content-type"] || "").toLowerCase();
+        if (!ct.includes("application/json")) {
+          sendJson(res, 415, { error: "Content-Type must be application/json" }, origin, allowedOrigins);
+          return;
+        }
+      }
+
+      let url;
+      try {
+        url = new URL(req.url || "/", `http://${host}:${port}`);
+      } catch {
+        sendJson(res, 400, { error: "Malformed request URL" }, origin, allowedOrigins);
+        return;
+      }
+      const pathname = url.pathname;
+
       if (method === "GET" && pathname === "/api/hive/health") {
         const snap = hive.getSnapshot();
-        sendJson(res, 200, {
-          ok: true,
-          service: "stagefloor-hive",
-          dbPath: hive.dbPath,
-          counts: {
-            facts: snap.facts.length,
-            tasks: snap.tasks.filter((t) => !t.archived).length,
-            handoffs: snap.handoffs.length,
-            cronRuns: snap.cronRuns.length
-          }
-        });
+        sendJson(
+          res,
+          200,
+          {
+            ok: true,
+            service: "stagefloor-hive",
+            dbPath: hive.dbPath,
+            counts: {
+              facts: snap.facts.length,
+              tasks: snap.tasks.filter((t) => !t.archived).length,
+              handoffs: snap.handoffs.length,
+              cronRuns: snap.cronRuns.length
+            }
+          },
+          origin,
+          allowedOrigins
+        );
         return;
       }
 
       if (method === "GET" && pathname === "/api/hive/snapshot") {
-        sendJson(res, 200, hive.getSnapshot());
+        sendJson(res, 200, hive.getSnapshot(), origin, allowedOrigins);
         return;
       }
 
       if (method === "GET" && pathname === "/api/hive/configs") {
-        sendJson(res, 200, {
-          dbPath: hive.dbPath,
-          configs: buildCliRegistrationConfigs(entryScriptPath, hive.dbPath)
-        });
+        sendJson(
+          res,
+          200,
+          {
+            dbPath: hive.dbPath,
+            configs: buildCliRegistrationConfigs(entryScriptPath, hive.dbPath)
+          },
+          origin,
+          allowedOrigins
+        );
         return;
       }
 
       if (method === "GET" && pathname === "/api/hive/events") {
+        if (sseClients.size >= MAX_SSE_CLIENTS) {
+          sendJson(res, 503, { error: "Too many SSE subscribers" }, origin, allowedOrigins);
+          return;
+        }
         res.writeHead(200, {
           "content-type": "text/event-stream",
           "cache-control": "no-cache",
           connection: "keep-alive",
-          "access-control-allow-origin": "*"
+          ...corsHeadersFor(origin, allowedOrigins)
         });
         res.write(`data: ${JSON.stringify({ kind: "connected", at: Date.now() })}\n\n`);
         sseClients.add(res);
@@ -122,21 +291,21 @@ export function createHiveHttpServer(hive, { entryScriptPath, host = "127.0.0.1"
         const repo = url.searchParams.get("repo") || undefined;
         const limit = Number(url.searchParams.get("limit") || 50);
         const facts = q.trim() ? hive.searchFacts(q, { repo, limit }) : hive.listFacts({ repo, limit });
-        sendJson(res, 200, { facts });
+        sendJson(res, 200, { facts }, origin, allowedOrigins);
         return;
       }
       if (method === "POST" && pathname === "/api/hive/facts") {
         const body = await readJsonBody(req);
         const fact = hive.pinFact(body);
         broadcastUpdate("facts");
-        sendJson(res, 201, { fact });
+        sendJson(res, 201, { fact }, origin, allowedOrigins);
         return;
       }
       if (method === "DELETE" && pathname.startsWith("/api/hive/facts/")) {
         const id = decodeURIComponent(pathname.slice("/api/hive/facts/".length));
         const deleted = hive.deleteFact(id);
         broadcastUpdate("facts");
-        sendJson(res, 200, { deleted, id });
+        sendJson(res, 200, { deleted, id }, origin, allowedOrigins);
         return;
       }
 
@@ -144,14 +313,14 @@ export function createHiveHttpServer(hive, { entryScriptPath, host = "127.0.0.1"
       if (method === "GET" && pathname === "/api/hive/tasks") {
         const repo = url.searchParams.get("repo") || undefined;
         const includeArchived = url.searchParams.get("includeArchived") === "1";
-        sendJson(res, 200, { tasks: hive.listTasks({ repo, includeArchived }) });
+        sendJson(res, 200, { tasks: hive.listTasks({ repo, includeArchived }) }, origin, allowedOrigins);
         return;
       }
       if (method === "POST" && pathname === "/api/hive/tasks") {
         const body = await readJsonBody(req);
         const task = hive.createTask(body);
         broadcastUpdate("tasks");
-        sendJson(res, 201, { task });
+        sendJson(res, 201, { task }, origin, allowedOrigins);
         return;
       }
       if (method === "PATCH" && pathname.startsWith("/api/hive/tasks/")) {
@@ -163,18 +332,18 @@ export function createHiveHttpServer(hive, { entryScriptPath, host = "127.0.0.1"
             ? hive.claimTask({ id, agentId: body.agentId, tag: body.tag })
             : hive.updateTask(id, body);
         if (!task) {
-          sendJson(res, 404, { error: `Task ${id} not found` });
+          sendJson(res, 404, { error: `Task ${id} not found` }, origin, allowedOrigins);
           return;
         }
         broadcastUpdate("tasks");
-        sendJson(res, 200, { task });
+        sendJson(res, 200, { task }, origin, allowedOrigins);
         return;
       }
       if (method === "DELETE" && pathname.startsWith("/api/hive/tasks/")) {
         const id = decodeURIComponent(pathname.slice("/api/hive/tasks/".length));
         const deleted = hive.deleteTask(id);
         broadcastUpdate("tasks");
-        sendJson(res, 200, { deleted, id });
+        sendJson(res, 200, { deleted, id }, origin, allowedOrigins);
         return;
       }
 
@@ -182,14 +351,14 @@ export function createHiveHttpServer(hive, { entryScriptPath, host = "127.0.0.1"
       if (method === "GET" && pathname === "/api/hive/handoffs") {
         const toAgent = url.searchParams.get("to") || undefined;
         const status = url.searchParams.get("status") || undefined;
-        sendJson(res, 200, { handoffs: hive.readInbox({ toAgent, status }) });
+        sendJson(res, 200, { handoffs: hive.readInbox({ toAgent, status }) }, origin, allowedOrigins);
         return;
       }
       if (method === "POST" && pathname === "/api/hive/handoffs") {
         const body = await readJsonBody(req);
         const handoff = hive.postHandoff(body);
         broadcastUpdate("handoffs");
-        sendJson(res, 201, { handoff });
+        sendJson(res, 201, { handoff }, origin, allowedOrigins);
         return;
       }
       if (method === "PATCH" && pathname.startsWith("/api/hive/handoffs/")) {
@@ -197,13 +366,13 @@ export function createHiveHttpServer(hive, { entryScriptPath, host = "127.0.0.1"
         const body = await readJsonBody(req);
         const updated = hive.ackHandoff(id, body.status ?? "read");
         broadcastUpdate("handoffs");
-        sendJson(res, 200, { updated, id });
+        sendJson(res, 200, { updated, id }, origin, allowedOrigins);
         return;
       }
 
       /* ---- Per-Project Instructions / Rules ---- */
       if (method === "GET" && pathname === "/api/hive/rules") {
-        sendJson(res, 200, { projectRules: hive.listProjectRules() });
+        sendJson(res, 200, { projectRules: hive.listProjectRules() }, origin, allowedOrigins);
         return;
       }
       if (method === "PUT" && pathname.startsWith("/api/hive/rules/")) {
@@ -211,27 +380,31 @@ export function createHiveHttpServer(hive, { entryScriptPath, host = "127.0.0.1"
         const body = await readJsonBody(req);
         const saved = hive.saveProjectRules(repo, body.rules ?? "");
         broadcastUpdate("rules");
-        sendJson(res, 200, saved);
+        sendJson(res, 200, saved, origin, allowedOrigins);
         return;
       }
 
       /* ---- Cron Run Logs ---- */
       if (method === "GET" && pathname === "/api/hive/cron-runs") {
         const automationId = url.searchParams.get("automationId") || undefined;
-        sendJson(res, 200, { cronRuns: hive.getRecentCronRuns({ automationId }) });
+        sendJson(res, 200, { cronRuns: hive.getRecentCronRuns({ automationId }) }, origin, allowedOrigins);
         return;
       }
       if (method === "POST" && pathname === "/api/hive/cron-runs") {
         const body = await readJsonBody(req);
         const run = hive.recordCronRun(body);
         broadcastUpdate("cron_runs");
-        sendJson(res, 201, { run });
+        sendJson(res, 201, { run }, origin, allowedOrigins);
         return;
       }
 
-      sendJson(res, 404, { error: `Unknown Hive route: ${method} ${pathname}` });
+      sendJson(res, 404, { error: `Unknown Hive route: ${method} ${pathname}` }, origin, allowedOrigins);
     } catch (err) {
-      sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+      const code = err instanceof HttpError ? err.statusCode : 400;
+      sendJson(res, code, { error: err instanceof Error ? err.message : String(err) }, origin, allowedOrigins);
+      if (code === 413) {
+        req.resume();
+      }
     }
   });
 
@@ -247,6 +420,7 @@ export function createHiveHttpServer(hive, { entryScriptPath, host = "127.0.0.1"
       });
     },
     close() {
+      clearInterval(dataVersionTimer);
       for (const res of sseClients) {
         try {
           res.end();

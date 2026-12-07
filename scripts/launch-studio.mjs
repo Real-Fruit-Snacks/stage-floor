@@ -94,49 +94,6 @@ function findInstalledT3() {
 }
 
 async function main() {
-  // 1. Headless T3 Code (:3773 or $T3CODE_PORT)
-  if (await isPortOpen(T3_PORT)) {
-    console.log(`[studio] T3 Code already listening on :${T3_PORT} (attaching)`);
-  } else {
-    const t3 = findInstalledT3();
-    if (t3) {
-      const commonArgs = ["--port", String(T3_PORT), "--no-browser", ...(lanMode ? ["--lan"] : ["--host", "127.0.0.1"])];
-      const args = t3.kind === "electron" ? [t3.binMjs, ...commonArgs] : commonArgs;
-      const child = spawn(t3.exe, args, {
-        env: t3.kind === "electron" ? { ...process.env, ELECTRON_RUN_AS_NODE: "1" } : process.env,
-        stdio: "ignore",
-        windowsHide: true
-      });
-      children.push(child);
-      console.log(`[studio] launched headless T3 Code on :${T3_PORT}${lanMode ? " (--lan)" : ""}`);
-    } else {
-      console.log("[studio] T3 Code not found (set T3CODE_INSTALL_DIR or install T3 Code) — continuing in Sandbox / remote mode");
-    }
-  }
-
-  // 2. stagefloor-hive SQLite FTS5 HTTP API (:3774 or $STAGEFLOOR_HIVE_PORT)
-  if (await isPortOpen(HIVE_PORT)) {
-    console.log(`[studio] stagefloor-hive already listening on :${HIVE_PORT}`);
-  } else {
-    const hiveChild = spawn(process.execPath, [path.join(rootDir, "server", "hive-mcp", "index.mjs"), "--http"], {
-      env: { ...process.env, STAGEFLOOR_HIVE_PORT: String(HIVE_PORT) },
-      stdio: "inherit",
-      windowsHide: true
-    });
-    children.push(hiveChild);
-  }
-
-  // 3. Vite UI (:5174 or $STAGEFLOOR_UI_PORT)
-  if (await isPortOpen(UI_PORT)) {
-    console.log(`[studio] Stage-Floor UI already running at http://127.0.0.1:${UI_PORT}/`);
-  } else {
-    const viteChild = spawn(process.platform === "win32" ? "pnpm.cmd" : "pnpm", ["dev", "--port", String(UI_PORT)], {
-      cwd: rootDir,
-      stdio: "inherit"
-    });
-    children.push(viteChild);
-  }
-
   const cleanup = () => {
     for (const c of children) {
       try {
@@ -145,10 +102,66 @@ async function main() {
         /* ignore */
       }
     }
-    process.exit(0);
   };
-  process.on("SIGINT", cleanup);
-  process.on("SIGTERM", cleanup);
+  process.on("SIGINT", () => {
+    cleanup();
+    process.exit(0);
+  });
+  process.on("SIGTERM", () => {
+    cleanup();
+    process.exit(0);
+  });
+
+  try {
+    // 1. Headless T3 Code (:3773 or $T3CODE_PORT)
+    if (await isPortOpen(T3_PORT)) {
+      console.log(`[studio] T3 Code already listening on :${T3_PORT} (attaching)`);
+    } else {
+      const t3 = findInstalledT3();
+      if (t3) {
+        const commonArgs = ["--port", String(T3_PORT), "--no-browser", ...(lanMode ? ["--lan"] : ["--host", "127.0.0.1"])];
+        const args = t3.kind === "electron" ? [t3.binMjs, ...commonArgs] : commonArgs;
+        const needsShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(t3.exe);
+        const child = spawn(t3.exe, args, {
+          env: t3.kind === "electron" ? { ...process.env, ELECTRON_RUN_AS_NODE: "1" } : process.env,
+          stdio: "ignore",
+          windowsHide: true,
+          shell: needsShell
+        });
+        children.push(child);
+        console.log(`[studio] launched headless T3 Code on :${T3_PORT}${lanMode ? " (--lan)" : ""}`);
+      } else {
+        console.log("[studio] T3 Code not found (set T3CODE_INSTALL_DIR or install T3 Code) — continuing in Sandbox / remote mode");
+      }
+    }
+
+    // 2. stagefloor-hive SQLite FTS5 HTTP API (:3774 or $STAGEFLOOR_HIVE_PORT)
+    if (await isPortOpen(HIVE_PORT)) {
+      console.log(`[studio] stagefloor-hive already listening on :${HIVE_PORT}`);
+    } else {
+      const hiveChild = spawn(process.execPath, [path.join(rootDir, "server", "hive-mcp", "index.mjs"), "--http"], {
+        env: { ...process.env, STAGEFLOOR_HIVE_PORT: String(HIVE_PORT) },
+        stdio: "inherit",
+        windowsHide: true
+      });
+      children.push(hiveChild);
+    }
+
+    // 3. Vite UI (:5174 or $STAGEFLOOR_UI_PORT)
+    if (await isPortOpen(UI_PORT)) {
+      console.log(`[studio] Stage-Floor UI already running at http://127.0.0.1:${UI_PORT}/`);
+    } else {
+      const viteChild = spawn(process.platform === "win32" ? "pnpm.cmd" : "pnpm", ["dev", "--port", String(UI_PORT)], {
+        cwd: rootDir,
+        stdio: "inherit",
+        shell: process.platform === "win32"
+      });
+      children.push(viteChild);
+    }
+  } catch (err) {
+    cleanup();
+    throw err;
+  }
 }
 
 main();
