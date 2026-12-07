@@ -6,6 +6,7 @@ import type {
   UserInputQuestion
 } from "../transport/types";
 import { UiIcon } from "./NavIcon";
+import { RfsCodeBlock } from "./RfsCodeBlock";
 
 interface QuestionCardProps {
   request: PendingQuestionRequest;
@@ -256,7 +257,7 @@ export function ProposedPlanCard({ plan, onImplement, onRequestRevision }: PlanC
         </span>
         <span className="mono mute" style={{ fontSize: 10 }}>{plan.planId}</span>
       </div>
-      <pre className="t3-plan-body">{plan.markdown}</pre>
+      <RfsCodeBlock code={plan.markdown} lang="markdown" className="t3-plan-body" />
       {!plan.streaming && !implemented && (
         <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
           {onRequestRevision && (

@@ -14,6 +14,7 @@ import {
   WAR_ROOM_SEATS
 } from "../src/engine/collision.ts";
 import { applyComposerCompletion, detectComposerTrigger } from "../src/engine/composer-assist.ts";
+import { detectSyntaxLang, tokenizeCode } from "../src/engine/syntax.ts";
 import { getPendingPtyLines, processTerminalChunk, resolveGlobalShortcut } from "../src/engine/shortcuts.ts";
 import {
   buildReturnToSeatPath,
@@ -2418,4 +2419,35 @@ test("T3 Code native parity: ask-user-question, plan mode, todo list, mid-thread
     (globalThis as Record<string, unknown>).WebSocket = origWs;
     (globalThis as Record<string, unknown>).window = origWin;
   }
+});
+
+test("Cyclorama Dawn syntax highlighter tokenizes JSON, TOML, Markdown, Diff, and Shell code blocks", () => {
+  assert.equal(detectSyntaxLang('{"mcpServers":{}}', "~/.claude.json"), "json");
+  assert.equal(detectSyntaxLang('[mcp_servers.hive]\ncommand = "node"', "~/.codex/config.toml"), "toml");
+  assert.equal(detectSyntaxLang("### Plan\n1. Run `pnpm test`", "brief.md"), "markdown");
+  assert.equal(detectSyntaxLang("- old\n+ new", "edit"), "diff");
+
+  const jsonLines = tokenizeCode('  "command": "node",', "json");
+  assert.ok(jsonLines[0].some((t) => t.role === "kw" && t.text === '"command"'));
+  assert.ok(jsonLines[0].some((t) => t.role === "str" && t.text === '"node"'));
+
+  const tomlLines = tokenizeCode('[mcp_servers.hive]\ncommand = "node" # comment', "toml");
+  assert.equal(tomlLines[0][0].role, "fn");
+  assert.ok(tomlLines[1].some((t) => t.role === "kw" && t.text.trim() === "command"));
+  assert.ok(tomlLines[1].some((t) => t.role === "str" && t.text === '"node"'));
+  assert.ok(tomlLines[1].some((t) => t.role === "com" && t.text.includes("# comment")));
+
+  const diffLines = tokenizeCode("@@ -1,2 +1,2 @@\n- old()\n+ new()", "diff");
+  assert.equal(diffLines[0][0].role, "kw");
+  assert.equal(diffLines[1][0].role, "del");
+  assert.equal(diffLines[2][0].role, "add");
+
+  const mdLines = tokenizeCode("### Heading\n1. Run `pnpm test` [ok]", "markdown");
+  assert.equal(mdLines[0][0].role, "fn");
+  assert.ok(mdLines[1].some((t) => t.role === "str" && t.text === "`pnpm test`"));
+  assert.ok(mdLines[1].some((t) => t.role === "add" && t.text === "[ok]"));
+
+  const shLines = tokenizeCode("git add src/auth/* && sqlx migrate run --dry-run", "shell");
+  assert.ok(shLines[0].some((t) => t.role === "fn" && t.text === "git"));
+  assert.ok(shLines[0].some((t) => t.role === "kw" && t.text.includes("--dry-run")));
 });

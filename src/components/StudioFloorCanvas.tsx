@@ -13,6 +13,7 @@ import {
   isGoHomePathBlocked
 } from "../engine/sim-helpers";
 import { drawBullpenDeskHands, drawTallCrewSprite } from "../engine/sprites-tall";
+import { RfsCodeBlock } from "./RfsCodeBlock";
 import {
   drawBullpenDesk,
   drawChairBackrestInFront,
@@ -1601,22 +1602,17 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
             </div>
             <div style={{ fontSize: 12, fontWeight: 600 }}>{activeGatePopover.gate.title}</div>
             <div className="mono mute" style={{ fontSize: 10 }}>Scope: {activeGatePopover.gate.scope}</div>
-            <div
-              className="mono"
+            <RfsCodeBlock
+              code={`$ ${activeGatePopover.gate.command}`}
+              lang="shell"
+              inline
               style={{
                 fontSize: 11,
-                background: "var(--rfs-code-bg)",
-                border: "1px solid var(--rfs-line)",
-                borderRadius: 4,
                 padding: "6px 7px",
-                whiteSpace: "pre-wrap",
-                wordBreak: "break-word",
                 maxHeight: 84,
                 overflowY: "auto"
               }}
-            >
-              $ {activeGatePopover.gate.command}
-            </div>
+            />
             <div className="row" style={{ gap: 5 }}>
               <button
                 className="rfs-btn rfs-btn-steel"

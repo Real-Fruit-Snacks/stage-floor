@@ -100,6 +100,7 @@ import { PERMISSION_MODE_OPTIONS, RfsSelect } from "./components/RfsSelect";
 import { AttachButton, AttachmentTray, handleClipboardFiles } from "./components/AttachmentStrip";
 import { ComposerAssistPopover, useComposerAssist } from "./components/ComposerAssist";
 import { InteractiveQuestionCard } from "./components/QuestionAndPlanCards";
+import { RfsCodeBlock } from "./components/RfsCodeBlock";
 import { NavIcon, UiIcon } from "./components/NavIcon";
 import { SettingsView } from "./components/SettingsView";
 import { TerminalDeck } from "./components/TerminalDeck";
@@ -2868,7 +2869,7 @@ export default function App() {
                           </div>
                           <div style={{ fontSize: 12 }}>{g.title}</div>
                           <div className="mute" style={{ fontSize: 10 }}>Worktree: {g.worktree} · Scope: {g.scope}</div>
-                          <div className="mono" style={{ wordBreak: "break-word" }}>$ {g.command}</div>
+                          <RfsCodeBlock code={`$ ${g.command}`} lang="shell" inline style={{ fontSize: 11, padding: "5px 8px" }} />
                           {g.status === "pending" && (
                             <div className="row">
                               <button className="rfs-btn rfs-btn-steel" type="button" style={{ padding: "3px 8px", fontSize: 11 }} onClick={() => void handleResolveGate(g.id, "approved", false)}>Approve</button>

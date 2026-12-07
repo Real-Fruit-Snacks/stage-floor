@@ -20,6 +20,7 @@ import { THINKING_LEVELS } from "../transport/mock-adapter";
 import { AttachButton, AttachmentTray, handleClipboardFiles } from "./AttachmentStrip";
 import { ComposerAssistPopover, useComposerAssist } from "./ComposerAssist";
 import { InteractiveQuestionCard, ProposedPlanCard, TodoListCard } from "./QuestionAndPlanCards";
+import { RfsCodeBlock } from "./RfsCodeBlock";
 import { PERMISSION_MODE_OPTIONS, RfsSelect } from "./RfsSelect";
 import { UiIcon } from "./NavIcon";
 import { getRepoSuiteTheme } from "../engine/suites";
@@ -243,18 +244,17 @@ export function ThreadTimelineView({
                           )}
                         </span>
                       </summary>
-                      <pre
-                        className="mono"
+                      <RfsCodeBlock
+                        code={tool.body}
+                        lang={tool.kind === "edit" ? "diff" : "shell"}
                         style={{
-                          margin: 0,
-                          padding: "8px 10px",
+                          border: 0,
                           borderTop: "1px solid var(--rfs-line)",
-                          fontSize: 12,
-                          whiteSpace: "pre-wrap"
+                          borderLeft: 0,
+                          borderRadius: 0,
+                          fontSize: 12
                         }}
-                      >
-                        {tool.body}
-                      </pre>
+                      />
                     </details>
                   ))}
                   {t.todoList && <TodoListCard todo={t.todoList} />}
@@ -304,9 +304,7 @@ export function ThreadTimelineView({
                   <span className="k">[!]</span> approval required · {activeGate.scope}
                 </span>
                 <strong>{activeGate.title}</strong>
-                <div className="mono t-beacon" style={{ padding: "7px 9px", background: "var(--rfs-code-bg)", border: "1px solid var(--rfs-line)", borderRadius: 4 }}>
-                  {activeGate.command}
-                </div>
+                <RfsCodeBlock code={activeGate.command} lang="shell" inline />
                 <div className="row">
                   <button className="rfs-btn rfs-btn-steel" type="button" onClick={() => onResolveGate(activeGate.id, "approved", false)}>
                     Approve Once

@@ -19,6 +19,7 @@ import type { HiveCliConfig, HiveCronRun, HiveHandoff } from "../transport/hive-
 import { resolveProviderForTier } from "../engine/director-brain";
 import { getRepoSuiteTheme } from "../engine/suites";
 import { InteractiveQuestionCard } from "./QuestionAndPlanCards";
+import { RfsCodeBlock } from "./RfsCodeBlock";
 import { UiIcon } from "./NavIcon";
 import { RfsSelect } from "./RfsSelect";
 
@@ -127,9 +128,7 @@ export function ApprovalInboxView({
                   </span>
                 </div>
                 <strong>{g.title}</strong>
-                <div className="mono t-beacon" style={{ padding: "7px 9px", background: "var(--rfs-code-bg)", border: "1px solid var(--rfs-line)", borderRadius: 4 }}>
-                  {g.command}
-                </div>
+                <RfsCodeBlock code={g.command} lang="shell" inline />
                 {g.status === "pending" ? (
                   <div className="row">
                     <button className="rfs-btn rfs-btn-steel" type="button" onClick={() => onResolve(g.id, "approved", false)}>
@@ -1473,23 +1472,11 @@ export function HiveMemoryView({
                 )}
               </div>
             </div>
-            <pre
-              className="mono"
-              style={{
-                margin: 0,
-                padding: 12,
-                background: "var(--rfs-code-bg)",
-                border: "1px solid var(--rfs-line)",
-                borderRadius: 5,
-                fontSize: 12,
-                lineHeight: 1.55,
-                whiteSpace: "pre-wrap",
-                maxHeight: 420,
-                overflowY: "auto"
-              }}
-            >
-              {compiledBrief}
-            </pre>
+            <RfsCodeBlock
+              code={compiledBrief}
+              lang="markdown"
+              style={{ fontSize: 12, maxHeight: 420, overflowY: "auto" }}
+            />
           </div>
         )}
       </div>
@@ -1695,22 +1682,12 @@ export function McpAndAutomationsView({
                   Copy Snippet
                 </button>
               </div>
-              <pre
-                className="mono"
-                style={{
-                  margin: 0,
-                  padding: 10,
-                  borderRadius: 5,
-                  border: "1px solid var(--rfs-line)",
-                  background: "var(--rfs-code-bg)",
-                  fontSize: 11,
-                  lineHeight: 1.5,
-                  whiteSpace: "pre-wrap",
-                  wordBreak: "break-word"
-                }}
-              >
-                {currentCfg.snippet}
-              </pre>
+              <RfsCodeBlock
+                code={currentCfg.snippet}
+                lang="auto"
+                hint={currentCfg.file}
+                style={{ fontSize: 11 }}
+              />
             </div>
           </div>
         )}
