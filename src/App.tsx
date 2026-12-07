@@ -2258,11 +2258,23 @@ export default function App() {
               <div className="agent-strip">
                 {agents.map((a) => {
                   const lit = Math.max(1, Math.round(a.ctxPct / 10));
+                  const aSuite = repoSuites.find((s) => s.repo === a.repo);
+                  const aTheme = aSuite?.theme ?? getRepoSuiteTheme(a.repo, Math.max(0, repos.indexOf(a.repo)));
+                  const aFloorName = aSuite?.displayName ?? resolveFloorDisplayName(a.repo, settings.floorDisplayNames);
+                  const isExplicit = a.id === selectedId;
+                  const isActiveTarget = a.id === selectedAgent.id;
                   return (
                     <button
                       key={a.id}
                       type="button"
-                      className={`strip-card ${a.id === selectedId ? "is-selected" : ""}`}
+                      className={`strip-card ${isExplicit ? "is-selected" : ""}`}
+                      style={{
+                        boxShadow: `inset 3px 0 0 ${aTheme.accent}`,
+                        ...(!isExplicit && isActiveTarget
+                          ? { borderColor: aTheme.accent, background: "var(--rfs-surface-2)" }
+                          : {})
+                      }}
+                      title={`${aTheme.floorLabel} · ${aFloorName} — ${a.name} (${a.worktree})`}
                       onClick={() => setSelectedId(a.id === selectedId ? null : a.id)}
                       onContextMenu={(e) => {
                         e.preventDefault();
@@ -2270,8 +2282,28 @@ export default function App() {
                         openAgentContextMenu(e, a);
                       }}
                     >
+                      <div className="row" style={{ justifyContent: "space-between", gap: 4, flexWrap: "nowrap" }}>
+                        <span
+                          className="mono"
+                          style={{
+                            fontSize: 9,
+                            fontWeight: 700,
+                            color: aTheme.accent,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap"
+                          }}
+                        >
+                          [{aTheme.floorLabel}] {aFloorName}
+                        </span>
+                        {isActiveTarget && (
+                          <span className="mono" style={{ fontSize: 9, color: isExplicit ? "var(--rfs-beacon)" : "var(--rfs-steel-ink)", flexShrink: 0 }}>
+                            {isExplicit ? "[target]" : "[default]"}
+                          </span>
+                        )}
+                      </div>
                       <div className="row" style={{ flexWrap: "nowrap" }}>
-                        <AgentPortrait appearance={a.appearance} size={32} isLight={isLight} />
+                        <AgentPortrait appearance={a.appearance} size={30} isLight={isLight} />
                         <div style={{ minWidth: 0, overflow: "hidden" }}>
                           <strong style={{ fontSize: 12, display: "block", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{a.name}</strong>
                           <div className="mono mute" style={{ fontSize: 10, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{a.model} · {a.uptime}</div>
@@ -2296,15 +2328,47 @@ export default function App() {
               </div>
             </div>
 
-            <aside className="cmd-center">
-              <div className="rfs-card-head">
-                <div className="row">
+            {(() => {
+              const selSuite = repoSuites.find((s) => s.repo === selectedAgent.repo);
+              const selTheme = selSuite?.theme ?? getRepoSuiteTheme(selectedAgent.repo, Math.max(0, repos.indexOf(selectedAgent.repo)));
+              const selFloorName = selSuite?.displayName ?? resolveFloorDisplayName(selectedAgent.repo, settings.floorDisplayNames);
+              const targetOptions = agents.map((a) => {
+                const st = repoSuites.find((s) => s.repo === a.repo);
+                const fl = st?.theme.floorLabel ?? "F2";
+                const fn = st?.displayName ?? resolveFloorDisplayName(a.repo, settings.floorDisplayNames);
+                return {
+                  value: a.id,
+                  label: `${a.name} · ${fl}`,
+                  hint: `${fn} · ${a.worktree} · ${a.model}`
+                };
+              });
+              return (
+            <aside className="cmd-center" style={{ borderTop: `3px solid ${selTheme.accent}` }}>
+              <div className="rfs-card-head" style={{ gap: 8 }}>
+                <div className="row" style={{ gap: 8, minWidth: 0, flexWrap: "nowrap" }}>
                   <AgentPortrait appearance={selectedAgent.appearance} size={32} isLight={isLight} />
-                  <div>
-                    <div style={{ fontFamily: "var(--rfs-font-display)", fontWeight: 800, fontSize: 16, letterSpacing: "0.06em" }}>
-                      COMMAND CENTER
+                  <div style={{ minWidth: 0, display: "grid", gap: 3 }}>
+                    <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="rfs-badge"
+                        style={{ borderColor: selTheme.accent, cursor: "pointer", padding: "0 6px", fontSize: 10 }}
+                        title={`Jump to ${selTheme.floorLabel} · ${selFloorName}`}
+                        onClick={() => enterRepoSuite(selectedAgent.repo, selectedAgent.id)}
+                      >
+                        <span className="k" style={{ color: selTheme.accent }}>[{selTheme.floorLabel}]</span> {selFloorName}
+                      </button>
+                      <RfsSelect
+                        compact
+                        ariaLabel="Command Center target agent"
+                        value={selectedAgent.id}
+                        options={targetOptions}
+                        onChange={(id) => setSelectedId(id)}
+                      />
                     </div>
-                    <div className="mono mute" style={{ fontSize: 11 }}>{selectedAgent.name} · {selectedAgent.worktree}</div>
+                    <div className="mono mute" style={{ fontSize: 10, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {selectedAgent.worktree} · {selectedAgent.model}{selectedAgent.thinkingLevel ? ` · think:${selectedAgent.thinkingLevel}` : ""}
+                    </div>
                   </div>
                 </div>
                 <button
@@ -2493,6 +2557,19 @@ export default function App() {
                   setComposerAtts([]);
                 }}
               >
+                <div className="row" style={{ justifyContent: "space-between", gap: 6, fontSize: 11 }}>
+                  <div className="row" style={{ gap: 5, minWidth: 0 }}>
+                    <span className="mono mute" style={{ fontSize: 10 }}>Target</span>
+                    <span className="rfs-badge" style={{ borderColor: selTheme.accent, fontSize: 10, padding: "0 5px" }}>
+                      <span className="k" style={{ color: selTheme.accent }}>[{selTheme.floorLabel}]</span> {selFloorName}
+                    </span>
+                    <strong style={{ fontSize: 11 }}>
+                      {selectedAgent.name}
+                      {selectedId === null ? " (default)" : ""}
+                    </strong>
+                  </div>
+                  <span className="mono mute" style={{ fontSize: 10 }}>{selectedAgent.worktree}</span>
+                </div>
                 <AttachmentTray
                   attachments={composerAtts}
                   onRemove={(id) => setComposerAtts((prev) => prev.filter((a) => a.id !== id))}
@@ -2516,7 +2593,7 @@ export default function App() {
                       e.currentTarget.form?.requestSubmit();
                     }
                   }}
-                  placeholder={`Queue message for ${selectedAgent.name} (Ctrl+V to paste screenshot)...`}
+                  placeholder={`Message [${selTheme.floorLabel}] ${selectedAgent.name} (Ctrl+V to paste screenshot)...`}
                 />
                 <div className="row" style={{ justifyContent: "space-between" }}>
                   <span className="mono mute" style={{ fontSize: 11 }}>ctx {selectedAgent.ctxPct}%</span>
@@ -2534,6 +2611,8 @@ export default function App() {
                 </div>
               </form>
             </aside>
+              );
+            })()}
           </section>
         )}
       </div>
