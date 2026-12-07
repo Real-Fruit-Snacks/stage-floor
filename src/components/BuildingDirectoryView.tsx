@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 import type { FloorAgent, WorldId } from "../transport/types";
 import type { RepoSuiteSummary } from "../engine/suites";
-import { drawMiniSuiteCutaway } from "../engine/worlds";
+import { VH, VW } from "../engine/collision";
+import { drawMiniSuiteCutaway, drawStaticRoomBase, getWorldPalette, type SuiteRenderOptions } from "../engine/worlds";
 import { AgentPortrait } from "./AgentPortrait";
 
 interface MiniCanvasProps {
@@ -12,6 +13,8 @@ interface MiniCanvasProps {
 
 function MiniSuiteCanvas({ summary, worldId, isLight }: MiniCanvasProps) {
   const ref = useRef<HTMLCanvasElement | null>(null);
+  const baseRef = useRef<HTMLCanvasElement | null>(null);
+  const baseKeyRef = useRef<string>("");
   const summaryRef = useRef(summary);
   summaryRef.current = summary;
 
@@ -21,22 +24,50 @@ function MiniSuiteCanvas({ summary, worldId, isLight }: MiniCanvasProps) {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const renderFrame = () => {
-      drawMiniSuiteCutaway(
-        ctx,
-        canvas.width,
-        canvas.height,
-        worldId,
-        isLight,
-        summaryRef.current,
-        performance.now() / 1000
-      );
+    if (!baseRef.current) {
+      const c = document.createElement("canvas");
+      c.width = VW;
+      c.height = VH;
+      baseRef.current = c;
+      baseKeyRef.current = "";
+    }
+
+    let rafId = 0;
+    const tick = (nowMs: number) => {
+      if (!document.hidden) {
+        const s = summaryRef.current;
+        const notes = Math.min(5, s.openTasks);
+        const hasRec = s.agents.some((a) => a.id === "FRONT-01");
+        const hourBucket = new Date().getHours();
+        const key = `${worldId}|${isLight}|${s.repo}|${s.theme.accent}|${s.primaryBranch}|${notes}|${hasRec}|${hourBucket}`;
+        if (baseKeyRef.current !== key && baseRef.current) {
+          const bctx = baseRef.current.getContext("2d");
+          if (bctx) {
+            const p = getWorldPalette(worldId, isLight);
+            const suiteOpts: SuiteRenderOptions = {
+              repo: s.repo,
+              floorLabel: s.theme.floorLabel,
+              accent: s.theme.accent,
+              rugA: isLight ? s.theme.rugALight : s.theme.rugADark,
+              rugB: isLight ? s.theme.rugBLight : s.theme.rugBDark,
+              rugTrim: s.theme.rugTrim,
+              windowHorizon: isLight ? s.theme.windowHorizonLight : s.theme.windowHorizonDark,
+              primaryBranch: s.primaryBranch,
+              hasReceptionist: hasRec
+            };
+            bctx.imageSmoothingEnabled = false;
+            drawStaticRoomBase(bctx, p, notes, suiteOpts);
+            baseKeyRef.current = key;
+          }
+        }
+        drawMiniSuiteCutaway(ctx, canvas.width, canvas.height, worldId, isLight, s, nowMs / 1000, baseRef.current);
+      }
+      rafId = window.requestAnimationFrame(tick);
     };
 
-    renderFrame();
-    const timer = window.setInterval(renderFrame, 420);
-    return () => window.clearInterval(timer);
-  }, [worldId, isLight, summary]);
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [worldId, isLight]);
 
   return (
     <canvas

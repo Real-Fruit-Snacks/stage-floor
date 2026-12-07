@@ -1438,7 +1438,8 @@ export function drawMiniSuiteCutaway(
   worldId: WorldId,
   isLight: boolean,
   summary: RepoSuiteSummary,
-  tSec: number
+  tSec: number,
+  cachedRoomBase?: HTMLCanvasElement | null
 ) {
   const p = getWorldPalette(worldId, isLight);
   const dirMeta = summary.agents.find((a) => a.id === "ORCH-01");
@@ -1462,8 +1463,12 @@ export function drawMiniSuiteCutaway(
     ctx.scale(w / VW, h / VH);
   }
 
-  // 1. Exact studio floor, rugs, windows, bookcase, whiteboard (exact openTasks!), server racks, elevator
-  drawStaticRoomBase(ctx, p, Math.min(5, summary.openTasks), suiteOpts);
+  // 1. Blit cached static room layer (1 GPU call at 60fps) or draw directly in headless/test contexts
+  if (cachedRoomBase) {
+    ctx.drawImage(cachedRoomBase, 0, 0);
+  } else {
+    drawStaticRoomBase(ctx, p, Math.min(5, summary.openTasks), suiteOpts);
+  }
   drawStaticRoomAnimations(ctx, p, tSec, suiteOpts);
 
   // 2. Y-sorted furniture & real crew sprites for THIS repo suite only
