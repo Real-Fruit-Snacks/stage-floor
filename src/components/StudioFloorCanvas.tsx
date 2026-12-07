@@ -303,6 +303,38 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     }
   };
 
+  /** Synchronized group meeting: never sends someone solo, waits silently until everyone arrives, then speaks & leaves together. */
+  const walkSyncedGroup = (
+    members: Array<{ id: string; gx: number; gy: number; face: FacingDir; bubble: string }>,
+    holdSec: number,
+    onMeet?: () => void
+  ) => {
+    const present = members.filter((m) => Boolean(agentsRef.current.find((a) => a.id === m.id) && simMapRef.current.get(m.id)));
+    if (present.length < 2) return;
+    const arrived = new Set<string>();
+    const onMemberArrive = (id: string) => {
+      arrived.add(id);
+      if (arrived.size < present.length) return;
+      const now = timeRef.current;
+      present.forEach((m) => {
+        const s = simMapRef.current.get(m.id);
+        if (!s) return;
+        s.dir = m.face;
+        s.overrideBubble = m.bubble;
+        s.bubbleUntil = now + holdSec;
+        const wj = s.jobs.find((j) => j.type === "wait");
+        if (wj && wj.type === "wait") {
+          wj.left = holdSec;
+          wj.face = m.face;
+        }
+      });
+      onMeet?.();
+    };
+    present.forEach((m) => {
+      walkAgentTo(m.id, m.gx, m.gy, m.face, undefined, 8.0, () => onMemberArrive(m.id));
+    });
+  };
+
   useImperativeHandle(ref, () => ({
     triggerBrief: () => {
       playStudioTone(soundOn, "click");
@@ -317,16 +349,28 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     },
     triggerHuddle: () => {
       playStudioTone(soundOn, "click");
-      walkAgentTo("ORCH-01", 204, 100, "up", "Sprint huddle", 3.4);
-      walkAgentTo("CLAUDE-A", 236, 100, "up", "PKCE ready", 3.4);
-      walkAgentTo("GEMINI-C", 260, 100, "up", "LX 512 clean", 3.4);
-      onToast("[orch] 3 agents walking via A* to Conference Room");
+      walkSyncedGroup(
+        [
+          { id: "ORCH-01", gx: 204, gy: 100, face: "right", bubble: "Sprint huddle" },
+          { id: "CLAUDE-A", gx: 236, gy: 100, face: "up", bubble: "PKCE ready" },
+          { id: "GEMINI-C", gx: 260, gy: 100, face: "left", bubble: "LX 512 clean" }
+        ],
+        3.4
+      );
+      onToast("[orch] Crew gathering in Conference Room for huddle");
     },
     triggerWhiteboard: () => {
       playStudioTone(soundOn, "click");
-      walkAgentTo("CLAUDE-A", 132, 138, "up", "Pinning fact #15", 2.8);
-      walkAgentTo("GEMINI-C", 156, 138, "up", "Syncing tokens", 2.8);
-      fxRef.current.whiteboardNotes = Math.min(5, fxRef.current.whiteboardNotes + 1);
+      walkSyncedGroup(
+        [
+          { id: "CLAUDE-A", gx: 132, gy: 138, face: "up", bubble: "Pinning fact #15" },
+          { id: "GEMINI-C", gx: 156, gy: 138, face: "up", bubble: "Syncing tokens" }
+        ],
+        2.8,
+        () => {
+          fxRef.current.whiteboardNotes = Math.min(5, fxRef.current.whiteboardNotes + 1);
+        }
+      );
       onToast("[board] Architect & Designer syncing at whiteboard");
     },
     triggerCoffee: () => {
@@ -491,15 +535,29 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
           walkAgentTo("LOCAL-D", 408, 156, "up", "refilling cup", 2.4);
           floorEventRef.current?.("Archivist stepped out of the Server Room to the water cooler");
         } else if (stepIdx === 4 && isFree("CLAUDE-A") && isFree("GEMINI-C")) {
-          walkAgentTo("CLAUDE-A", 132, 138, "up", "syncing tokens", 3.0);
-          walkAgentTo("GEMINI-C", 156, 138, "up", "updating LX 512", 3.0);
-          fx.whiteboardNotes = Math.min(5, fx.whiteboardNotes + 1);
-          floorEventRef.current?.("Architect & Designer synced at the studio whiteboard");
+          walkSyncedGroup(
+            [
+              { id: "CLAUDE-A", gx: 132, gy: 138, face: "up", bubble: "syncing tokens" },
+              { id: "GEMINI-C", gx: 156, gy: 138, face: "up", bubble: "updating LX 512" }
+            ],
+            3.0,
+            () => {
+              fx.whiteboardNotes = Math.min(5, fx.whiteboardNotes + 1);
+              floorEventRef.current?.("Architect & Designer synced at the studio whiteboard");
+            }
+          );
         } else if (stepIdx === 5 && isFree("ORCH-01") && isFree("GEMINI-C")) {
-          // Walk cleanly into Conference Room open row r=12 (y=100)
-          walkAgentTo("ORCH-01", 204, 100, "up", "quick standup", 3.2);
-          walkAgentTo("GEMINI-C", 244, 100, "up", "UI audit ready", 3.2);
-          floorEventRef.current?.("Director & Designer held a quick Conference Room standup");
+          // Walk cleanly into Conference Room & wait until BOTH arrive before speaking and facing each other
+          walkSyncedGroup(
+            [
+              { id: "ORCH-01", gx: 204, gy: 100, face: "right", bubble: "quick standup" },
+              { id: "GEMINI-C", gx: 236, gy: 100, face: "left", bubble: "UI audit ready" }
+            ],
+            3.2,
+            () => {
+              floorEventRef.current?.("Director & Designer held a quick Conference Room standup");
+            }
+          );
         }
       }
 
