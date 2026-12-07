@@ -11,6 +11,7 @@ import type { AgentAppearance, FloorAgent, HairStyle, PermissionMode, ServerProf
 import { extractPairingInput, probeT3Server, type T3ServerProbeResult } from "../transport/t3code-adapter";
 import { DESKS } from "../engine/collision";
 import { AgentPortrait } from "./AgentPortrait";
+import { UiIcon } from "./NavIcon";
 import { PERMISSION_MODE_OPTIONS, RfsSelect } from "./RfsSelect";
 
 /* --------------------------------------------------------------------------
@@ -432,7 +433,10 @@ export function NewAgentModal({
 
         <div className="rfs-dialog-actions">
           <button className="rfs-btn rfs-btn-outline" type="button" onClick={onClose}>Cancel</button>
-          <button className="rfs-btn rfs-btn-horizon" type="submit">Spawn on Floor -&gt;</button>
+          <button className="rfs-btn rfs-btn-horizon" type="submit">
+            <span>Spawn on Floor</span>
+            <UiIcon name="arrow-right" size={12} />
+          </button>
         </div>
       </form>
     </dialog>
@@ -607,7 +611,8 @@ export function ConnectModal({
             Offline Sandbox
           </button>
           <button className="rfs-btn rfs-btn-horizon" type="submit">
-            Connect Live -&gt;
+            <span>Connect Live</span>
+            <UiIcon name="arrow-right" size={12} />
           </button>
         </div>
       </form>

@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ApprovalGate, Checkpoint, FloorAgent, ThreadTurn, TurnAttachment } from "../transport/types";
 import { formatShortAgentId } from "../transport/t3code-adapter";
 import { AttachButton, AttachmentTray, handleClipboardFiles } from "./AttachmentStrip";
+import { UiIcon } from "./NavIcon";
 import { readFilesAsAttachments } from "../engine/persistence";
 
 interface ThreadProps {
@@ -219,7 +220,8 @@ export function ThreadTimelineView({
                 />
                 <AttachButton currentCount={replyAtts.length} onAdd={(items) => setReplyAtts((prev) => [...prev, ...items])} onToast={onToast} />
                 <button className="rfs-btn rfs-btn-horizon" type="submit">
-                  Send Turn -&gt;
+                  <span>Send Turn</span>
+                  <UiIcon name="arrow-right" size={12} />
                 </button>
               </div>
             </div>

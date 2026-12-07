@@ -104,3 +104,63 @@ export function NavIcon({ page, size = 16 }: { page: StudioPageId; size?: number
       );
   }
 }
+
+export type UiIconName = "arrow-left" | "arrow-right" | "chevron-left" | "chevron-right" | "close" | "plus";
+
+/**
+ * RFS Precision Silkscreen 24x24 UI action icons (1.75px square/miter strokes).
+ * Replaces raw ASCII arrows (`<-`, `->`, `<`, `>`, `x`) with sharp vector geometry.
+ */
+export function UiIcon({ name, size = 13 }: { name: UiIconName; size?: number }) {
+  const common = {
+    width: size,
+    height: size,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.75,
+    strokeLinecap: "square" as const,
+    strokeLinejoin: "miter" as const,
+    "aria-hidden": true as const,
+    style: { display: "block", flexShrink: 0 }
+  };
+
+  switch (name) {
+    case "arrow-left":
+      return (
+        <svg {...common}>
+          <path d="M19 12H6M11 6l-6 6 6 6" />
+        </svg>
+      );
+    case "arrow-right":
+      return (
+        <svg {...common}>
+          <path d="M5 12h13M13 6l6 6-6 6" />
+        </svg>
+      );
+    case "chevron-left":
+      return (
+        <svg {...common}>
+          <path d="M15 6l-6 6 6 6" />
+        </svg>
+      );
+    case "chevron-right":
+      return (
+        <svg {...common}>
+          <path d="M9 6l6 6-6 6" />
+        </svg>
+      );
+    case "close":
+      return (
+        <svg {...common}>
+          <path d="M6 6l12 12M18 6L6 18" />
+        </svg>
+      );
+    case "plus":
+      return (
+        <svg {...common}>
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+      );
+  }
+}

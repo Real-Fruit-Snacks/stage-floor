@@ -34,6 +34,7 @@ import {
 } from "../engine/worlds";
 import { isPointInElevator, type SuiteVisualTheme } from "../engine/suites";
 import { formatShortAgentId } from "../transport/t3code-adapter";
+import { UiIcon } from "./NavIcon";
 import { playStudioTone } from "../engine/audio";
 import { AgentPortrait } from "./AgentPortrait";
 
@@ -1336,7 +1337,8 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
             </button>
             {onSwitchToHq && (
               <button type="button" className="rfs-btn rfs-btn-outline" style={{ padding: "2px 8px", fontSize: 11 }} onClick={onSwitchToHq}>
-                &lt;- Building Directory HQ
+                <UiIcon name="arrow-left" size={12} />
+                <span>Building Directory HQ</span>
               </button>
             )}
           </div>
@@ -1441,14 +1443,14 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               <button
                 className="rfs-btn"
                 type="button"
-                style={{ padding: "1px 6px" }}
+                style={{ padding: "2px 5px" }}
                 aria-label="Close approval popover"
                 onClick={() => {
                   setActiveGatePopover(null);
                   canvasRef.current?.focus();
                 }}
               >
-                x
+                <UiIcon name="close" size={12} />
               </button>
             </div>
             <div style={{ fontSize: 12, fontWeight: 600 }}>{activeGatePopover.gate.title}</div>
@@ -1519,7 +1521,8 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
                     onOpenInbox();
                   }}
                 >
-                  Inbox -&gt;
+                  Inbox
+                  <UiIcon name="arrow-right" size={11} />
                 </button>
               )}
             </div>

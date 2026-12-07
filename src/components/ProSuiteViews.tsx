@@ -15,6 +15,7 @@ import {
   DIRECTOR_T3_JSON,
   resolveProviderForTier
 } from "../engine/director-brain";
+import { UiIcon } from "./NavIcon";
 import { RfsSelect } from "./RfsSelect";
 
 /* --------------------------------------------------------------------------
@@ -256,7 +257,8 @@ export function DirectorRoutingView({
           <div className="rfs-card-head">
             <h2 className="rfs-card-title">DIRECTOR DISPATCH PREVIEW</h2>
             <button className="rfs-btn rfs-btn-horizon" type="button" onClick={() => onDispatchAll("Dispatched 4 worktrees using active routing policy")}>
-              Dispatch All 4 Bays -&gt;
+              <span>Dispatch All 4 Bays</span>
+              <UiIcon name="arrow-right" size={12} />
             </button>
           </div>
           <div className="rfs-card-body" style={{ display: "grid", gap: 8 }}>
@@ -403,7 +405,8 @@ export function TasksKanbanView({
               disabled={queuedCount === 0}
               onClick={onDirectorAutoAssign}
             >
-              Director Auto-Assign Queued ({queuedCount}) -&gt;
+              <span>Director Auto-Assign Queued ({queuedCount})</span>
+              <UiIcon name="arrow-right" size={12} />
             </button>
           </div>
         </div>
@@ -571,11 +574,11 @@ export function TasksKanbanView({
                         <button
                           className="rfs-btn rfs-btn-outline"
                           type="button"
-                          style={{ padding: "2px 6px", fontSize: 10 }}
+                          style={{ padding: "3px 5px", fontSize: 10 }}
                           aria-label={`Delete ${t.id}`}
                           onClick={() => onDeleteTask(t.id)}
                         >
-                          x
+                          <UiIcon name="close" size={11} />
                         </button>
                       </div>
                     </div>
@@ -583,7 +586,8 @@ export function TasksKanbanView({
                     <div className="row" style={{ justifyContent: "flex-end", gap: 4, borderTop: "1px dashed var(--rfs-line)", paddingTop: 6 }}>
                       {ci > 0 && (
                         <button className="rfs-btn rfs-btn-outline" type="button" style={{ padding: "2px 6px", fontSize: 11 }} onClick={() => onMoveTaskBack(t.id)}>
-                          &lt;- Back
+                          <UiIcon name="arrow-left" size={11} />
+                          <span>Back</span>
                         </button>
                       )}
                       {ci === 0 && (
@@ -593,7 +597,8 @@ export function TasksKanbanView({
                       )}
                       {ci < 2 ? (
                         <button className="rfs-btn" type="button" style={{ padding: "2px 7px", fontSize: 11 }} onClick={() => onAdvanceTask(t.id)}>
-                          Move -&gt;
+                          <span>Move</span>
+                          <UiIcon name="arrow-right" size={11} />
                         </button>
                       ) : (
                         <span className="mono t-ok" style={{ fontSize: 11 }}>{t.archived ? "archived" : "ready to merge"}</span>

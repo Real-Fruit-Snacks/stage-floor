@@ -4,6 +4,7 @@ import type { RepoSuiteSummary } from "../engine/suites";
 import { VH, VW } from "../engine/collision";
 import { drawMiniSuiteCutaway, drawStaticRoomBase, getWorldPalette, type SuiteRenderOptions } from "../engine/worlds";
 import { AgentPortrait } from "./AgentPortrait";
+import { UiIcon } from "./NavIcon";
 
 interface MiniCanvasProps {
   summary: RepoSuiteSummary;
@@ -245,13 +246,15 @@ export function BuildingDirectoryView({
                 </div>
                 <button
                   type="button"
-                  className="hq-enter-cta hq-enter-btn"
+                  className="hq-enter-cta hq-enter-btn row"
+                  style={{ gap: 4 }}
                   onClick={(e) => {
                     e.stopPropagation();
                     onEnterSuite(suite.repo);
                   }}
                 >
-                  Enter Suite -&gt;
+                  <span>Enter Suite</span>
+                  <UiIcon name="arrow-right" size={12} />
                 </button>
               </div>
             </article>

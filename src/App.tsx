@@ -73,7 +73,7 @@ import { StudioFloorCanvas, type StudioFloorHandle } from "./components/StudioFl
 import { AgentPortrait } from "./components/AgentPortrait";
 import { PERMISSION_MODE_OPTIONS, RfsSelect } from "./components/RfsSelect";
 import { AttachButton, AttachmentTray, handleClipboardFiles } from "./components/AttachmentStrip";
-import { NavIcon } from "./components/NavIcon";
+import { NavIcon, UiIcon } from "./components/NavIcon";
 import { SettingsView } from "./components/SettingsView";
 import { TerminalDeck } from "./components/TerminalDeck";
 import { DiffViewer, ThreadTimelineView } from "./components/ThreadAndDiffViews";
@@ -855,11 +855,11 @@ export default function App() {
                 <button
                   className="rfs-btn"
                   type="button"
-                  style={{ padding: "2px 7px" }}
+                  style={{ padding: "3px 6px" }}
                   aria-label="Toggle sidebar"
                   onClick={() => setSidebarCollapsed((c) => !c)}
                 >
-                  {sidebarCollapsed ? ">" : "<"}
+                  <UiIcon name={sidebarCollapsed ? "chevron-right" : "chevron-left"} size={13} />
                 </button>
               </div>
 
@@ -1154,7 +1154,8 @@ export default function App() {
                               onToast={showToast}
                             />
                             <button className="rfs-btn" type="button" style={{ padding: "3px 8px", fontSize: 11 }} onClick={() => setPage("thread")}>
-                              Open Thread -&gt;
+                              <span>Open Thread</span>
+                              <UiIcon name="arrow-right" size={11} />
                             </button>
                           </div>
                         )}
@@ -1201,7 +1202,8 @@ export default function App() {
                             }
                           />
                           <button className="rfs-btn rfs-btn-horizon" type="submit" style={{ flexShrink: 0 }}>
-                            Send -&gt;
+                            <span>Send</span>
+                            <UiIcon name="arrow-right" size={12} />
                           </button>
                         </div>
                       </form>
@@ -1759,7 +1761,10 @@ export default function App() {
                       onAdd={(items) => setComposerAtts((prev) => [...prev, ...items])}
                       onToast={showToast}
                     />
-                    <button className="rfs-btn rfs-btn-beacon" type="submit">Send -&gt;</button>
+                    <button className="rfs-btn rfs-btn-beacon" type="submit">
+                      <span>Send</span>
+                      <UiIcon name="arrow-right" size={12} />
+                    </button>
                   </div>
                 </div>
               </form>
@@ -1934,7 +1939,10 @@ export default function App() {
                     }}
                   >
                     <span>{suite.theme.floorLabel} · {suite.repo} ({suite.crewCount})</span>
-                    <span className="t-beacon">Enter -&gt;</span>
+                    <span className="t-beacon row" style={{ gap: 3 }}>
+                      <span>Enter</span>
+                      <UiIcon name="arrow-right" size={11} />
+                    </span>
                   </button>
                   {suite.agents.map((a) => (
                     <button
