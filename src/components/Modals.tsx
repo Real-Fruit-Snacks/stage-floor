@@ -7,8 +7,25 @@ function dismissOnBackdropPointerDown(e: React.PointerEvent<HTMLDialogElement>, 
   const outside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
   if (outside) onClose();
 }
-import type { AgentAppearance, FloorAgent, HairStyle, PermissionMode, ServerProfile } from "../transport/types";
-import { extractPairingInput, probeT3Server, type T3ServerProbeResult } from "../transport/t3code-adapter";
+import type {
+  AgentAppearance,
+  CreateThreadInput,
+  FloorAgent,
+  HairStyle,
+  ModelOption,
+  PermissionMode,
+  ProviderQuota,
+  ServerProfile,
+  ThinkingLevel
+} from "../transport/types";
+import {
+  extractPairingInput,
+  probeT3Server,
+  resolveLiveProviderId,
+  type T3ServerProbeResult
+} from "../transport/t3code-adapter";
+import { THINKING_LEVELS } from "../transport/mock-adapter";
+import { getRepoSuiteTheme, resolveFloorDisplayName } from "../engine/suites";
 import { DESKS } from "../engine/collision";
 import { AgentPortrait } from "./AgentPortrait";
 import { UiIcon } from "./NavIcon";
@@ -330,11 +347,13 @@ const SHIRT_SWATCHES = [
   { base: "#5E2D3D", hi: "#8A445B", sh: "#3D1B26" }
 ];
 
-function providerToCli(providerId?: string): string {
-  if (providerId === "codex") return "codex-cli";
-  if (providerId === "gemini") return "antigravity";
-  if (providerId === "ollama") return "opencode";
-  return "claude-code";
+function providerIdToCli(providerId: string): string {
+  const low = providerId.toLowerCase();
+  if (low.includes("codex")) return "codex-cli";
+  if (low.includes("gemini") || low.includes("antigravity")) return "antigravity";
+  if (low.includes("ollama") || low.includes("opencode")) return "opencode";
+  if (low.includes("claude")) return "claude-code";
+  return providerId;
 }
 
 export function NewAgentModal({
@@ -342,30 +361,47 @@ export function NewAgentModal({
   isLight,
   nextNum,
   existingAgents,
+  providers,
+  modelCatalog,
+  repos,
+  floorDisplayNames = {},
+  isLiveConnected = false,
   defaultRepo,
   defaultPermissionMode = "full-access",
   repoDefaultProviders = {},
   onClose,
-  onCreate
+  onCreate,
+  onCreateLiveThread
 }: {
   open: boolean;
   isLight: boolean;
   nextNum: number;
   existingAgents: FloorAgent[];
+  providers: ProviderQuota[];
+  modelCatalog: ModelOption[];
+  repos: string[];
+  floorDisplayNames?: Record<string, string>;
+  isLiveConnected?: boolean;
   defaultRepo?: string;
   defaultPermissionMode?: PermissionMode;
   repoDefaultProviders?: Record<string, string>;
   onClose: () => void;
   onCreate: (agent: FloorAgent) => void;
+  onCreateLiveThread?: (input: CreateThreadInput) => Promise<boolean>;
 }) {
   const ref = useRef<HTMLDialogElement | null>(null);
+  const initialRepo =
+    defaultRepo && defaultRepo !== "all" ? defaultRepo : repos[0] ?? "stage-floor";
   const [name, setName] = useState("Sentinel");
-  const [repo, setRepo] = useState(defaultRepo && defaultRepo !== "all" ? defaultRepo : "stage-floor");
-  const [cli, setCli] = useState(() =>
-    providerToCli(repoDefaultProviders[defaultRepo && defaultRepo !== "all" ? defaultRepo : "stage-floor"])
+  const [repo, setRepo] = useState(initialRepo);
+  const [providerId, setProviderId] = useState(() =>
+    resolveLiveProviderId(repoDefaultProviders[initialRepo], providers)
   );
+  const [modelId, setModelId] = useState("");
+  const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>("high");
   const [perm, setPerm] = useState<PermissionMode>(defaultPermissionMode);
   const [wt, setWt] = useState("wt/security-audit");
+  const [submitting, setSubmitting] = useState(false);
   const [appearance, setAppearance] = useState<AgentAppearance>({
     hairStyle: "part",
     hair: "#3A241B",
@@ -383,26 +419,69 @@ export function NewAgentModal({
     headset: false
   });
 
+  const activeProviderId = resolveLiveProviderId(providerId, providers);
+  const activeProvider = providers.find((p) => p.id === activeProviderId) ?? providers[0];
+  const providerModels = modelCatalog.filter((m) => m.providerId === activeProviderId);
+  const activeModel = providerModels.find((m) => m.id === modelId) ?? providerModels[0];
+  const supportedThinking: ThinkingLevel[] =
+    activeModel?.thinkingLevels && activeModel.thinkingLevels.length > 0
+      ? activeModel.thinkingLevels
+      : ["off", "low", "medium", "high"];
+  const activeThinking: ThinkingLevel = supportedThinking.includes(thinkingLevel)
+    ? thinkingLevel
+    : supportedThinking.includes("high")
+      ? "high"
+      : supportedThinking.includes("medium")
+        ? "medium"
+        : supportedThinking[0];
+
+  const syncProviderSelection = (nextProvId: string) => {
+    const resolved = resolveLiveProviderId(nextProvId, providers);
+    setProviderId(resolved);
+    const nextModels = modelCatalog.filter((m) => m.providerId === resolved);
+    const firstModel = nextModels[0];
+    setModelId(firstModel?.id ?? "");
+    if (firstModel && firstModel.thinkingLevels.length > 0) {
+      setThinkingLevel((cur) =>
+        firstModel.thinkingLevels.includes(cur)
+          ? cur
+          : firstModel.thinkingLevels.includes("high")
+            ? "high"
+            : firstModel.thinkingLevels[0]
+      );
+    }
+  };
+
   useEffect(() => {
     const dlg = ref.current;
     if (!dlg) return;
     if (open && !dlg.open) {
-      const targetRepo = defaultRepo && defaultRepo !== "all" ? defaultRepo : repo;
+      const targetRepo =
+        defaultRepo && defaultRepo !== "all"
+          ? defaultRepo
+          : repos[0] ?? repo;
       setRepo(targetRepo);
       setPerm(defaultPermissionMode);
-      if (repoDefaultProviders[targetRepo]) {
-        setCli(providerToCli(repoDefaultProviders[targetRepo]));
-      }
+      setWt(isLiveConnected ? "" : "wt/security-audit");
+      setName(isLiveConnected ? `Thread ${nextNum}` : "Sentinel");
+      setSubmitting(false);
+      syncProviderSelection(repoDefaultProviders[targetRepo] ?? providers[0]?.id ?? "");
       dlg.showModal();
     }
     if (!open && dlg.open) dlg.close();
   }, [open]);
 
+  const repoOptions = repos.map((r, idx) => {
+    const theme = getRepoSuiteTheme(r, idx);
+    const display = resolveFloorDisplayName(r, floorDisplayNames);
+    return { value: r, label: `[${theme.floorLabel}] ${display}`, hint: display !== r ? r : undefined };
+  });
+
   return (
     <dialog
       ref={ref}
       className="rfs-dialog"
-      style={{ width: "min(580px, calc(100vw - 28px))" }}
+      style={{ width: "min(600px, calc(100vw - 28px))" }}
       onPointerDown={(e) => dismissOnBackdropPointerDown(e, onClose)}
       onCancel={(e) => {
         e.preventDefault();
@@ -412,8 +491,29 @@ export function NewAgentModal({
       <div className="rfs-dialog-bar" aria-hidden="true" />
       <form
         className="rfs-dialog-body"
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
+          if (submitting) return;
+          const cleanName = name.trim() || (isLiveConnected ? "New Thread" : "Agent");
+          const cli = providerIdToCli(activeProviderId || "claude");
+          if (isLiveConnected && onCreateLiveThread) {
+            setSubmitting(true);
+            const ok = await onCreateLiveThread({
+              title: cleanName,
+              repo,
+              providerId: activeProviderId,
+              instanceId: activeProvider?.instanceId ?? activeProviderId,
+              model: activeModel?.id ?? modelId,
+              thinkingLevel: activeThinking,
+              effortKey: activeModel?.effortKey,
+              permissionMode: perm,
+              branch: wt.trim() || undefined
+            });
+            setSubmitting(false);
+            if (ok) onClose();
+            return;
+          }
+
           const slug = `${cli.split("-")[0].toUpperCase()}-${nextNum}`;
           // Assign to the first vacant bullpen desk before falling back to non-overlapping floor spots
           const takenDesks = new Set(existingAgents.map((a) => a.deskId).filter(Boolean));
@@ -430,20 +530,22 @@ export function NewAgentModal({
             id: slug,
             num: nextNum,
             ext: String(100 + nextNum),
-            name: name.trim() || "Agent",
+            name: cleanName,
             title: "Custom Thread",
             tier: "[tier-2]",
             repo,
-            providerId: cli === "codex-cli" ? "codex" : cli === "antigravity" ? "gemini" : cli === "opencode" ? "ollama" : "claude",
+            providerId: activeProviderId || "claude",
+            providerInstanceId: activeProvider?.instanceId,
             cli,
-            model: cli === "codex-cli" ? "GPT-5.4" : cli === "antigravity" ? "Gemini Pro" : cli === "opencode" ? "Qwen3 30B" : "Opus 4.6",
+            model: activeModel?.label ?? (modelId || "Opus 4.6"),
+            thinkingLevel: activeThinking,
             worktree: wt.trim() || "wt/new-task",
             permissionMode: perm,
             ctxPct: 4,
             uptime: "1m",
             shipped: "0 commits",
-            bio: `Spawned on ${repo} (${wt}) via t3code orchestration.createThread.`,
-            perk: "Fuel: Studio Drip",
+            bio: `Spawned on ${repo} (${wt.trim() || "wt/new-task"}) via Stage-Floor.`,
+            perk: `Think: ${activeThinking}`,
             state: "typing",
             bubble: "initialized",
             seatType: freeDesk ? "bullpen" : "standing",
@@ -454,70 +556,133 @@ export function NewAgentModal({
             exitY: freeDesk ? freeDesk.exitY : spot.y,
             homeFace: freeDesk ? "up" : "down",
             appearance,
-            ptyLog: [`$ ${cli} --worktree ${wt}`, "[ok] thread created via t3code RPC"]
+            ptyLog: [`$ ${cli} --model ${activeModel?.id ?? "default"} --worktree ${wt.trim() || "wt/new-task"}`, "[ok] sandbox bay spawned"]
           });
           onClose();
         }}
       >
-        <div className="row" style={{ justifyContent: "space-between" }}>
+        <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
           <h2 className="rfs-dialog-title">SPAWN T3CODE THREAD &amp; AGENT</h2>
-          <span className="rfs-badge b-steel"><span className="k">[new bay]</span> worktree</span>
+          <span className={`rfs-badge ${isLiveConnected ? "b-ok" : "b-steel"}`}>
+            <span className="k">{isLiveConnected ? "[live]" : "[sandbox]"}</span>{" "}
+            {isLiveConnected ? "thread.create" : "local bay"}
+          </span>
         </div>
 
         <div className="two-col" style={{ gap: 12 }}>
           <div style={{ display: "grid", gap: 9 }}>
             <label className="mono mute" style={{ fontSize: 11 }}>
-              NAME
+              THREAD / AGENT NAME
               <input className="rfs-input" style={{ width: "100%", marginTop: 4 }} value={name} onChange={(e) => setName(e.target.value)} required />
             </label>
+            <div style={{ display: "grid", gap: 4 }}>
+              <label htmlFor="new-agent-repo" className="mono mute" style={{ fontSize: 11 }}>
+                PROJECT FLOOR
+              </label>
+              {repoOptions.length > 0 ? (
+                <RfsSelect
+                  id="new-agent-repo"
+                  style={{ width: "100%" }}
+                  value={repoOptions.some((o) => o.value === repo) ? repo : repoOptions[0].value}
+                  ariaLabel="Project floor"
+                  options={repoOptions}
+                  onChange={(nextRepo) => {
+                    setRepo(nextRepo);
+                    const mappedProv = repoDefaultProviders[nextRepo];
+                    if (mappedProv) syncProviderSelection(mappedProv);
+                  }}
+                />
+              ) : (
+                <input
+                  id="new-agent-repo"
+                  className="rfs-input"
+                  style={{ width: "100%" }}
+                  value={repo}
+                  onChange={(e) => setRepo(e.target.value)}
+                />
+              )}
+            </div>
+            <div style={{ display: "grid", gap: 4 }}>
+              <label htmlFor="new-agent-provider" className="mono mute" style={{ fontSize: 11 }}>
+                PROVIDER ({isLiveConnected ? "T3CODE LIVE" : "SANDBOX"})
+              </label>
+              <RfsSelect
+                id="new-agent-provider"
+                style={{ width: "100%" }}
+                value={activeProviderId}
+                ariaLabel="Provider"
+                options={providers.map((pr) => ({
+                  value: pr.id,
+                  label: pr.name,
+                  hint: pr.local ? "local" : `${pr.usedPct}%`
+                }))}
+                onChange={syncProviderSelection}
+              />
+            </div>
+            <div style={{ display: "grid", gap: 4 }}>
+              <label htmlFor="new-agent-model" className="mono mute" style={{ fontSize: 11 }}>
+                MODEL
+              </label>
+              <RfsSelect
+                id="new-agent-model"
+                style={{ width: "100%" }}
+                value={activeModel?.id ?? ""}
+                ariaLabel="Model"
+                options={
+                  providerModels.length > 0
+                    ? providerModels.map((m) => ({ value: m.id, label: m.label, hint: m.id }))
+                    : [{ value: "default", label: "Provider Default" }]
+                }
+                onChange={(nextModelId) => {
+                  setModelId(nextModelId);
+                  const chosen = providerModels.find((m) => m.id === nextModelId);
+                  if (chosen && chosen.thinkingLevels.length > 0 && !chosen.thinkingLevels.includes(thinkingLevel)) {
+                    setThinkingLevel(chosen.thinkingLevels[chosen.thinkingLevels.length - 1]);
+                  }
+                }}
+              />
+            </div>
+            <div className="two-col" style={{ gap: 8 }}>
+              <div style={{ display: "grid", gap: 4 }}>
+                <label htmlFor="new-agent-thinking" className="mono mute" style={{ fontSize: 11 }}>
+                  THINKING
+                </label>
+                <RfsSelect
+                  id="new-agent-thinking"
+                  style={{ width: "100%" }}
+                  value={activeThinking}
+                  ariaLabel="Thinking level"
+                  options={THINKING_LEVELS.filter((lvl) => supportedThinking.includes(lvl.value)).map((lvl) => ({
+                    value: lvl.value,
+                    label: lvl.label,
+                    hint: lvl.hint
+                  }))}
+                  onChange={setThinkingLevel}
+                />
+              </div>
+              <div style={{ display: "grid", gap: 4 }}>
+                <label htmlFor="new-agent-perm" className="mono mute" style={{ fontSize: 11 }}>
+                  SUPERVISION
+                </label>
+                <RfsSelect
+                  id="new-agent-perm"
+                  style={{ width: "100%" }}
+                  value={perm}
+                  ariaLabel="Supervision mode"
+                  options={PERMISSION_MODE_OPTIONS}
+                  onChange={setPerm}
+                />
+              </div>
+            </div>
             <label className="mono mute" style={{ fontSize: 11 }}>
-              PROJECT
+              {isLiveConnected ? "GIT BRANCH (OPTIONAL)" : "GIT WORKTREE"}
               <input
                 className="rfs-input"
                 style={{ width: "100%", marginTop: 4 }}
-                value={repo}
-                onChange={(e) => {
-                  const nextRepo = e.target.value;
-                  setRepo(nextRepo);
-                  const mappedProv = repoDefaultProviders[nextRepo.trim()];
-                  if (mappedProv) setCli(providerToCli(mappedProv));
-                }}
+                value={wt}
+                placeholder={isLiveConnected ? "Leave blank for repo default branch" : "wt/new-task"}
+                onChange={(e) => setWt(e.target.value)}
               />
-            </label>
-            <div style={{ display: "grid", gap: 4 }}>
-              <label htmlFor="new-agent-cli" className="mono mute" style={{ fontSize: 11 }}>
-                PROVIDER CLI
-              </label>
-              <RfsSelect
-                id="new-agent-cli"
-                style={{ width: "100%" }}
-                value={cli}
-                ariaLabel="Provider CLI"
-                options={[
-                  { value: "claude-code", label: "Claude Code" },
-                  { value: "codex-cli", label: "Codex CLI" },
-                  { value: "antigravity", label: "Antigravity" },
-                  { value: "opencode", label: "OpenCode (Ollama)" }
-                ]}
-                onChange={setCli}
-              />
-            </div>
-            <div style={{ display: "grid", gap: 4 }}>
-              <label htmlFor="new-agent-perm" className="mono mute" style={{ fontSize: 11 }}>
-                SUPERVISION MODE
-              </label>
-              <RfsSelect
-                id="new-agent-perm"
-                style={{ width: "100%" }}
-                value={perm}
-                ariaLabel="Supervision mode"
-                options={PERMISSION_MODE_OPTIONS}
-                onChange={setPerm}
-              />
-            </div>
-            <label className="mono mute" style={{ fontSize: 11 }}>
-              GIT WORKTREE
-              <input className="rfs-input" style={{ width: "100%", marginTop: 4 }} value={wt} onChange={(e) => setWt(e.target.value)} />
             </label>
           </div>
 
@@ -571,8 +736,8 @@ export function NewAgentModal({
 
         <div className="rfs-dialog-actions">
           <button className="rfs-btn rfs-btn-outline" type="button" onClick={onClose}>Cancel</button>
-          <button className="rfs-btn rfs-btn-horizon" type="submit">
-            <span>Spawn on Floor</span>
+          <button className="rfs-btn rfs-btn-horizon" type="submit" disabled={submitting}>
+            <span>{submitting ? "Creating..." : isLiveConnected ? "Create Live Thread" : "Spawn on Floor"}</span>
             <UiIcon name="arrow-right" size={12} />
           </button>
         </div>

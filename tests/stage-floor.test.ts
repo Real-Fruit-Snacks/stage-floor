@@ -54,6 +54,7 @@ import {
   exchangePairingCredentialForBearer,
   extractPairingInput,
   formatShortAgentId,
+  mapServerConfigToCatalog,
   mapServerConfigToModels,
   mapT3DiffPreviewToSnapshot,
   mapT3ThreadProjectionToTimeline,
@@ -61,6 +62,8 @@ import {
   mapUsageSummaryToQuotas,
   parseUnifiedDiffFiles,
   probeT3Server,
+  resolveLiveProviderId,
+  shortProviderName,
   T3CodeTransport
 } from "../src/transport/t3code-adapter.ts";
 import type { TransportEvent } from "../src/transport/types.ts";
@@ -809,6 +812,102 @@ test("T3CodeTransport speaks Effect-RPC v2, exchanges bearer for wsTicket, hydra
     assert.deepEqual(parsedCatalog[0].thinkingLevels, ["low", "high", "max"]);
     assert.equal(parsedCatalog[1].effortKey, "reasoningEffort");
     assert.deepEqual(parsedCatalog[1].thinkingLevels, ["low", "medium", "xhigh"]);
+
+    // Exact T3 Code J6 + U6 catalog filtering (installed/enabled only, usageLimits, optionDescriptors, supportsTextGeneration)
+    const liveCatalog = mapServerConfigToCatalog({
+      providers: [
+        {
+          instanceId: "claudeAgent",
+          driver: "claudeAgent",
+          displayName: "Claude Code",
+          enabled: true,
+          installed: true,
+          status: "ready",
+          availability: "available",
+          usageLimits: { windows: [{ id: "5h", usedPercent: 41.6 }] },
+          models: [
+            {
+              slug: "claude-opus-4-6",
+              shortName: "Opus 4.6",
+              supportsTextGeneration: true,
+              capabilities: {
+                optionDescriptors: [{ id: "effort", choices: [{ id: "low" }, { id: "high" }, { id: "max" }] }]
+              }
+            },
+            {
+              slug: "claude-embed-0",
+              shortName: "Embed",
+              supportsTextGeneration: false
+            }
+          ]
+        },
+        {
+          instanceId: "cursor",
+          driver: "cursor",
+          displayName: "Cursor",
+          enabled: false,
+          installed: true,
+          status: "disabled",
+          models: [{ slug: "cursor-fast", shortName: "Fast" }]
+        },
+        {
+          instanceId: "codex",
+          driver: "codex",
+          displayName: "Codex",
+          enabled: true,
+          installed: false,
+          availability: "unavailable",
+          models: [{ slug: "gpt-5.4", shortName: "GPT-5.4" }]
+        }
+      ]
+    });
+    assert.equal(liveCatalog.providers.length, 1, "Disabled and uninstalled providers must be excluded");
+    assert.equal(liveCatalog.providers[0].id, "claudeAgent");
+    assert.equal(liveCatalog.providers[0].usedPct, 42);
+    assert.equal(liveCatalog.models.length, 1, "Non-text-generation models must be excluded");
+    assert.equal(liveCatalog.models[0].id, "claude-opus-4-6");
+    assert.equal(liveCatalog.models[0].label, "Opus 4.6");
+    assert.deepEqual(liveCatalog.models[0].thinkingLevels, ["low", "high", "max"]);
+    assert.equal(resolveLiveProviderId("claude", liveCatalog.providers), "claudeAgent");
+    assert.equal(resolveLiveProviderId("nonexistent", liveCatalog.providers), "claudeAgent");
+    assert.equal(shortProviderName(liveCatalog.providers[0]), "Claude");
+
+    // createThread dispatches orchestration.dispatchCommand -> thread.create with exact projectId & modelSelection
+    ws1.sent.length = 0;
+    assert.equal(
+      await tr.createThread({
+        title: "Audit Auth",
+        repo: "stage-floor",
+        providerId: "claudeAgent",
+        instanceId: "claudeAgent",
+        model: "claude-opus-4-6",
+        thinkingLevel: "xhigh",
+        effortKey: "effort",
+        permissionMode: "full-access",
+        branch: "wt/auth-audit"
+      }),
+      true
+    );
+    const createCmd = JSON.parse(ws1.sent[0]) as {
+      tag: string;
+      payload: {
+        type: string;
+        projectId: string;
+        title: string;
+        runtimeMode: string;
+        branch: string | null;
+        modelSelection: { instanceId: string; model: string; options?: Record<string, string> };
+      };
+    };
+    assert.equal(createCmd.tag, "orchestration.dispatchCommand");
+    assert.equal(createCmd.payload.type, "thread.create");
+    assert.equal(createCmd.payload.projectId, "proj-1");
+    assert.equal(createCmd.payload.title, "Audit Auth");
+    assert.equal(createCmd.payload.runtimeMode, "full-access");
+    assert.equal(createCmd.payload.branch, "wt/auth-audit");
+    assert.equal(createCmd.payload.modelSelection.instanceId, "claudeAgent");
+    assert.equal(createCmd.payload.modelSelection.model, "claude-opus-4-6");
+    assert.equal(createCmd.payload.modelSelection.options?.effort, "xhigh");
 
     ws1.sent.length = 0;
     assert.equal(

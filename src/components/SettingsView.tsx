@@ -8,7 +8,7 @@ import type {
 } from "../transport/types";
 import type { DesktopBackendStatus } from "../engine/desktop-bridge";
 import { getRepoSuiteTheme } from "../engine/suites";
-import { extractPairingInput, probeT3Server } from "../transport/t3code-adapter";
+import { extractPairingInput, probeT3Server, resolveLiveProviderId } from "../transport/t3code-adapter";
 import { PERMISSION_MODE_OPTIONS, RfsSelect } from "./RfsSelect";
 import { UiIcon } from "./NavIcon";
 
@@ -361,7 +361,7 @@ export function SettingsView({
                       align="end"
                       style={{ minWidth: 156 }}
                       ariaLabel={`Default provider for ${repo}`}
-                      value={settings.repoDefaultProviders[repo] ?? "claude"}
+                      value={resolveLiveProviderId(settings.repoDefaultProviders[repo], providers)}
                       options={providers.map((pr) => ({ value: pr.id, label: pr.name }))}
                       onChange={(val) =>
                         onUpdateSettings({

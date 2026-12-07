@@ -7,12 +7,14 @@ import type {
   AutomationItem,
   Checkpoint,
   CreateScheduledTaskInput,
+  CreateThreadInput,
   DiffFileEntry,
   FloorAgent,
   HairStyle,
   LiveToolInventory,
   ModelOption,
   PermissionMode,
+  ProviderQuota,
   StageTransport,
   ThinkingLevel,
   ThreadTurn,
@@ -550,36 +552,72 @@ function extractThinkingLevel(
   );
 }
 
-/** Extract available live models and reasoning/thinking effort options from T3 Code `server.getConfig`. */
-export function mapServerConfigToModels(cfg: Record<string, unknown>): ModelOption[] {
+/**
+ * Extract ONLY real installed & enabled providers, models, and reasoning/thinking effort options
+ * from T3 Code `server.getConfig` (`o8.providers: J6[]`).
+ */
+export function mapServerConfigToCatalog(cfg: Record<string, unknown>): {
+  providers: ProviderQuota[];
+  models: ModelOption[];
+} {
   const rawProviders = Array.isArray(cfg.providers) ? cfg.providers : [];
-  const out: ModelOption[] = [];
-  const seen = new Set<string>();
+  const providers: ProviderQuota[] = [];
+  const models: ModelOption[] = [];
+  const seenModels = new Set<string>();
   const validLevels = new Set<ThinkingLevel>(["off", "low", "medium", "high", "xhigh", "max"]);
 
   for (const p of rawProviders) {
     if (!p || typeof p !== "object") continue;
     const provObj = p as Record<string, unknown>;
-    const instanceId = String(provObj.providerInstanceId ?? provObj.instanceId ?? provObj.id ?? provObj.provider ?? "").trim();
-    const driver = String(provObj.driverKind ?? provObj.provider ?? instanceId);
-    const { providerId } = normalizeProvider(driver);
-    const defaultEffortKey = providerId === "claude" ? "effort" : "reasoningEffort";
+    if (provObj.enabled === false || provObj.installed === false) continue;
+    if (provObj.availability === "unavailable" || provObj.status === "disabled") continue;
+
+    const instanceId = String(
+      provObj.instanceId ?? provObj.providerInstanceId ?? provObj.id ?? provObj.driver ?? provObj.provider ?? ""
+    ).trim();
+    if (!instanceId) continue;
+
+    const driver = String(provObj.driver ?? provObj.driverKind ?? provObj.provider ?? instanceId).trim();
+    const norm = normalizeProvider(driver);
+    const displayName =
+      typeof provObj.displayName === "string" && provObj.displayName.trim()
+        ? provObj.displayName.trim()
+        : norm.providerId === "claude"
+          ? "Claude Code"
+          : norm.providerId === "codex"
+            ? "Codex CLI"
+            : norm.providerId === "gemini"
+              ? "Antigravity"
+              : norm.providerId === "ollama"
+                ? "Ollama / Local"
+                : instanceId;
+    const isLocal =
+      norm.providerId === "ollama" ||
+      driver.toLowerCase().includes("ollama") ||
+      driver.toLowerCase().includes("local");
+
+    const defaultEffortKey = norm.providerId === "claude" ? "effort" : "reasoningEffort";
     const defaultLevels: ThinkingLevel[] =
-      providerId === "claude"
+      norm.providerId === "claude"
         ? ["off", "low", "medium", "high", "xhigh", "max"]
-        : providerId === "codex"
+        : norm.providerId === "codex"
           ? ["low", "medium", "high", "xhigh"]
           : ["off", "low", "medium", "high"];
 
     const rawModels = Array.isArray(provObj.models) ? provObj.models : [];
+    const provModelLabels: string[] = [];
+
     for (const m of rawModels) {
-      const mObj = typeof m === "string" ? { id: m, label: m } : (m as Record<string, unknown>);
-      const id = String(mObj?.id ?? mObj?.slug ?? "").trim();
-      if (!id) continue;
-      const key = `${providerId}:${id}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const label = String(mObj?.label ?? mObj?.name ?? id).trim();
+      const mObj = typeof m === "string" ? { slug: m, name: m } : (m as Record<string, unknown>);
+      if (mObj?.supportsTextGeneration === false) continue;
+      const slug = String(mObj?.slug ?? mObj?.id ?? "").trim();
+      if (!slug) continue;
+      const key = `${instanceId}:${slug}`;
+      if (seenModels.has(key)) continue;
+      seenModels.add(key);
+
+      const label = String(mObj?.shortName ?? mObj?.name ?? mObj?.label ?? slug).trim();
+      provModelLabels.push(label);
 
       let effortKey = defaultEffortKey;
       let levels: ThinkingLevel[] = defaultLevels;
@@ -606,17 +644,70 @@ export function mapServerConfigToModels(cfg: Record<string, unknown>): ModelOpti
         }
       }
 
-      out.push({
-        id,
+      models.push({
+        id: slug,
         label,
-        providerId,
-        instanceId: instanceId || undefined,
+        providerId: instanceId,
+        instanceId,
         effortKey,
         thinkingLevels: levels
       });
     }
+
+    // Extract live provider usageLimits percentage if reported in J6.usageLimits.windows
+    let usedPct = 0;
+    const usageLimits = provObj.usageLimits as { windows?: Array<{ usedPercent?: number }> } | undefined;
+    if (Array.isArray(usageLimits?.windows) && usageLimits.windows.length > 0) {
+      const maxWin = Math.max(
+        ...usageLimits.windows.map((w) => (typeof w?.usedPercent === "number" ? w.usedPercent : 0))
+      );
+      usedPct = Math.max(0, Math.min(100, Math.round(maxWin)));
+    }
+    const status = typeof provObj.status === "string" ? provObj.status : "ready";
+    providers.push({
+      id: instanceId,
+      instanceId,
+      driver,
+      status,
+      name: displayName,
+      models: provModelLabels.slice(0, 3).join(" · ") || driver,
+      usedPct,
+      softCap: isLocal ? 100 : 85,
+      rateLimited: status === "error" || (!isLocal && usedPct >= 100),
+      local: isLocal
+    });
   }
-  return out;
+
+  return { providers, models };
+}
+
+/** Back-compat helper returning just the parsed ModelOption[] list from `server.getConfig`. */
+export function mapServerConfigToModels(cfg: Record<string, unknown>): ModelOption[] {
+  return mapServerConfigToCatalog(cfg).models;
+}
+
+/** Match a saved/normalized provider ID (e.g. "claude") against the active live provider list (e.g. "claudeAgent"). */
+export function resolveLiveProviderId(rawId: string | undefined, providers: ProviderQuota[]): string {
+  if (providers.length === 0) return rawId ?? "";
+  if (rawId) {
+    const exact = providers.find((p) => p.id === rawId || p.instanceId === rawId);
+    if (exact) return exact.id;
+    const targetNorm = normalizeProvider(rawId).providerId;
+    const byNorm = providers.find((p) => normalizeProvider(p.driver ?? p.id).providerId === targetNorm);
+    if (byNorm) return byNorm.id;
+  }
+  return providers[0].id;
+}
+
+/** Short human label for the bottom telemetry usage meter pill. */
+export function shortProviderName(pr: ProviderQuota): string {
+  const low = `${pr.driver ?? ""} ${pr.id} ${pr.name}`.toLowerCase();
+  if (low.includes("claude")) return "Claude";
+  if (low.includes("codex") || low.includes("openai")) return "Codex";
+  if (low.includes("gemini") || low.includes("antigravity")) return "Gemini";
+  if (low.includes("cursor")) return "Cursor";
+  if (low.includes("ollama") || pr.local) return "Local";
+  return pr.name.split(/\s+/)[0] || pr.id;
 }
 
 export function mapT3ThreadToFloorAgent(
@@ -654,6 +745,7 @@ export function mapT3ThreadToFloorAgent(
     thread.worktreePath?.trim() &&
       (!project?.workspaceRoot?.trim() || thread.worktreePath.trim() !== project.workspaceRoot.trim())
   );
+  const exactInstanceId = (thread.modelSelection?.instanceId ?? thread.providerInstanceId)?.trim() || undefined;
   const agent: FloorAgent = {
     id: thread.id,
     num: slotIndex + 2,
@@ -662,8 +754,8 @@ export function mapT3ThreadToFloorAgent(
     title: `${prov.cli} · ${repo}`,
     tier: prov.providerId === "claude" ? "[tier-1]" : prov.providerId === "ollama" ? "[tier-3]" : "[tier-2]",
     repo,
-    providerId: prov.providerId,
-    providerInstanceId: thread.modelSelection?.instanceId ?? thread.providerInstanceId,
+    providerId: exactInstanceId ?? prov.providerId,
+    providerInstanceId: exactInstanceId,
     cli: prov.cli,
     model,
     thinkingLevel,
@@ -1936,9 +2028,9 @@ export class T3CodeTransport implements StageTransport {
           if (typeof cfg.hostname === "string" && cfg.hostname) {
             this.emit({ type: "status", status: "connected", detail: `${cfg.hostname} (${this.lastUrl})` });
           }
-          const models = mapServerConfigToModels(cfg);
-          if (models.length > 0) {
-            this.emit({ type: "catalog_updated", models });
+          const { providers, models } = mapServerConfigToCatalog(cfg);
+          if (providers.length > 0 || models.length > 0) {
+            this.emit({ type: "catalog_updated", providers, models });
           }
         }
       } else if (exit?._tag === "Failure" && rpcTag) {
@@ -2208,6 +2300,40 @@ export class T3CodeTransport implements StageTransport {
   async deleteScheduledTask(id: string): Promise<boolean> {
     const reqId = this.sendRpc("scheduledTasks.delete", { id });
     return Boolean(reqId);
+  }
+
+  async createThread(input: CreateThreadInput): Promise<boolean> {
+    const projectEntry =
+      [...this.projects.values()].find((p) => projectRepoName(p) === input.repo) ??
+      [...this.projects.values()][0];
+    if (!projectEntry?.id) {
+      this.emit({ type: "toast", message: "[!] no t3code project found for thread creation" });
+      return false;
+    }
+    const instanceId = input.instanceId || input.providerId || "claudeAgent";
+    const effortKey =
+      input.effortKey || (instanceId.toLowerCase().includes("claude") ? "effort" : "reasoningEffort");
+    const options: Record<string, string> =
+      input.thinkingLevel === "off" ? {} : { [effortKey]: input.thinkingLevel };
+    const reqId = this.sendRpc("orchestration.dispatchCommand", {
+      type: "thread.create",
+      commandId: makeCommandId("cmd-create"),
+      threadId: makeCommandId("th"),
+      projectId: projectEntry.id,
+      title: input.title.trim() || "New Thread",
+      modelSelection: {
+        instanceId,
+        model: input.model,
+        ...(Object.keys(options).length > 0 ? { options } : {})
+      },
+      runtimeMode: input.permissionMode,
+      interactionMode: "default",
+      branch: input.branch?.trim() || null,
+      worktreePath: null
+    });
+    if (!reqId) return false;
+    this.emit({ type: "toast", message: `[ok] spawning "${input.title.trim()}" on ${projectRepoName(projectEntry)}` });
+    return true;
   }
 
   async sendTurn(

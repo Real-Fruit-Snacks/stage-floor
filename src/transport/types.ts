@@ -151,6 +151,9 @@ export interface ProviderQuota {
   softCap: number;
   rateLimited: boolean;
   local: boolean;
+  instanceId?: string;
+  driver?: string;
+  status?: string;
 }
 
 export interface ModelOption {
@@ -262,6 +265,18 @@ export interface CreateScheduledTaskInput {
   providerId?: string;
 }
 
+export interface CreateThreadInput {
+  title: string;
+  repo: string;
+  providerId: string;
+  instanceId?: string;
+  model: string;
+  thinkingLevel: ThinkingLevel;
+  effortKey?: string;
+  permissionMode: PermissionMode;
+  branch?: string;
+}
+
 export interface StageTransport {
   readonly mode: "t3code" | "demo";
   connect(url: string, token?: string): Promise<void>;
@@ -293,6 +308,7 @@ export interface StageTransport {
   toggleScheduledTask?(id: string, enabled: boolean): Promise<boolean>;
   runScheduledTaskNow?(id: string): Promise<boolean>;
   deleteScheduledTask?(id: string): Promise<boolean>;
+  createThread?(input: CreateThreadInput): Promise<boolean>;
   onEvent(listener: (ev: TransportEvent) => void): () => void;
 }
 
@@ -302,7 +318,7 @@ export type TransportEvent =
   | { type: "agent_upserted"; agent: FloorAgent; gate?: ApprovalGate; clearGateForAgent?: boolean }
   | { type: "agent_removed"; agentId: string }
   | { type: "usage_updated"; quotas: Array<{ providerId: string; usedPct: number; rateLimited?: boolean }> }
-  | { type: "catalog_updated"; models: ModelOption[] }
+  | { type: "catalog_updated"; providers?: ProviderQuota[]; models: ModelOption[] }
   | { type: "tools_loaded"; tools: LiveToolInventory }
   | { type: "scheduled_tasks_updated"; tasks: AutomationItem[]; timeZone?: string }
   | { type: "token_issued"; url: string; accessToken: string }

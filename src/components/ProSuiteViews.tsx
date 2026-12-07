@@ -145,8 +145,10 @@ function modelsForProvider(catalog: ModelOption[], providerId: string, currentMo
         id: currentModel,
         label: currentModel,
         providerId,
-        effortKey: providerId === "claude" ? "effort" : "reasoningEffort",
-        thinkingLevels: providerId === "claude" ? ["off", "low", "medium", "high", "xhigh", "max"] : ["off", "low", "medium", "high"]
+        effortKey: providerId.toLowerCase().includes("claude") ? "effort" : "reasoningEffort",
+        thinkingLevels: providerId.toLowerCase().includes("claude")
+          ? ["off", "low", "medium", "high", "xhigh", "max"]
+          : ["off", "low", "medium", "high"]
       },
       ...list
     ];
@@ -252,7 +254,7 @@ export function DirectorRoutingView({
             </label>
           </div>
         </div>
-        <div className="rfs-card-body four-col">
+        <div className={`rfs-card-body ${providers.length === 1 ? "" : providers.length === 2 ? "two-col" : "four-col"}`}>
           {providers.map((p) => {
             const over = !p.local && p.usedPct >= p.softCap;
             const lit = Math.round(p.usedPct / 5);

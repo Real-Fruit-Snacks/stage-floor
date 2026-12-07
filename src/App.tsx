@@ -35,7 +35,13 @@ import {
   INITIAL_TURNS,
   MockTransport
 } from "./transport/mock-adapter";
-import { formatShortAgentId, probeT3Server, T3CodeTransport } from "./transport/t3code-adapter";
+import {
+  formatShortAgentId,
+  probeT3Server,
+  resolveLiveProviderId,
+  shortProviderName,
+  T3CodeTransport
+} from "./transport/t3code-adapter";
 import {
   DEFAULT_CLI_CONFIGS,
   DEFAULT_HIVE_URL,
@@ -285,26 +291,50 @@ export default function App() {
       } else if (ev.type === "usage_updated") {
         setProviders((prev) =>
           prev.map((pr) => {
-            const match = ev.quotas.find((q) => q.providerId === pr.id);
+            const match = ev.quotas.find((q) => {
+              if (q.providerId === pr.id || q.providerId === pr.instanceId) return true;
+              const qLow = q.providerId.toLowerCase();
+              const pLow = `${pr.driver ?? ""} ${pr.id}`.toLowerCase();
+              if (qLow === "claude" && pLow.includes("claude")) return true;
+              if (qLow === "codex" && (pLow.includes("codex") || pLow.includes("openai"))) return true;
+              if (qLow === "gemini" && (pLow.includes("gemini") || pLow.includes("antigravity"))) return true;
+              if (qLow === "ollama" && (pLow.includes("ollama") || pLow.includes("opencode") || pr.local)) return true;
+              return false;
+            });
             if (!match) return pr;
             return {
               ...pr,
-              usedPct: match.usedPct,
+              usedPct: match.usedPct > 0 || pr.usedPct === 0 ? match.usedPct : pr.usedPct,
               rateLimited: typeof match.rateLimited === "boolean" ? match.rateLimited : pr.rateLimited
             };
           })
         );
       } else if (ev.type === "catalog_updated") {
-        setModelCatalog((prev) => {
-          const merged = [...ev.models];
-          const keys = new Set(ev.models.map((m) => `${m.providerId}:${m.id}`));
-          for (const fallback of prev) {
-            if (!keys.has(`${fallback.providerId}:${fallback.id}`)) {
-              merged.push(fallback);
-            }
-          }
-          return merged;
-        });
+        if (ev.providers && ev.providers.length > 0) {
+          const liveProviders = ev.providers;
+          setProviders(liveProviders);
+          setTiers((prevTiers) =>
+            prevTiers.map((tier) => {
+              const nextPrimary = resolveLiveProviderId(tier.primary, liveProviders);
+              const nextFb1 = resolveLiveProviderId(tier.fallback1, liveProviders);
+              const nextFb2 = resolveLiveProviderId(tier.fallback2, liveProviders);
+              const primaryModels = ev.models.filter((m) => m.providerId === nextPrimary);
+              const matchedModel = primaryModels.find(
+                (m) => m.id === tier.primaryModel || m.label === tier.primaryModel
+              );
+              return {
+                ...tier,
+                primary: nextPrimary,
+                fallback1: nextFb1,
+                fallback2: nextFb2,
+                primaryModel: matchedModel?.id ?? primaryModels[0]?.id
+              };
+            })
+          );
+        }
+        if (ev.models.length > 0) {
+          setModelCatalog(ev.models);
+        }
       } else if (ev.type === "tools_loaded") {
         setLiveTools(ev.tools);
       } else if (ev.type === "scheduled_tasks_updated") {
@@ -1753,14 +1783,16 @@ export default function App() {
                   onUpdateTiers={setTiers}
                   onRefreshUsage={() => transportRef.current.requestUsageSummary?.()}
                   onUpdateAgentModel={(agentId, providerId, modelOption, thinkingLevel) => {
-                    const cliForProv =
-                      providerId === "codex"
-                        ? "codex-cli"
-                        : providerId === "gemini"
-                          ? "antigravity"
-                          : providerId === "ollama"
-                            ? "opencode"
-                            : "claude-code";
+                    const pLow = providerId.toLowerCase();
+                    const cliForProv = pLow.includes("codex")
+                      ? "codex-cli"
+                      : pLow.includes("gemini") || pLow.includes("antigravity")
+                        ? "antigravity"
+                        : pLow.includes("ollama") || pLow.includes("opencode")
+                          ? "opencode"
+                          : pLow.includes("claude")
+                            ? "claude-code"
+                            : providerId;
                     setAgents((prev) =>
                       prev.map((a) =>
                         a.id === agentId
@@ -2631,8 +2663,7 @@ export default function App() {
           <div className="ticker-usage" aria-label="Model provider 5h usage">
             {providers.map((pr) => {
               const over = !pr.local && pr.usedPct >= pr.softCap;
-              const shortName =
-                pr.id === "claude" ? "Claude" : pr.id === "codex" ? "Codex" : pr.id === "gemini" ? "Gemini" : "Local";
+              const shortName = shortProviderName(pr);
               const cls = pr.rateLimited ? "is-fail" : over ? "is-warn" : pr.local ? "is-local" : "";
               return (
                 <button
@@ -2834,10 +2865,23 @@ export default function App() {
         isLight={isLight}
         nextNum={agents.length + 1}
         existingAgents={agents}
+        providers={providers}
+        modelCatalog={modelCatalog}
+        repos={repos}
+        floorDisplayNames={settings.floorDisplayNames}
+        isLiveConnected={connStatus === "connected"}
         defaultRepo={activeRepo}
         defaultPermissionMode={settings.defaultPermissionMode}
         repoDefaultProviders={settings.repoDefaultProviders}
         onClose={() => setNewAgentOpen(false)}
+        onCreateLiveThread={async (input) => {
+          if (!transportRef.current.createThread) return false;
+          const ok = await transportRef.current.createThread(input);
+          if (!ok) {
+            showToast(`[x] could not create live thread on ${input.repo}`);
+          }
+          return ok;
+        }}
         onCreate={(ag) => {
           setAgents((prev) => [...prev, ag]);
           setSelectedId(ag.id);
