@@ -1482,6 +1482,7 @@ export default function App() {
               {page === "thread" && (
                 <ThreadTimelineView
                   agent={selectedAgent}
+                  repoIndex={Math.max(0, repos.indexOf(selectedAgent.repo))}
                   turns={turns}
                   checkpoints={checkpoints}
                   pendingGates={gates}
@@ -1511,7 +1512,11 @@ export default function App() {
                 <TerminalDeck
                   agents={agents}
                   selectedId={selectedAgent.id}
+                  activeRepo={activeRepo}
                   isLight={isLight}
+                  isLiveConnected={connStatus === "connected"}
+                  onAttachTerminal={(aid) => transportRef.current.attachTerminal?.(aid)}
+                  onSelectAgent={setSelectedId}
                   onSendCommand={(aid, cmd) => transportRef.current.sendTerminalInput(aid, cmd)}
                   onFeedToThread={(aid, snippet) => {
                     setSelectedId(aid);
@@ -1525,6 +1530,7 @@ export default function App() {
               {page === "diffs" && (
                 <DiffViewer
                   agent={selectedAgent}
+                  repoIndex={Math.max(0, repos.indexOf(selectedAgent.repo))}
                   liveDiff={diffsByAgent[selectedAgent.id]}
                   isLiveConnected={connStatus === "connected"}
                   isLoading={loadingDiffAgentId === selectedAgent.id}

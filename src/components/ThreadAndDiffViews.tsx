@@ -3,10 +3,12 @@ import type { AgentDiffSnapshot, ApprovalGate, Checkpoint, DiffFileEntry, FloorA
 import { formatShortAgentId } from "../transport/t3code-adapter";
 import { AttachButton, AttachmentTray, handleClipboardFiles } from "./AttachmentStrip";
 import { UiIcon } from "./NavIcon";
+import { getRepoSuiteTheme } from "../engine/suites";
 import { readFilesAsAttachments } from "../engine/persistence";
 
 interface ThreadProps {
   agent: FloorAgent;
+  repoIndex?: number;
   turns: ThreadTurn[];
   checkpoints: Checkpoint[];
   pendingGates: ApprovalGate[];
@@ -22,6 +24,7 @@ interface ThreadProps {
 
 export function ThreadTimelineView({
   agent,
+  repoIndex = 0,
   turns,
   checkpoints,
   pendingGates,
@@ -41,6 +44,7 @@ export function ThreadTimelineView({
   const agentCkpts = checkpoints.filter((c) => c.agentId === agent.id);
   const hasCheckpoints = agentCkpts.length > 0;
   const activeGate = pendingGates.find((g) => g.agentId === agent.id && g.status === "pending");
+  const suiteTheme = getRepoSuiteTheme(agent.repo, repoIndex);
 
   return (
     <div className="page-wrap">
@@ -49,6 +53,9 @@ export function ThreadTimelineView({
           <div className="rfs-card">
             <div className="rfs-card-head">
               <div className="row">
+                <span className="rfs-badge" style={{ borderColor: suiteTheme.accent }}>
+                  <span className="k" style={{ color: suiteTheme.accent }}>[{suiteTheme.floorLabel}]</span> {agent.repo}
+                </span>
                 <span className="rfs-badge b-beacon" title={agent.id}>
                   <span className="k">[{agent.state}]</span> {agent.name} · {formatShortAgentId(agent.id)}
                 </span>
@@ -286,6 +293,7 @@ export function ThreadTimelineView({
 
 interface DiffProps {
   agent: FloorAgent;
+  repoIndex?: number;
   liveDiff?: AgentDiffSnapshot;
   isLiveConnected?: boolean;
   isLoading?: boolean;
@@ -345,6 +353,7 @@ function detectLangTag(filePath: string): string {
 
 export function DiffViewer({
   agent,
+  repoIndex = 0,
   liveDiff,
   isLiveConnected = false,
   isLoading = false,
@@ -370,12 +379,16 @@ export function DiffViewer({
   const canDropWorktree = isLiveConnected
     ? Boolean(agent.hasIsolatedWorktree)
     : agent.worktree !== "main (ro)" && agent.worktree !== "main";
+  const suiteTheme = getRepoSuiteTheme(agent.repo, repoIndex);
 
   return (
     <div className="page-wrap">
       <div className="rfs-card">
         <div className="rfs-card-head">
           <div className="row">
+            <span className="rfs-badge" style={{ borderColor: suiteTheme.accent }}>
+              <span className="k" style={{ color: suiteTheme.accent }}>[{suiteTheme.floorLabel}]</span> {agent.repo}
+            </span>
             <span className="rfs-badge b-beacon">
               <span className="k">[wt]</span> {agent.worktree}
             </span>

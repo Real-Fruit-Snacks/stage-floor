@@ -1,26 +1,40 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import type { FloorAgent } from "../transport/types";
 import { getPendingPtyLines, processTerminalChunk } from "../engine/shortcuts";
+import { getRepoSuiteTheme } from "../engine/suites";
+import { RfsSelect, type RfsSelectOption } from "./RfsSelect";
 
 interface Props {
   agents: FloorAgent[];
   selectedId: string;
+  activeRepo: string | "all";
   isLight: boolean;
+  isLiveConnected?: boolean;
+  onAttachTerminal?: (agentId: string) => void;
+  onSelectAgent?: (agentId: string) => void;
   onSendCommand: (agentId: string, cmd: string) => Promise<boolean>;
   onFeedToThread: (agentId: string, snippet: string) => void;
 }
 
 function XtermPane({
   agent,
+  repoIndex,
+  paneLabel,
+  paneOptions,
   isLight,
+  onSelectPaneAgent,
   onSendCommand,
   onFeedToThread
 }: {
   agent: FloorAgent;
+  repoIndex: number;
+  paneLabel: string;
+  paneOptions: RfsSelectOption[];
   isLight: boolean;
+  onSelectPaneAgent: (agentId: string) => void;
   onSendCommand: (cmd: string) => Promise<boolean>;
   onFeedToThread: (snippet: string) => void;
 }) {
@@ -28,6 +42,7 @@ function XtermPane({
   const termRef = useRef<Terminal | null>(null);
   const lastLogLen = useRef(0);
   const [cmd, setCmd] = useState("");
+  const suiteTheme = getRepoSuiteTheme(agent.repo, repoIndex);
 
   const onSendRef = useRef(onSendCommand);
   onSendRef.current = onSendCommand;
@@ -159,17 +174,28 @@ function XtermPane({
   }, [agent.ptyLog, agent.ptyTotal]);
 
   return (
-    <div className="rfs-card" style={{ display: "flex", flexDirection: "column" }}>
-      <div className="rfs-card-head">
-        <div className="row">
-          <span className="rfs-badge b-beacon">
-            <span className="k">[pty]</span> {agent.name} · {agent.worktree}
+    <div className="rfs-card" style={{ display: "flex", flexDirection: "column", borderTop: `2px solid ${suiteTheme.accent}` }}>
+      <div className="rfs-card-head" style={{ gap: 8 }}>
+        <div className="row" style={{ gap: 6, minWidth: 0 }}>
+          <span
+            className="rfs-badge"
+            style={{ borderColor: suiteTheme.accent }}
+            title={`Project: ${agent.repo} (${suiteTheme.floorLabel})`}
+          >
+            <span className="k" style={{ color: suiteTheme.accent }}>[{suiteTheme.floorLabel}]</span> {agent.repo}
           </span>
+          <RfsSelect
+            ariaLabel={`Select agent for ${paneLabel}`}
+            value={agent.id}
+            options={paneOptions}
+            onChange={onSelectPaneAgent}
+            compact
+          />
           <span className="rfs-badge b-ok">
-            <span className="k">[ok]</span> {agent.cli}
+            <span className="k">[pty]</span> {agent.cli}
           </span>
         </div>
-        <div className="row">
+        <div className="row" style={{ gap: 6 }}>
           <button
             className="rfs-btn"
             type="button"
@@ -185,6 +211,25 @@ function XtermPane({
             Clear
           </button>
         </div>
+      </div>
+      <div
+        className="mono mute"
+        style={{
+          padding: "4px 12px",
+          fontSize: 11,
+          background: "var(--rfs-rail)",
+          borderBottom: "1px solid var(--rfs-line)",
+          display: "flex",
+          justifyContent: "space-between",
+          gap: 10,
+          overflow: "hidden"
+        }}
+        title={agent.cwd ? `${agent.repo} — ${agent.cwd}` : `${agent.repo} · ${agent.worktree}`}
+      >
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          <strong className="t-steel">[cwd]</strong> {agent.cwd ?? `${agent.repo} (${agent.worktree})`}
+        </span>
+        <span style={{ flexShrink: 0 }}>[wt] {agent.worktree}</span>
       </div>
       <div ref={hostRef} style={{ height: 320, width: "100%", minWidth: 0, overflow: "hidden", padding: 8, background: "var(--rfs-code-bg)" }} />
       <form
@@ -204,7 +249,7 @@ function XtermPane({
           style={{ flex: 1, border: 0, padding: "4px 6px" }}
           value={cmd}
           onChange={(e) => setCmd(e.target.value)}
-          placeholder={`Write to ${agent.name} PTY (terminal.write)...`}
+          placeholder={`Write to ${agent.repo} · ${agent.name} PTY (terminal.write)...`}
         />
         <button className="rfs-btn rfs-btn-steel" type="submit">
           Run
@@ -214,43 +259,156 @@ function XtermPane({
   );
 }
 
-export function TerminalDeck({ agents, selectedId, isLight, onSendCommand, onFeedToThread }: Props) {
+export function TerminalDeck({
+  agents,
+  selectedId,
+  activeRepo,
+  isLight,
+  isLiveConnected = false,
+  onAttachTerminal,
+  onSelectAgent,
+  onSendCommand,
+  onFeedToThread
+}: Props) {
   const [split, setSplit] = useState(true);
-  const primary = agents.find((a) => a.id === selectedId) ?? agents[0];
-  const secondary = agents.find((a) => a.id !== primary.id) ?? agents[1];
+
+  // Skip local persona bays (Director ORCH-01 / Reception FRONT-01) since only real thread bays own host PTYs
+  const terminalAgents = useMemo(
+    () => agents.filter((a) => a.id !== "ORCH-01" && a.id !== "FRONT-01"),
+    [agents]
+  );
+
+  const scopedAgents = useMemo(() => {
+    if (activeRepo === "all") return terminalAgents;
+    const inRepo = terminalAgents.filter((a) => a.repo === activeRepo);
+    return inRepo.length > 0 ? inRepo : terminalAgents;
+  }, [terminalAgents, activeRepo]);
+
+  const [primaryId, setPrimaryId] = useState<string>(() => {
+    const match = terminalAgents.find((a) => a.id === selectedId);
+    return match?.id ?? scopedAgents[0]?.id ?? "";
+  });
+  const [secondaryId, setSecondaryId] = useState<string>(() => {
+    const firstId = terminalAgents.find((a) => a.id === selectedId)?.id ?? scopedAgents[0]?.id ?? "";
+    const alt = scopedAgents.find((a) => a.id !== firstId) ?? terminalAgents.find((a) => a.id !== firstId);
+    return alt?.id ?? "";
+  });
+
+  // Follow sidebar selection when the user clicks a real terminal-backed agent
+  useEffect(() => {
+    const match = terminalAgents.find((a) => a.id === selectedId);
+    if (match) {
+      setPrimaryId(match.id);
+    }
+  }, [selectedId, terminalAgents]);
+
+  // Keep primary & secondary valid as live threads appear/disappear
+  const primary = terminalAgents.find((a) => a.id === primaryId) ?? scopedAgents[0] ?? terminalAgents[0];
+  const secondary =
+    terminalAgents.length > 1
+      ? terminalAgents.find((a) => a.id === secondaryId && a.id !== primary?.id) ??
+        scopedAgents.find((a) => a.id !== primary?.id) ??
+        terminalAgents.find((a) => a.id !== primary?.id)
+      : undefined;
+
+  const showSplit = split && Boolean(secondary);
+
+  // Live-attach BOTH visible panes when connected to T3 Code
+  useEffect(() => {
+    if (!isLiveConnected || !onAttachTerminal) return;
+    if (primary) onAttachTerminal(primary.id);
+    if (showSplit && secondary) onAttachTerminal(secondary.id);
+  }, [isLiveConnected, onAttachTerminal, primary?.id, secondary?.id, showSplit]);
+
+  const repoIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const a of agents) {
+      if (!map.has(a.repo)) map.set(a.repo, map.size);
+    }
+    return map;
+  }, [agents]);
+
+  const paneOptions: RfsSelectOption[] = useMemo(
+    () =>
+      terminalAgents.map((a) => {
+        const floor = getRepoSuiteTheme(a.repo, repoIndexMap.get(a.repo) ?? 0).floorLabel;
+        return {
+          value: a.id,
+          label: `${a.name} · ${a.repo}`,
+          hint: `${floor} · ${a.worktree} · ${a.cli}`
+        };
+      }),
+    [terminalAgents, repoIndexMap]
+  );
+
+  const visibleRepos = useMemo(
+    () => [...new Set([primary?.repo, showSplit ? secondary?.repo : undefined].filter(Boolean))],
+    [primary?.repo, secondary?.repo, showSplit]
+  );
+
+  if (!primary) {
+    return (
+      <div className="page-wrap">
+        <div className="rfs-card">
+          <div className="rfs-card-body mono mute" style={{ textAlign: "center", padding: 28 }}>
+            <span className="rfs-badge b-steel"><span className="k">[pty]</span> 0 host terminals</span>
+            <div style={{ marginTop: 8 }}>No active agent threads with host PTYs yet — connect to T3 Code or spawn a bay.</div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="page-wrap">
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <div className="row">
+      <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           <span className="rfs-badge b-steel">
             <span className="k">[rpc]</span> terminal.attach · @xterm/xterm
           </span>
-          <span className="mute">Persistent host PTYs owned by t3code server</span>
+          <span className="rfs-badge">
+            <span className="k t-beacon">[projects]</span> {visibleRepos.join(" + ")}
+          </span>
+          <span className="mute" style={{ fontSize: 12 }}>
+            {isLiveConnected ? "Live host PTYs owned by t3code server" : "Sandbox PTYs (pick any project bay per pane)"}
+          </span>
         </div>
-        <div className="rfs-seg" role="group" aria-label="Terminal layout">
-          <button className="rfs-seg-btn" aria-pressed={split} type="button" onClick={() => setSplit(true)}>
-            2-Pane Split
-          </button>
-          <button className="rfs-seg-btn" aria-pressed={!split} type="button" onClick={() => setSplit(false)}>
-            Single Focus
-          </button>
-        </div>
+        {terminalAgents.length > 1 && (
+          <div className="rfs-seg" role="group" aria-label="Terminal layout">
+            <button className="rfs-seg-btn" aria-pressed={split} type="button" onClick={() => setSplit(true)}>
+              2-Pane Split
+            </button>
+            <button className="rfs-seg-btn" aria-pressed={!split} type="button" onClick={() => setSplit(false)}>
+              Single Focus
+            </button>
+          </div>
+        )}
       </div>
 
-      <div className={split ? "two-col" : undefined}>
+      <div className={showSplit ? "two-col" : undefined}>
         <XtermPane
           key={primary.id}
           agent={primary}
+          repoIndex={repoIndexMap.get(primary.repo) ?? 0}
+          paneLabel="Left Terminal Pane"
+          paneOptions={paneOptions}
           isLight={isLight}
+          onSelectPaneAgent={(id) => {
+            setPrimaryId(id);
+            onSelectAgent?.(id);
+          }}
           onSendCommand={(c) => onSendCommand(primary.id, c)}
           onFeedToThread={(s) => onFeedToThread(primary.id, s)}
         />
-        {split && secondary && (
+        {showSplit && secondary && (
           <XtermPane
             key={secondary.id}
             agent={secondary}
+            repoIndex={repoIndexMap.get(secondary.repo) ?? 0}
+            paneLabel="Right Terminal Pane"
+            paneOptions={paneOptions}
             isLight={isLight}
+            onSelectPaneAgent={(id) => setSecondaryId(id)}
             onSendCommand={(c) => onSendCommand(secondary.id, c)}
             onFeedToThread={(s) => onFeedToThread(secondary.id, s)}
           />
