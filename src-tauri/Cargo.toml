@@ -1,6 +1,6 @@
 [package]
 name = "stage-floor"
-version = "0.1.0"
+version = "0.1.1"
 description = "Cyclorama Dawn 2D Studio Floor app for T3 Code and stagefloor-hive"
 authors = ["Real-Fruit-Snacks"]
 license = "MIT"

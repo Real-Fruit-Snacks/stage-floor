@@ -12,7 +12,7 @@ pnpm studio
 `pnpm studio` starts both the `stagefloor-hive` localhost SQLite HTTP API (`127.0.0.1:3774`) and the Vite web client (`127.0.0.1:5174`).
 
 ### Prebuilt Binaries
-Download the Windows x64 installer (`Stage-Floor_0.1.0_x64-setup.exe`) or Android ARM64 APK (`Stage-Floor_0.1.0_android-arm64.apk`) from [GitHub Releases](https://github.com/Real-Fruit-Snacks/stage-floor/releases/latest) and verify against `SHA256SUMS.txt`.
+Download the Windows x64 installer (`Stage-Floor_0.1.1_x64-setup.exe`) or Android ARM64 APK (`Stage-Floor_0.1.1_android-arm64.apk`) from [GitHub Releases](https://github.com/Real-Fruit-Snacks/stage-floor/releases/latest) and verify against `SHA256SUMS.txt`.
 
 ## Connecting a `t3code` Server
 

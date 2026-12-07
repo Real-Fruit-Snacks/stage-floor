@@ -2,6 +2,22 @@
 
 All notable changes to `stage-floor` are documented in this file.
 
+## 0.1.1 (2026-12-07)
+
+### Syntax Highlighting & Mobile Polish
+- Added Cyclorama Dawn syntax highlighting (`src/engine/syntax.ts`, `RfsCodeBlock`) across MCP & Cron JSON/TOML snippets, Hive Memory markdown, Thread Timeline diffs/shell/plans, Approval gates, and inline code pills in both `LX 263` Dark and `LX 512` Light modes.
+- Made JSON, TOML, and Shell tokenizers linear-time (`scanQuotedString`) with accurate language auto-detection for JSON arrays/objects, TOML tables/comments, Markdown headings, and diff headers.
+- Tuned narrow `390x844` mobile layouts so segmented controls, breaker strips, status badges, and code blocks wrap cleanly with zero horizontal overflow, split approval badges cleanly on small screens, and removed the duplicate `STARTING MODE` field in the Spawn modal.
+
+### T3 Code Protocol & State Synchronization
+- Hardened `T3CodeTransport` question and plan handling: `todo_list` now reads `text ?? step` and maps `in_progress` to `running`; `runtimeRequests` resolve `id ?? requestId`; optimistic question answers and dismissals persist across stream updates and snapshots and roll back cleanly on `Exit -> Failure` for both active and background threads.
+- Extracted `src/engine/question-sync.ts` to prune stale pending prompts on `shell_snapshot`, preserve hydrated options across summary merges and rollbacks, keep `turns[].userInputRequest` in sync, and retain active shell-summary prompts during partial thread hydrations.
+- Mapped `"supervised"` bidirectionally to `"auto-accept-edits"` on `setRuntimeMode` and `createThread`, unified Floor Composer and context-menu Supervision state with `selectedAgent.permissionMode`, awaited transport success before mutating local mode/model/plan state, cleared stale `threadMirror` on stream switches and socket closes, resolved pending `projects.searchEntries` promises immediately on disconnect, and short-circuited disconnected `implementPlan` calls.
+- Keyed Thread Timeline model options by `${providerId}::${id}`, preserved unlisted custom model IDs on Thinking effort changes, derived `ProposedPlanCard` completion/superseded badges reactively from `plan.status`, wrapped async card actions in `try/finally`, and fixed `ComposerAssist` synchronous file filtering and `/command` spacing.
+
+### Documentation, Brand & Pages
+- Switched the GitHub Pages topology SVG to adaptive CSS custom properties for WCAG AA contrast in Light mode, removed all `.innerHTML` usage from `docs/script.js`, completed ARIA tab/group wiring, updated `og:image` to `social-dark.png`, recaptured matched Dark and Light screenshots, synced docs with all 15 `stagefloor-hive` MCP tools and accurate keyboard shortcuts, and SHA-pinned `lychee-action` in `.github/workflows/links.yml`.
+
 ## 0.1.0 (2026-12-06)
 
 ### Studio Floor & Visual Engine

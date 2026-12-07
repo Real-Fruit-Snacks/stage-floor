@@ -115,8 +115,8 @@ export function syncTurnsForQuestionUpdate(
 
 /**
  * Reconcile questions when `thread_hydrated` arrives for `agentId`.
- * Preserves existing shell-summary pending questions when `hydrated` is empty so a projection
- * that omits a `user_input_request` turnItem does not drop a live prompt.
+ * Preserves active shell-summary pending questions when `hydrated` is empty or omits a
+ * newer pending prompt not yet reflected in hydrated `turnItems`.
  */
 export function mergeQuestionsOnThreadHydrated(
   prev: PendingQuestionRequest[],

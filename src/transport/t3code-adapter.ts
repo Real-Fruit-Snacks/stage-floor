@@ -1641,6 +1641,7 @@ export class T3CodeTransport implements StageTransport {
     this.scheduledTasksStreamId = null;
     this.activeThreadStreamId = null;
     this.activeThreadId = null;
+    this.threadMirror = null;
     this.pendingDiffRequests.clear();
     for (const resolve of this.pendingSearchRequests.values()) resolve([]);
     this.pendingSearchRequests.clear();
