@@ -447,9 +447,13 @@ export function NewAgentModal({
   onClose: () => void;
   onCreate: (agent: FloorAgent) => void;
   onCreateLiveThread?: (input: CreateThreadInput) => Promise<boolean>;
-  onSaveCustomAppearance?: (repo: string, title: string, appearance: AgentAppearance) => void;
+  onSaveCustomAppearance?: (repo: string, title: string, appearance: AgentAppearance) => () => void;
 }) {
   const ref = useRef<HTMLDialogElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [compactHero, setCompactHero] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth <= 720 : false
+  );
   const initialRepo =
     defaultRepo && defaultRepo !== "all" ? defaultRepo : repos[0] ?? "stage-floor";
   const [name, setName] = useState("Sentinel");
@@ -513,6 +517,12 @@ export function NewAgentModal({
   };
 
   useEffect(() => {
+    const onResize = () => setCompactHero(window.innerWidth <= 720);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
     const dlg = ref.current;
     if (!dlg) return;
     if (open && !dlg.open) {
@@ -525,8 +535,10 @@ export function NewAgentModal({
       setWt(isLiveConnected ? "" : "wt/security-audit");
       setName(isLiveConnected ? `Thread ${nextNum}` : "Sentinel");
       setSubmitting(false);
+      setCompactHero(typeof window !== "undefined" ? window.innerWidth <= 720 : false);
       syncProviderSelection(repoDefaultProviders[targetRepo] ?? providers[0]?.id ?? "");
       dlg.showModal();
+      if (scrollRef.current) scrollRef.current.scrollTop = 0;
     }
     if (!open && dlg.open) dlg.close();
   }, [open]);
@@ -572,6 +584,7 @@ export function NewAgentModal({
     <dialog
       ref={ref}
       className="rfs-dialog char-builder-dialog"
+      aria-labelledby="char-builder-title"
       onPointerDown={(e) => dismissOnBackdropPointerDown(e, onClose)}
       onCancel={(e) => {
         e.preventDefault();
@@ -588,7 +601,7 @@ export function NewAgentModal({
           const cli = providerIdToCli(activeProviderId || "claude");
           if (isLiveConnected && onCreateLiveThread) {
             setSubmitting(true);
-            onSaveCustomAppearance?.(repo, cleanName, appearance);
+            const rollback = onSaveCustomAppearance?.(repo, cleanName, appearance);
             const ok = await onCreateLiveThread({
               title: cleanName,
               repo,
@@ -601,7 +614,11 @@ export function NewAgentModal({
               branch: wt.trim() || undefined
             });
             setSubmitting(false);
-            if (ok) onClose();
+            if (!ok) {
+              rollback?.();
+              return;
+            }
+            onClose();
             return;
           }
 
@@ -652,13 +669,9 @@ export function NewAgentModal({
       >
         <div className="char-builder-head">
           <div className="row" style={{ gap: 8, minWidth: 0 }}>
-            <h2 className="rfs-dialog-title" style={{ fontSize: 19 }}>CHARACTER &amp; THREAD BUILDER</h2>
+            <h2 id="char-builder-title" className="rfs-dialog-title" style={{ fontSize: 19 }}>CHARACTER &amp; THREAD BUILDER</h2>
           </div>
           <div className="row" style={{ gap: 6 }}>
-            <span className="rfs-badge" style={{ borderColor: activeSuiteTheme.inkVar }}>
-              <span className="k" style={{ color: activeSuiteTheme.inkVar }}>[{activeSuiteTheme.floorLabel}]</span>{" "}
-              {activeFloorName}
-            </span>
             <span className={`rfs-badge ${isLiveConnected ? "b-ok" : "b-steel"}`}>
               <span className="k">{isLiveConnected ? "[live]" : "[sandbox]"}</span>{" "}
               {isLiveConnected ? "thread.create" : "local bay"}
@@ -666,14 +679,14 @@ export function NewAgentModal({
           </div>
         </div>
 
-        <div className="char-builder-scroll">
+        <div ref={scrollRef} className="char-builder-scroll">
           <div className="char-builder-grid">
             {/* LEFT PANE: LIVE STUDIO CHARACTER STAGE & CUSTOMIZER */}
             <section className="char-stage-panel" aria-label="Character appearance studio">
               <div className="char-hero-stage" style={{ borderTop: `2px solid ${activeSuiteTheme.accent}` }}>
                 <div className="char-hero-row">
                   <div className="char-portrait-frame">
-                    <AgentPortrait appearance={appearance} size={112} isLight={isLight} />
+                    <AgentPortrait appearance={appearance} size={compactHero ? 84 : 112} isLight={isLight} />
                   </div>
                   <div className="char-hero-meta">
                     <div className="row" style={{ gap: 5 }}>
@@ -685,30 +698,39 @@ export function NewAgentModal({
                     <h3 className="char-hero-name" title={name.trim() || "New Agent"}>
                       {name.trim() || "New Agent"}
                     </h3>
-                    <div className="mono mute" style={{ fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    <div className="mono mute char-hero-sub">
                       {activeModel?.label ?? (modelId || "Provider Default")} · think:{activeThinking}
                     </div>
-                    <div className="mono mute" style={{ fontSize: 10, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    <div className="mono mute char-hero-wt">
                       {wt.trim() || (isLiveConnected ? "repo default branch" : "wt/new-task")}
                     </div>
                   </div>
                 </div>
                 <div className="char-preset-bar">
-                  <span className="mono mute" style={{ fontSize: 10, marginRight: 2 }}>LOOKS:</span>
-                  {CHARACTER_PRESETS.map((preset) => (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      className="char-preset-btn"
-                      onClick={() => setAppearance({ ...preset.appearance })}
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
+                  {CHARACTER_PRESETS.map((preset) => {
+                    const p = preset.appearance;
+                    const isPresetActive =
+                      appearance.hairStyle === p.hairStyle &&
+                      appearance.hair === p.hair &&
+                      appearance.skin === p.skin &&
+                      appearance.shirt === p.shirt &&
+                      appearance.glasses === p.glasses &&
+                      appearance.headset === p.headset;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        aria-pressed={isPresetActive}
+                        className={`char-preset-btn ${isPresetActive ? "is-active" : ""}`}
+                        onClick={() => setAppearance({ ...preset.appearance })}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
                   <button
                     type="button"
-                    className="char-preset-btn"
-                    style={{ marginLeft: "auto", borderColor: "var(--rfs-steel-ink)", color: "var(--rfs-steel-ink)" }}
+                    className="char-preset-btn char-preset-rand"
                     onClick={randomizeCharacter}
                   >
                     Randomize

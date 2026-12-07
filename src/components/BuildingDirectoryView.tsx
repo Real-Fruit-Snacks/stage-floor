@@ -160,7 +160,7 @@ export function BuildingDirectoryView({
                     onContextAgent(e, staff);
                   }}
                 >
-                  <AgentPortrait appearance={staff.appearance} size={20} isLight={isLight} />
+                  <AgentPortrait appearance={staff.appearance} size={28} isLight={isLight} />
                   <strong style={{ fontSize: 11 }}>{staff.name}</strong>
                   {staffFloor && (
                     <span className="mono mute" style={{ fontSize: 9 }}>
@@ -239,7 +239,7 @@ export function BuildingDirectoryView({
                           onContextAgent(e, a);
                         }}
                       >
-                        <AgentPortrait appearance={a.appearance} size={20} isLight={isLight} />
+                        <AgentPortrait appearance={a.appearance} size={28} isLight={isLight} />
                       </button>
                     ))}
                     {overflow > 0 && <span className="mono mute" style={{ fontSize: 10 }}>+{overflow}</span>}

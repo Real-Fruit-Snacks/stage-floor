@@ -619,7 +619,7 @@ dialog.rfs-dialog {
   box-shadow: var(--rfs-shadow-pop);
 }
 dialog.rfs-dialog::backdrop { background: rgba(5, 5, 7, 0.74); }
-.rfs-dialog-bar { height: 4px; background: var(--rfs-horizon-rule); }
+.rfs-dialog-bar { height: 4px; flex: 0 0 auto; background: var(--rfs-horizon-rule); }
 dialog.rfs-dialog.is-destructive .rfs-dialog-bar { background: var(--rfs-fail-fill); }
 .rfs-dialog-body { padding: 18px; display: grid; gap: 12px; }
 .rfs-dialog-title {

@@ -76,6 +76,7 @@ import {
   clearPersistedWorkspace,
   DEFAULT_SETTINGS,
   loadPersistedWorkspace,
+  makeAppearanceKey,
   readFilesAsAttachments,
   savePersistedWorkspace
 } from "./engine/persistence";
@@ -267,7 +268,7 @@ export default function App() {
         };
         const applyAppearanceOverride = (a: FloorAgent): FloorAgent => {
           const map = customAppearancesRef.current;
-          const hit = map[a.id] ?? map[`${a.repo}::${a.name.trim().toLowerCase()}`];
+          const hit = map[a.id] ?? map[makeAppearanceKey(a.repo, a.name)];
           return hit ? { ...a, appearance: hit } : a;
         };
         const merged = [updatedDirector, ...ev.agents.map(applyAppearanceOverride)];
@@ -288,7 +289,7 @@ export default function App() {
         );
       } else if (ev.type === "agent_upserted") {
         const map = customAppearancesRef.current;
-        const customApp = map[ev.agent.id] ?? map[`${ev.agent.repo}::${ev.agent.name.trim().toLowerCase()}`];
+        const customApp = map[ev.agent.id] ?? map[makeAppearanceKey(ev.agent.repo, ev.agent.name)];
         const nextAgent = customApp ? { ...ev.agent, appearance: customApp } : ev.agent;
         setAgents((prev) => {
           const existing = prev.find((a) => a.id === nextAgent.id);
@@ -1538,7 +1539,7 @@ export default function App() {
                                 openAgentContextMenu(e, a);
                               }}
                             >
-                              <AgentPortrait appearance={a.appearance} size={24} isLight={isLight} />
+                              <AgentPortrait appearance={a.appearance} size={28} isLight={isLight} />
                               <div style={{ minWidth: 0 }}>
                                 <div className="row" style={{ justifyContent: "space-between", gap: 4 }}>
                                   <strong style={{ fontSize: 12 }}>{a.name}</strong>
@@ -1658,7 +1659,7 @@ export default function App() {
                         {composerExpanded && (
                           <div className="row" style={{ fontSize: 12 }}>
                             <span className="mute">Target</span>
-                            <AgentPortrait appearance={selectedAgent.appearance} size={22} isLight={isLight} />
+                            <AgentPortrait appearance={selectedAgent.appearance} size={28} isLight={isLight} />
                             <strong title={selectedAgent.id}>
                               {selectedId
                                 ? `${selectedAgent.name} (${formatShortAgentId(selectedAgent.id)})`
@@ -1709,7 +1710,7 @@ export default function App() {
                               style={{ gap: 6, flexShrink: 0, alignSelf: "center" }}
                               title="Routes to Studio Director unless a specific bay is selected"
                             >
-                              <AgentPortrait appearance={selectedAgent.appearance} size={20} isLight={isLight} />
+                              <AgentPortrait appearance={selectedAgent.appearance} size={28} isLight={isLight} />
                             </span>
                           )}
                           <textarea
@@ -2418,7 +2419,7 @@ export default function App() {
                         )}
                       </div>
                       <div className="row" style={{ flexWrap: "nowrap" }}>
-                        <AgentPortrait appearance={a.appearance} size={30} isLight={isLight} />
+                        <AgentPortrait appearance={a.appearance} size={28} isLight={isLight} />
                         <div style={{ minWidth: 0, overflow: "hidden" }}>
                           <strong style={{ fontSize: 12, display: "block", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{a.name}</strong>
                           <div className="mono mute" style={{ fontSize: 10, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{a.model} · {a.uptime}</div>
@@ -2461,7 +2462,7 @@ export default function App() {
             <aside className="cmd-center" style={{ borderTop: `3px solid ${selTheme.accent}` }}>
               <div className="rfs-card-head" style={{ gap: 8 }}>
                 <div className="row" style={{ gap: 8, minWidth: 0, flexWrap: "nowrap" }}>
-                  <AgentPortrait appearance={selectedAgent.appearance} size={32} isLight={isLight} />
+                  <AgentPortrait appearance={selectedAgent.appearance} size={28} isLight={isLight} />
                   <div style={{ minWidth: 0, display: "grid", gap: 3 }}>
                     <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                       <button
@@ -2938,7 +2939,7 @@ export default function App() {
                         setMobileDrawerOpen(false);
                       }}
                     >
-                      <AgentPortrait appearance={a.appearance} size={24} isLight={isLight} />
+                      <AgentPortrait appearance={a.appearance} size={28} isLight={isLight} />
                       <div style={{ minWidth: 0 }}>
                         <div className="row" style={{ justifyContent: "space-between", gap: 4 }}>
                           <strong style={{ fontSize: 12 }}>{a.name}</strong>
@@ -2974,12 +2975,25 @@ export default function App() {
         repoDefaultProviders={settings.repoDefaultProviders}
         onClose={() => setNewAgentOpen(false)}
         onSaveCustomAppearance={(repoKey, title, app) => {
-          const key = `${repoKey}::${title.trim().toLowerCase()}`;
+          const key = makeAppearanceKey(repoKey, title);
+          const prevEntry = customAppearancesRef.current[key];
           customAppearancesRef.current = { ...customAppearancesRef.current, [key]: app };
           setSettings((prev) => ({
             ...prev,
             customAppearances: { ...(prev.customAppearances ?? {}), [key]: app }
           }));
+          return () => {
+            const nextMap = { ...customAppearancesRef.current };
+            if (prevEntry) nextMap[key] = prevEntry;
+            else delete nextMap[key];
+            customAppearancesRef.current = nextMap;
+            setSettings((prev) => {
+              const updated = { ...(prev.customAppearances ?? {}) };
+              if (prevEntry) updated[key] = prevEntry;
+              else delete updated[key];
+              return { ...prev, customAppearances: updated };
+            });
+          };
         }}
         onCreateLiveThread={async (input) => {
           if (!transportRef.current.createThread) return false;

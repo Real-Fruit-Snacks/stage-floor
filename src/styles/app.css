@@ -1043,10 +1043,21 @@ dialog.char-builder-dialog[open] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.char-hero-sub {
+  font-size: 11px;
+  line-height: 1.3;
+  word-break: break-word;
+}
+.char-hero-wt {
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .char-preset-bar {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-wrap: wrap;
   padding-top: 8px;
   border-top: 1px dashed var(--rfs-line);
@@ -1059,7 +1070,7 @@ dialog.char-builder-dialog[open] {
   font-family: var(--rfs-font-mono);
   font-size: 10px;
   font-weight: 600;
-  padding: 3px 8px;
+  padding: 3px 6px;
   border-radius: 4px;
   cursor: pointer;
   transition: border-color var(--rfs-dur-fast) var(--rfs-ease), color var(--rfs-dur-fast) var(--rfs-ease), background var(--rfs-dur-fast) var(--rfs-ease);
@@ -1068,6 +1079,16 @@ dialog.char-builder-dialog[open] {
   border-color: var(--rfs-line-strong);
   color: var(--rfs-text);
   background: var(--rfs-surface-2);
+}
+.char-preset-btn.is-active {
+  background: var(--rfs-steel-fill);
+  border-color: var(--rfs-steel);
+  color: #FFFFFF;
+}
+.char-preset-rand {
+  margin-left: auto;
+  border-color: var(--rfs-steel-ink);
+  color: var(--rfs-steel-ink);
 }
 .char-preset-btn:focus-visible {
   outline: 2px solid var(--rfs-beacon);
@@ -1229,5 +1250,18 @@ dialog.char-builder-dialog[open] {
   }
   .char-builder-foot-hint {
     display: none;
+  }
+}
+@media (pointer: coarse) {
+  .char-swatch {
+    width: 36px;
+    height: 36px;
+  }
+  .char-hair-pill {
+    min-height: 36px;
+  }
+  .char-preset-btn {
+    min-height: 30px;
+    padding: 4px 8px;
   }
 }

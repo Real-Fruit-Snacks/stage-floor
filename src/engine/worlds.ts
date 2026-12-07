@@ -273,23 +273,22 @@ export function drawArchitecturalWindow(
   index: number
 ) {
   const { x: wx, w: ww, bays, roomMinX, roomMaxX, kind } = win;
+  // North wall face starts strictly at y=14 (wallCap occupies y=9..12, cap border y=13)
   const wy = 15;
   const wh = 16;
+  const transomY = wy + 4; // y=19 — clean 1px horizontal transom below valance (y=15..16) & upper transom lite (y=17..18)
 
-  // 1. Subtle lintel highlight on wall face & outer recessed frame border
-  ctx.fillStyle = p.light ? "rgba(255,255,255,0.65)" : "rgba(255,255,255,0.10)";
-  ctx.fillRect(wx - 2, wy - 3, ww + 4, 1);
+  // 1. Recessed outer frame border strictly on wall face (y=14..30; zero bleed onto wallCap y<=13)
   ctx.fillStyle = INK;
-  ctx.fillRect(wx - 2, wy - 2, ww + 4, wh + 3);
+  ctx.fillRect(wx - 2, wy - 1, ww + 4, wh + 2);
 
-  // 2. Anodized aluminum casing bevel (top + side jambs)
+  // 2. Anodized aluminum side jamb bevels & top inner casing
   const frameOuter = p.light ? "#7A8798" : "#444E61";
   const frameHi = p.light ? "#AEBAC8" : "#62708A";
   ctx.fillStyle = frameOuter;
-  ctx.fillRect(wx - 1, wy - 1, ww + 2, wh + 1);
+  ctx.fillRect(wx - 1, wy, ww + 2, wh);
   ctx.fillStyle = frameHi;
-  ctx.fillRect(wx - 1, wy - 1, ww + 2, 1);
-  ctx.fillRect(wx - 1, wy - 1, 1, wh + 1);
+  ctx.fillRect(wx - 1, wy, 1, wh);
 
   // 3. True vertical sky gradient inside the recessed glazing
   const g = ctx.createLinearGradient(wx, wy, wx, wy + wh);
@@ -306,35 +305,36 @@ export function drawArchitecturalWindow(
     ctx.fillRect(wx, wy, ww, wh);
   }
 
-  // 4. Exterior sky / horizon scene (stars + crescent moon at night, wispy clouds by day, distant skyline silhouette)
+  // 4. Exterior sky / horizon scene — positioned strictly in clear sky bands (upper transom y=17..18 or lower pane y=20..24)
   if (sky.isNight) {
-    ctx.fillStyle = "rgba(232,242,255,0.82)";
-    ctx.fillRect(wx + 5 + ((index * 5) % 8), wy + 3, 1, 1);
-    ctx.fillRect(wx + ww - 7 - ((index * 3) % 6), wy + 4, 1, 1);
-    ctx.fillStyle = "rgba(180,210,248,0.55)";
-    ctx.fillRect(wx + Math.floor(ww * 0.34), wy + 6, 1, 1);
-    ctx.fillRect(wx + Math.floor(ww * 0.68), wy + 3, 1, 1);
+    // Upper transom stars (y=17) & lower panoramic pane stars (y=21..23) — zero transom collision
+    ctx.fillStyle = "rgba(232,242,255,0.85)";
+    ctx.fillRect(wx + 5 + ((index * 5) % 8), wy + 2, 1, 1);
+    ctx.fillRect(wx + ww - 7 - ((index * 3) % 6), wy + 6, 1, 1);
+    ctx.fillStyle = "rgba(180,210,248,0.60)";
+    ctx.fillRect(wx + Math.floor(ww * 0.34), wy + 7, 1, 1);
+    ctx.fillRect(wx + Math.floor(ww * 0.68), wy + 2, 1, 1);
     if (index === 1) {
-      // Subtle pixel crescent moon in the center conference window
+      // Unobstructed pixel crescent moon in lower panoramic right pane (y=21..24, strictly below transomY=19)
       ctx.fillStyle = "#F4F7FC";
-      ctx.fillRect(wx + 27, wy + 3, 2, 1);
-      ctx.fillRect(wx + 26, wy + 4, 2, 2);
       ctx.fillRect(wx + 27, wy + 6, 2, 1);
-      ctx.fillStyle = sky.top;
-      ctx.fillRect(wx + 28, wy + 4, 1, 2);
+      ctx.fillRect(wx + 26, wy + 7, 2, 2);
+      ctx.fillRect(wx + 27, wy + 9, 2, 1);
+      ctx.fillStyle = sky.mid;
+      ctx.fillRect(wx + 28, wy + 7, 1, 2);
     }
   } else {
-    // Soft high-altitude studio clouds
-    ctx.fillStyle = p.light ? "rgba(255,255,255,0.52)" : "rgba(255,244,232,0.22)";
+    // Soft high-altitude studio clouds strictly inside the lower panoramic pane (y=21..23, zero transom bisect)
+    ctx.fillStyle = p.light ? "rgba(255,255,255,0.54)" : "rgba(255,244,232,0.24)";
     const c1 = wx + 4 + ((index * 7) % 10);
-    ctx.fillRect(c1, wy + 4, 8, 1);
-    ctx.fillRect(c1 + 2, wy + 3, 4, 1);
+    ctx.fillRect(c1, wy + 7, 8, 1);
+    ctx.fillRect(c1 + 2, wy + 6, 4, 1);
     const c2 = wx + Math.floor(ww * 0.56);
-    ctx.fillRect(c2, wy + 6, 9, 1);
-    ctx.fillRect(c2 + 2, wy + 5, 5, 1);
+    ctx.fillRect(c2, wy + 8, 9, 1);
+    ctx.fillRect(c2 + 2, wy + 7, 5, 1);
   }
 
-  // Layered distant architectural skyline along lower 5px of glass
+  // Layered distant architectural skyline along lower 5px of glass (y=26..30)
   const skyFar = sky.isNight
     ? "#0D1829"
     : p.light
@@ -345,7 +345,7 @@ export function drawArchitecturalWindow(
     : p.light
       ? "rgba(28,54,82,0.34)"
       : "rgba(9,16,28,0.62)";
-  const heights = [3, 5, 4, 6, 3, 5, 4, 6, 3, 4, 5, 3];
+  const heights = [3, 5, 4, 5, 3, 5, 4, 5, 3, 4, 5, 3];
   for (let bx = 0, bi = 0; bx < ww; bx += 5, bi++) {
     const bw = Math.min(5, ww - bx);
     const bh = heights[(bi + index * 3) % heights.length];
@@ -353,31 +353,28 @@ export function drawArchitecturalWindow(
     ctx.fillRect(wx + bx, wy + wh - bh, bw, bh);
     if (sky.isNight && bh >= 5 && bw >= 4) {
       // Sparse distant lit office tower windows
-      ctx.fillStyle = (bi + index) % 3 === 0 ? "rgba(240,170,76,0.72)" : "rgba(116,184,232,0.52)";
+      ctx.fillStyle = (bi + index) % 3 === 0 ? "rgba(240,170,76,0.75)" : "rgba(116,184,232,0.56)";
       ctx.fillRect(wx + bx + 1, wy + wh - bh + 1, 1, 1);
-      if (bh >= 6) {
-        ctx.fillRect(wx + bx + 3, wy + wh - bh + 3, 1, 1);
-      }
+      ctx.fillRect(wx + bx + 3, wy + wh - bh + 3, 1, 1);
     }
   }
 
-  // 5. Recessed inner jamb shadow + sleek architectural roller-shade valance at top
-  ctx.fillStyle = "rgba(0,0,0,0.32)";
-  ctx.fillRect(wx, wy, ww, 1);
+  // 5. Recessed inner jamb shadow + compact architectural roller-shade valance (y=15..16)
+  ctx.fillStyle = "rgba(0,0,0,0.28)";
   ctx.fillRect(wx, wy, 1, wh);
   ctx.fillStyle = p.light ? "#DCE4EE" : "#252B38";
-  ctx.fillRect(wx, wy, ww, 2);
+  ctx.fillRect(wx, wy, ww, 1);
   ctx.fillStyle = p.light ? "#8C98A9" : "#4A5468";
-  ctx.fillRect(wx, wy + 2, ww, 1);
+  ctx.fillRect(wx, wy + 1, ww, 1);
   // Subtle shade pull-chain bead on right edge of conference windows
   if (kind === "studio") {
     ctx.fillStyle = p.light ? "#707D8F" : "#6A768C";
-    ctx.fillRect(wx + ww - 2, wy + 3, 1, 4);
+    ctx.fillRect(wx + ww - 2, wy + 2, 1, 5);
     ctx.fillStyle = p.light ? "#FFFFFF" : "#A2AFC4";
     ctx.fillRect(wx + ww - 2, wy + 7, 1, 1);
   }
 
-  // 6. Clean diagonal specular glazing highlights per bay
+  // 6. Clean diagonal specular glazing highlights in lower panoramic panes (y=21..26)
   const bayW = ww / bays;
   const sheen = p.light ? "rgba(255,255,255,0.30)" : "rgba(255,255,255,0.14)";
   ctx.fillStyle = sheen;
@@ -391,12 +388,9 @@ export function drawArchitecturalWindow(
     }
   }
 
-  // 7. Horizontal architectural transom rail (y=20) + anodized vertical mullions
-  const transomY = wy + 5;
-  ctx.fillStyle = INK;
-  ctx.fillRect(wx, transomY, ww, 1);
+  // 7. Crisp 1px anodized horizontal transom rail (y=19) + vertical mullions
   ctx.fillStyle = frameHi;
-  ctx.fillRect(wx, transomY - 1, ww, 1);
+  ctx.fillRect(wx, transomY, ww, 1);
 
   for (let b = 1; b < bays; b++) {
     const mx = Math.round(wx + b * bayW) - 1;
@@ -406,9 +400,11 @@ export function drawArchitecturalWindow(
     ctx.fillRect(mx, wy, 1, wh);
   }
 
-  // 8. Substantial beveled architectural window sill + cast wall shadow below
-  ctx.fillStyle = p.ao;
-  ctx.fillRect(wx - 2, wy + wh + 3, ww + 4, 2);
+  // 8. Substantial beveled architectural window sill (y=31..33) + cast wall shadow on conference wall
+  if (kind !== "server") {
+    ctx.fillStyle = p.ao;
+    ctx.fillRect(wx - 2, wy + wh + 3, ww + 4, 2);
+  }
   ctx.fillStyle = INK;
   ctx.fillRect(wx - 3, wy + wh, ww + 6, 3);
   ctx.fillStyle = p.light ? "#FFFFFF" : "#647088";

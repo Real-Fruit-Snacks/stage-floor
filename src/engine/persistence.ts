@@ -66,26 +66,42 @@ function isPlainObj(v: unknown): v is Record<string, unknown> {
 }
 
 const VALID_HAIR_STYLES = new Set<HairStyle>(["part", "bob", "curly", "pony", "cap", "messy"]);
+const FORBIDDEN_RECORD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const MAX_CUSTOM_APPEARANCES = 200;
+
+/** Canonical key matching T3CodeTransport's 18-char shortName truncation so >18-char live titles always match. */
+export function makeAppearanceKey(repo: string, titleOrName: string): string {
+  const cleanRepo = repo.trim().toLowerCase();
+  const shortTitle = titleOrName.trim().slice(0, 18).trim().toLowerCase();
+  return `${cleanRepo}::${shortTitle}`;
+}
+
+function isHexColor(v: unknown): v is string {
+  return typeof v === "string" && HEX_COLOR_RE.test(v);
+}
 
 function sanitizeAppearanceRecord(raw: unknown): Record<string, AgentAppearance> {
   if (!isPlainObj(raw)) return {};
-  const out: Record<string, AgentAppearance> = {};
+  const out: Record<string, AgentAppearance> = Object.create(null);
+  let count = 0;
   for (const [k, v] of Object.entries(raw)) {
-    if (!isPlainObj(v)) continue;
+    if (count >= MAX_CUSTOM_APPEARANCES) break;
+    if (!k || FORBIDDEN_RECORD_KEYS.has(k) || !isPlainObj(v)) continue;
     if (
       typeof v.hairStyle === "string" &&
       VALID_HAIR_STYLES.has(v.hairStyle as HairStyle) &&
-      typeof v.hair === "string" &&
-      typeof v.hairHi === "string" &&
-      typeof v.hairSh === "string" &&
-      typeof v.skin === "string" &&
-      typeof v.skinHi === "string" &&
-      typeof v.skinSh === "string" &&
-      typeof v.shirt === "string" &&
-      typeof v.shirtHi === "string" &&
-      typeof v.shirtSh === "string" &&
-      typeof v.accent === "string" &&
-      typeof v.pants === "string"
+      isHexColor(v.hair) &&
+      isHexColor(v.hairHi) &&
+      isHexColor(v.hairSh) &&
+      isHexColor(v.skin) &&
+      isHexColor(v.skinHi) &&
+      isHexColor(v.skinSh) &&
+      isHexColor(v.shirt) &&
+      isHexColor(v.shirtHi) &&
+      isHexColor(v.shirtSh) &&
+      isHexColor(v.accent) &&
+      isHexColor(v.pants)
     ) {
       out[k] = {
         hairStyle: v.hairStyle as HairStyle,
@@ -103,9 +119,10 @@ function sanitizeAppearanceRecord(raw: unknown): Record<string, AgentAppearance>
         glasses: Boolean(v.glasses),
         headset: Boolean(v.headset)
       };
+      count++;
     }
   }
-  return out;
+  return { ...out };
 }
 
 function sanitizeStringRecord(raw: unknown): Record<string, string> {

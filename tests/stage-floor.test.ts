@@ -19,7 +19,7 @@ import {
   invalidateJobPathIfSafe,
   isGoHomePathBlocked
 } from "../src/engine/sim-helpers.ts";
-import { drawBullpenDeskHands, drawTallCrewSprite, PORTRAIT_CROP } from "../src/engine/sprites-tall.ts";
+import { drawBullpenDeskHands, drawTallCrewPortrait, drawTallCrewSprite, PORTRAIT_CROP } from "../src/engine/sprites-tall.ts";
 import {
   buildRepoDirectorySummaries,
   computeFloorWingLayout,
@@ -49,6 +49,7 @@ import {
   DEFAULT_SETTINGS,
   formatBytes,
   loadPersistedWorkspace,
+  makeAppearanceKey,
   readFilesAsAttachments,
   savePersistedWorkspace
 } from "../src/engine/persistence.ts";
@@ -2021,76 +2022,148 @@ test("Portrait headshot crop framing, architectural windows (4 phases x Dark/Lig
     assert.ok(minY >= PORTRAIT_CROP.sy, `${hairStyle} top pixel (${minY}) must stay inside PORTRAIT_CROP.sy`);
   }
 
-  // 2. Architectural windows render across dawn/day/dusk/night in both Dark and Light with vertical sky & room-clipped shafts
-  for (const isLight of [false, true]) {
-    const p = getWorldPalette("studio", isLight);
-    for (const hour of [7, 13, 18, 22]) {
-      const sky = getStudioSkyStops(hour, isLight, "#F06E2B");
-      assert.ok(sky.top && sky.mid && sky.horizon && sky.glow);
-      let verticalGradCount = 0;
-      let clipRects = 0;
-      let fillCount = 0;
-      const ctx = {
-        fillStyle: "",
-        save() {},
-        restore() {},
-        beginPath() {},
-        rect() { clipRects++; },
-        clip() {},
-        moveTo() {},
-        lineTo() {},
-        closePath() {},
-        fill() { fillCount++; },
-        fillRect() { fillCount++; },
-        createLinearGradient(x0: number, y0: number, x1: number, y1: number) {
-          if (x0 === x1 && y1 > y0) verticalGradCount++;
-          return { addColorStop() {} };
+  // 2. Architectural windows render across ALL 4 worlds x 4 time phases x Dark/Light with strict Y>=14 wall-face bounds, unobstructed moon/sky, and exact room clip rects
+  for (const worldId of ["studio", "bridge", "loft", "bunker"] as const) {
+    for (const isLight of [false, true]) {
+      const p = getWorldPalette(worldId, isLight);
+      for (const hour of [7, 13, 18, 22]) {
+        const sky = getStudioSkyStops(hour, isLight, "#F06E2B");
+        assert.ok(sky.top && sky.mid && sky.horizon && sky.glow);
+        let verticalGradCount = 0;
+        const clipCalls: Array<[number, number, number, number]> = [];
+        const fillCalls: Array<{ x: number; y: number; w: number; h: number; fill: string }> = [];
+        const ctx = {
+          fillStyle: "",
+          save() {},
+          restore() {},
+          beginPath() {},
+          rect(x: number, y: number, w: number, h: number) {
+            clipCalls.push([x, y, w, h]);
+          },
+          clip() {},
+          moveTo() {},
+          lineTo() {},
+          closePath() {},
+          fill() {},
+          fillRect(x: number, y: number, w: number, h: number) {
+            fillCalls.push({ x, y, w, h, fill: typeof this.fillStyle === "string" ? this.fillStyle : "" });
+          },
+          createLinearGradient(x0: number, y0: number, x1: number, y1: number) {
+            if (x0 === x1 && y1 > y0) verticalGradCount++;
+            return { addColorStop() {} };
+          }
+        } as unknown as CanvasRenderingContext2D;
+
+        const confWin = { x: 214, w: 40, bays: 2, roomMinX: 142, roomMaxX: 328, kind: "studio" as const };
+        const srvWin = { x: 356, w: 66, bays: 3, roomMinX: 338, roomMaxX: 468, kind: "server" as const };
+        drawArchitecturalWindow(ctx, confWin, sky, p, 1);
+        drawArchitecturalWindow(ctx, srvWin, sky, p, 3);
+
+        assert.ok(verticalGradCount >= 4, `Expected vertical sky + light-shaft gradients at world=${worldId} hour=${hour} isLight=${isLight}`);
+        // Strict wall-face containment: zero fills above y=14 (never bleed onto north wallCap y=9..12 or cap border y=13)
+        for (const call of fillCalls) {
+          assert.ok(call.y >= 14, `Window fill at y=${call.y} bled onto north wallCap (world=${worldId}, isLight=${isLight})`);
         }
-      } as unknown as CanvasRenderingContext2D;
-      drawArchitecturalWindow(ctx, { x: 214, w: 40, bays: 2, roomMinX: 142, roomMaxX: 328, kind: "studio" }, sky, p, 1);
-      drawArchitecturalWindow(ctx, { x: 356, w: 66, bays: 3, roomMinX: 338, roomMaxX: 468, kind: "server" }, sky, p, 3);
-      assert.ok(verticalGradCount >= 4, `Expected vertical sky + light-shaft gradients at hour=${hour}, isLight=${isLight}`);
-      assert.equal(clipRects, 2, "Each window must clip floor light shafts to its room bounds");
-      assert.ok(fillCount > 40, "Expected architectural casing, mullions, skyline, valance, sheen & sill fills");
+        // Strict room-bound floor shaft clip rects
+        assert.deepEqual(clipCalls, [
+          [confWin.roomMinX, 36, confWin.roomMaxX - confWin.roomMinX, 28],
+          [srvWin.roomMinX, 36, srvWin.roomMaxX - srvWin.roomMinX, 28]
+        ]);
+        // Night crescent moon in center conference window must sit strictly below horizontal transom (y=19)
+        if (sky.isNight) {
+          const moonFills = fillCalls.filter((f) => f.fill === "#F4F7FC");
+          assert.ok(moonFills.length >= 3, "Expected night crescent moon pixels in center conference window");
+          for (const mf of moonFills) {
+            assert.ok(mf.y >= 20, `Crescent moon fill at y=${mf.y} must stay below transom y=19`);
+          }
+        }
+      }
     }
   }
 
-  // 3. customAppearances round-trips through persistence.ts and strips corrupt entries
+  // 3. drawTallCrewPortrait integer-scale check on exact 14*N backing buffers (28, 56, 84, 112)
+  const prevDoc = (globalThis as Record<string, unknown>).document;
+  try {
+    (globalThis as Record<string, unknown>).document = {
+      createElement() {
+        return {
+          width: 0,
+          height: 0,
+          getContext: () => ({ imageSmoothingEnabled: true, fillStyle: "", fillRect() {} })
+        };
+      }
+    };
+    for (const px of [28, 56, 84, 112]) {
+      let drawCall: number[] | null = null;
+      const fakeCanvas = {
+        width: px,
+        height: px,
+        getContext: () => ({
+          imageSmoothingEnabled: true,
+          fillStyle: "",
+          fillRect() {},
+          createLinearGradient: () => ({ addColorStop() {} }),
+          createRadialGradient: () => ({ addColorStop() {} }),
+          drawImage(_img: unknown, sx: number, sy: number, sw: number, sh: number, dx: number, dy: number, dw: number, dh: number) {
+            drawCall = [sx, sy, sw, sh, dx, dy, dw, dh];
+          }
+        })
+      } as unknown as HTMLCanvasElement;
+      drawTallCrewPortrait(fakeCanvas, INITIAL_AGENTS[0].appearance, false);
+      assert.ok(drawCall, `drawTallCrewPortrait must draw image at ${px}px`);
+      const [sx, sy, sw, sh, dx, dy, dw, dh] = drawCall!;
+      assert.deepEqual([sx, sy, sw, sh], [1, 1, 14, 13]);
+      assert.equal(dw, px, `Portrait width ${dw} must fill exact ${px}px (14*N integer scale)`);
+      assert.equal(dx, 0);
+      assert.equal(dh, (px / 14) * 13);
+      assert.equal(dy, px - dh);
+    }
+  } finally {
+    (globalThis as Record<string, unknown>).document = prevDoc;
+  }
+
+  // 4. customAppearances key matches >18-char live T3 Code thread titles & persistence strips __proto__/non-hex entries
+  const longTitle = "Security Audit Sweep Middleware";
+  const mappedLive = mapT3ThreadToFloorAgent(
+    { id: "th-long", projectId: "p-1", title: longTitle, status: "running" },
+    { id: "p-1", title: "stage-floor", workspaceRoot: "/work/stage-floor" },
+    0
+  );
+  assert.equal(
+    makeAppearanceKey("stage-floor", longTitle),
+    makeAppearanceKey(mappedLive.agent.repo, mappedLive.agent.name),
+    "Appearance key for >18-char title must match truncated live agent.name"
+  );
+
   const mem = new Map<string, string>();
   const store = {
     getItem: (k: string) => mem.get(k) ?? null,
     setItem: (k: string, v: string) => void mem.set(k, v),
     removeItem: (k: string) => void mem.delete(k)
   };
+  const savedKey = makeAppearanceKey("stage-floor", longTitle);
   savePersistedWorkspace(
     {
       settings: {
         ...DEFAULT_SETTINGS,
         customAppearances: {
-          "stage-floor::sentinel": INITIAL_AGENTS[1].appearance
+          [savedKey]: INITIAL_AGENTS[1].appearance
         }
       }
     },
     store
   );
   const loaded = loadPersistedWorkspace(store);
-  assert.deepEqual(loaded?.settings?.customAppearances?.["stage-floor::sentinel"], INITIAL_AGENTS[1].appearance);
+  assert.deepEqual(loaded?.settings?.customAppearances?.[savedKey], INITIAL_AGENTS[1].appearance);
 
-  // Corrupt appearance entry is rejected safely
+  // Corrupt appearance entry, non-hex color, and __proto__ key are rejected safely
   mem.set(
     "stage-floor:workspace:v1",
-    JSON.stringify({
-      version: 1,
-      settings: {
-        ...DEFAULT_SETTINGS,
-        customAppearances: {
-          bad: { hairStyle: "invalid-style", hair: 123 },
-          good: INITIAL_AGENTS[0].appearance
-        }
-      }
-    })
+    `{"version":1,"settings":{"customAppearances":{"__proto__":${JSON.stringify(INITIAL_AGENTS[0].appearance)},"badHex":${JSON.stringify({ ...INITIAL_AGENTS[0].appearance, hair: "red" })},"badStyle":{"hairStyle":"invalid","hair":"#111111"},"good":${JSON.stringify(INITIAL_AGENTS[0].appearance)}}}}`
   );
   const sanitized = loadPersistedWorkspace(store);
-  assert.equal(sanitized?.settings?.customAppearances?.bad, undefined);
+  assert.equal(Object.prototype.hasOwnProperty.call(sanitized?.settings?.customAppearances ?? {}, "__proto__"), false);
+  assert.equal(sanitized?.settings?.customAppearances?.badHex, undefined);
+  assert.equal(sanitized?.settings?.customAppearances?.badStyle, undefined);
   assert.equal(sanitized?.settings?.customAppearances?.good?.hairStyle, INITIAL_AGENTS[0].appearance.hairStyle);
 });

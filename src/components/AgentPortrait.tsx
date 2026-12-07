@@ -9,16 +9,19 @@ interface Props {
   className?: string;
 }
 
+/** Exact 1:1 physical canvas pixel size so browser CSS never resamples integer pixel art unevenly. */
+export function computePortraitBackingSize(cssSize: number, dpr: number): number {
+  const safeDpr = Math.min(Math.max(dpr || 1, 1), 3);
+  return Math.max(PORTRAIT_CROP.sw, Math.round(cssSize * safeDpr));
+}
+
 export function AgentPortrait({ appearance, size = 28, isLight, className }: Props) {
   const ref = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     const c = ref.current;
     if (!c) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 3);
-    // Backing size is an exact integer multiple of PORTRAIT_CROP.sw (14px) so headshots fill the frame with 100% uniform pixels
-    const mult = Math.max(2, Math.ceil((size * dpr) / PORTRAIT_CROP.sw));
-    const px = PORTRAIT_CROP.sw * mult;
+    const px = computePortraitBackingSize(size, window.devicePixelRatio || 1);
     if (c.width !== px || c.height !== px) {
       c.width = px;
       c.height = px;
@@ -31,6 +34,7 @@ export function AgentPortrait({ appearance, size = 28, isLight, className }: Pro
       ref={ref}
       className={className}
       style={{
+        boxSizing: "content-box",
         width: size,
         height: size,
         borderRadius: 5,

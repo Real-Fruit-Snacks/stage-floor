@@ -541,8 +541,8 @@ export function drawTallCrewPortrait(
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
 
-  const glow = ctx.createRadialGradient(w * 0.5, h * 0.44, Math.max(1, w * 0.08), w * 0.5, h * 0.46, w * 0.62);
-  glow.addColorStop(0, isLight ? "rgba(255,255,255,0.45)" : "rgba(116,184,232,0.16)");
+  const glow = ctx.createRadialGradient(w * 0.5, h * 0.36, Math.max(1, w * 0.08), w * 0.5, h * 0.42, w * 0.64);
+  glow.addColorStop(0, isLight ? "rgba(255,255,255,0.48)" : "rgba(116,184,232,0.24)");
   glow.addColorStop(1, "rgba(0,0,0,0)");
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, w, h);
@@ -565,8 +565,8 @@ export function drawTallCrewPortrait(
     tSec: 0.5
   });
 
-  // Strict integer pixel magnification on the tight 14x13 headshot crop so the head dominates the frame cleanly
-  const scale = Math.max(1, Math.floor(Math.min(w / PORTRAIT_CROP.sw, h / (PORTRAIT_CROP.sh + 1))));
+  // Strict integer pixel magnification on the tight 14x13 headshot crop (1:1 physical pixels, zero CSS resampling)
+  const scale = Math.max(1, Math.floor(Math.min(w / PORTRAIT_CROP.sw, h / PORTRAIT_CROP.sh)));
   const dw = PORTRAIT_CROP.sw * scale;
   const dh = PORTRAIT_CROP.sh * scale;
   const dx = Math.floor((w - dw) / 2);

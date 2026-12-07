@@ -1524,7 +1524,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               </span>
             </div>
             <div className="bball-hero">
-              <AgentPortrait appearance={hoveredAgent.appearance} size={58} isLight={isLight} />
+              <AgentPortrait appearance={hoveredAgent.appearance} size={56} isLight={isLight} />
               <div style={{ minWidth: 0, display: "grid", gap: 3 }}>
                 <div className="bball-name">{hoveredAgent.name}</div>
                 <div className="bball-sub mono mute">
