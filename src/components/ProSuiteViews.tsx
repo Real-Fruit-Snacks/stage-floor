@@ -538,41 +538,69 @@ export function TasksKanbanView({
   tasks,
   agents,
   activeRepo,
-  onClearRepoScope,
+  onSelectRepoScope,
   onAddTask,
   onEditTask,
   onCyclePriority,
+  onAssignTask,
+  onMoveTaskToCol,
   onDeleteTask,
   onToggleArchiveTask,
-  onAdvanceTask,
-  onMoveTaskBack,
   onDirectorAutoAssign,
   onDirectorAssignTask,
   onJumpToThread,
-  onJumpToDiff
+  onJumpToDiff,
+  onContextTask
 }: {
   tasks: KanbanTask[];
   agents: FloorAgent[];
   activeRepo: string | "all";
-  onClearRepoScope: () => void;
-  onAddTask: (title: string, priority: "p0" | "p1" | "p2") => void;
+  onSelectRepoScope: (repo: string | "all") => void;
+  onAddTask: (title: string, priority: "p0" | "p1" | "p2", repo: string) => void;
   onEditTask: (id: string, title: string) => void;
   onCyclePriority: (id: string) => void;
+  onAssignTask: (id: string, agentId: string | undefined) => void;
+  onMoveTaskToCol: (id: string, col: 0 | 1 | 2) => void;
   onDeleteTask: (id: string) => void;
   onToggleArchiveTask: (id: string) => void;
-  onAdvanceTask: (id: string) => void;
-  onMoveTaskBack: (id: string) => void;
   onDirectorAutoAssign: () => void;
   onDirectorAssignTask: (task: KanbanTask) => void;
   onJumpToThread: (agentId: string) => void;
   onJumpToDiff: (agentId: string) => void;
+  onContextTask?: (e: React.MouseEvent, task: KanbanTask, onStartEdit: () => void) => void;
 }) {
+  const allRepos = [...new Set([...agents.map((a) => a.repo), ...tasks.map((t) => t.repo).filter((r): r is string => Boolean(r))])];
   const [draft, setDraft] = useState("");
   const [draftPrio, setDraftPrio] = useState<"p0" | "p1" | "p2">("p1");
+  const [draftRepo, setDraftRepo] = useState<string>(() => (activeRepo !== "all" ? activeRepo : allRepos[0] ?? "stage-floor"));
   const [showArchived, setShowArchived] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
+  const [dragTaskId, setDragTaskId] = useState<string | null>(null);
+  const [dragOverCol, setDragOverCol] = useState<0 | 1 | 2 | null>(null);
 
+  useEffect(() => {
+    if (activeRepo !== "all") {
+      setDraftRepo(activeRepo);
+    } else if (!allRepos.includes(draftRepo) && allRepos[0]) {
+      setDraftRepo(allRepos[0]);
+    }
+  }, [activeRepo, allRepos.join("|")]);
+
+  const assignableAgents = agents.filter((a) => a.id !== "ORCH-01" && a.id !== "FRONT-01");
+  const agentAssignOptions = [
+    { value: "", label: "Unassigned", hint: "No bay assigned yet" },
+    ...assignableAgents.map((a) => {
+      const floor = getRepoSuiteTheme(a.repo, Math.max(0, allRepos.indexOf(a.repo))).floorLabel;
+      return {
+        value: a.id,
+        label: a.name,
+        hint: `${floor} · ${a.repo} · ${a.worktree}`
+      };
+    })
+  ];
+
+  const prioRank = (p: KanbanTask["priority"]) => (p === "p0" ? 0 : p === "p1" ? 1 : 2);
   const scopedTasks = tasks.filter(
     (t) =>
       (activeRepo === "all" || !t.repo || t.repo === activeRepo) &&
@@ -583,10 +611,10 @@ export function TasksKanbanView({
   ).length;
   const queuedCount = scopedTasks.filter((t) => t.col === 0 && !t.archived).length;
 
-  const cols = [
-    { name: "Queued", k: "[queue]", cls: "b-steel" },
-    { name: "In Worktrees", k: "[run]", cls: "b-beacon" },
-    { name: "Ready to Merge", k: "[ok]", cls: "b-ok" }
+  const cols: Array<{ col: 0 | 1 | 2; name: string; k: string; cls: string }> = [
+    { col: 0, name: "Queued", k: "[queue]", cls: "b-steel" },
+    { col: 1, name: "In Worktrees", k: "[run]", cls: "b-beacon" },
+    { col: 2, name: "Ready to Merge", k: "[ok]", cls: "b-ok" }
   ];
 
   const prioBadge = (p: KanbanTask["priority"]) =>
@@ -595,21 +623,40 @@ export function TasksKanbanView({
   return (
     <div className="page-wrap">
       <div className="rfs-card">
-        <div className="rfs-card-body row" style={{ justifyContent: "space-between" }}>
-          <div className="row">
-            <span className="rfs-badge b-beacon"><span className="k">[orch]</span> Director Kanban Control</span>
-            {activeRepo !== "all" ? (
-              <span className="row" style={{ gap: 6 }}>
-                <span className="rfs-badge b-steel"><span className="k">[suite]</span> {activeRepo}</span>
-                <button className="rfs-btn rfs-btn-outline" type="button" style={{ padding: "2px 7px", fontSize: 11 }} onClick={onClearRepoScope}>
-                  Show All Repos
+        <div className="rfs-card-body row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+          <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+            <span className="rfs-badge b-beacon"><span className="k">[orch]</span> Kanban</span>
+            <button
+              type="button"
+              className={`rfs-btn ${activeRepo === "all" ? "rfs-btn-steel" : "rfs-btn-outline"}`}
+              style={{ padding: "3px 8px", fontSize: 11 }}
+              aria-pressed={activeRepo === "all"}
+              onClick={() => onSelectRepoScope("all")}
+            >
+              All Floors ({tasks.filter((t) => !t.archived).length})
+            </button>
+            {allRepos.map((repo, idx) => {
+              const theme = getRepoSuiteTheme(repo, idx);
+              const count = tasks.filter((t) => !t.archived && t.repo === repo).length;
+              const isActive = activeRepo === repo;
+              return (
+                <button
+                  key={repo}
+                  type="button"
+                  className={`rfs-btn ${isActive ? "rfs-btn-steel" : "rfs-btn-outline"}`}
+                  style={{
+                    padding: "3px 8px",
+                    fontSize: 11,
+                    borderColor: isActive ? theme.accent : undefined
+                  }}
+                  aria-pressed={isActive}
+                  onClick={() => onSelectRepoScope(repo)}
+                >
+                  <span className="mono" style={{ color: isActive ? "#FFFFFF" : theme.accent }}>[{theme.floorLabel}]</span>
+                  <span>{repo} ({count})</span>
                 </button>
-              </span>
-            ) : (
-              <span className="mute" style={{ fontSize: 12 }}>
-                Director (ORCH-01) routes queued cards to specialist worktrees using active Role Tiers &amp; quotas.
-              </span>
-            )}
+              );
+            })}
           </div>
           <div className="row" style={{ gap: 6 }}>
             {archivedCount > 0 && (
@@ -629,7 +676,7 @@ export function TasksKanbanView({
               disabled={queuedCount === 0}
               onClick={onDirectorAutoAssign}
             >
-              <span>Director Auto-Assign Queued ({queuedCount})</span>
+              <span>Director Auto-Assign ({queuedCount})</span>
               <UiIcon name="arrow-right" size={12} />
             </button>
           </div>
@@ -638,11 +685,12 @@ export function TasksKanbanView({
 
       <form
         className="row"
+        style={{ flexWrap: "wrap", gap: 8 }}
         onSubmit={(e) => {
           e.preventDefault();
           const v = draft.trim();
           if (!v) return;
-          onAddTask(v, draftPrio);
+          onAddTask(v, draftPrio, draftRepo || allRepos[0] || "stage-floor");
           setDraft("");
         }}
       >
@@ -657,187 +705,242 @@ export function TasksKanbanView({
           ]}
           onChange={setDraftPrio}
         />
+        {allRepos.length > 0 && (
+          <RfsSelect
+            ariaLabel="New task project floor"
+            value={draftRepo}
+            options={allRepos.map((repo, idx) => {
+              const theme = getRepoSuiteTheme(repo, idx);
+              return { value: repo, label: `[${theme.floorLabel}] ${repo}`, hint: `Floor ${theme.floorNum} project` };
+            })}
+            onChange={setDraftRepo}
+          />
+        )}
         <input
           className="rfs-input"
-          style={{ flex: 1 }}
+          style={{ flex: 1, minWidth: 200 }}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder={
-            activeRepo !== "all"
-              ? `Add task to ${activeRepo} backlog...`
-              : "Add task to backlog (or ask Director on the Floor)..."
-          }
+          placeholder={`Add task to ${draftRepo} backlog (drag cards across columns or right-click for actions)...`}
         />
-        <button className="rfs-btn rfs-btn-horizon" type="submit">+ Add Task</button>
+        <button className="rfs-btn rfs-btn-horizon" type="submit">
+          <UiIcon name="plus" size={12} />
+          <span>Add Task</span>
+        </button>
       </form>
 
       <div className="three-col">
-        {cols.map((c, ci) => {
-          const list = scopedTasks.filter((t) => t.col === ci);
+        {cols.map((c) => {
+          const list = scopedTasks
+            .filter((t) => t.col === c.col)
+            .sort((a, b) => prioRank(a.priority) - prioRank(b.priority));
+          const isDrop = dragOverCol === c.col;
           return (
-            <div key={c.name} style={{ background: "var(--rfs-code-bg)", border: "1px solid var(--rfs-line)", borderRadius: 6, padding: 10, display: "grid", gap: 8, alignContent: "start" }}>
+            <div
+              key={c.name}
+              onDragOver={(e) => {
+                e.preventDefault();
+                if (dragOverCol !== c.col) setDragOverCol(c.col);
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  setDragOverCol((cur) => (cur === c.col ? null : cur));
+                }
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                const droppedId = e.dataTransfer.getData("text/plain") || dragTaskId;
+                setDragOverCol(null);
+                setDragTaskId(null);
+                if (droppedId) onMoveTaskToCol(droppedId, c.col);
+              }}
+              style={{
+                background: isDrop ? "var(--rfs-beacon-wash)" : "var(--rfs-code-bg)",
+                border: isDrop ? "1px dashed var(--rfs-beacon)" : "1px solid var(--rfs-line)",
+                borderRadius: 6,
+                padding: 10,
+                display: "grid",
+                gap: 8,
+                alignContent: "start",
+                minHeight: 160,
+                transition: "background 120ms ease, border-color 120ms ease"
+              }}
+            >
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <span className={`rfs-badge ${c.cls}`}><span className="k">{c.k}</span> {list.length}</span>
                 <span className="mono mute">{c.name}</span>
               </div>
-              {list.map((t) => {
-                const owner = t.agentId ? agents.find((a) => a.id === t.agentId) : undefined;
-                const taskRepo = t.repo ?? owner?.repo;
-                const allRepos = [...new Set(agents.map((a) => a.repo))];
-                const repoTheme = taskRepo ? getRepoSuiteTheme(taskRepo, Math.max(0, allRepos.indexOf(taskRepo))) : null;
-                const isEditing = editingId === t.id;
-                return (
-                  <div
-                    key={t.id}
-                    style={{
-                      background: "var(--rfs-surface)",
-                      border: "1px solid var(--rfs-line)",
-                      borderRadius: 5,
-                      padding: 10,
-                      display: "grid",
-                      gap: 7,
-                      opacity: t.archived ? 0.62 : 1
-                    }}
-                  >
-                    <div className="row" style={{ justifyContent: "space-between", gap: 4, flexWrap: "wrap" }}>
-                      <div className="row" style={{ gap: 5, flexWrap: "wrap" }}>
-                        <button
-                          type="button"
-                          className={`rfs-badge ${prioBadge(t.priority)}`}
-                          style={{ cursor: "pointer", fontSize: 10, padding: "0 5px" }}
-                          title="Click to cycle priority (p0 / p1 / p2)"
-                          onClick={() => onCyclePriority(t.id)}
-                        >
-                          <span className="k">[{t.priority ?? "p1"}]</span>
-                        </button>
-                        {repoTheme && taskRepo && (
-                          <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: repoTheme.accent }}>
-                            <span className="k" style={{ color: repoTheme.accent }}>[{repoTheme.floorLabel}]</span> {taskRepo}
-                          </span>
-                        )}
-                        <span className="mono mute" style={{ fontSize: 10 }}>{t.id}</span>
-                      </div>
-                      <div className="row" style={{ gap: 4 }}>
-                        {owner ? (
-                          <span className="rfs-badge b-steel" style={{ fontSize: 10, padding: "0 5px" }}>
-                            <span className="k">[{owner.name}]</span>
-                          </span>
-                        ) : (
-                          <span className="mono mute" style={{ fontSize: 10 }}>unassigned</span>
-                        )}
-                      </div>
-                    </div>
-
-                    {isEditing ? (
-                      <form
-                        className="row"
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          const trimmed = editDraft.trim();
-                          if (trimmed) onEditTask(t.id, trimmed);
-                          setEditingId(null);
-                        }}
-                      >
-                        <input
-                          className="rfs-input"
-                          style={{ flex: 1, padding: "4px 6px", fontSize: 12 }}
-                          value={editDraft}
-                          autoFocus
-                          onChange={(e) => setEditDraft(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Escape") setEditingId(null);
-                          }}
-                        />
-                        <button className="rfs-btn rfs-btn-steel" type="submit" style={{ padding: "2px 7px", fontSize: 11 }}>
-                          Save
-                        </button>
-                      </form>
-                    ) : (
-                      <strong style={{ fontSize: 13 }}>{t.title}</strong>
-                    )}
-
-                    <div className="row" style={{ justifyContent: "space-between", gap: 4 }}>
-                      <span className="rfs-badge"><span className="k t-steel">[{t.tag}]</span></span>
-                      <div className="row" style={{ gap: 4 }}>
-                        {owner && (
-                          <>
-                            <button
-                              className="rfs-btn rfs-btn-outline"
-                              type="button"
-                              style={{ padding: "2px 6px", fontSize: 10 }}
-                              title={`Open ${owner.name}'s Thread Timeline`}
-                              onClick={() => onJumpToThread(owner.id)}
-                            >
-                              Thread
-                            </button>
-                            <button
-                              className="rfs-btn rfs-btn-outline"
-                              type="button"
-                              style={{ padding: "2px 6px", fontSize: 10 }}
-                              title={`Inspect ${owner.name}'s Git Diffs`}
-                              onClick={() => onJumpToDiff(owner.id)}
-                            >
-                              Diff
-                            </button>
-                          </>
-                        )}
-                        <button
-                          className="rfs-btn rfs-btn-outline"
-                          type="button"
-                          style={{ padding: "2px 6px", fontSize: 10 }}
-                          onClick={() => {
-                            setEditingId(t.id);
-                            setEditDraft(t.title);
-                          }}
-                        >
-                          Edit
-                        </button>
-                        {ci === 2 && (
+              {list.length === 0 ? (
+                <div className="mono mute" style={{ fontSize: 11, textAlign: "center", padding: "22px 8px", border: "1px dashed var(--rfs-line)", borderRadius: 5 }}>
+                  {isDrop ? `Drop here -> ${c.name}` : `No cards in ${c.name}`}
+                </div>
+              ) : (
+                list.map((t) => {
+                  const owner = t.agentId ? agents.find((a) => a.id === t.agentId) : undefined;
+                  const taskRepo = t.repo ?? owner?.repo;
+                  const repoTheme = taskRepo ? getRepoSuiteTheme(taskRepo, Math.max(0, allRepos.indexOf(taskRepo))) : null;
+                  const isEditing = editingId === t.id;
+                  const startEdit = () => {
+                    setEditingId(t.id);
+                    setEditDraft(t.title);
+                  };
+                  return (
+                    <div
+                      key={t.id}
+                      draggable={!isEditing}
+                      onDragStart={(e) => {
+                        setDragTaskId(t.id);
+                        e.dataTransfer.setData("text/plain", t.id);
+                        e.dataTransfer.effectAllowed = "move";
+                      }}
+                      onDragEnd={() => {
+                        setDragTaskId(null);
+                        setDragOverCol(null);
+                      }}
+                      onContextMenu={(e) => {
+                        if (!onContextTask) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onContextTask(e, t, startEdit);
+                      }}
+                      style={{
+                        background: "var(--rfs-surface)",
+                        border: "1px solid var(--rfs-line)",
+                        borderLeft: repoTheme ? `3px solid ${repoTheme.accent}` : undefined,
+                        borderRadius: 5,
+                        padding: 10,
+                        display: "grid",
+                        gap: 8,
+                        cursor: isEditing ? "default" : "grab",
+                        opacity: dragTaskId === t.id ? 0.45 : t.archived ? 0.62 : 1
+                      }}
+                    >
+                      <div className="row" style={{ justifyContent: "space-between", gap: 4, flexWrap: "wrap" }}>
+                        <div className="row" style={{ gap: 5, flexWrap: "wrap" }}>
                           <button
-                            className="rfs-btn rfs-btn-outline"
                             type="button"
-                            style={{ padding: "2px 6px", fontSize: 10 }}
-                            onClick={() => onToggleArchiveTask(t.id)}
+                            className={`rfs-badge ${prioBadge(t.priority)}`}
+                            style={{ cursor: "pointer", fontSize: 10, padding: "0 5px" }}
+                            title="Click to cycle priority (p0 / p1 / p2)"
+                            onClick={() => onCyclePriority(t.id)}
                           >
-                            {t.archived ? "Restore" : "Archive"}
+                            <span className="k">[{t.priority ?? "p1"}]</span>
                           </button>
-                        )}
-                        <button
-                          className="rfs-btn rfs-btn-outline"
-                          type="button"
-                          style={{ padding: "3px 5px", fontSize: 10 }}
-                          aria-label={`Delete ${t.id}`}
-                          onClick={() => onDeleteTask(t.id)}
+                          {repoTheme && taskRepo && (
+                            <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: repoTheme.accent }}>
+                              <span className="k" style={{ color: repoTheme.accent }}>[{repoTheme.floorLabel}]</span> {taskRepo}
+                            </span>
+                          )}
+                        </div>
+                        <RfsSelect
+                          compact
+                          align="end"
+                          ariaLabel={`Assign agent for ${t.id}`}
+                          value={owner?.id ?? ""}
+                          options={agentAssignOptions}
+                          onChange={(val) => onAssignTask(t.id, val || undefined)}
+                        />
+                      </div>
+
+                      {isEditing ? (
+                        <form
+                          className="row"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const trimmed = editDraft.trim();
+                            if (trimmed) onEditTask(t.id, trimmed);
+                            setEditingId(null);
+                          }}
                         >
-                          <UiIcon name="close" size={11} />
-                        </button>
+                          <input
+                            className="rfs-input"
+                            style={{ flex: 1, padding: "4px 6px", fontSize: 12 }}
+                            value={editDraft}
+                            autoFocus
+                            onChange={(e) => setEditDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Escape") setEditingId(null);
+                            }}
+                          />
+                          <button className="rfs-btn rfs-btn-steel" type="submit" style={{ padding: "2px 7px", fontSize: 11 }}>
+                            Save
+                          </button>
+                        </form>
+                      ) : (
+                        <strong
+                          style={{ fontSize: 13, lineHeight: 1.35 }}
+                          title="Double-click to edit · Drag to move · Right-click for menu"
+                          onDoubleClick={startEdit}
+                        >
+                          {t.title}
+                        </strong>
+                      )}
+
+                      <div className="row" style={{ justifyContent: "space-between", gap: 6, borderTop: "1px dashed var(--rfs-line)", paddingTop: 6, flexWrap: "wrap" }}>
+                        <div className="row" style={{ gap: 4 }}>
+                          <span className="rfs-badge"><span className="k t-steel">[{t.tag}]</span></span>
+                          {owner && (
+                            <>
+                              <button
+                                className="rfs-btn rfs-btn-outline"
+                                type="button"
+                                style={{ padding: "2px 6px", fontSize: 10 }}
+                                title={`Open ${owner.name}'s Thread Timeline`}
+                                onClick={() => onJumpToThread(owner.id)}
+                              >
+                                Thread
+                              </button>
+                              <button
+                                className="rfs-btn rfs-btn-outline"
+                                type="button"
+                                style={{ padding: "2px 6px", fontSize: 10 }}
+                                title={`Inspect ${owner.name}'s Git Diffs`}
+                                onClick={() => onJumpToDiff(owner.id)}
+                              >
+                                Diff
+                              </button>
+                            </>
+                          )}
+                        </div>
+                        <div className="row" style={{ gap: 4 }}>
+                          {c.col === 0 && (
+                            <button className="rfs-btn rfs-btn-steel" type="button" style={{ padding: "2px 7px", fontSize: 11 }} onClick={() => onDirectorAssignTask(t)}>
+                              Director Assign
+                            </button>
+                          )}
+                          {c.col === 1 && (
+                            <button className="rfs-btn" type="button" style={{ padding: "2px 7px", fontSize: 11 }} onClick={() => onMoveTaskToCol(t.id, 2)}>
+                              <span>Ready</span>
+                              <UiIcon name="arrow-right" size={11} />
+                            </button>
+                          )}
+                          {c.col === 2 && (
+                            <button
+                              className="rfs-btn rfs-btn-outline"
+                              type="button"
+                              style={{ padding: "2px 7px", fontSize: 11 }}
+                              onClick={() => onToggleArchiveTask(t.id)}
+                            >
+                              {t.archived ? "Restore" : "Archive"}
+                            </button>
+                          )}
+                          {!onContextTask && (
+                            <button
+                              className="rfs-btn rfs-btn-outline"
+                              type="button"
+                              style={{ padding: "3px 5px", fontSize: 10 }}
+                              aria-label={`Delete ${t.id}`}
+                              onClick={() => onDeleteTask(t.id)}
+                            >
+                              <UiIcon name="close" size={11} />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
-
-                    <div className="row" style={{ justifyContent: "flex-end", gap: 4, borderTop: "1px dashed var(--rfs-line)", paddingTop: 6 }}>
-                      {ci > 0 && (
-                        <button className="rfs-btn rfs-btn-outline" type="button" style={{ padding: "2px 6px", fontSize: 11 }} onClick={() => onMoveTaskBack(t.id)}>
-                          <UiIcon name="arrow-left" size={11} />
-                          <span>Back</span>
-                        </button>
-                      )}
-                      {ci === 0 && (
-                        <button className="rfs-btn rfs-btn-steel" type="button" style={{ padding: "2px 7px", fontSize: 11 }} onClick={() => onDirectorAssignTask(t)}>
-                          Director Assign
-                        </button>
-                      )}
-                      {ci < 2 ? (
-                        <button className="rfs-btn" type="button" style={{ padding: "2px 7px", fontSize: 11 }} onClick={() => onAdvanceTask(t.id)}>
-                          <span>Move</span>
-                          <UiIcon name="arrow-right" size={11} />
-                        </button>
-                      ) : (
-                        <span className="mono t-ok" style={{ fontSize: 11 }}>{t.archived ? "archived" : "ready to merge"}</span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
             </div>
           );
         })}
