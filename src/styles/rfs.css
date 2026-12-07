@@ -211,6 +211,9 @@ html, body, #root {
   line-height: 1.35;
   color: var(--rfs-text);
   white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .rfs-badge .k { font-weight: 700; }
 .b-steel .k { color: var(--rfs-steel-ink); }
@@ -290,6 +293,8 @@ textarea:focus-visible {
 .rfs-seg {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  max-width: 100%;
   background: var(--rfs-code-bg);
   border: 1px solid var(--rfs-line);
   border-radius: 5px;
@@ -654,6 +659,8 @@ dialog.rfs-dialog.is-destructive .rfs-dialog-bar { background: var(--rfs-fail-fi
 
 .rfs-code-pre {
   margin: 0;
+  min-width: 0;
+  max-width: 100%;
   padding: 10px 12px;
   border-radius: 5px;
   border: 1px solid var(--rfs-line);

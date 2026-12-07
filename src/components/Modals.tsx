@@ -865,30 +865,6 @@ export function NewAgentModal({
                 <span className="char-section-val">{isLiveConnected ? "T3 Code RPC" : "Local Studio"}</span>
               </div>
 
-              <div style={{ display: "grid", gap: 4 }}>
-                <span className="mono mute" style={{ fontSize: 11 }}>STARTING MODE</span>
-                <div className="rfs-seg" role="group" aria-label="Starting interaction mode" style={{ width: "100%" }}>
-                  <button
-                    type="button"
-                    className="rfs-seg-btn"
-                    style={{ flex: 1 }}
-                    aria-pressed={interactionMode === "default"}
-                    onClick={() => setInteractionMode("default")}
-                  >
-                    Build Mode
-                  </button>
-                  <button
-                    type="button"
-                    className="rfs-seg-btn"
-                    style={{ flex: 1 }}
-                    aria-pressed={interactionMode === "plan"}
-                    onClick={() => setInteractionMode("plan")}
-                  >
-                    Plan Mode
-                  </button>
-                </div>
-              </div>
-
               <label className="mono mute" style={{ fontSize: 11, display: "grid", gap: 4 }}>
                 THREAD / AGENT NAME
                 <input

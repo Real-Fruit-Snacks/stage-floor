@@ -300,9 +300,14 @@ export function ThreadTimelineView({
           {activeGate && (
             <div className="rfs-card" style={{ borderLeft: "3px solid var(--rfs-warn)", background: "var(--rfs-warn-wash)" }}>
               <div className="rfs-card-body" style={{ display: "grid", gap: 9 }}>
-                <span className="rfs-badge b-warn" style={{ justifySelf: "start" }}>
-                  <span className="k">[!]</span> approval required · {activeGate.scope}
-                </span>
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <span className="rfs-badge b-warn">
+                    <span className="k">[!]</span> approval required
+                  </span>
+                  <span className="rfs-badge b-steel">
+                    <span className="k">[scope]</span> {activeGate.scope}
+                  </span>
+                </div>
                 <strong>{activeGate.title}</strong>
                 <RfsCodeBlock code={activeGate.command} lang="shell" inline />
                 <div className="row">

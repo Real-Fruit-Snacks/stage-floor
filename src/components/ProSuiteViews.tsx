@@ -1649,7 +1649,7 @@ export function McpAndAutomationsView({
                 <span className="k">[stdio]</span> {hiveOnline ? "resolved path" : "template"}
               </span>
             </div>
-            <div className="rfs-card-body" style={{ display: "grid", gap: 9 }}>
+            <div className="rfs-card-body" style={{ display: "grid", gap: 9, minWidth: 0 }}>
               <div className="rfs-seg" role="tablist" aria-label="CLI MCP configuration target">
                 {cliConfigs.map((cfg) => (
                   <button
@@ -1664,8 +1664,8 @@ export function McpAndAutomationsView({
                   </button>
                 ))}
               </div>
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <span className="mono mute" style={{ fontSize: 11 }}>
+              <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+                <span className="mono mute" style={{ fontSize: 11, minWidth: 0, overflowWrap: "anywhere" }}>
                   Target file: <strong>{currentCfg.file}</strong>
                 </span>
                 <button
@@ -1816,7 +1816,7 @@ export function McpAndAutomationsView({
                 const theme = a.repo ? getRepoSuiteTheme(a.repo, Math.max(0, repos.indexOf(a.repo))) : null;
                 return (
                   <div key={a.id} className="breaker-row" style={{ alignItems: "flex-start" }}>
-                    <div style={{ minWidth: 0, display: "grid", gap: 3 }}>
+                    <div style={{ flex: "1 1 190px", minWidth: 0, display: "grid", gap: 3 }}>
                       <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                         {theme && a.repo && (
                           <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: theme.inkVar }}>

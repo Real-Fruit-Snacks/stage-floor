@@ -791,11 +791,13 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
   padding: 9px 11px;
   background: var(--rfs-code-bg);
   border: 1px solid var(--rfs-line);
   border-radius: 5px;
+  min-width: 0;
 }
 
 /* Ambient 1-Line Studio Telemetry Bar (Desktop) */

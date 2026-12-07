@@ -1947,10 +1947,10 @@ export default function App() {
                             }}
                             placeholder={
                               !selectedId
-                                ? "Message Director (/skills, @files) or click a bay..."
+                                ? "Message Director (/skills, @files)..."
                                 : selectedAgent.id === "ORCH-01"
-                                  ? 'Ask Director — /skills, @files, "triage kanban"...'
-                                  : `Message ${selectedAgent.name} (${selectedAgent.worktree}) — /skills, @files...`
+                                  ? "Ask Director (/skills, @files)..."
+                                  : `Message ${selectedAgent.name} (/skills, @files)...`
                             }
                           />
                           <button className="rfs-btn rfs-btn-horizon" type="submit" style={{ flexShrink: 0 }}>
