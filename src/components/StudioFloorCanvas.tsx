@@ -116,6 +116,8 @@ interface Props {
   onOpenInbox?: () => void;
   onFloorEvent?: (text: string) => void;
   onToast: (msg: string) => void;
+  onContextAgent?: (e: React.MouseEvent, agent: FloorAgent) => void;
+  onContextFloor?: (e: React.MouseEvent) => void;
 }
 
 function drawCrispRectOutline(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string) {
@@ -146,7 +148,9 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     onResolveGate,
     onOpenInbox,
     onFloorEvent,
-    onToast
+    onToast,
+    onContextAgent,
+    onContextFloor
   },
   ref
 ) {
@@ -1358,6 +1362,17 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
             setHoveredElevator(false);
           }}
           onClick={handleClick}
+          onContextMenu={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            if (rect.width === 0 || rect.height === 0) return;
+            const vx = Math.round(((e.clientX - rect.left) / rect.width) * VW);
+            const vy = Math.round(((e.clientY - rect.top) / rect.height) * VH);
+            const hit = hitTestAgent(vx, vy);
+            e.preventDefault();
+            e.stopPropagation();
+            if (hit && onContextAgent) onContextAgent(e, hit);
+            else if (onContextFloor) onContextFloor(e);
+          }}
           onKeyDown={handleKeyDown}
           aria-label="stage-floor interactive studio floor — use Left/Right arrows to focus crew members, Enter to inspect pending approval gate"
         />

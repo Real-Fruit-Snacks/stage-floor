@@ -71,6 +71,7 @@ import { buildRepoDirectorySummaries } from "./engine/suites";
 import { BuildingDirectoryView } from "./components/BuildingDirectoryView";
 import { StudioFloorCanvas, type StudioFloorHandle } from "./components/StudioFloorCanvas";
 import { AgentPortrait } from "./components/AgentPortrait";
+import { RfsContextMenu, type ContextMenuState } from "./components/RfsContextMenu";
 import { PERMISSION_MODE_OPTIONS, RfsSelect } from "./components/RfsSelect";
 import { AttachButton, AttachmentTray, handleClipboardFiles } from "./components/AttachmentStrip";
 import { NavIcon, UiIcon } from "./components/NavIcon";
@@ -173,6 +174,7 @@ export default function App() {
   const [newAgentOpen, setNewAgentOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const [destructive, setDestructive] = useState<DestructiveRequest | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [ticker, setTicker] = useState<{ time: string; text: string }>({
     time: new Date().toTimeString().slice(0, 5),
@@ -746,7 +748,7 @@ export default function App() {
     setComposerPerm(DEFAULT_SETTINGS.defaultPermissionMode);
     setComposerWt(DEFAULT_SETTINGS.defaultWorktreeIsolated);
     setAgents(INITIAL_AGENTS);
-    setSelectedId("CLAUDE-A");
+    setSelectedId(null);
     setActiveRepo("all");
     setProviders(INITIAL_PROVIDERS);
     setTiers(INITIAL_TIERS);
@@ -759,8 +761,191 @@ export default function App() {
     showToast("[ok] workspace reset to studio defaults");
   };
 
+  const openAgentContextMenu = (e: React.MouseEvent, agent: FloorAgent) => {
+    const isSel = selectedId === agent.id;
+    setCtxMenu({
+      x: e.clientX,
+      y: e.clientY,
+      header: `${agent.name} · ${agent.worktree}`,
+      items: [
+        {
+          id: "ctx-sel",
+          label: isSel ? "Deselect Agent" : "Target on Floor",
+          icon: isSel ? "close" : "arrow-right",
+          onSelect: () => {
+            if (isSel) setSelectedId(null);
+            else enterRepoSuite(agent.repo, agent.id);
+          }
+        },
+        {
+          id: "ctx-thread",
+          label: "Open Thread Timeline",
+          icon: "arrow-right",
+          onSelect: () => {
+            setSelectedId(agent.id);
+            setLayout("studio");
+            setPage("thread");
+          }
+        },
+        {
+          id: "ctx-pty",
+          label: "Open Terminal PTY",
+          onSelect: () => {
+            setSelectedId(agent.id);
+            setLayout("studio");
+            setPage("pty");
+          }
+        },
+        {
+          id: "ctx-diffs",
+          label: "Inspect Git Diffs",
+          onSelect: () => {
+            setSelectedId(agent.id);
+            setLayout("studio");
+            setPage("diffs");
+          }
+        },
+        { type: "separator" },
+        ...PERMISSION_MODE_OPTIONS.map((opt) => ({
+          id: `ctx-perm-${opt.value}`,
+          label: `Supervision: ${opt.label}`,
+          checked: agent.permissionMode === opt.value,
+          onSelect: () => {
+            setAgents((prev) => prev.map((a) => (a.id === agent.id ? { ...a, permissionMode: opt.value } : a)));
+            if (selectedId === agent.id) setComposerPerm(opt.value);
+            showToast(`[ok] ${agent.name} set to ${opt.label}`);
+          }
+        })),
+        { type: "separator" },
+        {
+          id: "ctx-stop",
+          label: "Stop / Interrupt Turn",
+          danger: true,
+          onSelect: () => {
+            void transportRef.current.interruptTurn(agent.id).then((ok) => {
+              if (!ok) return;
+              setAgents((prev) => prev.map((a) => (a.id === agent.id ? { ...a, state: "idle", bubble: "stopped" } : a)));
+              showToast(`[ok] interrupted ${agent.name}`);
+            });
+          }
+        }
+      ]
+    });
+  };
+
+  const openSuiteContextMenu = (e: React.MouseEvent, repo: string, showCollapseToggle = false) => {
+    const suite = repoSuites.find((s) => s.repo === repo);
+    const label = suite?.theme.floorLabel ?? "Suite";
+    const isCollapsed = Boolean(collapsedFloors[repo]);
+    setCtxMenu({
+      x: e.clientX,
+      y: e.clientY,
+      header: `${label} · ${repo}`,
+      items: [
+        {
+          id: "ctx-enter-suite",
+          label: `Enter ${label} Suite`,
+          icon: "arrow-right",
+          onSelect: () => enterRepoSuite(repo)
+        },
+        ...(showCollapseToggle
+          ? [
+              {
+                id: "ctx-toggle-collapse",
+                label: isCollapsed ? "Expand Floor Roster" : "Collapse Floor Roster",
+                icon: (isCollapsed ? "chevron-right" : "chevron-left") as "chevron-right" | "chevron-left",
+                onSelect: () => setCollapsedFloors((prev) => ({ ...prev, [repo]: !prev[repo] }))
+              }
+            ]
+          : []),
+        {
+          id: "ctx-suite-kanban",
+          label: "Open Suite Kanban",
+          onSelect: () => {
+            setActiveRepo(repo);
+            setLayout("studio");
+            setPage("tasks");
+          }
+        },
+        { type: "separator" },
+        {
+          id: "ctx-spawn-here",
+          label: "Spawn New Agent...",
+          icon: "plus",
+          onSelect: () => setNewAgentOpen(true)
+        }
+      ]
+    });
+  };
+
+  const openWorkspaceContextMenu = (e: React.MouseEvent, onCanvas = false) => {
+    setCtxMenu({
+      x: e.clientX,
+      y: e.clientY,
+      header: onCanvas && activeRepo !== "all" ? `SUITE · ${activeRepo}` : "STAGE-FLOOR",
+      items: [
+        ...(activeRepo !== "all"
+          ? [
+              {
+                id: "ctx-hq",
+                label: "Building Directory HQ",
+                icon: "arrow-left" as const,
+                onSelect: () => {
+                  setActiveRepo("all");
+                  setPage("floor");
+                }
+              }
+            ]
+          : []),
+        ...(onCanvas && activeRepo !== "all"
+          ? [
+              {
+                id: "ctx-desks",
+                label: "Return Crew to Desks",
+                onSelect: () => floorRef.current?.returnAllHome()
+              }
+            ]
+          : []),
+        {
+          id: "ctx-spawn",
+          label: "Spawn New Agent...",
+          icon: "plus",
+          onSelect: () => setNewAgentOpen(true)
+        },
+        {
+          id: "ctx-palette",
+          label: "Command Palette",
+          hint: "Ctrl+K",
+          onSelect: () => setPaletteOpen(true)
+        },
+        { type: "separator" },
+        {
+          id: "ctx-server",
+          label: "Server Connection...",
+          onSelect: () => setConnectOpen(true)
+        },
+        {
+          id: "ctx-settings",
+          label: "Settings",
+          onSelect: () => {
+            setLayout("studio");
+            setPage("settings");
+          }
+        }
+      ]
+    });
+  };
+
   return (
-    <div className="rfs-app-shell">
+    <div
+      className="rfs-app-shell"
+      onContextMenu={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest("input, textarea, [contenteditable='true']")) return;
+        e.preventDefault();
+        openWorkspaceContextMenu(e, false);
+      }}
+    >
       {/* APP-SHELL TOP TELEMETRY BAR ([dwg] rfs-05) */}
       <header className="rfs-shell-header">
         <div className="topbar-inner">
@@ -946,6 +1131,11 @@ export default function App() {
                               [repo]: !prev[repo]
                             }))
                           }
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            openSuiteContextMenu(e, repo, true);
+                          }}
                         >
                           <span style={{ display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0 }}>
                             <svg
@@ -1000,6 +1190,11 @@ export default function App() {
                                   setActiveRepo(a.repo);
                                 }
                               }}
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                openAgentContextMenu(e, a);
+                              }}
                             >
                               <AgentPortrait appearance={a.appearance} size={24} isLight={isLight} />
                               <div style={{ minWidth: 0 }}>
@@ -1046,11 +1241,8 @@ export default function App() {
                       onEnterSuite={enterRepoSuite}
                       onSelectAgent={setSelectedId}
                       onOpenInbox={() => setPage("inbox")}
-                      onOpenSpawn={() => setNewAgentOpen(true)}
-                      onRunSitrep={() => {
-                        setSelectedId("ORCH-01");
-                        void sendAgentTurn("ORCH-01", "studio status standup", { stayOnPage: true });
-                      }}
+                      onContextSuite={(e, repo) => openSuiteContextMenu(e, repo, false)}
+                      onContextAgent={openAgentContextMenu}
                     />
                   ) : (
                     <StudioFloorCanvas
@@ -1072,6 +1264,8 @@ export default function App() {
                       onOpenInbox={() => setPage("inbox")}
                       onFloorEvent={pushTicker}
                       onToast={showToast}
+                      onContextAgent={openAgentContextMenu}
+                      onContextFloor={(e) => openWorkspaceContextMenu(e, true)}
                     />
                   )}
 
@@ -1517,11 +1711,8 @@ export default function App() {
                     setLayout("studio");
                     setPage("inbox");
                   }}
-                  onOpenSpawn={() => setNewAgentOpen(true)}
-                  onRunSitrep={() => {
-                    setSelectedId("ORCH-01");
-                    void sendAgentTurn("ORCH-01", "studio status standup", { stayOnPage: true });
-                  }}
+                  onContextSuite={(e, repo) => openSuiteContextMenu(e, repo, false)}
+                  onContextAgent={openAgentContextMenu}
                 />
               ) : (
                 <StudioFloorCanvas
@@ -1546,6 +1737,8 @@ export default function App() {
                   }}
                   onFloorEvent={pushTicker}
                   onToast={showToast}
+                  onContextAgent={openAgentContextMenu}
+                  onContextFloor={(e) => openWorkspaceContextMenu(e, true)}
                 />
               )}
               <div className="agent-strip">
@@ -1557,6 +1750,11 @@ export default function App() {
                       type="button"
                       className={`strip-card ${a.id === selectedId ? "is-selected" : ""}`}
                       onClick={() => setSelectedId(a.id === selectedId ? null : a.id)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        openAgentContextMenu(e, a);
+                      }}
                     >
                       <div className="row" style={{ flexWrap: "nowrap" }}>
                         <AgentPortrait appearance={a.appearance} size={32} isLight={isLight} />
@@ -1998,6 +2196,7 @@ export default function App() {
         onUseDemo={switchToDemo}
       />
       <DestructiveDialog request={destructive} onClose={() => setDestructive(null)} />
+      <RfsContextMenu menu={ctxMenu} onClose={() => setCtxMenu(null)} />
 
       {toast && (
         <div className="rfs-toast" role="status" aria-live="polite">

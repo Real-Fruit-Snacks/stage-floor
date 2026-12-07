@@ -91,8 +91,8 @@ interface Props {
   onEnterSuite: (repo: string, targetAgentId?: string) => void;
   onSelectAgent: (agentId: string | null) => void;
   onOpenInbox: () => void;
-  onOpenSpawn: () => void;
-  onRunSitrep: () => void;
+  onContextSuite?: (e: React.MouseEvent, repo: string) => void;
+  onContextAgent?: (e: React.MouseEvent, agent: FloorAgent) => void;
 }
 
 export function BuildingDirectoryView({
@@ -105,8 +105,8 @@ export function BuildingDirectoryView({
   onEnterSuite,
   onSelectAgent,
   onOpenInbox,
-  onOpenSpawn,
-  onRunSitrep
+  onContextSuite,
+  onContextAgent
 }: Props) {
   const hqStaff = agents.filter((a) => a.id === "ORCH-01" || a.id === "FRONT-01");
   const totalOpenTasks = suites.reduce((sum, s) => sum + s.openTasks, 0);
@@ -133,14 +133,6 @@ export function BuildingDirectoryView({
               [!] {pendingGateCount} pending gate{pendingGateCount === 1 ? "" : "s"}
             </button>
           )}
-          <button
-            type="button"
-            className="rfs-btn rfs-btn-outline"
-            style={{ padding: "2px 8px", fontSize: 11 }}
-            onClick={onOpenSpawn}
-          >
-            + Spawn Bay
-          </button>
         </div>
       </div>
 
@@ -159,6 +151,12 @@ export function BuildingDirectoryView({
                   type="button"
                   className={`hq-staff-pill ${selectedId === staff.id ? "is-selected" : ""}`}
                   onClick={() => onSelectAgent(selectedId === staff.id ? null : staff.id)}
+                  onContextMenu={(e) => {
+                    if (!onContextAgent) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onContextAgent(e, staff);
+                  }}
                 >
                   <AgentPortrait appearance={staff.appearance} size={20} isLight={isLight} />
                   <strong style={{ fontSize: 11 }}>{staff.name}</strong>
@@ -174,14 +172,6 @@ export function BuildingDirectoryView({
               );
             })}
           </div>
-          <button
-            type="button"
-            className="rfs-btn"
-            style={{ padding: "3px 8px", fontSize: 11 }}
-            onClick={onRunSitrep}
-          >
-            [orch] Studio Sitrep
-          </button>
         </div>
       )}
 
@@ -197,6 +187,12 @@ export function BuildingDirectoryView({
               className={`hq-suite-card ${hasGates ? "has-gate" : ""}`}
               style={{ ["--suite-accent" as string]: suite.theme.accent }}
               onClick={() => onEnterSuite(suite.repo)}
+              onContextMenu={(e) => {
+                if (!onContextSuite) return;
+                e.preventDefault();
+                e.stopPropagation();
+                onContextSuite(e, suite.repo);
+              }}
             >
               <div className="hq-suite-rule" />
               <div className="hq-suite-head">
@@ -231,6 +227,12 @@ export function BuildingDirectoryView({
                         onClick={(e) => {
                           e.stopPropagation();
                           onEnterSuite(suite.repo, a.id);
+                        }}
+                        onContextMenu={(e) => {
+                          if (!onContextAgent) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onContextAgent(e, a);
                         }}
                       >
                         <AgentPortrait appearance={a.appearance} size={20} isLight={isLight} />
