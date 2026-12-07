@@ -918,43 +918,6 @@
   box-shadow: var(--rfs-shadow-card);
 }
 
-/* Floating Capture Widget (docked below topbar — never overlaps bottom action buttons) */
-.cap-wrap {
-  position: fixed;
-  right: 16px;
-  top: 54px;
-  z-index: 45;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-}
-@media (max-width: 720px) { .cap-wrap { top: 88px; right: 12px; } }
-.cap-deck {
-  width: min(350px, calc(100vw - 28px));
-  background: var(--rfs-surface);
-  border: 1px solid var(--rfs-line-strong);
-  border-radius: 8px;
-  box-shadow: var(--rfs-shadow-pop);
-  overflow: hidden;
-}
-.cap-fab {
-  appearance: none;
-  border: 1px solid rgba(255,255,255,0.22);
-  background: var(--rfs-horizon-btn);
-  color: #FFFFFF;
-  border-radius: 7px;
-  padding: 8px 12px;
-  font-family: var(--rfs-font-mono);
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
-}
-
 /* Toast */
 .rfs-toast {
   position: fixed;

@@ -325,7 +325,6 @@ pub fn run() {
                         && shortcut.matches(Modifiers::CONTROL | Modifiers::SHIFT, Code::Space)
                     {
                         show_main_window(app);
-                        let _ = app.emit("stagefloor://open-capture", ());
                     }
                 })
                 .build(),
@@ -338,25 +337,20 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
 
-            let capture_hotkey = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space);
-            let _ = app.global_shortcut().register(capture_hotkey);
+            let summon_hotkey = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space);
+            let _ = app.global_shortcut().register(summon_hotkey);
 
-            let item_show = MenuItem::with_id(app, "show", "Show Stage-Floor", true, None::<&str>)?;
-            let item_capture = MenuItem::with_id(app, "capture", "Quick Capture (Ctrl+Shift+Space)", true, None::<&str>)?;
+            let item_show = MenuItem::with_id(app, "show", "Show Stage-Floor (Ctrl+Shift+Space)", true, None::<&str>)?;
             let item_backends = MenuItem::with_id(app, "backends", "Ensure Headless Backends", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let item_quit = MenuItem::with_id(app, "quit", "Quit Stage-Floor", true, None::<&str>)?;
-            let tray_menu = Menu::with_items(app, &[&item_show, &item_capture, &item_backends, &sep, &item_quit])?;
+            let tray_menu = Menu::with_items(app, &[&item_show, &item_backends, &sep, &item_quit])?;
 
             let mut tray_builder = TrayIconBuilder::with_id("stagefloor-tray")
                 .menu(&tray_menu)
                 .tooltip("Stage-Floor — Real-Fruit-Snacks")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => show_main_window(app),
-                    "capture" => {
-                        show_main_window(app);
-                        let _ = app.emit("stagefloor://open-capture", ());
-                    }
                     "backends" => {
                         let managed = app.state::<ManagedBackends>();
                         let status = ensure_backends_inner(app, &managed.0, false);

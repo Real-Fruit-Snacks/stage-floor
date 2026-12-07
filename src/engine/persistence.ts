@@ -27,7 +27,6 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   defaultWorldId: "studio",
   soundCuesEnabled: false,
   desktopGateNotifications: true,
-  whisperModelPath: "~/.local/share/whisper/ggml-base.en.bin",
   repoDefaultProviders: {
     "stage-floor": "claude",
     "t3-mcp-hive": "ollama"

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type {
   ApprovalGate,
   AutomationItem,
@@ -979,104 +979,6 @@ export function McpAndAutomationsView({
                 </div>
               ))
             )}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* --------------------------------------------------------------------------
-   4. FLOATING FIELD CAPTURE ("UN-PAYWALLED STAPLER")
-   -------------------------------------------------------------------------- */
-export function FloatingCaptureWidget({
-  open,
-  onClose,
-  onRouteCapture
-}: {
-  open: boolean;
-  onClose: () => void;
-  onRouteCapture: (text: string) => Promise<boolean>;
-}) {
-  const wrapRef = useRef<HTMLDivElement | null>(null);
-  const [recording, setRecording] = useState(false);
-  const [bars, setBars] = useState<number[]>(Array.from({ length: 20 }, () => 6));
-  const [transcript, setTranscript] = useState("Have Architect verify PKCE verifier bounds and ask Designer to audit LX 512.");
-
-  useEffect(() => {
-    if (!recording) {
-      setBars(Array.from({ length: 20 }, () => 6));
-      return;
-    }
-    const id = window.setInterval(() => {
-      setBars((prev) => prev.map((_, i) => 6 + Math.round(Math.abs(Math.sin(Date.now() * 0.008 + i * 0.6)) * 28 + Math.random() * 6)));
-    }, 110);
-    return () => window.clearInterval(id);
-  }, [recording]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (!target) return;
-      if (wrapRef.current?.contains(target)) return;
-      if (target.closest("button[aria-pressed]")?.textContent?.trim() === "Capture") return;
-      onClose();
-    };
-    window.addEventListener("keydown", onEsc);
-    document.addEventListener("pointerdown", onPointerDown, true);
-    return () => {
-      window.removeEventListener("keydown", onEsc);
-      document.removeEventListener("pointerdown", onPointerDown, true);
-    };
-  }, [open, onClose]);
-
-  if (!open) return null;
-
-  return (
-    <div ref={wrapRef} className="cap-wrap">
-      <div className="cap-deck" role="dialog" aria-label="Local Field Capture">
-        <div style={{ height: 3, background: "var(--rfs-horizon-rule)" }} />
-        <div style={{ padding: 12, display: "grid", gap: 9 }}>
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <span className="rfs-badge b-ok"><span className="k">[local]</span> Field Capture · whisper.cpp</span>
-            <button className="rfs-btn" type="button" style={{ padding: "1px 6px" }} aria-label="Close Field Capture" onClick={onClose}>x</button>
-          </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(20, 1fr)", alignItems: "end", gap: 3, height: 42, padding: "5px 6px", background: "var(--rfs-code-bg)", border: "1px solid var(--rfs-line)", borderRadius: 4 }}>
-            {bars.map((h, i) => (
-              <div key={i} style={{ height: h, borderRadius: 1, background: h > 24 ? "var(--rfs-beacon)" : "var(--rfs-steel-ink)" }} />
-            ))}
-          </div>
-          <textarea
-            className="rfs-input"
-            rows={2}
-            value={transcript}
-            onChange={(e) => setTranscript(e.target.value)}
-            aria-label="Local dictation buffer"
-          />
-          <div className="row">
-            <button className="rfs-btn rfs-btn-steel" type="button" onClick={() => setRecording((r) => !r)}>
-              {recording ? "Stop Dictation" : "Start Dictation"}
-            </button>
-            <span className="spacer" />
-            <button
-              className="rfs-btn rfs-btn-horizon"
-              type="button"
-              onClick={async () => {
-                const ok = await onRouteCapture(transcript);
-                if (!ok) return;
-                setRecording(false);
-                onClose();
-              }}
-            >
-              Route to Floor -&gt;
-            </button>
           </div>
         </div>
       </div>

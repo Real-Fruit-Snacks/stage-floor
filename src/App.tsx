@@ -80,7 +80,6 @@ import { DiffViewer, ThreadTimelineView } from "./components/ThreadAndDiffViews"
 import {
   ApprovalInboxView,
   DirectorRoutingView,
-  FloatingCaptureWidget,
   HiveMemoryView,
   McpAndAutomationsView,
   TasksKanbanView
@@ -171,7 +170,6 @@ export default function App() {
   const [splitFontPx, setSplitFontPx] = useState(12);
 
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [captureOpen, setCaptureOpen] = useState(false);
   const [newAgentOpen, setNewAgentOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const [destructive, setDestructive] = useState<DestructiveRequest | null>(null);
@@ -435,14 +433,13 @@ export default function App() {
     };
   }, []);
 
-  // Desktop Tauri v2 bridge: global Ctrl+Shift+Space capture + headless backend supervisor status
+  // Desktop Tauri v2 bridge: headless backend supervisor status updates
   useEffect(() => {
     let cleanup: (() => void) | undefined;
     void getDesktopBackendStatus().then((st) => {
       if (st) setDesktopBackends(st);
     });
     void listenDesktopEvents({
-      onOpenCapture: () => setCaptureOpen(true),
       onBackendsUpdated: (st) => {
         setDesktopBackends(st);
         if (st.hiveRunning) void syncFromHive(true);
@@ -599,7 +596,6 @@ export default function App() {
       const modalOpen =
         Boolean(document.querySelector('dialog[open], [role="dialog"]')) ||
         paletteOpen ||
-        captureOpen ||
         newAgentOpen ||
         connectOpen ||
         Boolean(destructive);
@@ -613,17 +609,13 @@ export default function App() {
         shiftKey: e.shiftKey,
         inEditable,
         modalOpen,
-        paletteOpen: paletteOpen && !newAgentOpen && !connectOpen && !destructive,
-        captureOpen: captureOpen && !newAgentOpen && !connectOpen && !destructive && !paletteOpen
+        paletteOpen: paletteOpen && !newAgentOpen && !connectOpen && !destructive
       });
       if (!action) return;
 
       if (action.type === "palette") {
         e.preventDefault();
         setPaletteOpen((o) => !o);
-      } else if (action.type === "capture") {
-        e.preventDefault();
-        setCaptureOpen((o) => !o);
       } else if (action.type === "approve-top-gate") {
         const topGate = gates.find((g) => g.status === "pending");
         if (topGate) {
@@ -640,7 +632,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [agents, gates, soundOn, paletteOpen, captureOpen, newAgentOpen, connectOpen, destructive]);
+  }, [agents, gates, soundOn, paletteOpen, newAgentOpen, connectOpen, destructive]);
 
   const repos = useMemo(() => [...new Set(agents.map((a) => a.repo))], [agents]);
 
@@ -820,9 +812,6 @@ export default function App() {
               onClick={() => setMobileDrawerOpen(true)}
             >
               Crew ({agents.length})
-            </button>
-            <button className="rfs-btn rfs-btn-horizon" type="button" aria-pressed={captureOpen} onClick={() => setCaptureOpen((o) => !o)}>
-              Capture
             </button>
             <button className="rfs-btn" type="button" onClick={() => setPaletteOpen(true)}>
               Ctrl+K
@@ -1975,18 +1964,6 @@ export default function App() {
           </aside>
         </div>
       )}
-
-      {/* FLOATING LOCAL FIELD CAPTURE WIDGET */}
-      <FloatingCaptureWidget
-        open={captureOpen}
-        onClose={() => setCaptureOpen(false)}
-        onRouteCapture={async (text) => {
-          const ok = await sendAgentTurn("ORCH-01", text, { stayOnPage: true });
-          if (!ok) return false;
-          showToast("[ok] field capture routed to Director (ORCH-01)");
-          return true;
-        }}
-      />
 
       {/* MODALS */}
       <CommandPalette open={paletteOpen} actions={paletteActions} onClose={() => setPaletteOpen(false)} />

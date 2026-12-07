@@ -289,12 +289,12 @@ export function SettingsView({
       </div>
 
       <div className="two-col">
-        {/* Audio, Notifications & Local Whisper */}
+        {/* Audio & Notifications */}
         <section className="rfs-card">
           <div className="rfs-card-head">
-            <h2 className="rfs-card-title">AUDIO, ALERTS &amp; LOCAL CAPTURE</h2>
+            <h2 className="rfs-card-title">AUDIO &amp; NOTIFICATIONS</h2>
             <span className="rfs-badge b-steel">
-              <span className="k">[local]</span> whisper.cpp
+              <span className="k">[alerts]</span> local
             </span>
           </div>
           <div className="rfs-card-body" style={{ display: "grid", gap: 10 }}>
@@ -324,15 +324,6 @@ export function SettingsView({
                 onChange={(e) => onUpdateSettings({ ...settings, desktopGateNotifications: e.target.checked })}
               />
             </div>
-            <label style={{ display: "grid", gap: 5 }}>
-              <span className="mono mute" style={{ fontSize: 11 }}>LOCAL WHISPER MODEL PATH (PHASE 3 TAURI CAPTURE)</span>
-              <input
-                className="rfs-input"
-                value={settings.whisperModelPath}
-                onChange={(e) => onUpdateSettings({ ...settings, whisperModelPath: e.target.value })}
-                placeholder="~/.local/share/whisper/ggml-base.en.bin"
-              />
-            </label>
           </div>
         </section>
 

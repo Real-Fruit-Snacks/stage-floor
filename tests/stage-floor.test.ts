@@ -177,12 +177,10 @@ test("Global keyboard shortcuts block Alt+Enter, 1-9, and modal-stacking Ctrl+K/
   assert.equal(resolveGlobalShortcut({ ...base, key: "2", code: "Digit2", altKey: false, ctrlKey: true }), null, "Ctrl+2 must not hijack browser tab switch");
   assert.equal(resolveGlobalShortcut({ ...base, key: "2", code: "Digit2", altKey: false, modalOpen: true }), null, "1-9 must not switch bays behind open dialog");
 
-  // Modal-stacking prevention for Ctrl+K and Ctrl+Shift+Space
+  // Modal-stacking prevention for Ctrl+K
   assert.deepEqual(resolveGlobalShortcut({ ...base, key: "k", code: "KeyK", altKey: false, ctrlKey: true }), { type: "palette" });
   assert.equal(resolveGlobalShortcut({ ...base, key: "k", code: "KeyK", altKey: false, ctrlKey: true, modalOpen: true }), null, "Ctrl+K must not stack over blocking dialogs");
   assert.deepEqual(resolveGlobalShortcut({ ...base, key: "k", code: "KeyK", altKey: false, ctrlKey: true, modalOpen: true, paletteOpen: true }), { type: "palette" }, "Ctrl+K toggles palette when palette itself is open");
-  assert.equal(resolveGlobalShortcut({ ...base, key: " ", code: "Space", altKey: false, ctrlKey: true, shiftKey: true, modalOpen: true }), null, "Ctrl+Shift+Space must not mount capture behind native dialog");
-  assert.deepEqual(resolveGlobalShortcut({ ...base, key: " ", code: "Space", altKey: false, ctrlKey: true, shiftKey: true, modalOpen: true, captureOpen: true }), { type: "capture" }, "Ctrl+Shift+Space toggles capture when capture itself is open");
 });
 
 test("processTerminalChunk strips ANSI/VT100 escape sequences and handles CRLF paste and backspace", () => {

@@ -149,7 +149,6 @@ export interface StudioSettings {
   defaultWorldId: WorldId;
   soundCuesEnabled: boolean;
   desktopGateNotifications: boolean;
-  whisperModelPath: string;
   repoDefaultProviders: Record<string, string>;
   serverProfiles: ServerProfile[];
 }

@@ -43,19 +43,16 @@ export async function stopManagedDesktopBackends(): Promise<DesktopBackendStatus
 }
 
 export async function listenDesktopEvents(handlers: {
-  onOpenCapture: () => void;
   onBackendsUpdated: (status: DesktopBackendStatus) => void;
 }): Promise<() => void> {
   if (!isTauriDesktop()) return () => {};
   try {
     const { listen } = await import("@tauri-apps/api/event");
-    const u1 = await listen("stagefloor://open-capture", () => handlers.onOpenCapture());
-    const u2 = await listen<DesktopBackendStatus>("stagefloor://backends-updated", (ev) => {
+    const u = await listen<DesktopBackendStatus>("stagefloor://backends-updated", (ev) => {
       if (ev.payload) handlers.onBackendsUpdated(ev.payload);
     });
     return () => {
-      u1();
-      u2();
+      u();
     };
   } catch {
     return () => {};

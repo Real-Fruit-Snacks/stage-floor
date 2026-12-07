@@ -8,12 +8,10 @@ export interface ShortcutContext {
   inEditable: boolean;
   modalOpen: boolean;
   paletteOpen?: boolean;
-  captureOpen?: boolean;
 }
 
 export type ShortcutAction =
   | { type: "palette" }
-  | { type: "capture" }
   | { type: "approve-top-gate" }
   | { type: "focus-bay"; index: number }
   | null;
@@ -23,10 +21,6 @@ export function resolveGlobalShortcut(ctx: ShortcutContext): ShortcutAction {
   if ((ctx.ctrlKey || ctx.metaKey) && ctx.key.toLowerCase() === "k") {
     if (ctx.modalOpen && !ctx.paletteOpen) return null;
     return { type: "palette" };
-  }
-  if ((ctx.ctrlKey || ctx.metaKey) && ctx.shiftKey && ctx.code === "Space") {
-    if (ctx.modalOpen && !ctx.captureOpen) return null;
-    return { type: "capture" };
   }
   if (ctx.inEditable || ctx.modalOpen) {
     return null;
