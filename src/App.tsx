@@ -9,6 +9,7 @@ import type {
   ApprovalGate,
   KanbanTask,
   McpServerItem,
+  ModelOption,
   PermissionMode,
   ProviderQuota,
   RoleTier,
@@ -20,6 +21,7 @@ import type {
   WorldId
 } from "./transport/types";
 import {
+  DEFAULT_MODEL_CATALOG,
   INITIAL_AGENTS,
   INITIAL_AUTOMATIONS,
   INITIAL_CHECKPOINTS,
@@ -150,6 +152,7 @@ export default function App() {
   const [diffsByAgent, setDiffsByAgent] = useState<Record<string, AgentDiffSnapshot>>({});
   const [loadingDiffAgentId, setLoadingDiffAgentId] = useState<string | null>(null);
   const [providers, setProviders] = useState<ProviderQuota[]>(() => initialSaved?.providers ?? INITIAL_PROVIDERS);
+  const [modelCatalog, setModelCatalog] = useState<ModelOption[]>(DEFAULT_MODEL_CATALOG);
   const [tiers, setTiers] = useState<RoleTier[]>(() => initialSaved?.tiers ?? INITIAL_TIERS);
   const [tasks, setTasks] = useState<KanbanTask[]>(() => initialSaved?.tasks ?? INITIAL_TASKS);
   const [facts, setFacts] = useState<BlackboardFact[]>(() => initialSaved?.facts ?? INITIAL_FACTS);
@@ -275,6 +278,17 @@ export default function App() {
             };
           })
         );
+      } else if (ev.type === "catalog_updated") {
+        setModelCatalog((prev) => {
+          const merged = [...ev.models];
+          const keys = new Set(ev.models.map((m) => `${m.providerId}:${m.id}`));
+          for (const fallback of prev) {
+            if (!keys.has(`${fallback.providerId}:${fallback.id}`)) {
+              merged.push(fallback);
+            }
+          }
+          return merged;
+        });
       } else if (ev.type === "token_issued") {
         setSettings((prev) => {
           const exists = prev.serverProfiles.some((p) => p.url === ev.url);
@@ -420,6 +434,7 @@ export default function App() {
     setDiffsByAgent({});
     setLoadingDiffAgentId(null);
     setProviders(INITIAL_PROVIDERS);
+    setModelCatalog(DEFAULT_MODEL_CATALOG);
     setSelectedId(null);
     setActiveRepo("all");
     showToast("[ok] switched to Offline Sandbox");
@@ -1583,21 +1598,53 @@ export default function App() {
 
               {page === "routing" && (
                 <DirectorRoutingView
+                  agents={agents}
                   providers={providers}
                   tiers={tiers}
+                  modelCatalog={modelCatalog}
+                  isLiveConnected={connStatus === "connected"}
                   onUpdateProviders={setProviders}
                   onUpdateTiers={setTiers}
+                  onRefreshUsage={() => transportRef.current.requestUsageSummary?.()}
+                  onUpdateAgentModel={(agentId, providerId, modelOption, thinkingLevel) => {
+                    const cliForProv =
+                      providerId === "codex"
+                        ? "codex-cli"
+                        : providerId === "gemini"
+                          ? "antigravity"
+                          : providerId === "ollama"
+                            ? "opencode"
+                            : "claude-code";
+                    setAgents((prev) =>
+                      prev.map((a) =>
+                        a.id === agentId
+                          ? {
+                              ...a,
+                              providerId,
+                              providerInstanceId: modelOption.instanceId ?? a.providerInstanceId,
+                              cli: cliForProv,
+                              model: modelOption.label,
+                              thinkingLevel
+                            }
+                          : a
+                      )
+                    );
+                    if (agentId !== "ORCH-01" && agentId !== "FRONT-01") {
+                      void transportRef.current.updateThreadModel?.(agentId, modelOption.id, thinkingLevel, {
+                        providerId,
+                        instanceId: modelOption.instanceId,
+                        effortKey: modelOption.effortKey
+                      });
+                    } else {
+                      showToast(`[ok] ${agentId} -> ${modelOption.label} [think: ${thinkingLevel}]`);
+                    }
+                  }}
                   onDispatchAll={(msg) => {
-                    void sendAgentTurn("ORCH-01", "triage kanban", { stayOnPage: true }).then((ok) => {
-                      if (!ok) return;
-                      setFacts((prev) => [
-                        { id: `f-${Date.now()}`, author: "ORCH-01", text: msg, timestamp: new Date().toTimeString().slice(0, 5) },
-                        ...prev
-                      ]);
-                      showToast(`[orch] ${msg}`);
-                      setPage("floor");
-                      setTimeout(() => floorRef.current?.spawnFx("ORCH-01", "confetti"), 200);
-                    });
+                    setFacts((prev) => [
+                      { id: `f-${Date.now()}`, author: "ORCH-01", text: msg, timestamp: new Date().toTimeString().slice(0, 5) },
+                      ...prev
+                    ]);
+                    showToast(`[orch] ${msg}`);
                   }}
                 />
               )}

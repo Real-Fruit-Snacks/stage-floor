@@ -61,6 +61,7 @@ export function ThreadTimelineView({
                 </span>
                 <span className="rfs-badge b-steel">
                   <span className="k">[{agent.cli}]</span> {agent.model}
+                  {agent.thinkingLevel ? ` · think:${agent.thinkingLevel}` : ""}
                 </span>
                 <span className="rfs-badge">
                   <span className="k t-ok">[wt]</span> {agent.worktree}

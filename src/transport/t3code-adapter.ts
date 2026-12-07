@@ -8,8 +8,10 @@ import type {
   DiffFileEntry,
   FloorAgent,
   HairStyle,
+  ModelOption,
   PermissionMode,
   StageTransport,
+  ThinkingLevel,
   ThreadTurn,
   TransportEvent,
   TurnAttachment
@@ -45,8 +47,10 @@ export interface T3ThreadShell {
   providerInstanceId?: string;
   modelSelection?: {
     provider?: string;
+    instanceId?: string;
     model?: string;
     modelId?: string;
+    options?: Record<string, unknown> | Array<{ id?: string; value?: unknown }>;
   };
   runtimeMode?: string;
   branch?: string | null;
@@ -517,14 +521,112 @@ export function formatShortAgentId(id: string): string {
   return `${prefix}#${tail}`;
 }
 
+function extractThinkingLevel(
+  options?: Record<string, unknown> | Array<{ id?: string; value?: unknown }>
+): ThinkingLevel | undefined {
+  const valid = new Set<ThinkingLevel>(["off", "low", "medium", "high", "xhigh", "max"]);
+  const normalize = (val: unknown): ThinkingLevel | undefined => {
+    const s = String(val ?? "").toLowerCase().trim();
+    if (s === "none" || s === "disabled") return "off";
+    return valid.has(s as ThinkingLevel) ? (s as ThinkingLevel) : undefined;
+  };
+  if (!options) return undefined;
+  if (Array.isArray(options)) {
+    for (const entry of options) {
+      if (entry?.id === "effort" || entry?.id === "reasoningEffort" || entry?.id === "thinking") {
+        const hit = normalize(entry.value);
+        if (hit) return hit;
+      }
+    }
+    return undefined;
+  }
+  return (
+    normalize(options.effort) ??
+    normalize(options.reasoningEffort) ??
+    normalize(options.thinking)
+  );
+}
+
+/** Extract available live models and reasoning/thinking effort options from T3 Code `server.getConfig`. */
+export function mapServerConfigToModels(cfg: Record<string, unknown>): ModelOption[] {
+  const rawProviders = Array.isArray(cfg.providers) ? cfg.providers : [];
+  const out: ModelOption[] = [];
+  const seen = new Set<string>();
+  const validLevels = new Set<ThinkingLevel>(["off", "low", "medium", "high", "xhigh", "max"]);
+
+  for (const p of rawProviders) {
+    if (!p || typeof p !== "object") continue;
+    const provObj = p as Record<string, unknown>;
+    const instanceId = String(provObj.providerInstanceId ?? provObj.instanceId ?? provObj.id ?? provObj.provider ?? "").trim();
+    const driver = String(provObj.driverKind ?? provObj.provider ?? instanceId);
+    const { providerId } = normalizeProvider(driver);
+    const defaultEffortKey = providerId === "claude" ? "effort" : "reasoningEffort";
+    const defaultLevels: ThinkingLevel[] =
+      providerId === "claude"
+        ? ["off", "low", "medium", "high", "xhigh", "max"]
+        : providerId === "codex"
+          ? ["low", "medium", "high", "xhigh"]
+          : ["off", "low", "medium", "high"];
+
+    const rawModels = Array.isArray(provObj.models) ? provObj.models : [];
+    for (const m of rawModels) {
+      const mObj = typeof m === "string" ? { id: m, label: m } : (m as Record<string, unknown>);
+      const id = String(mObj?.id ?? mObj?.slug ?? "").trim();
+      if (!id) continue;
+      const key = `${providerId}:${id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const label = String(mObj?.label ?? mObj?.name ?? id).trim();
+
+      let effortKey = defaultEffortKey;
+      let levels: ThinkingLevel[] = defaultLevels;
+      const optList = Array.isArray(mObj?.options)
+        ? mObj.options
+        : Array.isArray((mObj?.capabilities as Record<string, unknown> | undefined)?.optionDescriptors)
+          ? ((mObj.capabilities as Record<string, unknown>).optionDescriptors as unknown[])
+          : [];
+      for (const opt of optList) {
+        if (!opt || typeof opt !== "object") continue;
+        const o = opt as Record<string, unknown>;
+        const oid = String(o.id ?? "");
+        if (oid === "effort" || oid === "reasoningEffort") {
+          effortKey = oid;
+          const choices = Array.isArray(o.choices) ? o.choices : Array.isArray(o.options) ? o.options : [];
+          const parsed = choices
+            .map((c) => {
+              const cid = typeof c === "string" ? c : String((c as Record<string, unknown>)?.id ?? (c as Record<string, unknown>)?.value ?? "");
+              const low = cid.toLowerCase().trim();
+              return low === "none" ? "off" : low;
+            })
+            .filter((lvl): lvl is ThinkingLevel => validLevels.has(lvl as ThinkingLevel));
+          if (parsed.length > 0) levels = parsed;
+        }
+      }
+
+      out.push({
+        id,
+        label,
+        providerId,
+        instanceId: instanceId || undefined,
+        effortKey,
+        thinkingLevels: levels
+      });
+    }
+  }
+  return out;
+}
+
 export function mapT3ThreadToFloorAgent(
   thread: T3ThreadShell,
   project: T3ProjectShell | undefined,
   slotIndex: number
 ): { agent: FloorAgent; gate?: ApprovalGate } {
   const repo = projectRepoName(project);
-  const prov = normalizeProvider(thread.modelSelection?.provider ?? thread.providerInstanceId);
+  const prov = normalizeProvider(
+    thread.modelSelection?.provider ?? thread.modelSelection?.instanceId ?? thread.providerInstanceId
+  );
   const model = thread.modelSelection?.model ?? thread.modelSelection?.modelId ?? prov.defaultModel;
+  const thinkingLevel = extractThinkingLevel(thread.modelSelection?.options);
   const desk = DESKS[slotIndex % DESKS.length];
   const state = mapThreadStatusToAgentState(thread);
   const shortName = (thread.title?.trim() || thread.id.slice(0, 12)).slice(0, 18);
@@ -558,8 +660,10 @@ export function mapT3ThreadToFloorAgent(
     tier: prov.providerId === "claude" ? "[tier-1]" : prov.providerId === "ollama" ? "[tier-3]" : "[tier-2]",
     repo,
     providerId: prov.providerId,
+    providerInstanceId: thread.modelSelection?.instanceId ?? thread.providerInstanceId,
     cli: prov.cli,
     model,
+    thinkingLevel,
     worktree: rawBranch,
     cwd: resolvedCwd,
     hasIsolatedWorktree,
@@ -1703,9 +1807,13 @@ export class T3CodeTransport implements StageTransport {
             this.emit({ type: "usage_updated", quotas });
           }
         } else if (rpcTag === "server.getConfig" && value && typeof value === "object") {
-          const cfg = value as { hostname?: string; cwd?: string };
-          if (cfg.hostname) {
+          const cfg = value as Record<string, unknown>;
+          if (typeof cfg.hostname === "string" && cfg.hostname) {
             this.emit({ type: "status", status: "connected", detail: `${cfg.hostname} (${this.lastUrl})` });
+          }
+          const models = mapServerConfigToModels(cfg);
+          if (models.length > 0) {
+            this.emit({ type: "catalog_updated", models });
           }
         }
       } else if (exit?._tag === "Failure" && rpcTag) {
@@ -1872,6 +1980,47 @@ export class T3CodeTransport implements StageTransport {
       force: false
     });
     return Boolean(reqId);
+  }
+
+  async updateThreadModel(
+    agentId: string,
+    model: string,
+    thinkingLevel: ThinkingLevel,
+    opts?: { providerId?: string; instanceId?: string; effortKey?: string }
+  ): Promise<boolean> {
+    const th = this.threads.get(agentId);
+    const defaultInstance =
+      opts?.providerId === "claude"
+        ? "claudeAgent"
+        : opts?.providerId === "codex"
+          ? "codex"
+          : opts?.providerId === "ollama"
+            ? "opencode"
+            : "antigravity";
+    const instanceId =
+      opts?.instanceId ||
+      th?.modelSelection?.instanceId ||
+      th?.providerInstanceId ||
+      defaultInstance;
+    const effortKey =
+      opts?.effortKey ||
+      (instanceId.toLowerCase().includes("claude") || opts?.providerId === "claude" ? "effort" : "reasoningEffort");
+    const options: Record<string, string> =
+      thinkingLevel === "off" ? {} : { [effortKey]: thinkingLevel };
+
+    const reqId = this.sendRpc("orchestration.dispatchCommand", {
+      type: "thread.model-selection.set",
+      commandId: makeCommandId("cmd-model"),
+      threadId: agentId,
+      modelSelection: {
+        instanceId,
+        model,
+        ...(Object.keys(options).length > 0 ? { options } : {})
+      }
+    });
+    if (!reqId) return false;
+    this.emit({ type: "toast", message: `[ok] updated model -> ${model} [think: ${thinkingLevel}]` });
+    return true;
   }
 
   requestUsageSummary(): void {

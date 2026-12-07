@@ -6,9 +6,12 @@ import type {
   FloorAgent,
   KanbanTask,
   McpServerItem,
+  ModelOption,
   ProviderQuota,
-  RoleTier
+  RoleTier,
+  ThinkingLevel
 } from "../transport/types";
+import { THINKING_LEVELS } from "../transport/mock-adapter";
 import type { HiveCliConfig, HiveCronRun, HiveHandoff } from "../transport/hive-client";
 import {
   DIRECTOR_AGENTS_MD,
@@ -131,33 +134,103 @@ export function ApprovalInboxView({
 }
 
 /* --------------------------------------------------------------------------
-   2. DIRECTOR MODEL ROUTING, ROLE TIERS & QUOTA / 429 FAILOVER
+   2. DIRECTOR MODEL ROUTING, ROLE TIERS, MODELS & THINKING EFFORT
    -------------------------------------------------------------------------- */
+function modelsForProvider(catalog: ModelOption[], providerId: string, currentModel?: string): ModelOption[] {
+  const list = catalog.filter((m) => m.providerId === providerId);
+  if (
+    currentModel &&
+    !list.some((m) => m.id === currentModel || m.label.toLowerCase() === currentModel.toLowerCase())
+  ) {
+    return [
+      {
+        id: currentModel,
+        label: currentModel,
+        providerId,
+        effortKey: providerId === "claude" ? "effort" : "reasoningEffort",
+        thinkingLevels: providerId === "claude" ? ["off", "low", "medium", "high", "xhigh", "max"] : ["off", "low", "medium", "high"]
+      },
+      ...list
+    ];
+  }
+  return list;
+}
+
+function resolveModelOption(catalog: ModelOption[], providerId: string, rawModel?: string): ModelOption | undefined {
+  const list = modelsForProvider(catalog, providerId, rawModel);
+  if (!rawModel) return list[0];
+  return (
+    list.find((m) => m.id === rawModel) ??
+    list.find((m) => m.label.toLowerCase() === rawModel.toLowerCase()) ??
+    list[0]
+  );
+}
+
+function tierIdForAgent(agent: FloorAgent): string {
+  if (agent.tier === "[tier-1]" || agent.tier === "[orch]") return "t1";
+  if (agent.tier === "[tier-3]") return "t3";
+  return "t2";
+}
+
 export function DirectorRoutingView({
+  agents,
   providers,
   tiers,
+  modelCatalog,
+  isLiveConnected = false,
   onUpdateProviders,
   onUpdateTiers,
+  onUpdateAgentModel,
+  onRefreshUsage,
   onDispatchAll
 }: {
+  agents: FloorAgent[];
   providers: ProviderQuota[];
   tiers: RoleTier[];
+  modelCatalog: ModelOption[];
+  isLiveConnected?: boolean;
   onUpdateProviders: (next: ProviderQuota[]) => void;
   onUpdateTiers: (next: RoleTier[]) => void;
+  onUpdateAgentModel: (
+    agentId: string,
+    providerId: string,
+    modelOption: ModelOption,
+    thinkingLevel: ThinkingLevel
+  ) => void;
+  onRefreshUsage?: () => void;
   onDispatchAll: (summary: string) => void;
 }) {
   const [autoFailover, setAutoFailover] = useState(true);
-  const [overrides, setOverrides] = useState<Record<string, string>>({});
+  const repos = [...new Set(agents.map((a) => a.repo))];
 
-  const subtasks = [
-    { id: "s1", agentId: "CLAUDE-A", bay: "Architect · Bay 02", task: "Harden RFC 7636 PKCE verifier bounds", wt: "wt/auth-pkce", tier: "t1" },
-    { id: "s2", agentId: "CODEX-B", bay: "Verifier · Bay 03", task: "Run Postgres integration test suite", wt: "wt/test-suite", tier: "t2" },
-    { id: "s3", agentId: "GEMINI-C", bay: "Designer · Bay 04", task: "Audit LX 512 Alabaster Day contrast", wt: "wt/ui-tokens", tier: "t2" },
-    { id: "s4", agentId: "LOCAL-D", bay: "Archivist · Bay 06", task: "Compact SQLite blackboard & CHANGELOG", wt: "wt/memory-db", tier: "t3" }
-  ];
+  const thinkingOptionsFor = (levels: ThinkingLevel[]) =>
+    THINKING_LEVELS.filter((lvl) => levels.includes(lvl.value)).map((lvl) => ({
+      value: lvl.value,
+      label: `Think: ${lvl.label}`,
+      hint: lvl.hint
+    }));
 
-  const resolveSeat = (subId: string, tierId: string) =>
-    resolveProviderForTier(tierId, providers, tiers, autoFailover, overrides[subId]);
+  const applyTierPoliciesToBays = () => {
+    let applied = 0;
+    for (const a of agents) {
+      if (a.id === "FRONT-01") continue;
+      const tierId = tierIdForAgent(a);
+      const tier = tiers.find((t) => t.id === tierId);
+      const res = resolveProviderForTier(tierId, providers, tiers, autoFailover);
+      const chosenModel =
+        res.prov.id === tier?.primary
+          ? resolveModelOption(modelCatalog, res.prov.id, tier.primaryModel)
+          : resolveModelOption(modelCatalog, res.prov.id);
+      if (!chosenModel) continue;
+      const desiredThink: ThinkingLevel = tier?.thinkingLevel ?? "medium";
+      const safeThink = chosenModel.thinkingLevels.includes(desiredThink)
+        ? desiredThink
+        : chosenModel.thinkingLevels[chosenModel.thinkingLevels.length - 1] ?? "medium";
+      onUpdateAgentModel(a.id, res.prov.id, chosenModel, safeThink);
+      applied += 1;
+    }
+    onDispatchAll(`Applied model & thinking tier policy to ${applied} active bay${applied === 1 ? "" : "s"}`);
+  };
 
   return (
     <div className="page-wrap">
@@ -166,18 +239,30 @@ export function DirectorRoutingView({
           <div className="row">
             <h2 className="rfs-card-title">PROVIDERS &amp; ROLLING SOFT BUDGETS</h2>
             <span className="rfs-badge b-steel">
-              <span className="k">[usage.ts]</span> 5h rolling ledger + 429 cooldown
+              <span className="k">{isLiveConnected ? "[live]" : "[sandbox]"}</span> 5h rolling ledger + 429 cooldown
             </span>
           </div>
-          <label className="row" style={{ cursor: "pointer", fontSize: 12 }}>
-            <input type="checkbox" className="rfs-switch" checked={autoFailover} onChange={(e) => setAutoFailover(e.target.checked)} />
-            <span>Auto-reroute past soft cap or 429</span>
-          </label>
+          <div className="row" style={{ gap: 10 }}>
+            {isLiveConnected && onRefreshUsage && (
+              <button className="rfs-btn" type="button" onClick={onRefreshUsage}>
+                Refresh Usage
+              </button>
+            )}
+            <label className="row" style={{ cursor: "pointer", fontSize: 12 }}>
+              <input type="checkbox" className="rfs-switch" checked={autoFailover} onChange={(e) => setAutoFailover(e.target.checked)} />
+              <span>Auto-reroute past soft cap or 429</span>
+            </label>
+          </div>
         </div>
         <div className="rfs-card-body four-col">
           {providers.map((p) => {
             const over = !p.local && p.usedPct >= p.softCap;
             const lit = Math.round(p.usedPct / 5);
+            const provModels = modelsForProvider(modelCatalog, p.id);
+            const modelSummary =
+              provModels.length > 0
+                ? provModels.slice(0, 3).map((m) => m.label).join(" · ")
+                : p.models;
             return (
               <div
                 key={p.id}
@@ -196,7 +281,9 @@ export function DirectorRoutingView({
                     <span className="k">{p.rateLimited ? "[429]" : over ? "[!]" : "[ok]"}</span>
                   </span>
                 </div>
-                <div className="mono mute" style={{ fontSize: 11 }}>{p.models}</div>
+                <div className="mono mute" style={{ fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={modelSummary}>
+                  {modelSummary}
+                </div>
                 <div className="rfs-led-ladder">
                   {Array.from({ length: 20 }, (_, i) => {
                     const cls = i < lit ? (p.rateLimited ? "f" : p.local ? "ok" : i >= Math.round(p.softCap / 5) ? "w" : i > 11 ? "b" : "s") : "";
@@ -207,32 +294,34 @@ export function DirectorRoutingView({
                   <span className="mono">5h: <strong>{p.usedPct}%</strong></span>
                   <span className="mono mute">{p.local ? "unlimited" : `cap ${p.softCap}%`}</span>
                 </div>
-                <div className="row">
-                  <button
-                    className={`rfs-btn ${p.rateLimited ? "rfs-btn-fault" : ""}`}
-                    type="button"
-                    style={{ padding: "3px 7px", fontSize: 11 }}
-                    onClick={() =>
-                      onUpdateProviders(providers.map((x) => (x.id === p.id ? { ...x, rateLimited: !x.rateLimited } : x)))
-                    }
-                  >
-                    {p.rateLimited ? "Clear 429" : "Sim 429"}
-                  </button>
-                  {!p.local && (
+                {!isLiveConnected && (
+                  <div className="row">
                     <button
-                      className="rfs-btn rfs-btn-outline"
+                      className={`rfs-btn ${p.rateLimited ? "rfs-btn-fault" : ""}`}
                       type="button"
                       style={{ padding: "3px 7px", fontSize: 11 }}
                       onClick={() =>
-                        onUpdateProviders(
-                          providers.map((x) => (x.id === p.id ? { ...x, usedPct: x.usedPct >= 95 ? 20 : Math.min(100, x.usedPct + 25) } : x))
-                        )
+                        onUpdateProviders(providers.map((x) => (x.id === p.id ? { ...x, rateLimited: !x.rateLimited } : x)))
                       }
                     >
-                      +25%
+                      {p.rateLimited ? "Clear 429" : "Sim 429"}
                     </button>
-                  )}
-                </div>
+                    {!p.local && (
+                      <button
+                        className="rfs-btn rfs-btn-outline"
+                        type="button"
+                        style={{ padding: "3px 7px", fontSize: 11 }}
+                        onClick={() =>
+                          onUpdateProviders(
+                            providers.map((x) => (x.id === p.id ? { ...x, usedPct: x.usedPct >= 95 ? 20 : Math.min(100, x.usedPct + 25) } : x))
+                          )
+                        }
+                      >
+                        +25%
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -242,83 +331,196 @@ export function DirectorRoutingView({
       <div className="two-col">
         <section className="rfs-card">
           <div className="rfs-card-head">
-            <h2 className="rfs-card-title">ROLE TIERS &amp; FALLBACK CHAINS</h2>
+            <h2 className="rfs-card-title">ROLE TIERS, MODELS &amp; THINKING</h2>
           </div>
           <div className="rfs-card-body" style={{ display: "grid", gap: 10 }}>
-            {tiers.map((t) => (
-              <div key={t.id} style={{ background: "var(--rfs-code-bg)", border: "1px solid var(--rfs-line)", borderRadius: 5, padding: 10, display: "grid", gap: 7 }}>
-                <div className="row">
-                  <span className={`rfs-badge ${t.id === "t1" ? "b-beacon" : t.id === "t3" ? "b-ok" : "b-steel"}`}>
-                    <span className="k">{t.tag}</span>
-                  </span>
-                  <strong>{t.name}</strong>
-                </div>
-                <div className="mute" style={{ fontSize: 12 }}>{t.desc}</div>
-                <div className="row" style={{ fontSize: 11 }}>
-                  {(["primary", "fallback1", "fallback2"] as const).map((slot, si) => (
-                    <div key={slot} className="mono mute row" style={{ gap: 4 }}>
-                      <span>{si + 1}:</span>
+            {tiers.map((t) => {
+              const tierModels = modelsForProvider(modelCatalog, t.primary, t.primaryModel);
+              const activeModel = resolveModelOption(modelCatalog, t.primary, t.primaryModel) ?? tierModels[0];
+              const activeThink: ThinkingLevel =
+                t.thinkingLevel && activeModel?.thinkingLevels.includes(t.thinkingLevel)
+                  ? t.thinkingLevel
+                  : activeModel?.thinkingLevels[activeModel.thinkingLevels.length - 1] ?? "medium";
+              return (
+                <div key={t.id} style={{ background: "var(--rfs-code-bg)", border: "1px solid var(--rfs-line)", borderRadius: 5, padding: 10, display: "grid", gap: 8 }}>
+                  <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+                    <div className="row">
+                      <span className={`rfs-badge ${t.id === "t1" ? "b-beacon" : t.id === "t3" ? "b-ok" : "b-steel"}`}>
+                        <span className="k">{t.tag}</span>
+                      </span>
+                      <strong>{t.name}</strong>
+                    </div>
+                    <span className="mono mute" style={{ fontSize: 11 }}>
+                      {activeModel?.label ?? t.primary} · {activeThink}
+                    </span>
+                  </div>
+                  <div className="mute" style={{ fontSize: 12 }}>{t.desc}</div>
+                  <div className="row" style={{ fontSize: 11, flexWrap: "wrap", gap: 6 }}>
+                    <RfsSelect
+                      compact
+                      ariaLabel={`${t.name} primary provider`}
+                      value={t.primary}
+                      options={providers.map((pr) => ({ value: pr.id, label: pr.name }))}
+                      onChange={(val) => {
+                        const firstModel = modelsForProvider(modelCatalog, val)[0];
+                        const nextThink =
+                          firstModel && t.thinkingLevel && firstModel.thinkingLevels.includes(t.thinkingLevel)
+                            ? t.thinkingLevel
+                            : firstModel?.thinkingLevels[Math.min(2, (firstModel?.thinkingLevels.length ?? 1) - 1)] ?? "medium";
+                        onUpdateTiers(
+                          tiers.map((x) =>
+                            x.id === t.id
+                              ? { ...x, primary: val, primaryModel: firstModel?.id, thinkingLevel: nextThink }
+                              : x
+                          )
+                        );
+                      }}
+                    />
+                    {activeModel && (
                       <RfsSelect
                         compact
-                        ariaLabel={`${t.name} ${slot} provider`}
-                        value={t[slot]}
-                        options={providers.map((pr) => ({ value: pr.id, label: pr.name }))}
-                        onChange={(val) =>
-                          onUpdateTiers(tiers.map((x) => (x.id === t.id ? { ...x, [slot]: val } : x)))
+                        ariaLabel={`${t.name} primary model`}
+                        value={activeModel.id}
+                        options={tierModels.map((m) => ({ value: m.id, label: m.label, hint: m.id }))}
+                        onChange={(modelId) => {
+                          const mObj = tierModels.find((m) => m.id === modelId);
+                          const nextThink =
+                            mObj && t.thinkingLevel && mObj.thinkingLevels.includes(t.thinkingLevel)
+                              ? t.thinkingLevel
+                              : mObj?.thinkingLevels[mObj.thinkingLevels.length - 1] ?? "medium";
+                          onUpdateTiers(
+                            tiers.map((x) =>
+                              x.id === t.id ? { ...x, primaryModel: modelId, thinkingLevel: nextThink } : x
+                            )
+                          );
+                        }}
+                      />
+                    )}
+                    {activeModel && (
+                      <RfsSelect
+                        compact
+                        ariaLabel={`${t.name} thinking level`}
+                        value={activeThink}
+                        options={thinkingOptionsFor(activeModel.thinkingLevels)}
+                        onChange={(lvl) =>
+                          onUpdateTiers(tiers.map((x) => (x.id === t.id ? { ...x, thinkingLevel: lvl } : x)))
                         }
                       />
-                    </div>
-                  ))}
+                    )}
+                  </div>
+                  <div className="row" style={{ fontSize: 11, flexWrap: "wrap", gap: 8 }}>
+                    {(["fallback1", "fallback2"] as const).map((slot, si) => (
+                      <div key={slot} className="mono mute row" style={{ gap: 4 }}>
+                        <span>Fallback {si + 1}:</span>
+                        <RfsSelect
+                          compact
+                          ariaLabel={`${t.name} ${slot} provider`}
+                          value={t[slot]}
+                          options={providers.map((pr) => ({ value: pr.id, label: pr.name }))}
+                          onChange={(val) =>
+                            onUpdateTiers(tiers.map((x) => (x.id === t.id ? { ...x, [slot]: val } : x)))
+                          }
+                        />
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
 
         <section className="rfs-card">
           <div className="rfs-card-head">
-            <h2 className="rfs-card-title">DIRECTOR DISPATCH PREVIEW</h2>
-            <button className="rfs-btn rfs-btn-horizon" type="button" onClick={() => onDispatchAll("Dispatched 4 worktrees using active routing policy")}>
-              <span>Dispatch All 4 Bays</span>
+            <h2 className="rfs-card-title">ACTIVE BAYS · MODEL &amp; THINKING</h2>
+            <button className="rfs-btn rfs-btn-horizon" type="button" onClick={applyTierPoliciesToBays}>
+              <span>Apply Tier Policies</span>
               <UiIcon name="arrow-right" size={12} />
             </button>
           </div>
           <div className="rfs-card-body" style={{ display: "grid", gap: 8 }}>
-            {subtasks.map((s) => {
-              const res = resolveSeat(s.id, s.tier);
+            {agents.map((a) => {
+              const theme = getRepoSuiteTheme(a.repo, Math.max(0, repos.indexOf(a.repo)));
+              const tierId = tierIdForAgent(a);
+              const routeStatus = resolveProviderForTier(tierId, providers, tiers, autoFailover, a.providerId);
+              const bayModels = modelsForProvider(modelCatalog, a.providerId, a.model);
+              const activeModel = resolveModelOption(modelCatalog, a.providerId, a.model) ?? bayModels[0];
+              const activeThink: ThinkingLevel =
+                a.thinkingLevel && activeModel?.thinkingLevels.includes(a.thinkingLevel)
+                  ? a.thinkingLevel
+                  : activeModel?.thinkingLevels.includes("medium")
+                    ? "medium"
+                    : activeModel?.thinkingLevels[0] ?? "medium";
+
               return (
                 <div
-                  key={s.id}
+                  key={a.id}
                   style={{
                     background: "var(--rfs-code-bg)",
                     border: "1px solid var(--rfs-line)",
-                    borderLeft: `3px solid ${res.prov.local ? "var(--rfs-ok)" : res.failover ? "var(--rfs-beacon)" : "var(--rfs-steel-ink)"}`,
+                    borderLeft: `3px solid ${theme.accent}`,
                     borderRadius: 5,
                     padding: 10,
                     display: "grid",
-                    gap: 6
+                    gap: 7
                   }}
                 >
-                  <div className="row" style={{ justifyContent: "space-between" }}>
-                    <div className="row">
-                      <strong>{s.bay}</strong>
+                  <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+                    <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+                      <span className="rfs-badge" style={{ borderColor: theme.accent }}>
+                        <span className="k" style={{ color: theme.accent }}>[{theme.floorLabel}]</span> {a.repo}
+                      </span>
+                      <strong>{a.name}</strong>
                       <span className="rfs-badge">
-                        <span className="k t-steel">[wt]</span> {s.wt}
+                        <span className="k t-steel">[wt]</span> {a.worktree}
                       </span>
                     </div>
+                    <span className={`rfs-badge ${routeStatus.failover ? "b-beacon" : routeStatus.prov.local ? "b-ok" : "b-steel"}`}>
+                      <span className="k">{a.tier}</span> {a.state}
+                    </span>
+                  </div>
+                  <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
                     <RfsSelect
                       compact
-                      align="end"
-                      ariaLabel={`${s.bay} provider override`}
-                      value={res.prov.id}
+                      ariaLabel={`${a.name} provider`}
+                      value={a.providerId}
                       options={providers.map((pr) => ({ value: pr.id, label: pr.name }))}
-                      onChange={(val) => setOverrides({ ...overrides, [s.id]: val })}
+                      onChange={(provId) => {
+                        const firstModel = modelsForProvider(modelCatalog, provId)[0];
+                        if (!firstModel) return;
+                        const nextThink = firstModel.thinkingLevels.includes(activeThink)
+                          ? activeThink
+                          : firstModel.thinkingLevels[firstModel.thinkingLevels.length - 1] ?? "medium";
+                        onUpdateAgentModel(a.id, provId, firstModel, nextThink);
+                      }}
                     />
+                    {activeModel && (
+                      <RfsSelect
+                        compact
+                        ariaLabel={`${a.name} model`}
+                        value={activeModel.id}
+                        options={bayModels.map((m) => ({ value: m.id, label: m.label, hint: m.id }))}
+                        onChange={(modelId) => {
+                          const mObj = bayModels.find((m) => m.id === modelId);
+                          if (!mObj) return;
+                          const nextThink = mObj.thinkingLevels.includes(activeThink)
+                            ? activeThink
+                            : mObj.thinkingLevels[mObj.thinkingLevels.length - 1] ?? "medium";
+                          onUpdateAgentModel(a.id, a.providerId, mObj, nextThink);
+                        }}
+                      />
+                    )}
+                    {activeModel && (
+                      <RfsSelect
+                        compact
+                        align="end"
+                        ariaLabel={`${a.name} thinking level`}
+                        value={activeThink}
+                        options={thinkingOptionsFor(activeModel.thinkingLevels)}
+                        onChange={(lvl) => onUpdateAgentModel(a.id, a.providerId, activeModel, lvl)}
+                      />
+                    )}
                   </div>
-                  <div>{s.task}</div>
-                  <span className={`rfs-badge ${res.failover ? "b-beacon" : res.prov.local ? "b-ok" : "b-steel"}`} style={{ justifySelf: "start" }}>
-                    <span className="k">{res.failover ? "[rerouted]" : "[route]"}</span> {res.reason}
-                  </span>
                 </div>
               );
             })}

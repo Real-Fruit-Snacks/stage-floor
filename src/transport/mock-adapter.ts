@@ -6,14 +6,38 @@ import type {
   ApprovalGate,
   KanbanTask,
   McpServerItem,
+  ModelOption,
   PermissionMode,
   ProviderQuota,
   RoleTier,
   StageTransport,
+  ThinkingLevel,
   ThreadTurn,
   TransportEvent,
   TurnAttachment
 } from "./types";
+
+export const THINKING_LEVELS: ReadonlyArray<{ value: ThinkingLevel; label: string; hint: string }> = [
+  { value: "off", label: "Off", hint: "Direct response · fastest" },
+  { value: "low", label: "Low", hint: "Light reasoning · quick edits" },
+  { value: "medium", label: "Medium", hint: "Balanced daily engineering" },
+  { value: "high", label: "High", hint: "Deep architecture & debugging" },
+  { value: "xhigh", label: "Extra High", hint: "Extended multi-step verification" },
+  { value: "max", label: "Max", hint: "Maximum reasoning budget" }
+];
+
+export const DEFAULT_MODEL_CATALOG: ModelOption[] = [
+  { id: "claude-opus-4-6", label: "Opus 4.6", providerId: "claude", instanceId: "claudeAgent", effortKey: "effort", thinkingLevels: ["off", "low", "medium", "high", "xhigh", "max"] },
+  { id: "claude-sonnet-4-6", label: "Sonnet 4.6", providerId: "claude", instanceId: "claudeAgent", effortKey: "effort", thinkingLevels: ["off", "low", "medium", "high", "xhigh", "max"] },
+  { id: "claude-haiku-4-5", label: "Haiku 4.5", providerId: "claude", instanceId: "claudeAgent", effortKey: "effort", thinkingLevels: ["off", "low", "medium", "high"] },
+  { id: "gpt-5.4", label: "GPT-5.4", providerId: "codex", instanceId: "codex", effortKey: "reasoningEffort", thinkingLevels: ["low", "medium", "high", "xhigh"] },
+  { id: "gpt-5.4-mini", label: "GPT-5.4 Mini", providerId: "codex", instanceId: "codex", effortKey: "reasoningEffort", thinkingLevels: ["low", "medium", "high"] },
+  { id: "o3", label: "o3", providerId: "codex", instanceId: "codex", effortKey: "reasoningEffort", thinkingLevels: ["low", "medium", "high", "xhigh"] },
+  { id: "gemini-2.5-pro", label: "Gemini Pro", providerId: "gemini", instanceId: "antigravity", effortKey: "reasoningEffort", thinkingLevels: ["off", "low", "medium", "high"] },
+  { id: "gemini-2.5-flash", label: "Gemini Flash", providerId: "gemini", instanceId: "antigravity", effortKey: "reasoningEffort", thinkingLevels: ["off", "low", "medium", "high"] },
+  { id: "qwen3-coder:30b", label: "Qwen3 30B", providerId: "ollama", instanceId: "opencode", effortKey: "reasoningEffort", thinkingLevels: ["off", "low", "medium", "high"] },
+  { id: "deepseek-r1:32b", label: "DeepSeek-R1 32B", providerId: "ollama", instanceId: "opencode", effortKey: "reasoningEffort", thinkingLevels: ["low", "medium", "high"] }
+];
 
 export const INITIAL_AGENTS: FloorAgent[] = [
   {
@@ -27,6 +51,7 @@ export const INITIAL_AGENTS: FloorAgent[] = [
     providerId: "claude",
     cli: "claude-code",
     model: "Opus 4.6",
+    thinkingLevel: "high",
     worktree: "main · read-only",
     permissionMode: "full-access",
     ctxPct: 24,
@@ -76,6 +101,7 @@ export const INITIAL_AGENTS: FloorAgent[] = [
     providerId: "claude",
     cli: "claude-code",
     model: "Opus 4.6",
+    thinkingLevel: "high",
     worktree: "wt/auth-pkce",
     permissionMode: "full-access",
     ctxPct: 36,
@@ -127,6 +153,7 @@ export const INITIAL_AGENTS: FloorAgent[] = [
     providerId: "codex",
     cli: "codex-cli",
     model: "GPT-5.4",
+    thinkingLevel: "medium",
     worktree: "wt/test-suite",
     permissionMode: "full-access",
     ctxPct: 26,
@@ -177,6 +204,7 @@ export const INITIAL_AGENTS: FloorAgent[] = [
     providerId: "gemini",
     cli: "antigravity",
     model: "Gemini Pro",
+    thinkingLevel: "medium",
     worktree: "wt/ui-tokens",
     permissionMode: "full-access",
     ctxPct: 14,
@@ -226,6 +254,7 @@ export const INITIAL_AGENTS: FloorAgent[] = [
     providerId: "claude",
     cli: "claude-code",
     model: "Sonnet 4.6",
+    thinkingLevel: "low",
     worktree: "wt/docs-sync",
     permissionMode: "full-access",
     ctxPct: 19,
@@ -275,6 +304,7 @@ export const INITIAL_AGENTS: FloorAgent[] = [
     providerId: "ollama",
     cli: "opencode",
     model: "Qwen3 30B",
+    thinkingLevel: "low",
     worktree: "wt/memory-db",
     permissionMode: "full-access",
     ctxPct: 8,
@@ -320,10 +350,11 @@ export const INITIAL_AGENTS: FloorAgent[] = [
     title: "Front Desk & Intake",
     tier: "[intake]",
     repo: "stage-floor",
-    providerId: "ollama",
+    providerId: "claude",
     cli: "claude-code",
     model: "Haiku 4.5",
-    worktree: "intake (ro)",
+    thinkingLevel: "off",
+    worktree: "intake · read-only",
     permissionMode: "full-access",
     ctxPct: 11,
     uptime: "2h 04m",
@@ -464,9 +495,9 @@ export const INITIAL_PROVIDERS: ProviderQuota[] = [
 ];
 
 export const INITIAL_TIERS: RoleTier[] = [
-  { id: "t1", tag: "[tier-1]", name: "Architect / Heavy", desc: "Auth, security, complex refactors, planning", primary: "claude", fallback1: "codex", fallback2: "gemini" },
-  { id: "t2", tag: "[tier-2]", name: "Builder / Daily", desc: "Features, UI audits, integration tests", primary: "codex", fallback1: "gemini", fallback2: "claude" },
-  { id: "t3", tag: "[tier-3]", name: "Local / Zero-Cost", desc: "Memory compaction, changelogs, nightly audits", primary: "ollama", fallback1: "gemini", fallback2: "codex" }
+  { id: "t1", tag: "[tier-1]", name: "Architect / Heavy", desc: "Auth, security, complex refactors, planning", primary: "claude", primaryModel: "claude-opus-4-6", thinkingLevel: "high", fallback1: "codex", fallback2: "gemini" },
+  { id: "t2", tag: "[tier-2]", name: "Builder / Daily", desc: "Features, UI audits, integration tests", primary: "codex", primaryModel: "gpt-5.4", thinkingLevel: "medium", fallback1: "gemini", fallback2: "claude" },
+  { id: "t3", tag: "[tier-3]", name: "Local / Zero-Cost", desc: "Memory compaction, changelogs, nightly audits", primary: "ollama", primaryModel: "qwen3-coder:30b", thinkingLevel: "low", fallback1: "gemini", fallback2: "codex" }
 ];
 
 export const INITIAL_TASKS: KanbanTask[] = [
@@ -556,6 +587,11 @@ export class MockTransport implements StageTransport {
 
   async sendTerminalInput(agentId: string, data: string): Promise<boolean> {
     this.emit({ type: "pty_chunk", agentId, chunk: `$ ${data}\r\n[ok] exit 0\r\n` });
+    return true;
+  }
+
+  async updateThreadModel(agentId: string, model: string, thinkingLevel: ThinkingLevel): Promise<boolean> {
+    this.emit({ type: "toast", message: `[ok] ${agentId} -> ${model} [think: ${thinkingLevel}]` });
     return true;
   }
 }

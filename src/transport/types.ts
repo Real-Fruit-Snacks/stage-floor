@@ -1,5 +1,6 @@
 export type ConnectionStatus = "demo" | "connecting" | "connected" | "disconnected";
 export type PermissionMode = "supervised" | "approval-required" | "full-access";
+export type ThinkingLevel = "off" | "low" | "medium" | "high" | "xhigh" | "max";
 export type AgentState = "typing" | "walking" | "idle" | "alert" | "sleeping";
 export type FacingDir = "down" | "up" | "left" | "right";
 export type HairStyle = "part" | "bob" | "curly" | "pony" | "cap" | "messy";
@@ -38,8 +39,10 @@ export interface FloorAgent {
   tier: "[orch]" | "[tier-1]" | "[tier-2]" | "[tier-3]" | "[intake]";
   repo: string;
   providerId: string;
+  providerInstanceId?: string;
   cli: string;
   model: string;
+  thinkingLevel?: ThinkingLevel;
   worktree: string;
   cwd?: string;
   hasIsolatedWorktree?: boolean;
@@ -150,12 +153,23 @@ export interface ProviderQuota {
   local: boolean;
 }
 
+export interface ModelOption {
+  id: string;
+  label: string;
+  providerId: string;
+  instanceId?: string;
+  thinkingLevels: ThinkingLevel[];
+  effortKey?: string;
+}
+
 export interface RoleTier {
   id: string;
   tag: string;
   name: string;
   desc: string;
   primary: string;
+  primaryModel?: string;
+  thinkingLevel?: ThinkingLevel;
   fallback1: string;
   fallback2: string;
 }
@@ -226,6 +240,12 @@ export interface StageTransport {
   requestDiffPreview?(agentId: string): void;
   runGitAction?(agentId: string, action: "commit_push" | "commit_push_pr" | "create_pr"): Promise<boolean>;
   removeWorktree?(agentId: string): Promise<boolean>;
+  updateThreadModel?(
+    agentId: string,
+    model: string,
+    thinkingLevel: ThinkingLevel,
+    opts?: { providerId?: string; instanceId?: string; effortKey?: string }
+  ): Promise<boolean>;
   requestUsageSummary?(): void;
   onEvent(listener: (ev: TransportEvent) => void): () => void;
 }
@@ -236,6 +256,7 @@ export type TransportEvent =
   | { type: "agent_upserted"; agent: FloorAgent; gate?: ApprovalGate; clearGateForAgent?: boolean }
   | { type: "agent_removed"; agentId: string }
   | { type: "usage_updated"; quotas: Array<{ providerId: string; usedPct: number; rateLimited?: boolean }> }
+  | { type: "catalog_updated"; models: ModelOption[] }
   | { type: "token_issued"; url: string; accessToken: string }
   | { type: "agent_bubble"; agentId: string; bubble: string; state?: AgentState }
   | { type: "pty_chunk"; agentId: string; chunk: string }

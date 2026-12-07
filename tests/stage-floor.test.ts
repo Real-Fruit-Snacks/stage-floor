@@ -48,6 +48,7 @@ import {
   exchangePairingCredentialForBearer,
   extractPairingInput,
   formatShortAgentId,
+  mapServerConfigToModels,
   mapT3DiffPreviewToSnapshot,
   mapT3ThreadProjectionToTimeline,
   mapT3ThreadToFloorAgent,
@@ -769,6 +770,67 @@ test("T3CodeTransport speaks Effect-RPC v2, exchanges bearer for wsTicket, hydra
     // Pure diff parser sanity
     assert.equal(parseUnifiedDiffFiles("").length, 0);
     assert.equal(mapT3DiffPreviewToSnapshot("x", { sources: [] }).files.length, 0);
+
+    // server.getConfig hydrates live models & effort/reasoningEffort options; updateThreadModel sends thread.model-selection.set
+    const parsedCatalog = mapServerConfigToModels({
+      providers: [
+        {
+          providerInstanceId: "claudeAgent",
+          driverKind: "claudeAgent",
+          models: [
+            {
+              id: "claude-opus-4-6",
+              label: "Opus 4.6",
+              options: [{ id: "effort", choices: [{ id: "low" }, { id: "high" }, { id: "max" }] }]
+            }
+          ]
+        },
+        {
+          providerInstanceId: "codex",
+          driverKind: "codex",
+          models: [
+            {
+              id: "gpt-5.4",
+              label: "GPT-5.4",
+              options: [{ id: "reasoningEffort", choices: [{ id: "low" }, { id: "medium" }, { id: "xhigh" }] }]
+            }
+          ]
+        }
+      ]
+    });
+    assert.equal(parsedCatalog.length, 2);
+    assert.equal(parsedCatalog[0].effortKey, "effort");
+    assert.deepEqual(parsedCatalog[0].thinkingLevels, ["low", "high", "max"]);
+    assert.equal(parsedCatalog[1].effortKey, "reasoningEffort");
+    assert.deepEqual(parsedCatalog[1].thinkingLevels, ["low", "medium", "xhigh"]);
+
+    ws1.sent.length = 0;
+    assert.equal(
+      await tr.updateThreadModel("th-1", "claude-opus-4-6", "xhigh", {
+        providerId: "claude",
+        instanceId: "claudeAgent",
+        effortKey: "effort"
+      }),
+      true
+    );
+    const modelCmd = JSON.parse(ws1.sent[0]) as { tag: string; payload: { type: string; threadId: string; modelSelection: { instanceId: string; model: string; options?: Record<string, string> } } };
+    assert.equal(modelCmd.tag, "orchestration.dispatchCommand");
+    assert.equal(modelCmd.payload.type, "thread.model-selection.set");
+    assert.equal(modelCmd.payload.threadId, "th-1");
+    assert.equal(modelCmd.payload.modelSelection.model, "claude-opus-4-6");
+    assert.equal(modelCmd.payload.modelSelection.options?.effort, "xhigh");
+
+    const mappedWithThink = mapT3ThreadToFloorAgent(
+      {
+        id: "th-think",
+        projectId: "p",
+        title: "Think Test",
+        modelSelection: { instanceId: "codex", model: "gpt-5.4", options: { reasoningEffort: "xhigh" } }
+      },
+      undefined,
+      0
+    );
+    assert.equal(mappedWithThink.agent.thinkingLevel, "xhigh");
 
     // Usage summary Exit -> usage_updated event
     events.length = 0;
