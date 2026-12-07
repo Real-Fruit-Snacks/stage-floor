@@ -12,6 +12,7 @@ import type {
   CreateThreadInput,
   FloorAgent,
   HairStyle,
+  InteractionMode,
   ModelOption,
   PermissionMode,
   ProviderQuota,
@@ -464,6 +465,7 @@ export function NewAgentModal({
   const [modelId, setModelId] = useState("");
   const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>("high");
   const [perm, setPerm] = useState<PermissionMode>(defaultPermissionMode);
+  const [interactionMode, setInteractionMode] = useState<InteractionMode>("default");
   const [wt, setWt] = useState("wt/security-audit");
   const [submitting, setSubmitting] = useState(false);
   const [appearance, setAppearance] = useState<AgentAppearance>({
@@ -532,6 +534,7 @@ export function NewAgentModal({
           : repos[0] ?? repo;
       setRepo(targetRepo);
       setPerm(defaultPermissionMode);
+      setInteractionMode("default");
       setWt(isLiveConnected ? "" : "wt/security-audit");
       setName(isLiveConnected ? `Thread ${nextNum}` : "Sentinel");
       setSubmitting(false);
@@ -611,6 +614,7 @@ export function NewAgentModal({
               thinkingLevel: activeThinking,
               effortKey: activeModel?.effortKey,
               permissionMode: perm,
+              interactionMode,
               branch: wt.trim() || undefined
             });
             setSubmitting(false);
@@ -646,6 +650,7 @@ export function NewAgentModal({
             thinkingLevel: activeThinking,
             worktree: wt.trim() || "wt/new-task",
             permissionMode: perm,
+            interactionMode,
             ctxPct: 4,
             uptime: "1m",
             shipped: "0 commits",
@@ -860,6 +865,30 @@ export function NewAgentModal({
                 <span className="char-section-val">{isLiveConnected ? "T3 Code RPC" : "Local Studio"}</span>
               </div>
 
+              <div style={{ display: "grid", gap: 4 }}>
+                <span className="mono mute" style={{ fontSize: 11 }}>STARTING MODE</span>
+                <div className="rfs-seg" role="group" aria-label="Starting interaction mode" style={{ width: "100%" }}>
+                  <button
+                    type="button"
+                    className="rfs-seg-btn"
+                    style={{ flex: 1 }}
+                    aria-pressed={interactionMode === "default"}
+                    onClick={() => setInteractionMode("default")}
+                  >
+                    Build Mode
+                  </button>
+                  <button
+                    type="button"
+                    className="rfs-seg-btn"
+                    style={{ flex: 1 }}
+                    aria-pressed={interactionMode === "plan"}
+                    onClick={() => setInteractionMode("plan")}
+                  >
+                    Plan Mode
+                  </button>
+                </div>
+              </div>
+
               <label className="mono mute" style={{ fontSize: 11, display: "grid", gap: 4 }}>
                 THREAD / AGENT NAME
                 <input
@@ -971,6 +1000,30 @@ export function NewAgentModal({
                     options={PERMISSION_MODE_OPTIONS}
                     onChange={setPerm}
                   />
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gap: 4 }}>
+                <span className="mono mute" style={{ fontSize: 11 }}>STARTING MODE</span>
+                <div className="rfs-seg" role="group" aria-label="Starting interaction mode" style={{ width: "100%" }}>
+                  <button
+                    type="button"
+                    className="rfs-seg-btn"
+                    style={{ flex: 1 }}
+                    aria-pressed={interactionMode === "default"}
+                    onClick={() => setInteractionMode("default")}
+                  >
+                    Build Mode
+                  </button>
+                  <button
+                    type="button"
+                    className="rfs-seg-btn"
+                    style={{ flex: 1 }}
+                    aria-pressed={interactionMode === "plan"}
+                    onClick={() => setInteractionMode("plan")}
+                  >
+                    Plan Mode
+                  </button>
                 </div>
               </div>
 

@@ -11,15 +11,19 @@ import type {
   DiffFileEntry,
   FloorAgent,
   HairStyle,
+  InteractionMode,
   LiveToolInventory,
   ModelOption,
+  PendingQuestionRequest,
   PermissionMode,
+  ProjectEntryHit,
   ProviderQuota,
   StageTransport,
   ThinkingLevel,
   ThreadTurn,
   TransportEvent,
-  TurnAttachment
+  TurnAttachment,
+  UserInputQuestion
 } from "./types";
 
 /* --------------------------------------------------------------------------
@@ -58,6 +62,8 @@ export interface T3ThreadShell {
     options?: Record<string, unknown> | Array<{ id?: string; value?: unknown }>;
   };
   runtimeMode?: string;
+  interactionMode?: string;
+  hasActionableProposedPlan?: boolean;
   branch?: string | null;
   worktreePath?: string | null;
   status?: string;
@@ -144,9 +150,26 @@ export interface T3TurnItem {
   messageId?: string;
   text?: string;
   streaming?: boolean;
+  planId?: string;
   markdown?: string;
   explanation?: string;
   steps?: Array<{ id?: string; text?: string; status?: string }>;
+  requestId?: string;
+  questions?: Array<{
+    id?: string;
+    header?: string;
+    question?: string;
+    options?: Array<{ label?: string; description?: string; value?: string; preview?: string }>;
+    multiSelect?: boolean;
+    minSelections?: number;
+    allowCustomAnswer?: boolean;
+    initialAnswer?: string;
+    required?: boolean;
+  }>;
+  questionAnswer?: {
+    requestId?: string;
+    answers?: Record<string, string | string[]>;
+  };
   fileName?: string;
   additions?: number;
   deletions?: number;
@@ -179,6 +202,7 @@ export interface T3ThreadProjection {
   turnItems?: T3TurnItem[];
   visibleTurnItems?: T3VisibleTurnItem[];
   checkpoints?: T3CheckpointItem[];
+  runtimeRequests?: Array<{ id?: string; kind?: string; status?: string; answers?: Record<string, string | string[]> }>;
   updatedAt?: string;
 }
 
@@ -728,11 +752,16 @@ export function mapT3ThreadToFloorAgent(
   const shortName = (thread.title?.trim() || thread.id.slice(0, 12)).slice(0, 18);
   const rawBranch = thread.branch?.trim() || (thread.worktreePath ? thread.worktreePath.split(/[\\/]/).pop() : null) || "main";
   const latestText = thread.latestVisibleMessage?.text?.replace(/\s+/g, " ").trim();
-  const bubble = thread.pendingRuntimeRequest
-    ? `[!] ${(thread.pendingRuntimeRequest.command ?? thread.pendingRuntimeRequest.title ?? "approval").slice(0, 22)}`
-    : state === "sleeping"
-      ? "zZ · settled"
-      : (latestText || shortName).slice(0, 26);
+  const isUserInputPending = thread.pendingRuntimeRequest?.kind === "user_input";
+  const bubble = isUserInputPending
+    ? "? question (!)"
+    : thread.pendingRuntimeRequest
+      ? `[!] ${(thread.pendingRuntimeRequest.command ?? thread.pendingRuntimeRequest.title ?? "approval").slice(0, 22)}`
+      : thread.hasActionableProposedPlan
+        ? "[plan] review ready"
+        : state === "sleeping"
+          ? "zZ · settled"
+          : (latestText || shortName).slice(0, 26);
 
   const perm: PermissionMode =
     thread.runtimeMode === "supervised"
@@ -740,6 +769,7 @@ export function mapT3ThreadToFloorAgent(
       : thread.runtimeMode === "approval-required"
         ? "approval-required"
         : "full-access";
+  const interactionMode: InteractionMode = thread.interactionMode === "plan" ? "plan" : "default";
 
   const shortId = formatShortAgentId(thread.id);
   const resolvedCwd = thread.worktreePath?.trim() || project?.workspaceRoot?.trim() || undefined;
@@ -765,6 +795,8 @@ export function mapT3ThreadToFloorAgent(
     cwd: resolvedCwd,
     hasIsolatedWorktree,
     permissionMode: perm,
+    interactionMode,
+    hasActionableProposedPlan: Boolean(thread.hasActionableProposedPlan),
     ctxPct: state === "typing" ? 32 : 14,
     uptime: "live",
     shipped: rawBranch,
@@ -788,7 +820,7 @@ export function mapT3ThreadToFloorAgent(
   };
 
   let gate: ApprovalGate | undefined;
-  if (thread.pendingRuntimeRequest) {
+  if (thread.pendingRuntimeRequest && !isUserInputPending) {
     const req = thread.pendingRuntimeRequest;
     gate = {
       id: req.id,
@@ -956,11 +988,12 @@ function trimToolBody(raw: string, maxLen = 1400): string {
   return `${clean.slice(0, maxLen)}\n... (${clean.length - maxLen} chars truncated)`;
 }
 
-/** Map a T3 Code Orchestration V2 thread projection (`MX`) into Stage-Floor timeline turns & git checkpoints. */
+/** Map a T3 Code Orchestration V2 thread projection (`MX`) into Stage-Floor timeline turns, git checkpoints & interactive questions. */
 export function mapT3ThreadProjectionToTimeline(
   threadId: string,
-  projection: T3ThreadProjection
-): { turns: ThreadTurn[]; checkpoints: Checkpoint[] } {
+  projection: T3ThreadProjection,
+  meta?: { agentName?: string; worktree?: string }
+): { turns: ThreadTurn[]; checkpoints: Checkpoint[]; questions: PendingQuestionRequest[] } {
   // 1. Checkpoints (ordered oldest -> newest, marking latest ready checkpoint as [head])
   const rawCheckpoints = [...(projection.checkpoints ?? [])]
     .filter((c) => c && typeof c.id === "string" && c.status !== "missing")
@@ -1036,6 +1069,11 @@ export function mapT3ThreadProjectionToTimeline(
         : rawTurnItems;
 
   const turns: ThreadTurn[] = [];
+  const questions: PendingQuestionRequest[] = [];
+  const runtimeReqById = new Map<string, { status?: string; answers?: Record<string, string | string[]> }>();
+  for (const rr of projection.runtimeRequests ?? []) {
+    if (rr?.id) runtimeReqById.set(rr.id, rr);
+  }
   const representedMessageIds = new Set<string>();
   const agentTurnByRun = new Map<string, ThreadTurn>();
   let lastAgentTurn: ThreadTurn | null = null;
@@ -1176,29 +1214,76 @@ export function mapT3ThreadProjectionToTimeline(
 
     if (item.type === "proposed_plan" && item.markdown?.trim()) {
       const target = ensureAgentTurn(item);
-      target.tools = target.tools ?? [];
-      target.tools.push({
-        kind: "edit",
-        label: "proposed_plan",
-        summary: item.status ?? "plan",
-        body: trimToolBody(item.markdown, 2000)
-      });
+      target.proposedPlan = {
+        planId: item.planId || item.id,
+        markdown: item.markdown.trim(),
+        streaming: Boolean(item.streaming),
+        status: item.status ?? "draft"
+      };
+      if (item.streaming) target.streaming = true;
       continue;
     }
 
     if (item.type === "todo_list" && Array.isArray(item.steps) && item.steps.length > 0) {
       const target = ensureAgentTurn(item);
-      const done = item.steps.filter((s) => s.status === "completed").length;
-      const body = item.steps
-        .map((s) => `[${s.status === "completed" ? "x" : s.status === "running" ? ">" : " "}] ${s.text ?? ""}`)
-        .join("\n");
-      target.tools = target.tools ?? [];
-      target.tools.push({
-        kind: "read",
-        label: "todo_list",
-        summary: `${done}/${item.steps.length} done`,
-        body: trimToolBody(body)
-      });
+      target.todoList = {
+        planId: item.planId,
+        explanation: item.explanation?.trim() || undefined,
+        steps: item.steps.map((s, idx) => ({
+          id: s.id || `step-${idx + 1}`,
+          text: String(s.text ?? "").trim(),
+          status:
+            s.status === "completed" ? "completed" : s.status === "running" ? "running" : "pending"
+        }))
+      };
+      continue;
+    }
+
+    if (item.type === "user_input_request" && Array.isArray(item.questions) && item.questions.length > 0) {
+      const reqId = item.requestId || item.id;
+      const rr = runtimeReqById.get(reqId);
+      const answers = item.questionAnswer?.answers ?? rr?.answers;
+      const status: PendingQuestionRequest["status"] =
+        rr?.status === "cancelled" || rr?.status === "expired" || item.status === "cancelled"
+          ? "dismissed"
+          : answers || rr?.status === "resolved" || item.status === "completed"
+            ? "answered"
+            : "pending";
+      const normalizedQuestions: UserInputQuestion[] = item.questions
+        .filter((q) => q && (q.question || q.header))
+        .map((q, qi) => ({
+          id: q.id || `q-${qi + 1}`,
+          header: q.header?.trim() || `Question ${qi + 1}`,
+          question: q.question?.trim() || q.header?.trim() || "Please choose an option",
+          options: (q.options ?? [])
+            .filter((o) => o && o.label)
+            .map((o) => ({
+              label: String(o.label),
+              description: o.description ? String(o.description) : undefined,
+              value: o.value ? String(o.value) : undefined,
+              preview: o.preview ? String(o.preview) : undefined
+            })),
+          multiSelect: Boolean(q.multiSelect),
+          minSelections: typeof q.minSelections === "number" ? q.minSelections : undefined,
+          allowCustomAnswer: q.allowCustomAnswer !== false,
+          initialAnswer: typeof q.initialAnswer === "string" ? q.initialAnswer : undefined,
+          required: q.required !== false
+        }));
+      if (normalizedQuestions.length > 0) {
+        const reqObj: PendingQuestionRequest = {
+          id: reqId,
+          agentId: threadId,
+          agentName: meta?.agentName || formatShortAgentId(threadId),
+          worktree: meta?.worktree || "main",
+          questions: normalizedQuestions,
+          status,
+          answers,
+          age: formatClockTime(item.startedAt ?? item.updatedAt)
+        };
+        const target = ensureAgentTurn(item);
+        target.userInputRequest = reqObj;
+        questions.push(reqObj);
+      }
       continue;
     }
 
@@ -1262,7 +1347,7 @@ export function mapT3ThreadProjectionToTimeline(
     }
   }
 
-  return { turns, checkpoints };
+  return { turns, checkpoints, questions };
 }
 
 /** Parse a unified git diff string into per-file structured DiffFileEntry records with line numbers. */
@@ -1461,9 +1546,11 @@ export class T3CodeTransport implements StageTransport {
     turnItems: Map<string, T3TurnItem>;
     itemOrder: string[];
     checkpoints: Map<string, T3CheckpointItem>;
+    runtimeRequests: Map<string, { id?: string; kind?: string; status?: string; answers?: Record<string, string | string[]> }>;
   } | null = null;
   private checkpointScopes = new Map<string, string>(); // checkpointId -> scopeId
   private pendingDiffRequests = new Map<string, string>(); // requestId -> agentId
+  private pendingSearchRequests = new Map<string, (hits: ProjectEntryHit[]) => void>();
   private gitActionStreams = new Map<string, string>(); // requestId -> agentId
   private terminalStreams = new Map<string, string>(); // requestId -> threadId
   private attachedThreadIds = new Set<string>();
@@ -1492,6 +1579,8 @@ export class T3CodeTransport implements StageTransport {
     this.activeThreadStreamId = null;
     this.activeThreadId = null;
     this.pendingDiffRequests.clear();
+    for (const resolve of this.pendingSearchRequests.values()) resolve([]);
+    this.pendingSearchRequests.clear();
     this.gitActionStreams.clear();
     this.terminalStreams.clear();
     this.attachedThreadIds.clear();
@@ -1856,6 +1945,9 @@ export class T3CodeTransport implements StageTransport {
         gate,
         clearGateForAgent: !gate
       });
+      if (th.pendingRuntimeRequest?.kind === "user_input" && !this.activeThreadId) {
+        this.openThreadStream(th.id);
+      }
     } else if (kind === "thread.removed" && typeof item.threadId === "string") {
       this.threads.delete(item.threadId);
       this.threadSlots.delete(item.threadId);
@@ -1885,11 +1977,20 @@ export class T3CodeTransport implements StageTransport {
       const it = mirror.turnItems.get(id);
       if (it) orderedItems.push(it);
     }
-    const { turns, checkpoints } = mapT3ThreadProjectionToTimeline(mirror.threadId, {
-      messages: [...mirror.messages.values()],
-      turnItems: orderedItems,
-      checkpoints: [...mirror.checkpoints.values()]
-    });
+    const th = this.threads.get(mirror.threadId);
+    const { turns, checkpoints, questions } = mapT3ThreadProjectionToTimeline(
+      mirror.threadId,
+      {
+        messages: [...mirror.messages.values()],
+        turnItems: orderedItems,
+        checkpoints: [...mirror.checkpoints.values()],
+        runtimeRequests: [...mirror.runtimeRequests.values()]
+      },
+      {
+        agentName: (th?.title?.trim() || mirror.threadId.slice(0, 12)).slice(0, 18),
+        worktree: th?.branch?.trim() || "main"
+      }
+    );
     for (const c of checkpoints) {
       if (c.scopeId) this.checkpointScopes.set(c.id, c.scopeId);
     }
@@ -1897,8 +1998,14 @@ export class T3CodeTransport implements StageTransport {
       type: "thread_hydrated",
       agentId: mirror.threadId,
       turns,
-      checkpoints
+      checkpoints,
+      questions
     });
+    for (const q of questions) {
+      if (q.status === "pending") {
+        this.emit({ type: "question_updated", request: q });
+      }
+    }
   }
 
   private handleThreadStreamItem(threadId: string, item: Record<string, unknown>) {
@@ -1928,8 +2035,12 @@ export class T3CodeTransport implements StageTransport {
       for (const c of proj.checkpoints ?? []) {
         if (c?.id) checkpoints.set(c.id, c);
       }
+      const runtimeRequests = new Map<string, { id?: string; kind?: string; status?: string; answers?: Record<string, string | string[]> }>();
+      for (const rr of proj.runtimeRequests ?? []) {
+        if (rr?.id) runtimeRequests.set(rr.id, rr);
+      }
 
-      this.threadMirror = { threadId, messages, turnItems, itemOrder, checkpoints };
+      this.threadMirror = { threadId, messages, turnItems, itemOrder, checkpoints, runtimeRequests };
       this.emitHydratedThreadMirror();
       return;
     }
@@ -1943,7 +2054,8 @@ export class T3CodeTransport implements StageTransport {
           messages: new Map(),
           turnItems: new Map(),
           itemOrder: [],
-          checkpoints: new Map()
+          checkpoints: new Map(),
+          runtimeRequests: new Map()
         };
       }
       if (evType === "message.updated" && ev.payload && typeof ev.payload === "object") {
@@ -1959,6 +2071,12 @@ export class T3CodeTransport implements StageTransport {
             this.threadMirror.itemOrder.push(ti.id);
           }
           this.threadMirror.turnItems.set(ti.id, ti);
+          this.emitHydratedThreadMirror();
+        }
+      } else if (evType === "runtime-request.updated" && ev.payload && typeof ev.payload === "object") {
+        const rr = ev.payload as { id?: string; kind?: string; status?: string; answers?: Record<string, string | string[]> };
+        if (rr.id) {
+          this.threadMirror.runtimeRequests.set(rr.id, rr);
           this.emitHydratedThreadMirror();
         }
       } else if (evType === "checkpoint.captured" && ev.payload && typeof ev.payload === "object") {
@@ -2076,6 +2194,8 @@ export class T3CodeTransport implements StageTransport {
       this.pendingTags.delete(requestId);
       const diffAgentId = this.pendingDiffRequests.get(requestId);
       this.pendingDiffRequests.delete(requestId);
+      const searchResolve = this.pendingSearchRequests.get(requestId);
+      this.pendingSearchRequests.delete(requestId);
       this.gitActionStreams.delete(requestId);
       const exitedTerminalAgentId = this.terminalStreams.get(requestId);
       if (exitedTerminalAgentId) {
@@ -2104,6 +2224,17 @@ export class T3CodeTransport implements StageTransport {
           this.emit({ type: "toast", message: "[ok] saved scheduled task on t3code server" });
         } else if (rpcTag === "scheduledTasks.delete") {
           this.emit({ type: "toast", message: "[ok] deleted scheduled task on t3code server" });
+        } else if (rpcTag === "projects.searchEntries" && searchResolve) {
+          const entries = Array.isArray((value as { entries?: unknown[] })?.entries)
+            ? ((value as { entries: Array<{ path?: string; kind?: string; ignored?: boolean }> }).entries)
+                .filter((e) => e && typeof e.path === "string")
+                .map((e) => ({
+                  path: String(e.path),
+                  kind: (e.kind === "directory" ? "directory" : "file") as "file" | "directory",
+                  ignored: Boolean(e.ignored)
+                }))
+            : [];
+          searchResolve(entries);
         } else if (rpcTag === "server.getConfig" && value && typeof value === "object") {
           const cfg = value as Record<string, unknown>;
           if (typeof cfg.hostname === "string" && cfg.hostname) {
@@ -2114,6 +2245,7 @@ export class T3CodeTransport implements StageTransport {
           this.emit({ type: "catalog_updated", providers, models });
         }
       } else if (exit?._tag === "Failure" && rpcTag) {
+        if (searchResolve) searchResolve([]);
         if (rpcTag === "review.getDiffPreview" && diffAgentId) {
           this.emit({
             type: "diff_loaded",
@@ -2320,6 +2452,118 @@ export class T3CodeTransport implements StageTransport {
     return true;
   }
 
+  async setInteractionMode(agentId: string, mode: InteractionMode): Promise<boolean> {
+    const reqId = this.sendRpc("orchestration.dispatchCommand", {
+      type: "thread.interaction-mode.set",
+      commandId: makeCommandId("cmd-imode"),
+      threadId: agentId,
+      interactionMode: mode
+    });
+    if (!reqId) return false;
+    this.emit({ type: "toast", message: `[ok] switched mode -> ${mode === "plan" ? "Plan Mode" : "Build Mode"}` });
+    return true;
+  }
+
+  async setRuntimeMode(agentId: string, mode: PermissionMode): Promise<boolean> {
+    const wireMode = mode === "supervised" ? "approval-required" : mode;
+    const reqId = this.sendRpc("orchestration.dispatchCommand", {
+      type: "thread.runtime-mode.set",
+      commandId: makeCommandId("cmd-rmode"),
+      threadId: agentId,
+      runtimeMode: wireMode
+    });
+    if (!reqId) return false;
+    this.emit({ type: "toast", message: `[ok] supervision -> ${wireMode}` });
+    return true;
+  }
+
+  async respondUserInput(
+    agentId: string,
+    requestId: string,
+    answers: Record<string, string | string[]>
+  ): Promise<boolean> {
+    const reqId = this.sendRpc("orchestration.dispatchCommand", {
+      type: "runtime-request.respond",
+      commandId: makeCommandId("cmd-qans"),
+      threadId: agentId,
+      requestId,
+      answers
+    });
+    if (!reqId) return false;
+    this.emit({ type: "question_resolved", requestId, status: "answered", answers });
+    this.emit({ type: "agent_bubble", agentId, bubble: "continuing...", state: "typing" });
+    this.emit({ type: "toast", message: "[ok] submitted answers to agent" });
+    return true;
+  }
+
+  async dismissUserInput(agentId: string, requestId: string): Promise<boolean> {
+    const reqId = this.sendRpc("orchestration.dispatchCommand", {
+      type: "thread.user-input.dismiss",
+      commandId: makeCommandId("cmd-qdis"),
+      threadId: agentId,
+      requestId
+    });
+    if (!reqId) return false;
+    this.emit({ type: "question_resolved", requestId, status: "dismissed" });
+    this.emit({ type: "toast", message: "[ok] dismissed agent question" });
+    return true;
+  }
+
+  async implementPlan(agentId: string, planId: string, prompt?: string): Promise<boolean> {
+    this.sendRpc("orchestration.dispatchCommand", {
+      type: "thread.interaction-mode.set",
+      commandId: makeCommandId("cmd-imode"),
+      threadId: agentId,
+      interactionMode: "default"
+    });
+    const text = prompt?.trim() || "Approved. Please implement this plan step by step.";
+    const reqId = this.sendRpc("orchestration.dispatchCommand", {
+      type: "message.dispatch",
+      commandId: makeCommandId("cmd-plan-go"),
+      threadId: agentId,
+      messageId: makeCommandId("msg"),
+      text,
+      attachments: [],
+      sourcePlanRef: { threadId: agentId, planId },
+      dispatchMode: { type: "start_immediately" }
+    });
+    if (!reqId) return false;
+    this.emit({ type: "agent_bubble", agentId, bubble: "implementing plan...", state: "typing" });
+    this.emit({ type: "toast", message: "[ok] plan approved — implementing in Build Mode" });
+    return true;
+  }
+
+  async searchProjectEntries(agentIdOrRepo: string, query: string, limit = 24): Promise<ProjectEntryHit[]> {
+    const resolved = this.resolveAgentCwd(agentIdOrRepo);
+    let cwd = resolved.cwd;
+    if (!cwd) {
+      const proj = [...this.projects.values()].find((p) => projectRepoName(p) === agentIdOrRepo);
+      cwd = proj?.workspaceRoot?.trim();
+    }
+    if (!cwd) return [];
+    return new Promise<ProjectEntryHit[]>((resolve) => {
+      const reqId = this.sendRpc("projects.searchEntries", {
+        cwd,
+        query: query.slice(0, 256),
+        limit: Math.max(1, Math.min(200, limit))
+      });
+      if (!reqId) {
+        resolve([]);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        if (this.pendingSearchRequests.has(reqId)) {
+          this.pendingSearchRequests.delete(reqId);
+          resolve([]);
+        }
+      }, 4000);
+      this.pendingSearchRequests.set(reqId, (hits) => {
+        window.clearTimeout(timer);
+        resolve(hits);
+      });
+    });
+  }
+
   requestUsageSummary(): void {
     this.sendRpc("server.getUsageSummary", {});
   }
@@ -2411,8 +2655,8 @@ export class T3CodeTransport implements StageTransport {
         model: input.model,
         ...(Object.keys(options).length > 0 ? { options } : {})
       },
-      runtimeMode: input.permissionMode,
-      interactionMode: "default",
+      runtimeMode: input.permissionMode === "supervised" ? "approval-required" : input.permissionMode,
+      interactionMode: input.interactionMode ?? "default",
       branch: input.branch?.trim() || null,
       worktreePath: null
     });

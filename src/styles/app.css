@@ -1265,3 +1265,196 @@ dialog.char-builder-dialog[open] {
     padding: 4px 8px;
   }
 }
+
+/* T3 Code Native Question, Todo, Proposed Plan & Composer Assist UI */
+.thread-split .rfs-card,
+.thread-split .rfs-card-body {
+  min-width: 0;
+}
+.t3-question-card {
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--rfs-steel-ink);
+  border-left: 3px solid var(--rfs-steel-ink);
+  background: var(--rfs-steel-wash);
+  display: grid;
+  gap: 10px;
+}
+.t3-question-card.is-resolved {
+  border-color: var(--rfs-line);
+  border-left-color: var(--rfs-ok);
+  background: var(--rfs-code-bg);
+  gap: 6px;
+}
+.t3-question-card.is-compact {
+  padding: 9px 10px;
+  gap: 8px;
+}
+.t3-q-options {
+  display: grid;
+  gap: 6px;
+}
+.t3-q-opt {
+  appearance: none;
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--rfs-line-strong);
+  background: var(--rfs-surface);
+  color: var(--rfs-text);
+  cursor: pointer;
+  transition: border-color var(--rfs-dur-fast) var(--rfs-ease), background var(--rfs-dur-fast) var(--rfs-ease);
+}
+.t3-q-opt:hover {
+  border-color: var(--rfs-steel-ink);
+  background: var(--rfs-surface-2);
+}
+.t3-q-opt.is-selected {
+  border-color: var(--rfs-beacon);
+  background: var(--rfs-beacon-wash);
+}
+.t3-q-opt:focus-visible {
+  outline: 2px solid var(--rfs-beacon);
+  outline-offset: 2px;
+}
+.t3-q-dot {
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border-radius: 50%;
+  border: 1px solid var(--rfs-line-strong);
+  background: var(--rfs-code-bg);
+  color: #FFFFFF;
+  font-size: 10px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.t3-q-dot.is-multi {
+  border-radius: 3px;
+}
+.t3-q-dot.is-selected {
+  background: var(--rfs-beacon-fill);
+  border-color: var(--rfs-beacon);
+}
+.t3-todo-card {
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--rfs-line);
+  background: var(--rfs-code-bg);
+  display: grid;
+  gap: 7px;
+}
+.t3-todo-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  line-height: 1.35;
+}
+.t3-plan-card {
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--rfs-beacon);
+  border-left: 3px solid var(--rfs-beacon);
+  background: var(--rfs-beacon-wash);
+  display: grid;
+  gap: 10px;
+}
+.t3-plan-body {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 5px;
+  border: 1px solid var(--rfs-line);
+  background: var(--rfs-code-bg);
+  color: var(--rfs-text);
+  font-family: var(--rfs-font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.t3-assist-wrap {
+  position: relative;
+}
+.t3-assist-pop {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 80;
+  background: var(--rfs-surface);
+  border: 1px solid var(--rfs-line-strong);
+  border-radius: 6px;
+  box-shadow: var(--rfs-shadow-pop);
+  padding: 4px;
+  display: grid;
+  gap: 2px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.t3-assist-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 5px;
+  border-bottom: 1px solid var(--rfs-line);
+  font-family: var(--rfs-font-mono);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  color: var(--rfs-mute);
+}
+.t3-assist-item {
+  appearance: none;
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--rfs-text);
+  border-radius: 4px;
+  padding: 6px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+}
+.t3-assist-item:hover,
+.t3-assist-item.is-active {
+  background: var(--rfs-steel-wash);
+  border-color: var(--rfs-steel-ink);
+}
+.t3-assist-hint {
+  font-family: var(--rfs-font-sans);
+  font-size: 11px;
+  color: var(--rfs-mute);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 55%;
+}
+.t3-composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+@media (max-width: 720px) {
+  .t3-assist-hint {
+    max-width: 44%;
+  }
+}

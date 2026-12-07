@@ -1,7 +1,26 @@
-import { useState } from "react";
-import type { AgentDiffSnapshot, ApprovalGate, Checkpoint, DiffFileEntry, FloorAgent, ThreadTurn, TurnAttachment } from "../transport/types";
+import { useRef, useState } from "react";
+import type {
+  AgentDiffSnapshot,
+  ApprovalGate,
+  Checkpoint,
+  DiffFileEntry,
+  FloorAgent,
+  InteractionMode,
+  LiveSkillEntry,
+  ModelOption,
+  PendingQuestionRequest,
+  PermissionMode,
+  ProjectEntryHit,
+  ThinkingLevel,
+  ThreadTurn,
+  TurnAttachment
+} from "../transport/types";
 import { formatShortAgentId } from "../transport/t3code-adapter";
+import { THINKING_LEVELS } from "../transport/mock-adapter";
 import { AttachButton, AttachmentTray, handleClipboardFiles } from "./AttachmentStrip";
+import { ComposerAssistPopover, useComposerAssist } from "./ComposerAssist";
+import { InteractiveQuestionCard, ProposedPlanCard, TodoListCard } from "./QuestionAndPlanCards";
+import { PERMISSION_MODE_OPTIONS, RfsSelect } from "./RfsSelect";
 import { UiIcon } from "./NavIcon";
 import { getRepoSuiteTheme } from "../engine/suites";
 import { readFilesAsAttachments } from "../engine/persistence";
@@ -12,13 +31,24 @@ interface ThreadProps {
   turns: ThreadTurn[];
   checkpoints: Checkpoint[];
   pendingGates: ApprovalGate[];
+  pendingQuestions?: PendingQuestionRequest[];
+  modelCatalog?: ModelOption[];
+  skills?: LiveSkillEntry[];
   isHydrating?: boolean;
   onSendTurn: (text: string, attachments?: TurnAttachment[]) => Promise<boolean> | boolean;
   onInterrupt: () => void;
   onRunInTerminal: (cmd: string) => void;
   onResolveGate: (gateId: string, decision: "approved" | "denied", always?: boolean) => void;
+  onRespondQuestion?: (requestId: string, answers: Record<string, string | string[]>) => Promise<boolean> | boolean;
+  onDismissQuestion?: (requestId: string) => Promise<boolean> | boolean;
+  onImplementPlan?: (planId: string) => Promise<boolean> | boolean;
+  onSetInteractionMode?: (mode: InteractionMode) => Promise<boolean> | boolean;
+  onSetRuntimeMode?: (mode: PermissionMode) => Promise<boolean> | boolean;
+  onUpdateModel?: (modelId: string, thinking: ThinkingLevel, modelOpt?: ModelOption) => Promise<boolean> | boolean;
+  onSearchFiles?: (query: string) => Promise<ProjectEntryHit[]>;
   onRequestRollback: (ckpt: Checkpoint) => void;
   onOpenDiffs: () => void;
+  onOpenTerminal?: () => void;
   onToast?: (msg: string) => void;
 }
 
@@ -28,23 +58,76 @@ export function ThreadTimelineView({
   turns,
   checkpoints,
   pendingGates,
+  pendingQuestions = [],
+  modelCatalog = [],
+  skills = [],
   isHydrating = false,
   onSendTurn,
   onInterrupt,
   onRunInTerminal,
   onResolveGate,
+  onRespondQuestion,
+  onDismissQuestion,
+  onImplementPlan,
+  onSetInteractionMode,
+  onSetRuntimeMode,
+  onUpdateModel,
+  onSearchFiles,
   onRequestRollback,
   onOpenDiffs,
+  onOpenTerminal,
   onToast
 }: ThreadProps) {
   const [reply, setReply] = useState("");
+  const [replyCursor, setReplyCursor] = useState(0);
   const [replyAtts, setReplyAtts] = useState<TurnAttachment[]>([]);
   const [dragOver, setDragOver] = useState(false);
+  const replyInputRef = useRef<HTMLInputElement | null>(null);
   const agentTurns = turns.filter((t) => t.agentId === agent.id);
   const agentCkpts = checkpoints.filter((c) => c.agentId === agent.id);
   const hasCheckpoints = agentCkpts.length > 0;
   const activeGate = pendingGates.find((g) => g.agentId === agent.id && g.status === "pending");
+  const agentPendingQuestions = pendingQuestions.filter((q) => q.agentId === agent.id && q.status === "pending");
+  const renderedQuestionIds = new Set(agentTurns.map((t) => t.userInputRequest?.id).filter(Boolean));
+  const standaloneQuestions = agentPendingQuestions.filter((q) => !renderedQuestionIds.has(q.id));
   const suiteTheme = getRepoSuiteTheme(agent.repo, repoIndex);
+  const activeMode: InteractionMode = agent.interactionMode ?? "default";
+  const matchedModelOpt =
+    modelCatalog.find((m) => m.id === agent.model || m.label === agent.model) ??
+    modelCatalog.find((m) => m.providerId === agent.providerId) ??
+    modelCatalog[0];
+  const supportedThinking: ThinkingLevel[] =
+    matchedModelOpt?.thinkingLevels && matchedModelOpt.thinkingLevels.length > 0
+      ? matchedModelOpt.thinkingLevels
+      : ["off", "low", "medium", "high"];
+  const currentThinking: ThinkingLevel =
+    agent.thinkingLevel && supportedThinking.includes(agent.thinkingLevel)
+      ? agent.thinkingLevel
+      : supportedThinking.includes("high")
+        ? "high"
+        : supportedThinking[0];
+
+  const assist = useComposerAssist({
+    text: reply,
+    cursorPos: replyCursor,
+    skills,
+    searchFiles: onSearchFiles,
+    onRunCommand: (action) => {
+      if (action === "plan") void onSetInteractionMode?.("plan");
+      else if (action === "build") void onSetInteractionMode?.("default");
+      else if (action === "diff") onOpenDiffs();
+      else if (action === "terminal") onOpenTerminal?.();
+      else if (action === "clear") setReply("");
+    },
+    onReplaceText: (nextText, nextCursor) => {
+      setReply(nextText);
+      setReplyCursor(nextCursor);
+      window.requestAnimationFrame(() => {
+        replyInputRef.current?.focus();
+        replyInputRef.current?.setSelectionRange(nextCursor, nextCursor);
+      });
+    }
+  });
 
   return (
     <div className="page-wrap">
@@ -66,6 +149,11 @@ export function ThreadTimelineView({
                 <span className="rfs-badge">
                   <span className="k t-ok">[wt]</span> {agent.worktree}
                 </span>
+                {activeMode === "plan" && (
+                  <span className="rfs-badge b-beacon">
+                    <span className="k">[plan]</span> planning mode
+                  </span>
+                )}
               </div>
               <div className="row">
                 <button className="rfs-btn" type="button" onClick={onOpenDiffs}>
@@ -169,9 +257,44 @@ export function ThreadTimelineView({
                       </pre>
                     </details>
                   ))}
+                  {t.todoList && <TodoListCard todo={t.todoList} />}
+
+                  {t.proposedPlan && onImplementPlan && (
+                    <ProposedPlanCard
+                      plan={t.proposedPlan}
+                      onImplement={onImplementPlan}
+                      onRequestRevision={() => {
+                        setReply("Please revise the plan: ");
+                        setReplyCursor(24);
+                        replyInputRef.current?.focus();
+                      }}
+                    />
+                  )}
+
+                  {t.userInputRequest && onRespondQuestion && (() => {
+                    const liveQ = pendingQuestions.find((q) => q.id === t.userInputRequest!.id) ?? t.userInputRequest;
+                    return (
+                      <InteractiveQuestionCard
+                        request={liveQ}
+                        onSubmit={onRespondQuestion}
+                        onDismiss={onDismissQuestion}
+                      />
+                    );
+                  })()}
                 </div>
               </article>
             ))
+          )}
+
+          {standaloneQuestions.map((q) =>
+            onRespondQuestion ? (
+              <InteractiveQuestionCard
+                key={q.id}
+                request={q}
+                onSubmit={onRespondQuestion}
+                onDismiss={onDismissQuestion}
+              />
+            ) : null
           )}
 
           {activeGate && (
@@ -200,7 +323,8 @@ export function ThreadTimelineView({
           )}
 
           <form
-            className={`rfs-card ${dragOver ? "is-drop-active" : ""}`}
+            className={`rfs-card t3-assist-wrap ${dragOver ? "is-drop-active" : ""}`}
+            style={{ overflow: "visible" }}
             onDragOver={(e) => {
               e.preventDefault();
               setDragOver(true);
@@ -221,24 +345,140 @@ export function ThreadTimelineView({
               const ok = await onSendTurn(v || `Attached ${replyAtts.length} file(s)`, replyAtts);
               if (ok) {
                 setReply("");
+                setReplyCursor(0);
                 setReplyAtts([]);
               }
             }}
           >
+            <ComposerAssistPopover
+              isOpen={assist.isOpen}
+              triggerKind={assist.triggerKind}
+              items={assist.items}
+              activeIdx={assist.activeIdx}
+              onHover={assist.setActiveIdx}
+              onSelect={assist.selectItem}
+            />
             <div className="rfs-card-body" style={{ display: "grid", gap: 8 }}>
+              <div className="t3-composer-toolbar">
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  {onSetInteractionMode && (
+                    <div className="rfs-seg" role="group" aria-label="Interaction mode">
+                      <button
+                        type="button"
+                        className="rfs-seg-btn"
+                        aria-pressed={activeMode === "default"}
+                        onClick={() => void onSetInteractionMode("default")}
+                      >
+                        Build
+                      </button>
+                      <button
+                        type="button"
+                        className="rfs-seg-btn"
+                        aria-pressed={activeMode === "plan"}
+                        onClick={() => void onSetInteractionMode("plan")}
+                      >
+                        Plan
+                      </button>
+                    </div>
+                  )}
+                  {onUpdateModel && modelCatalog.length > 0 && (
+                    <RfsSelect
+                      compact
+                      ariaLabel="Thread model"
+                      value={matchedModelOpt?.id ?? modelCatalog[0].id}
+                      options={modelCatalog.map((m) => ({
+                        value: m.id,
+                        label: m.label,
+                        hint: `${m.providerId} · ${m.id}`
+                      }))}
+                      onChange={(nextId) => {
+                        const chosen = modelCatalog.find((m) => m.id === nextId);
+                        const nextThink =
+                          chosen?.thinkingLevels?.includes(currentThinking)
+                            ? currentThinking
+                            : chosen?.thinkingLevels?.[chosen.thinkingLevels.length - 1] ?? currentThinking;
+                        void onUpdateModel(nextId, nextThink, chosen);
+                      }}
+                    />
+                  )}
+                  {onUpdateModel && (
+                    <RfsSelect
+                      compact
+                      ariaLabel="Thinking effort"
+                      value={currentThinking}
+                      options={THINKING_LEVELS.filter((lvl) => supportedThinking.includes(lvl.value)).map((lvl) => ({
+                        value: lvl.value,
+                        label: `Think: ${lvl.label}`,
+                        hint: lvl.hint
+                      }))}
+                      onChange={(nextThink) =>
+                        void onUpdateModel(matchedModelOpt?.id ?? agent.model, nextThink, matchedModelOpt)
+                      }
+                    />
+                  )}
+                  {onSetRuntimeMode && (
+                    <RfsSelect
+                      compact
+                      ariaLabel="Thread supervision mode"
+                      value={agent.permissionMode}
+                      options={PERMISSION_MODE_OPTIONS}
+                      onChange={(m) => void onSetRuntimeMode(m)}
+                    />
+                  )}
+                </div>
+                <div className="row" style={{ gap: 4 }}>
+                  <button
+                    type="button"
+                    className="rfs-btn rfs-btn-outline"
+                    style={{ padding: "2px 7px", fontSize: 11, fontFamily: "var(--rfs-font-mono)" }}
+                    title="Insert /skill or slash command"
+                    onClick={() => {
+                      const next = reply && !reply.endsWith(" ") ? `${reply} /` : `${reply}/`;
+                      setReply(next);
+                      setReplyCursor(next.length);
+                      replyInputRef.current?.focus();
+                    }}
+                  >
+                    /skill
+                  </button>
+                  <button
+                    type="button"
+                    className="rfs-btn rfs-btn-outline"
+                    style={{ padding: "2px 7px", fontSize: 11, fontFamily: "var(--rfs-font-mono)" }}
+                    title="Mention @file in workspace"
+                    onClick={() => {
+                      const next = reply && !reply.endsWith(" ") ? `${reply} @` : `${reply}@`;
+                      setReply(next);
+                      setReplyCursor(next.length);
+                      replyInputRef.current?.focus();
+                    }}
+                  >
+                    @file
+                  </button>
+                </div>
+              </div>
               <AttachmentTray attachments={replyAtts} onRemove={(id) => setReplyAtts((prev) => prev.filter((a) => a.id !== id))} />
               <div className="row">
                 <input
+                  ref={replyInputRef}
                   className="rfs-input"
-                  style={{ flex: 1 }}
+                  style={{ flex: 1, minWidth: 0 }}
                   value={reply}
-                  onChange={(e) => setReply(e.target.value)}
+                  onChange={(e) => {
+                    setReply(e.target.value);
+                    setReplyCursor(e.target.selectionStart ?? e.target.value.length);
+                  }}
+                  onClick={(e) => setReplyCursor(e.currentTarget.selectionStart ?? reply.length)}
+                  onKeyUp={(e) => setReplyCursor(e.currentTarget.selectionStart ?? reply.length)}
+                  onKeyDown={(e) => {
+                    assist.handleKeyDown(e);
+                  }}
                   onPaste={(e) => void handleClipboardFiles(e, replyAtts.length, (items) => setReplyAtts((prev) => [...prev, ...items]), onToast)}
-                  placeholder={`Reply to ${agent.name} (Ctrl+V to paste screenshot, or drop files)...`}
+                  placeholder={`Reply to ${agent.name} — type / for skills, @ for files...`}
                 />
                 <AttachButton currentCount={replyAtts.length} onAdd={(items) => setReplyAtts((prev) => [...prev, ...items])} onToast={onToast} />
                 <button className="rfs-btn rfs-btn-horizon" type="submit">
-                  <span>Send Turn</span>
+                  <span>{activeMode === "plan" ? "Draft Plan" : "Send Turn"}</span>
                   <UiIcon name="arrow-right" size={12} />
                 </button>
               </div>

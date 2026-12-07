@@ -1,5 +1,6 @@
 export type ConnectionStatus = "demo" | "connecting" | "connected" | "disconnected";
 export type PermissionMode = "supervised" | "approval-required" | "full-access";
+export type InteractionMode = "default" | "plan";
 export type ThinkingLevel = "off" | "low" | "medium" | "high" | "xhigh" | "max";
 export type AgentState = "typing" | "walking" | "idle" | "alert" | "sleeping";
 export type FacingDir = "down" | "up" | "left" | "right";
@@ -47,6 +48,8 @@ export interface FloorAgent {
   cwd?: string;
   hasIsolatedWorktree?: boolean;
   permissionMode: PermissionMode;
+  interactionMode?: InteractionMode;
+  hasActionableProposedPlan?: boolean;
   ctxPct: number;
   uptime: string;
   shipped: string;
@@ -87,6 +90,61 @@ export interface TurnAttachment {
   dataUrl?: string;
 }
 
+export interface UserInputOption {
+  label: string;
+  description?: string;
+  value?: string;
+  preview?: string;
+}
+
+export interface UserInputQuestion {
+  id: string;
+  header: string;
+  question: string;
+  options: UserInputOption[];
+  multiSelect?: boolean;
+  minSelections?: number;
+  allowCustomAnswer?: boolean;
+  initialAnswer?: string;
+  required?: boolean;
+}
+
+export interface PendingQuestionRequest {
+  id: string;
+  agentId: string;
+  agentName: string;
+  worktree: string;
+  questions: UserInputQuestion[];
+  status: "pending" | "answered" | "dismissed";
+  answers?: Record<string, string | string[]>;
+  age: string;
+}
+
+export interface ProposedPlanItem {
+  planId: string;
+  markdown: string;
+  streaming?: boolean;
+  status?: "draft" | "active" | "completed" | "superseded" | string;
+}
+
+export interface TodoStepItem {
+  id: string;
+  text: string;
+  status: "pending" | "running" | "completed";
+}
+
+export interface TodoListItem {
+  planId?: string;
+  explanation?: string;
+  steps: TodoStepItem[];
+}
+
+export interface ProjectEntryHit {
+  path: string;
+  kind: "file" | "directory";
+  ignored?: boolean;
+}
+
 export interface ThreadTurn {
   id: string;
   agentId: string;
@@ -96,6 +154,9 @@ export interface ThreadTurn {
   streaming?: boolean;
   attachments?: TurnAttachment[];
   thinking?: string;
+  proposedPlan?: ProposedPlanItem;
+  todoList?: TodoListItem;
+  userInputRequest?: PendingQuestionRequest;
   tools?: Array<{
     kind: "read" | "edit" | "bash";
     label: string;
@@ -276,6 +337,7 @@ export interface CreateThreadInput {
   thinkingLevel: ThinkingLevel;
   effortKey?: string;
   permissionMode: PermissionMode;
+  interactionMode?: InteractionMode;
   branch?: string;
 }
 
@@ -304,6 +366,12 @@ export interface StageTransport {
     thinkingLevel: ThinkingLevel,
     opts?: { providerId?: string; instanceId?: string; effortKey?: string }
   ): Promise<boolean>;
+  setInteractionMode?(agentId: string, mode: InteractionMode): Promise<boolean>;
+  setRuntimeMode?(agentId: string, mode: PermissionMode): Promise<boolean>;
+  respondUserInput?(agentId: string, requestId: string, answers: Record<string, string | string[]>): Promise<boolean>;
+  dismissUserInput?(agentId: string, requestId: string): Promise<boolean>;
+  implementPlan?(agentId: string, planId: string, prompt?: string): Promise<boolean>;
+  searchProjectEntries?(agentIdOrRepo: string, query: string, limit?: number): Promise<ProjectEntryHit[]>;
   requestUsageSummary?(): void;
   requestToolsList?(): void;
   createScheduledTask?(input: CreateScheduledTaskInput): Promise<boolean>;
@@ -328,8 +396,10 @@ export type TransportEvent =
   | { type: "pty_chunk"; agentId: string; chunk: string }
   | { type: "gate_added"; gate: ApprovalGate }
   | { type: "gate_resolved"; gateId: string; status: "approved" | "denied" }
+  | { type: "question_updated"; request: PendingQuestionRequest }
+  | { type: "question_resolved"; requestId: string; status: "answered" | "dismissed"; answers?: Record<string, string | string[]> }
   | { type: "turn_added"; turn: ThreadTurn }
   | { type: "turn_upserted"; turn: ThreadTurn }
-  | { type: "thread_hydrated"; agentId: string; turns: ThreadTurn[]; checkpoints: Checkpoint[] }
+  | { type: "thread_hydrated"; agentId: string; turns: ThreadTurn[]; checkpoints: Checkpoint[]; questions?: PendingQuestionRequest[] }
   | { type: "diff_loaded"; diff: AgentDiffSnapshot }
   | { type: "toast"; message: string };

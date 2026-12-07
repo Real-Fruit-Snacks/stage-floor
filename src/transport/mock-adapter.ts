@@ -4,10 +4,14 @@ import type {
   Checkpoint,
   FloorAgent,
   ApprovalGate,
+  InteractionMode,
   KanbanTask,
+  LiveSkillEntry,
   McpServerItem,
   ModelOption,
+  PendingQuestionRequest,
   PermissionMode,
+  ProjectEntryHit,
   ProviderQuota,
   RoleTier,
   StageTransport,
@@ -419,6 +423,74 @@ export const INITIAL_GATES: ApprovalGate[] = [
   }
 ];
 
+export const SANDBOX_SKILLS: LiveSkillEntry[] = [
+  { name: "security-audit", description: "Audit auth flows, CSP, CORS, and worktree boundaries before merge", providers: ["claude", "codex", "gemini"], enabled: true },
+  { name: "rfs-brand", description: "Apply and audit Real-Fruit-Snacks Cyclorama Dawn tokens & WCAG AA contrast", providers: ["claude", "gemini"], enabled: true },
+  { name: "rfs-pages-qa", description: "Desktop 1440px, Tablet 768px & Mobile 390px visual QA in Dark & Light modes", providers: ["claude", "gemini"], enabled: true },
+  { name: "modern-web-guidance", description: "Check modern HTML/CSS/DOM APIs, dialogs, accessibility & Core Web Vitals", providers: ["claude", "codex", "gemini"], enabled: true },
+  { name: "rfs-release", description: "Tag, verify SHA256SUMS, and publish a signed GitHub release", providers: ["claude", "codex"], enabled: true }
+];
+
+export const SANDBOX_PROJECT_FILES: Record<string, ProjectEntryHit[]> = {
+  "stage-floor": [
+    { path: "src/App.tsx", kind: "file" },
+    { path: "src/transport/t3code-adapter.ts", kind: "file" },
+    { path: "src/transport/types.ts", kind: "file" },
+    { path: "src/components/ThreadAndDiffViews.tsx", kind: "file" },
+    { path: "src/components/StudioFloorCanvas.tsx", kind: "file" },
+    { path: "src/components/Modals.tsx", kind: "file" },
+    { path: "src/engine/worlds.ts", kind: "file" },
+    { path: "src/engine/sprites-tall.ts", kind: "file" },
+    { path: "src/styles/rfs.css", kind: "file" },
+    { path: "src/styles/app.css", kind: "file" },
+    { path: "server/hive-mcp/http-api.mjs", kind: "file" },
+    { path: "server/hive-mcp/db.mjs", kind: "file" },
+    { path: "src-tauri/src/lib.rs", kind: "file" },
+    { path: "tests/stage-floor.test.ts", kind: "file" }
+  ],
+  "t3-mcp-hive": [
+    { path: "server/hive-mcp/index.mjs", kind: "file" },
+    { path: "server/hive-mcp/db.mjs", kind: "file" },
+    { path: "server/hive-mcp/http-api.mjs", kind: "file" },
+    { path: "server/hive-mcp/mcp-protocol.mjs", kind: "file" }
+  ]
+};
+
+export const INITIAL_QUESTIONS: PendingQuestionRequest[] = [
+  {
+    id: "q-pkce-1",
+    agentId: "CLAUDE-A",
+    agentName: "Architect",
+    worktree: "wt/auth-pkce",
+    status: "pending",
+    age: "1m ago",
+    questions: [
+      {
+        id: "replay_policy",
+        header: "Refresh Token Replay Policy",
+        question: "When a revoked refresh token is replayed after rotation, how should wt/auth-pkce respond?",
+        multiSelect: false,
+        allowCustomAnswer: true,
+        required: true,
+        options: [
+          {
+            label: "Revoke entire token family (Recommended)",
+            description: "Invalidate the whole session chain immediately per OAuth 2.1 BCP and log a security audit event."
+          },
+          {
+            label: "Reject single token only",
+            description: "Return 401 invalid_grant for the replayed token while keeping newer rotated siblings alive."
+          },
+          {
+            label: "Grace window (5s) + alert",
+            description: "Allow a 5-second concurrent tab retry grace window before revoking the family."
+          }
+        ]
+      }
+    ]
+  }
+];
+
 export const INITIAL_TURNS: ThreadTurn[] = [
   {
     id: "turn-orch-1",
@@ -477,7 +549,24 @@ export const INITIAL_TURNS: ThreadTurn[] = [
         body: "running 2 tests\ntest auth::pkce::rejects_short_verifier ... ok\ntest auth::pkce::verifies_s256_rfc_vector ... ok\ntest result: ok. 2 passed; 0 failed in 0.14s",
         runnable: "cargo test auth::pkce"
       }
-    ]
+    ],
+    todoList: {
+      planId: "plan-pkce-1",
+      explanation: "PKCE & Refresh Replay Hardening Checklist",
+      steps: [
+        { id: "st-1", text: "Enforce 43..=128 byte RFC 7636 verifier length & unreserved charset", status: "completed" },
+        { id: "st-2", text: "Add S256 RFC test vectors in src/auth/pkce.rs", status: "completed" },
+        { id: "st-3", text: "Implement refresh-token family replay revocation", status: "running" },
+        { id: "st-4", text: "Run full integration replay suite", status: "pending" }
+      ]
+    },
+    proposedPlan: {
+      planId: "plan-pkce-1",
+      status: "draft",
+      markdown:
+        "### Refresh Token Replay Hardening Plan\n1. Track `family_id` and `parent_jti` on every issued refresh token in SQLite WAL.\n2. On rotation, mark the consumed token `used_at` and emit a new sibling under the same `family_id`.\n3. If any already-consumed token is presented again, revoke the entire `family_id` atomically and emit a `token_replay_detected` audit row.\n4. Add concurrent-retry and post-revocation replay integration tests."
+    },
+    userInputRequest: INITIAL_QUESTIONS[0]
   }
 ];
 
@@ -593,5 +682,87 @@ export class MockTransport implements StageTransport {
   async updateThreadModel(agentId: string, model: string, thinkingLevel: ThinkingLevel): Promise<boolean> {
     this.emit({ type: "toast", message: `[ok] ${agentId} -> ${model} [think: ${thinkingLevel}]` });
     return true;
+  }
+
+  async setInteractionMode(agentId: string, mode: InteractionMode): Promise<boolean> {
+    this.emit({
+      type: "agent_bubble",
+      agentId,
+      bubble: mode === "plan" ? "[plan] planning mode" : "ready to build"
+    });
+    this.emit({
+      type: "toast",
+      message: `[ok] ${agentId} switched to ${mode === "plan" ? "Plan Mode" : "Build Mode"}`
+    });
+    return true;
+  }
+
+  async setRuntimeMode(agentId: string, mode: PermissionMode): Promise<boolean> {
+    this.emit({ type: "toast", message: `[ok] ${agentId} supervision -> ${mode}` });
+    return true;
+  }
+
+  async respondUserInput(
+    agentId: string,
+    requestId: string,
+    answers: Record<string, string | string[]>
+  ): Promise<boolean> {
+    const now = new Date().toTimeString().slice(0, 8);
+    const summary = Object.entries(answers)
+      .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`)
+      .join(" · ");
+    this.emit({ type: "question_resolved", requestId, status: "answered", answers });
+    this.emit({
+      type: "turn_added",
+      turn: {
+        id: `turn-ans-${Date.now()}`,
+        agentId,
+        role: "agent",
+        timestamp: now,
+        text: `Received your decision (${summary}). Continuing implementation in isolated worktree.`
+      }
+    });
+    this.emit({ type: "agent_bubble", agentId, bubble: "applying choice...", state: "typing" });
+    this.emit({ type: "toast", message: "[ok] submitted answers to agent" });
+    return true;
+  }
+
+  async dismissUserInput(_agentId: string, requestId: string): Promise<boolean> {
+    this.emit({ type: "question_resolved", requestId, status: "dismissed" });
+    this.emit({ type: "toast", message: "[ok] dismissed question" });
+    return true;
+  }
+
+  async implementPlan(agentId: string, planId: string, prompt?: string): Promise<boolean> {
+    const now = new Date().toTimeString().slice(0, 8);
+    const text = prompt?.trim() || "Approved. Please implement this plan step by step.";
+    this.emit({
+      type: "turn_added",
+      turn: { id: `turn-plan-op-${Date.now()}`, agentId, role: "operator", timestamp: now, text }
+    });
+    this.emit({
+      type: "turn_added",
+      turn: {
+        id: `turn-plan-ag-${Date.now() + 1}`,
+        agentId,
+        role: "agent",
+        timestamp: now,
+        text: `Plan \`${planId}\` approved — switched to Build Mode and executing steps in worktree.`
+      }
+    });
+    this.emit({ type: "agent_bubble", agentId, bubble: "implementing plan...", state: "typing" });
+    this.emit({ type: "toast", message: "[ok] plan approved — implementing in Build Mode" });
+    return true;
+  }
+
+  async searchProjectEntries(agentIdOrRepo: string, query: string, limit = 24): Promise<ProjectEntryHit[]> {
+    const q = query.trim().toLowerCase();
+    const byAgent = INITIAL_AGENTS.find((a) => a.id === agentIdOrRepo)?.repo;
+    const repoKey = byAgent ?? agentIdOrRepo;
+    const pool = SANDBOX_PROJECT_FILES[repoKey] ?? [
+      ...SANDBOX_PROJECT_FILES["stage-floor"],
+      ...SANDBOX_PROJECT_FILES["t3-mcp-hive"]
+    ];
+    return pool.filter((e) => !q || e.path.toLowerCase().includes(q)).slice(0, limit);
   }
 }

@@ -7,16 +7,19 @@ import type {
   ConnectionStatus,
   FloorAgent,
   ApprovalGate,
+  InteractionMode,
   KanbanTask,
   LiveToolInventory,
   McpServerItem,
   ModelOption,
+  PendingQuestionRequest,
   PermissionMode,
   ProviderQuota,
   RoleTier,
   ServerProfile,
   StageTransport,
   StudioSettings,
+  ThinkingLevel,
   ThreadTurn,
   TurnAttachment,
   WorldId
@@ -30,10 +33,12 @@ import {
   INITIAL_GATES,
   INITIAL_MCPS,
   INITIAL_PROVIDERS,
+  INITIAL_QUESTIONS,
   INITIAL_TASKS,
   INITIAL_TIERS,
   INITIAL_TURNS,
-  MockTransport
+  MockTransport,
+  SANDBOX_SKILLS
 } from "./transport/mock-adapter";
 import {
   formatShortAgentId,
@@ -93,6 +98,8 @@ import { AgentPortrait } from "./components/AgentPortrait";
 import { RfsContextMenu, type ContextMenuState } from "./components/RfsContextMenu";
 import { PERMISSION_MODE_OPTIONS, RfsSelect } from "./components/RfsSelect";
 import { AttachButton, AttachmentTray, handleClipboardFiles } from "./components/AttachmentStrip";
+import { ComposerAssistPopover, useComposerAssist } from "./components/ComposerAssist";
+import { InteractiveQuestionCard } from "./components/QuestionAndPlanCards";
 import { NavIcon, UiIcon } from "./components/NavIcon";
 import { SettingsView } from "./components/SettingsView";
 import { TerminalDeck } from "./components/TerminalDeck";
@@ -164,6 +171,7 @@ export default function App() {
   const [searchRoster, setSearchRoster] = useState("");
   const [collapsedFloors, setCollapsedFloors] = useState<Record<string, boolean>>({});
   const [gates, setGates] = useState<ApprovalGate[]>(INITIAL_GATES);
+  const [questions, setQuestions] = useState<PendingQuestionRequest[]>(INITIAL_QUESTIONS);
   const [turns, setTurns] = useState<ThreadTurn[]>(INITIAL_TURNS);
   const [checkpoints, setCheckpoints] = useState<Checkpoint[]>(INITIAL_CHECKPOINTS);
   const [hydratingThreadId, setHydratingThreadId] = useState<string | null>(null);
@@ -187,6 +195,8 @@ export default function App() {
   const [desktopBackends, setDesktopBackends] = useState<DesktopBackendStatus | null>(null);
 
   const [composerText, setComposerText] = useState("");
+  const [composerCursor, setComposerCursor] = useState(0);
+  const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [composerAtts, setComposerAtts] = useState<TurnAttachment[]>([]);
   const [composerDrag, setComposerDrag] = useState(false);
   const [composerFocused, setComposerFocused] = useState(false);
@@ -275,6 +285,7 @@ export default function App() {
         setAgents(merged);
         setGates(ev.gates);
         const liveIds = new Set(ev.agents.map((a) => a.id));
+        setQuestions((prev) => prev.filter((q) => liveIds.has(q.agentId)));
         setTurns((prev) => prev.filter((t) => t.agentId === "ORCH-01" || liveIds.has(t.agentId)));
         setCheckpoints((prev) => prev.filter((c) => liveIds.has(c.agentId)));
         // Strip untouched Sandbox demo Kanban cards & facts so fresh live workspaces stay clean
@@ -413,6 +424,9 @@ export default function App() {
       } else if (ev.type === "thread_hydrated") {
         setTurns((prev) => [...prev.filter((t) => t.agentId !== ev.agentId), ...ev.turns]);
         setCheckpoints((prev) => [...prev.filter((c) => c.agentId !== ev.agentId), ...ev.checkpoints]);
+        if (ev.questions) {
+          setQuestions((prev) => [...prev.filter((q) => q.agentId !== ev.agentId), ...ev.questions!]);
+        }
         setHydratingThreadId((cur) => (cur === ev.agentId ? null : cur));
       } else if (ev.type === "diff_loaded") {
         setDiffsByAgent((prev) => ({ ...prev, [ev.diff.agentId]: ev.diff }));
@@ -430,6 +444,37 @@ export default function App() {
         }
       } else if (ev.type === "gate_resolved") {
         setGates((prev) => prev.map((g) => (g.id === ev.gateId ? { ...g, status: ev.status } : g)));
+      } else if (ev.type === "question_updated") {
+        setQuestions((prev) =>
+          prev.some((q) => q.id === ev.request.id)
+            ? prev.map((q) => (q.id === ev.request.id ? ev.request : q))
+            : [ev.request, ...prev]
+        );
+        if (ev.request.status === "pending") {
+          setAgents((prev) =>
+            prev.map((a) => (a.id === ev.request.agentId ? { ...a, state: "alert", bubble: "? question (!)" } : a))
+          );
+        }
+      } else if (ev.type === "question_resolved") {
+        setQuestions((prev) =>
+          prev.map((q) =>
+            q.id === ev.requestId ? { ...q, status: ev.status, ...(ev.answers ? { answers: ev.answers } : {}) } : q
+          )
+        );
+        setTurns((prev) =>
+          prev.map((t) =>
+            t.userInputRequest?.id === ev.requestId
+              ? {
+                  ...t,
+                  userInputRequest: {
+                    ...t.userInputRequest,
+                    status: ev.status,
+                    ...(ev.answers ? { answers: ev.answers } : {})
+                  }
+                }
+              : t
+          )
+        );
       } else if (ev.type === "toast") {
         showToast(ev.message);
       }
@@ -509,6 +554,7 @@ export default function App() {
     mock.connect("demo://local").catch(() => {});
     setAgents(INITIAL_AGENTS);
     setGates(INITIAL_GATES);
+    setQuestions(INITIAL_QUESTIONS);
     setTurns(INITIAL_TURNS);
     setCheckpoints(INITIAL_CHECKPOINTS);
     setHydratingThreadId(null);
@@ -649,7 +695,140 @@ export default function App() {
     setLoadingDiffAgentId(liveDiffTarget);
     transportRef.current.requestDiffPreview?.(liveDiffTarget);
   }, [liveDiffTarget]);
-  const pendingCount = useMemo(() => gates.filter((g) => g.status === "pending").length, [gates]);
+  const pendingCount = useMemo(
+    () =>
+      gates.filter((g) => g.status === "pending").length +
+      questions.filter((q) => q.status === "pending").length,
+    [gates, questions]
+  );
+
+  const activeSkills = useMemo(
+    () => (connStatus === "connected" ? (liveTools?.skills ?? []) : (liveTools?.skills?.length ? liveTools.skills : SANDBOX_SKILLS)),
+    [connStatus, liveTools]
+  );
+
+  const handleRespondQuestion = async (
+    requestId: string,
+    answers: Record<string, string | string[]>
+  ): Promise<boolean> => {
+    const req = questions.find((q) => q.id === requestId);
+    const targetAgentId = req?.agentId ?? selectedAgent.id;
+    const ok = await transportRef.current.respondUserInput?.(targetAgentId, requestId, answers);
+    if (!ok) return false;
+    setAgents((prev) =>
+      prev.map((a) => (a.id === targetAgentId ? { ...a, state: "typing", bubble: "continuing..." } : a))
+    );
+    floorRef.current?.spawnFx(targetAgentId, "ok");
+    pushTicker(`${req?.agentName ?? targetAgentId} question answered`);
+    return true;
+  };
+
+  const handleDismissQuestion = async (requestId: string): Promise<boolean> => {
+    const req = questions.find((q) => q.id === requestId);
+    const targetAgentId = req?.agentId ?? selectedAgent.id;
+    return Boolean(await transportRef.current.dismissUserInput?.(targetAgentId, requestId));
+  };
+
+  const handleSetInteractionMode = async (agentId: string, mode: InteractionMode): Promise<boolean> => {
+    setAgents((prev) => prev.map((a) => (a.id === agentId ? { ...a, interactionMode: mode } : a)));
+    if (agentId !== "ORCH-01" && agentId !== "FRONT-01") {
+      await transportRef.current.setInteractionMode?.(agentId, mode);
+    } else {
+      showToast(`[ok] switched mode -> ${mode === "plan" ? "Plan Mode" : "Build Mode"}`);
+    }
+    return true;
+  };
+
+  const handleSetRuntimeMode = async (agentId: string, mode: PermissionMode): Promise<boolean> => {
+    setAgents((prev) => prev.map((a) => (a.id === agentId ? { ...a, permissionMode: mode } : a)));
+    if (agentId !== "ORCH-01" && agentId !== "FRONT-01") {
+      await transportRef.current.setRuntimeMode?.(agentId, mode);
+    }
+    return true;
+  };
+
+  const handleUpdateThreadModel = async (
+    agentId: string,
+    modelId: string,
+    thinkingLevel: ThinkingLevel,
+    modelOpt?: ModelOption
+  ): Promise<boolean> => {
+    const provId = modelOpt?.providerId ?? agents.find((a) => a.id === agentId)?.providerId ?? "claude";
+    const pLow = provId.toLowerCase();
+    const cliForProv = pLow.includes("codex")
+      ? "codex-cli"
+      : pLow.includes("gemini") || pLow.includes("antigravity")
+        ? "antigravity"
+        : pLow.includes("ollama") || pLow.includes("opencode")
+          ? "opencode"
+          : pLow.includes("claude")
+            ? "claude-code"
+            : provId;
+    setAgents((prev) =>
+      prev.map((a) =>
+        a.id === agentId
+          ? {
+              ...a,
+              providerId: provId,
+              providerInstanceId: modelOpt?.instanceId ?? a.providerInstanceId,
+              cli: cliForProv,
+              model: modelOpt?.label ?? modelId,
+              thinkingLevel
+            }
+          : a
+      )
+    );
+    if (agentId !== "ORCH-01" && agentId !== "FRONT-01") {
+      return Boolean(
+        await transportRef.current.updateThreadModel?.(agentId, modelId, thinkingLevel, {
+          providerId: provId,
+          instanceId: modelOpt?.instanceId,
+          effortKey: modelOpt?.effortKey
+        })
+      );
+    }
+    return true;
+  };
+
+  const handleImplementPlan = async (agentId: string, planId: string): Promise<boolean> => {
+    setAgents((prev) =>
+      prev.map((a) =>
+        a.id === agentId ? { ...a, interactionMode: "default", hasActionableProposedPlan: false, state: "typing" } : a
+      )
+    );
+    const ok = await transportRef.current.implementPlan?.(agentId, planId);
+    if (ok) {
+      floorRef.current?.spawnFx(agentId, "gear");
+      pushTicker(`${selectedAgent.name} implementing plan ${planId}`);
+    }
+    return Boolean(ok);
+  };
+
+  const handleSearchProjectEntries = async (agentIdOrRepo: string, query: string) => {
+    return (await transportRef.current.searchProjectEntries?.(agentIdOrRepo, query, 24)) ?? [];
+  };
+
+  const floorAssist = useComposerAssist({
+    text: composerText,
+    cursorPos: composerCursor,
+    skills: activeSkills,
+    searchFiles: (q) => handleSearchProjectEntries(selectedAgent.id === "ORCH-01" ? selectedAgent.repo : selectedAgent.id, q),
+    onRunCommand: (action) => {
+      if (action === "plan") void handleSetInteractionMode(selectedAgent.id, "plan");
+      else if (action === "build") void handleSetInteractionMode(selectedAgent.id, "default");
+      else if (action === "diff") setPage("diffs");
+      else if (action === "terminal") setPage("pty");
+      else if (action === "clear") setComposerText("");
+    },
+    onReplaceText: (nextText, nextCursor) => {
+      setComposerText(nextText);
+      setComposerCursor(nextCursor);
+      window.requestAnimationFrame(() => {
+        composerInputRef.current?.focus();
+        composerInputRef.current?.setSelectionRange(nextCursor, nextCursor);
+      });
+    }
+  });
 
   const handleResolveGate = async (gateId: string, decision: "approved" | "denied", always = false): Promise<boolean> => {
     const gate = gates.find((g) => g.id === gateId);
@@ -1622,7 +1801,7 @@ export default function App() {
                     );
                     return (
                       <form
-                        className={`composer-card ${composerExpanded ? "" : "is-compact"} ${composerDrag ? "is-drop-active" : ""}`}
+                        className={`composer-card t3-assist-wrap ${composerExpanded ? "" : "is-compact"} ${composerDrag ? "is-drop-active" : ""}`}
                         onFocus={() => setComposerFocused(true)}
                         onBlur={(e) => {
                           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
@@ -1653,9 +1832,18 @@ export default function App() {
                           });
                           if (!ok) return;
                           setComposerText("");
+                          setComposerCursor(0);
                           setComposerAtts([]);
                         }}
                       >
+                        <ComposerAssistPopover
+                          isOpen={floorAssist.isOpen}
+                          triggerKind={floorAssist.triggerKind}
+                          items={floorAssist.items}
+                          activeIdx={floorAssist.activeIdx}
+                          onHover={floorAssist.setActiveIdx}
+                          onSelect={floorAssist.selectItem}
+                        />
                         {composerExpanded && (
                           <div className="row" style={{ fontSize: 12 }}>
                             <span className="mute">Target</span>
@@ -1666,6 +1854,24 @@ export default function App() {
                                 : `${selectedAgent.name} (default)`}
                             </strong>
                             <span className="rfs-badge b-steel"><span className="k">[{selectedAgent.cli}]</span> {selectedAgent.model}</span>
+                            <div className="rfs-seg" role="group" aria-label="Floor interaction mode">
+                              <button
+                                type="button"
+                                className="rfs-seg-btn"
+                                aria-pressed={(selectedAgent.interactionMode ?? "default") === "default"}
+                                onClick={() => void handleSetInteractionMode(selectedAgent.id, "default")}
+                              >
+                                Build
+                              </button>
+                              <button
+                                type="button"
+                                className="rfs-seg-btn"
+                                aria-pressed={selectedAgent.interactionMode === "plan"}
+                                onClick={() => void handleSetInteractionMode(selectedAgent.id, "plan")}
+                              >
+                                Plan
+                              </button>
+                            </div>
                             <RfsSelect
                               compact
                               value={composerPerm}
@@ -1673,9 +1879,7 @@ export default function App() {
                               options={PERMISSION_MODE_OPTIONS}
                               onChange={(mode) => {
                                 setComposerPerm(mode);
-                                setAgents((prev) =>
-                                  prev.map((a) => (a.id === selectedAgent.id ? { ...a, permissionMode: mode } : a))
-                                );
+                                void handleSetRuntimeMode(selectedAgent.id, mode);
                               }}
                             />
                             <button
@@ -1714,11 +1918,17 @@ export default function App() {
                             </span>
                           )}
                           <textarea
+                            ref={composerInputRef}
                             className="composer-input"
                             style={{ flex: 1, minHeight: 36 }}
                             rows={1}
                             value={composerText}
-                            onChange={(e) => setComposerText(e.target.value)}
+                            onChange={(e) => {
+                              setComposerText(e.target.value);
+                              setComposerCursor(e.target.selectionStart ?? e.target.value.length);
+                            }}
+                            onClick={(e) => setComposerCursor(e.currentTarget.selectionStart ?? composerText.length)}
+                            onKeyUp={(e) => setComposerCursor(e.currentTarget.selectionStart ?? composerText.length)}
                             onPaste={(e) =>
                               void handleClipboardFiles(
                                 e,
@@ -1728,6 +1938,7 @@ export default function App() {
                               )
                             }
                             onKeyDown={(e) => {
+                              if (floorAssist.handleKeyDown(e)) return;
                               if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
                                 e.preventDefault();
                                 e.currentTarget.form?.requestSubmit();
@@ -1735,10 +1946,10 @@ export default function App() {
                             }}
                             placeholder={
                               !selectedId
-                                ? "Message Director or click a bay..."
+                                ? "Message Director (/skills, @files) or click a bay..."
                                 : selectedAgent.id === "ORCH-01"
-                                  ? 'Ask Director — "triage kanban", "add task: ..."...'
-                                  : `Message ${selectedAgent.name} (${selectedAgent.worktree})...`
+                                  ? 'Ask Director — /skills, @files, "triage kanban"...'
+                                  : `Message ${selectedAgent.name} (${selectedAgent.worktree}) — /skills, @files...`
                             }
                           />
                           <button className="rfs-btn rfs-btn-horizon" type="submit" style={{ flexShrink: 0 }}>
@@ -1759,6 +1970,9 @@ export default function App() {
                   turns={turns}
                   checkpoints={checkpoints}
                   pendingGates={gates}
+                  pendingQuestions={questions}
+                  modelCatalog={modelCatalog}
+                  skills={activeSkills}
                   isHydrating={hydratingThreadId === selectedAgent.id}
                   onSendTurn={(text, attachments) => sendAgentTurn(selectedAgent.id, text, { stayOnPage: true, attachments })}
                   onToast={showToast}
@@ -1769,6 +1983,13 @@ export default function App() {
                     });
                   }}
                   onResolveGate={(id, d, always) => void handleResolveGate(id, d, always)}
+                  onRespondQuestion={(reqId, ans) => handleRespondQuestion(reqId, ans)}
+                  onDismissQuestion={(reqId) => handleDismissQuestion(reqId)}
+                  onImplementPlan={(planId) => handleImplementPlan(selectedAgent.id, planId)}
+                  onSetInteractionMode={(m) => handleSetInteractionMode(selectedAgent.id, m)}
+                  onSetRuntimeMode={(m) => handleSetRuntimeMode(selectedAgent.id, m)}
+                  onUpdateModel={(mid, think, opt) => handleUpdateThreadModel(selectedAgent.id, mid, think, opt)}
+                  onSearchFiles={(q) => handleSearchProjectEntries(selectedAgent.id === "ORCH-01" ? selectedAgent.repo : selectedAgent.id, q)}
                   onRequestRollback={(ckpt) =>
                     setDestructive({
                       title: `ROLLBACK TO CHECKPOINT #${ckpt.num}?`,
@@ -1778,6 +1999,7 @@ export default function App() {
                     })
                   }
                   onOpenDiffs={() => setPage("diffs")}
+                  onOpenTerminal={() => setPage("pty")}
                 />
               )}
 
@@ -1844,8 +2066,11 @@ export default function App() {
               {page === "inbox" && (
                 <ApprovalInboxView
                   gates={gates}
+                  questions={questions}
                   agents={agents}
                   onResolve={(id, d, always) => void handleResolveGate(id, d, always)}
+                  onRespondQuestion={(reqId, ans) => handleRespondQuestion(reqId, ans)}
+                  onDismissQuestion={(reqId) => handleDismissQuestion(reqId)}
                   onJumpToFloor={(repo, agentId) => {
                     setLayout("studio");
                     setPage("floor");
@@ -2613,6 +2838,17 @@ export default function App() {
                 })()}
                 {splitTab === "inbox" && (
                   <div style={{ display: "grid", gap: 8, whiteSpace: "normal" }}>
+                    {questions
+                      .filter((q) => q.status === "pending")
+                      .map((q) => (
+                        <InteractiveQuestionCard
+                          key={q.id}
+                          request={q}
+                          compact
+                          onSubmit={(reqId, ans) => handleRespondQuestion(reqId, ans)}
+                          onDismiss={(reqId) => handleDismissQuestion(reqId)}
+                        />
+                      ))}
                     {gates.map((g) => {
                       const gateAgent = agents.find((a) => a.id === g.agentId);
                       const gateRepo = gateAgent?.repo;
@@ -2647,7 +2883,7 @@ export default function App() {
                 )}
               </div>
               <form
-                className={composerDrag ? "is-drop-active" : undefined}
+                className={`t3-assist-wrap ${composerDrag ? "is-drop-active" : ""}`}
                 style={{ padding: 10, borderTop: "1px solid var(--rfs-line)", display: "grid", gap: 7 }}
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -2672,9 +2908,18 @@ export default function App() {
                   });
                   if (!ok) return;
                   setComposerText("");
+                  setComposerCursor(0);
                   setComposerAtts([]);
                 }}
               >
+                <ComposerAssistPopover
+                  isOpen={floorAssist.isOpen}
+                  triggerKind={floorAssist.triggerKind}
+                  items={floorAssist.items}
+                  activeIdx={floorAssist.activeIdx}
+                  onHover={floorAssist.setActiveIdx}
+                  onSelect={floorAssist.selectItem}
+                />
                 <div className="row" style={{ justifyContent: "space-between", gap: 6, fontSize: 11 }}>
                   <div className="row" style={{ gap: 5, minWidth: 0 }}>
                     <span className="mono mute" style={{ fontSize: 10 }}>Target</span>
@@ -2693,10 +2938,16 @@ export default function App() {
                   onRemove={(id) => setComposerAtts((prev) => prev.filter((a) => a.id !== id))}
                 />
                 <textarea
+                  ref={composerInputRef}
                   className="rfs-input"
                   rows={2}
                   value={composerText}
-                  onChange={(e) => setComposerText(e.target.value)}
+                  onChange={(e) => {
+                    setComposerText(e.target.value);
+                    setComposerCursor(e.target.selectionStart ?? e.target.value.length);
+                  }}
+                  onClick={(e) => setComposerCursor(e.currentTarget.selectionStart ?? composerText.length)}
+                  onKeyUp={(e) => setComposerCursor(e.currentTarget.selectionStart ?? composerText.length)}
                   onPaste={(e) =>
                     void handleClipboardFiles(
                       e,
@@ -2706,12 +2957,13 @@ export default function App() {
                     )
                   }
                   onKeyDown={(e) => {
+                    if (floorAssist.handleKeyDown(e)) return;
                     if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
                       e.preventDefault();
                       e.currentTarget.form?.requestSubmit();
                     }
                   }}
-                  placeholder={`Message [${selTheme.floorLabel}] ${selectedAgent.name} (Ctrl+V to paste screenshot)...`}
+                  placeholder={`Message [${selTheme.floorLabel}] ${selectedAgent.name} — /skills, @files...`}
                 />
                 <div className="row" style={{ justifyContent: "space-between" }}>
                   <span className="mono mute" style={{ fontSize: 11 }}>ctx {selectedAgent.ctxPct}%</span>

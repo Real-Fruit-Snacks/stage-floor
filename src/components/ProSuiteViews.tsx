@@ -9,6 +9,7 @@ import type {
   LiveToolInventory,
   McpServerItem,
   ModelOption,
+  PendingQuestionRequest,
   ProviderQuota,
   RoleTier,
   ThinkingLevel
@@ -17,36 +18,49 @@ import { THINKING_LEVELS } from "../transport/mock-adapter";
 import type { HiveCliConfig, HiveCronRun, HiveHandoff } from "../transport/hive-client";
 import { resolveProviderForTier } from "../engine/director-brain";
 import { getRepoSuiteTheme } from "../engine/suites";
+import { InteractiveQuestionCard } from "./QuestionAndPlanCards";
 import { UiIcon } from "./NavIcon";
 import { RfsSelect } from "./RfsSelect";
 
 /* --------------------------------------------------------------------------
-   1. UNIFIED APPROVAL INBOX
+   1. UNIFIED APPROVAL & QUESTION INBOX
    -------------------------------------------------------------------------- */
 export function ApprovalInboxView({
   gates,
+  questions = [],
   agents,
   onResolve,
+  onRespondQuestion,
+  onDismissQuestion,
   onJumpToFloor
 }: {
   gates: ApprovalGate[];
+  questions?: PendingQuestionRequest[];
   agents: FloorAgent[];
   onResolve: (id: string, decision: "approved" | "denied", always?: boolean) => void;
+  onRespondQuestion?: (requestId: string, answers: Record<string, string | string[]>) => Promise<boolean> | boolean;
+  onDismissQuestion?: (requestId: string) => Promise<boolean> | boolean;
   onJumpToFloor?: (repo: string, agentId: string) => void;
 }) {
   const [filter, setFilter] = useState<"pending" | "resolved" | "all">("pending");
   const visible = gates.filter((g) =>
     filter === "all" ? true : filter === "pending" ? g.status === "pending" : g.status !== "pending"
   );
+  const visibleQuestions = questions.filter((q) =>
+    filter === "all" ? true : filter === "pending" ? q.status === "pending" : q.status !== "pending"
+  );
+  const pendingTotal =
+    gates.filter((g) => g.status === "pending").length +
+    questions.filter((q) => q.status === "pending").length;
   const repos = [...new Set(agents.map((a) => a.repo))];
 
   return (
     <div className="page-wrap">
       <div className="row" style={{ justifyContent: "space-between" }}>
-        <div className="rfs-seg" role="group" aria-label="Filter approval gates">
+        <div className="rfs-seg" role="group" aria-label="Filter approval gates and questions">
           {(["pending", "resolved", "all"] as const).map((f) => (
             <button key={f} className="rfs-seg-btn" aria-pressed={filter === f} type="button" onClick={() => setFilter(f)}>
-              {f === "pending" ? `Pending (${gates.filter((g) => g.status === "pending").length})` : f === "resolved" ? "Resolved" : "All"}
+              {f === "pending" ? `Pending (${pendingTotal})` : f === "resolved" ? "Resolved" : "All"}
             </button>
           ))}
         </div>
@@ -55,7 +69,18 @@ export function ApprovalInboxView({
         </span>
       </div>
 
-      {visible.length === 0 ? (
+      {visibleQuestions.map((q) =>
+        onRespondQuestion ? (
+          <InteractiveQuestionCard
+            key={q.id}
+            request={q}
+            onSubmit={onRespondQuestion}
+            onDismiss={onDismissQuestion}
+          />
+        ) : null
+      )}
+
+      {visible.length === 0 && visibleQuestions.length === 0 ? (
         <div className="rfs-card">
           <div className="rfs-card-body mono mute" style={{ textAlign: "center", padding: 32 }}>
             <span className="rfs-badge b-ok">

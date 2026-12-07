@@ -13,6 +13,7 @@ import {
   WALLS,
   WAR_ROOM_SEATS
 } from "../src/engine/collision.ts";
+import { applyComposerCompletion, detectComposerTrigger } from "../src/engine/composer-assist.ts";
 import { getPendingPtyLines, processTerminalChunk, resolveGlobalShortcut } from "../src/engine/shortcuts.ts";
 import {
   buildReturnToSeatPath,
@@ -2166,4 +2167,255 @@ test("Portrait headshot crop framing, architectural windows (4 phases x Dark/Lig
   assert.equal(sanitized?.settings?.customAppearances?.badHex, undefined);
   assert.equal(sanitized?.settings?.customAppearances?.badStyle, undefined);
   assert.equal(sanitized?.settings?.customAppearances?.good?.hairStyle, INITIAL_AGENTS[0].appearance.hairStyle);
+});
+
+test("T3 Code native parity: ask-user-question, plan mode, todo list, mid-thread switching, and /skill + @file assist", async () => {
+  // 1. Composer assist trigger detection & splicing
+  assert.deepEqual(detectComposerTrigger("/", 1), { kind: "slash", start: 0, end: 1, query: "" });
+  assert.deepEqual(detectComposerTrigger("Run /rfs-br", 11), { kind: "slash", start: 4, end: 11, query: "rfs-br" });
+  assert.deepEqual(detectComposerTrigger("Inspect @src/App", 16), { kind: "mention", start: 8, end: 16, query: "src/App" });
+  assert.equal(detectComposerTrigger("path/to/file", 12), null, "Mid-word slash must not trigger skill picker");
+  assert.equal(detectComposerTrigger("user@example.com", 16), null, "Email address must not trigger file picker");
+
+  const trigSlash = detectComposerTrigger("Please run /rfs", 15)!;
+  assert.deepEqual(applyComposerCompletion("Please run /rfs", trigSlash, "/rfs-brand"), {
+    nextText: "Please run /rfs-brand ",
+    nextCursor: 22
+  });
+  const trigMid = detectComposerTrigger("Check @App before merge", 10)!;
+  assert.deepEqual(applyComposerCompletion("Check @App before merge", trigMid, "@src/App.tsx"), {
+    nextText: "Check @src/App.tsx before merge",
+    nextCursor: 18
+  });
+
+  // 2. mapT3ThreadToFloorAgent distinguishes user_input from approval gate and maps plan mode
+  const mappedQuestion = mapT3ThreadToFloorAgent(
+    {
+      id: "th-q",
+      projectId: "p-1",
+      title: "Architecture Plan",
+      status: "needs_input",
+      interactionMode: "plan",
+      hasActionableProposedPlan: true,
+      pendingRuntimeRequest: {
+        requestId: "req-u1",
+        kind: "user_input",
+        title: "Storage Engine"
+      }
+    },
+    { id: "p-1", title: "stage-floor", workspaceRoot: "/work/stage-floor" },
+    0
+  );
+  assert.equal(mappedQuestion.gate, undefined, "user_input pending request must not emit a binary approval gate");
+  assert.equal(mappedQuestion.agent.bubble, "? question (!)");
+  assert.equal(mappedQuestion.agent.interactionMode, "plan");
+  assert.equal(mappedQuestion.agent.hasActionableProposedPlan, true);
+
+  // 3. mapT3ThreadProjectionToTimeline hydrates todo_list, proposed_plan, and user_input_request
+  const hydrated = mapT3ThreadProjectionToTimeline("th-q", {
+    turnItems: [
+      {
+        id: "it-todo",
+        runId: "run-1",
+        ordinal: 0,
+        type: "todo_list",
+        planId: "plan-1",
+        explanation: "Rollout steps",
+        steps: [
+          { step: "Add RPC codecs", status: "completed" },
+          { step: "Build interactive cards", status: "in_progress" }
+        ]
+      },
+      {
+        id: "it-plan",
+        runId: "run-1",
+        ordinal: 1,
+        type: "proposed_plan",
+        planId: "plan-1",
+        markdown: "1. Wire user_input\n2. Wire plan mode",
+        streaming: false
+      },
+      {
+        id: "it-q",
+        runId: "run-1",
+        ordinal: 2,
+        type: "user_input_request",
+        requestId: "req-u1",
+        questions: [
+          {
+            id: "q-scope",
+            header: "Scope",
+            question: "Which niceties should we ship?",
+            options: [
+              { label: "All four", description: "Ask-Question, /skill, Plan, Switcher" },
+              { label: "Questions only", description: "Minimal wire" }
+            ]
+          }
+        ]
+      }
+    ],
+    runtimeRequests: [
+      {
+        id: "req-u1",
+        kind: "user_input",
+        status: "pending"
+      }
+    ]
+  });
+  assert.equal(hydrated.turns.length, 1);
+  assert.equal(hydrated.turns[0].todoList?.steps.length, 2);
+  assert.equal(hydrated.turns[0].todoList?.steps[0].status, "completed");
+  assert.equal(hydrated.turns[0].proposedPlan?.planId, "plan-1");
+  assert.equal(hydrated.turns[0].userInputRequest?.id, "req-u1");
+  assert.equal(hydrated.turns[0].userInputRequest?.status, "pending");
+  assert.equal(hydrated.questions.length, 1);
+  assert.equal(hydrated.questions[0].questions[0].header, "Scope");
+
+  // 4. T3CodeTransport dispatches exact Effect-RPC v2 wire frames for all new commands
+  const origWs = (globalThis as Record<string, unknown>).WebSocket;
+  const origWin = (globalThis as Record<string, unknown>).window;
+  (globalThis as Record<string, unknown>).window = { setTimeout, clearTimeout };
+  const sent: string[] = [];
+  let wsInst: {
+    readyState: number;
+    onopen: (() => void) | null;
+    onmessage: ((ev: { data: string }) => void) | null;
+    onclose: (() => void) | null;
+    onerror: (() => void) | null;
+    send: (d: string) => void;
+    close: () => void;
+  } | null = null;
+  class MockSocket {
+    static OPEN = 1;
+    static CONNECTING = 0;
+    static CLOSING = 2;
+    static CLOSED = 3;
+    readyState = 1;
+    onopen: (() => void) | null = null;
+    onmessage: ((ev: { data: string }) => void) | null = null;
+    onclose: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(_url: string) {
+      wsInst = this;
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(d: string) {
+      sent.push(d);
+    }
+    close() {
+      this.readyState = 3;
+    }
+  }
+  (globalThis as Record<string, unknown>).WebSocket = MockSocket;
+  try {
+    const tr = new T3CodeTransport();
+    const events: TransportEvent[] = [];
+    tr.onEvent((e) => events.push(e));
+    tr.connect("ws://127.0.0.1:3773/ws");
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Seed shell snapshot so project cwd is known
+    const shellReq = sent.map((s) => JSON.parse(s) as { id: string; tag?: string }).find((f) => f.tag === "orchestration.subscribeShell")!;
+    wsInst!.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: shellReq.id,
+        values: [
+          {
+            kind: "snapshot",
+            snapshot: {
+              projects: [{ id: "proj-1", title: "stage-floor", workspaceRoot: "C:/work/stage-floor" }],
+              threads: [{ id: "th-1", projectId: "proj-1", title: "Architect", status: "running" }]
+            }
+          }
+        ]
+      })
+    });
+
+    sent.length = 0;
+    assert.equal(await tr.setInteractionMode("th-1", "plan"), true);
+    const modeCmd = JSON.parse(sent[0]) as { tag: string; payload: { type: string; threadId: string; interactionMode: string } };
+    assert.equal(modeCmd.tag, "orchestration.dispatchCommand");
+    assert.equal(modeCmd.payload.type, "thread.interaction-mode.set");
+    assert.equal(modeCmd.payload.threadId, "th-1");
+    assert.equal(modeCmd.payload.interactionMode, "plan");
+
+    sent.length = 0;
+    assert.equal(await tr.setRuntimeMode("th-1", "supervised"), true);
+    const rtCmd = JSON.parse(sent[0]) as { tag: string; payload: { type: string; threadId: string; runtimeMode: string } };
+    assert.equal(rtCmd.payload.type, "thread.runtime-mode.set");
+    assert.equal(rtCmd.payload.runtimeMode, "approval-required");
+
+    sent.length = 0;
+    assert.equal(await tr.respondUserInput("th-1", "req-u1", { "q-scope": "All four" }), true);
+    const ansCmd = JSON.parse(sent[0]) as { tag: string; payload: { type: string; threadId: string; requestId: string; answers: Record<string, string> } };
+    assert.equal(ansCmd.payload.type, "runtime-request.respond");
+    assert.equal(ansCmd.payload.requestId, "req-u1");
+    assert.deepEqual(ansCmd.payload.answers, { "q-scope": "All four" });
+
+    sent.length = 0;
+    assert.equal(await tr.dismissUserInput("th-1", "req-u1"), true);
+    const disCmd = JSON.parse(sent[0]) as { tag: string; payload: { type: string; threadId: string; requestId: string } };
+    assert.equal(disCmd.payload.type, "thread.user-input.dismiss");
+    assert.equal(disCmd.payload.requestId, "req-u1");
+
+    sent.length = 0;
+    assert.equal(await tr.implementPlan("th-1", "plan-1", "Implement now."), true);
+    assert.equal(sent.length, 2);
+    const implMode = JSON.parse(sent[0]) as { payload: { type: string; interactionMode: string } };
+    const implMsg = JSON.parse(sent[1]) as { payload: { type: string; text: string; sourcePlanRef: { threadId: string; planId: string } } };
+    assert.equal(implMode.payload.type, "thread.interaction-mode.set");
+    assert.equal(implMode.payload.interactionMode, "default");
+    assert.equal(implMsg.payload.type, "message.dispatch");
+    assert.deepEqual(implMsg.payload.sourcePlanRef, { threadId: "th-1", planId: "plan-1" });
+
+    sent.length = 0;
+    const searchPromise = tr.searchProjectEntries("th-1", "App", 15);
+    const searchReq = JSON.parse(sent[0]) as { id: string; tag: string; payload: { cwd: string; query: string; limit: number } };
+    assert.equal(searchReq.tag, "projects.searchEntries");
+    assert.equal(searchReq.payload.cwd, "C:/work/stage-floor");
+    assert.equal(searchReq.payload.query, "App");
+    assert.equal(searchReq.payload.limit, 15);
+    wsInst!.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Exit",
+        requestId: searchReq.id,
+        exit: {
+          _tag: "Success",
+          value: {
+            entries: [
+              { path: "src/App.tsx", kind: "file", ignored: false },
+              { path: "src/components", kind: "directory", ignored: false }
+            ],
+            truncated: false
+          }
+        }
+      })
+    });
+    const hits = await searchPromise;
+    assert.equal(hits.length, 2);
+    assert.equal(hits[0].path, "src/App.tsx");
+    assert.equal(hits[1].kind, "directory");
+
+    sent.length = 0;
+    assert.equal(
+      await tr.createThread({
+        title: "Plan Draft",
+        repo: "stage-floor",
+        providerId: "claudeAgent",
+        model: "claude-opus-4-6",
+        permissionMode: "approval-required",
+        interactionMode: "plan"
+      }),
+      true
+    );
+    const createPlanCmd = JSON.parse(sent[0]) as { payload: { type: string; interactionMode: string } };
+    assert.equal(createPlanCmd.payload.type, "thread.create");
+    assert.equal(createPlanCmd.payload.interactionMode, "plan");
+
+    tr.disconnect();
+  } finally {
+    (globalThis as Record<string, unknown>).WebSocket = origWs;
+    (globalThis as Record<string, unknown>).window = origWin;
+  }
 });
