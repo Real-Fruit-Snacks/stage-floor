@@ -3515,3 +3515,180 @@ test("Floor lifecycle: archive (project.update), restore, auto-unarchive on re-a
     (globalThis as Record<string, unknown>).window = origWin;
   }
 });
+
+test("v0.2.0 T3 Code workflows: floor/thread pin, thread lifecycle, browse, searchThreads, queue/steer, worktree launch, getTurnDiff, Android hook", async () => {
+  const origWs = (globalThis as Record<string, unknown>).WebSocket;
+  const origWin = (globalThis as Record<string, unknown>).window;
+  const sentFrames: Array<{ id?: string; tag?: string; payload?: Record<string, unknown> }> = [];
+  let wsInst: {
+    onopen?: () => void;
+    onmessage?: (ev: { data: string }) => void;
+    send: (d: string) => void;
+    close: () => void;
+    readyState: number;
+  } | null = null;
+
+  (globalThis as Record<string, unknown>).window = {
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis)
+  };
+  (globalThis as Record<string, unknown>).WebSocket = class FakeWs {
+    static OPEN = 1;
+    readyState = 1;
+    onopen?: () => void;
+    onmessage?: (ev: { data: string }) => void;
+    constructor() {
+      wsInst = this;
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(d: string) {
+      const frame = JSON.parse(d) as { id?: string; tag?: string; payload?: Record<string, unknown> };
+      sentFrames.push(frame);
+      if (!frame.id) return;
+      const reply = (value: unknown) =>
+        queueMicrotask(() => {
+          this.onmessage?.({
+            data: JSON.stringify({ _tag: "Exit", requestId: frame.id, exit: { _tag: "Success", value } })
+          });
+        });
+
+      if (frame.tag === "projects.mutate") {
+        const p = frame.payload ?? {};
+        reply({ id: p.projectId, title: "stage-floor", workspaceRoot: "C:\\repos\\stage-floor", pinnedAt: p.pinned ? "2026-12-07T23:00:00Z" : null });
+      } else if (frame.tag === "orchestration.dispatchCommand") {
+        reply({ sequence: 99 });
+      } else if (frame.tag === "orchestration.launchThread") {
+        reply({ threadId: frame.payload?.threadId, projection: {}, resumed: false, sequence: 100 });
+      } else if (frame.tag === "filesystem.browse") {
+        reply({
+          parentPath: "C:\\repos",
+          entries: [{ name: "stage-floor", fullPath: "C:\\repos\\stage-floor" }]
+        });
+      } else if (frame.tag === "orchestration.searchThreads") {
+        reply({
+          matches: [{ threadId: "th-old-99", projectId: "p-main", source: "assistant", snippet: "Migrated PKCE flow", messageCreatedAt: "2026-11-20T10:00:00Z" }],
+          threads: [{ id: "th-old-99", projectId: "p-main", title: "PKCE Migration", status: "settled" }]
+        });
+      } else if (frame.tag === "orchestration.getTurnDiff") {
+        reply({
+          threadId: frame.payload?.threadId,
+          fromTurnCount: frame.payload?.fromTurnCount,
+          toTurnCount: frame.payload?.toTurnCount,
+          diff: "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,1 +1,2 @@\n # Stage Floor\n+v0.2.0\n"
+        });
+      }
+    }
+    close() {
+      this.readyState = 3;
+    }
+  };
+
+  try {
+    const tr = new T3CodeTransport();
+    const events: Array<{ type: string; [k: string]: unknown }> = [];
+    tr.onEvent((ev) => events.push(ev as { type: string; [k: string]: unknown }));
+
+    await tr.connect("ws://127.0.0.1:3773/ws");
+    const shellReq = sentFrames.find((f) => f.tag === "orchestration.subscribeShell");
+    assert.ok(shellReq?.id);
+
+    wsInst!.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: shellReq.id,
+        values: [
+          {
+            kind: "snapshot",
+            snapshot: {
+              projects: [{ id: "p-main", title: "stage-floor", workspaceRoot: "C:\\repos\\stage-floor", archivedAt: null }],
+              threads: [{ id: "th-run", projectId: "p-main", title: "Runner", status: "running", activeRunId: "run-77" }]
+            }
+          }
+        ]
+      })
+    });
+
+    // 1. Floor pin
+    sentFrames.length = 0;
+    assert.equal(await tr.setProjectPinned("stage-floor", true), true);
+    assert.equal(sentFrames.find((f) => f.tag === "projects.mutate")?.payload?.pinned, true);
+
+    // 2. Per-thread pin, rename, settle, archive, delete
+    sentFrames.length = 0;
+    assert.equal(await tr.setThreadPinned("th-run", true), true);
+    assert.equal(await tr.renameThread("th-run", "Release Scout"), true);
+    assert.equal(await tr.setThreadSettled("th-run", true), true);
+    assert.equal(await tr.setThreadArchived("th-run", true), true);
+    assert.equal(await tr.deleteThread("th-run"), true);
+    const cmdTypes = sentFrames.filter((f) => f.tag === "orchestration.dispatchCommand").map((f) => f.payload?.type);
+    assert.deepEqual(cmdTypes, ["thread.pin", "thread.metadata.update", "thread.settle", "thread.archive", "thread.delete"]);
+
+    // 3. Filesystem browse
+    const browsed = await tr.browseFilesystem("C:\\repos");
+    assert.equal(browsed?.parentPath, "C:\\repos");
+    assert.equal(browsed?.entries[0]?.fullPath, "C:\\repos\\stage-floor");
+
+    // 4. Search older settled server history + openSearchedThread
+    const hits = await tr.searchThreads("PKCE");
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].threadId, "th-old-99");
+    assert.equal(hits[0].title, "PKCE Migration");
+    sentFrames.length = 0;
+    assert.equal(tr.openSearchedThread("th-old-99"), true);
+    assert.ok(sentFrames.some((f) => f.tag === "orchestration.subscribeThread" && f.payload?.threadId === "th-old-99"));
+
+    // 5. Queue & Steer message.dispatch
+    wsInst!.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: shellReq.id,
+        values: [{ kind: "thread.updated", thread: { id: "th-run", projectId: "p-main", title: "Runner", status: "running", activeRunId: "run-77" } }]
+      })
+    });
+    sentFrames.length = 0;
+    await tr.sendTurn("th-run", "Run tests next", { dispatchMode: "queue" });
+    await tr.sendTurn("th-run", "Switch to Plan mode", { dispatchMode: "steer" });
+    const dispatches = sentFrames.filter((f) => f.tag === "orchestration.dispatchCommand" && f.payload?.type === "message.dispatch");
+    assert.equal((dispatches[0].payload?.dispatchMode as { type?: string })?.type, "queue_after_active");
+    assert.equal(dispatches[0].payload?.explicitQueue, true);
+    assert.deepEqual(dispatches[1].payload?.dispatchMode, { type: "steer_active", targetRunId: "run-77" });
+    assert.equal(dispatches[1].payload?.deliveryIntent, "steer");
+
+    // 6. Isolated worktree spawn via orchestration.launchThread
+    sentFrames.length = 0;
+    assert.equal(
+      await tr.createThread({
+        title: "Parallel Fix",
+        repo: "stage-floor",
+        providerId: "claudeAgent",
+        model: "claude-opus-5-5",
+        thinkingLevel: "high",
+        permissionMode: "full-access",
+        useWorktree: true,
+        baseRef: "main",
+        branch: "wt/parallel-fix"
+      }),
+      true
+    );
+    const launchFrame = sentFrames.find((f) => f.tag === "orchestration.launchThread");
+    assert.ok(launchFrame?.payload);
+    assert.deepEqual(launchFrame.payload.workspaceStrategy, { type: "worktree", baseRef: "main", branch: "wt/parallel-fix" });
+
+    // 7. Checkpoint getTurnDiff preview
+    const turnDiff = await tr.getTurnDiff("th-run", 1, 2);
+    assert.ok(turnDiff);
+    assert.equal(turnDiff.files.length, 1);
+    assert.equal(turnDiff.files[0].path, "README.md");
+    assert.equal(turnDiff.files[0].additions, 1);
+
+    // 8. Android prepare hook exists & covers cleartext + CAMERA + POST_NOTIFICATIONS
+    const hookSrc = fs.readFileSync(path.resolve("scripts/prepare-android.mjs"), "utf8");
+    assert.ok(hookSrc.includes('usesCleartextTraffic"] = "true"'));
+    assert.ok(hookSrc.includes("android.permission.CAMERA"));
+    assert.ok(hookSrc.includes("android.permission.POST_NOTIFICATIONS"));
+    tr.disconnect();
+  } finally {
+    (globalThis as Record<string, unknown>).WebSocket = origWs;
+    (globalThis as Record<string, unknown>).window = origWin;
+  }
+});

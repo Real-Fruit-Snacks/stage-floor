@@ -13,7 +13,8 @@ import type {
   ProjectEntryHit,
   ThinkingLevel,
   ThreadTurn,
-  TurnAttachment
+  TurnAttachment,
+  TurnDiffPreview
 } from "../transport/types";
 import { formatShortAgentId } from "../transport/t3code-adapter";
 import { THINKING_LEVELS } from "../transport/mock-adapter";
@@ -36,7 +37,11 @@ interface ThreadProps {
   modelCatalog?: ModelOption[];
   skills?: LiveSkillEntry[];
   isHydrating?: boolean;
-  onSendTurn: (text: string, attachments?: TurnAttachment[]) => Promise<boolean> | boolean;
+  onSendTurn: (
+    text: string,
+    attachments?: TurnAttachment[],
+    dispatchMode?: "auto" | "queue" | "steer"
+  ) => Promise<boolean> | boolean;
   onInterrupt: () => void;
   onRunInTerminal: (cmd: string) => void;
   onResolveGate: (gateId: string, decision: "approved" | "denied", always?: boolean) => void;
@@ -47,6 +52,12 @@ interface ThreadProps {
   onSetRuntimeMode?: (mode: PermissionMode) => Promise<boolean> | boolean;
   onUpdateModel?: (modelId: string, thinking: ThinkingLevel, modelOpt?: ModelOption) => Promise<boolean> | boolean;
   onSearchFiles?: (query: string) => Promise<ProjectEntryHit[]>;
+  onTogglePinThread?: () => Promise<boolean | void> | boolean | void;
+  onToggleSettleThread?: () => Promise<boolean | void> | boolean | void;
+  onArchiveThread?: () => Promise<boolean | void> | boolean | void;
+  onRenameThread?: (nextTitle: string) => Promise<boolean | void> | boolean | void;
+  onDeleteThread?: () => void;
+  onPreviewCheckpointDiff?: (ckpt: Checkpoint) => Promise<TurnDiffPreview | null>;
   onRequestRollback: (ckpt: Checkpoint) => void;
   onOpenDiffs: () => void;
   onOpenTerminal?: () => void;
@@ -74,6 +85,12 @@ export function ThreadTimelineView({
   onSetRuntimeMode,
   onUpdateModel,
   onSearchFiles,
+  onTogglePinThread,
+  onToggleSettleThread,
+  onArchiveThread,
+  onRenameThread,
+  onDeleteThread,
+  onPreviewCheckpointDiff,
   onRequestRollback,
   onOpenDiffs,
   onOpenTerminal,
@@ -83,7 +100,12 @@ export function ThreadTimelineView({
   const [replyCursor, setReplyCursor] = useState(0);
   const [replyAtts, setReplyAtts] = useState<TurnAttachment[]>([]);
   const [dragOver, setDragOver] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [ckptDiffs, setCkptDiffs] = useState<Record<string, TurnDiffPreview | "loading" | "empty">>({});
   const replyInputRef = useRef<HTMLInputElement | null>(null);
+  const isSyntheticStaff = agent.id === "ORCH-01" || agent.id === "FRONT-01";
+  const isAgentRunning = agent.state === "typing";
   const agentTurns = turns.filter((t) => t.agentId === agent.id);
   const agentCkpts = checkpoints.filter((c) => c.agentId === agent.id);
   const hasCheckpoints = agentCkpts.length > 0;
@@ -155,21 +177,108 @@ export function ThreadTimelineView({
                 <span className="rfs-badge">
                   <span className="k t-ok">[wt]</span> {agent.worktree}
                 </span>
+                {agent.pinnedAt && (
+                  <span className="rfs-badge b-beacon">
+                    <span className="k">[pin]</span>
+                  </span>
+                )}
                 {activeMode === "plan" && (
                   <span className="rfs-badge b-beacon">
                     <span className="k">[plan]</span> planning mode
                   </span>
                 )}
               </div>
-              <div className="row">
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                 <button className="rfs-btn" type="button" onClick={onOpenDiffs}>
                   View Diffs
                 </button>
                 <button className="rfs-btn rfs-btn-outline" type="button" onClick={onInterrupt}>
                   Interrupt Turn
                 </button>
+                {!isSyntheticStaff && onTogglePinThread && (
+                  <button
+                    className="rfs-btn rfs-btn-outline"
+                    type="button"
+                    aria-pressed={Boolean(agent.pinnedAt)}
+                    style={agent.pinnedAt ? { borderColor: "var(--rfs-beacon)", color: "var(--rfs-beacon-ink)" } : undefined}
+                    onClick={() => void onTogglePinThread()}
+                  >
+                    {agent.pinnedAt ? "Pinned" : "Pin"}
+                  </button>
+                )}
+                {!isSyntheticStaff && onRenameThread && (
+                  <button
+                    className="rfs-btn rfs-btn-outline"
+                    type="button"
+                    onClick={() => {
+                      setRenameDraft(agent.name);
+                      setRenaming((v) => !v);
+                    }}
+                  >
+                    Rename
+                  </button>
+                )}
+                {!isSyntheticStaff && onToggleSettleThread && (
+                  <button
+                    className="rfs-btn rfs-btn-outline"
+                    type="button"
+                    onClick={() => void onToggleSettleThread()}
+                  >
+                    {agent.state === "sleeping" ? "Unsettle" : "Settle"}
+                  </button>
+                )}
+                {!isSyntheticStaff && onArchiveThread && (
+                  <button
+                    className="rfs-btn rfs-btn-outline"
+                    type="button"
+                    onClick={() => void onArchiveThread()}
+                  >
+                    Archive
+                  </button>
+                )}
+                {!isSyntheticStaff && onDeleteThread && (
+                  <button
+                    className="rfs-btn rfs-btn-outline"
+                    type="button"
+                    style={{ color: "var(--rfs-fail)" }}
+                    onClick={onDeleteThread}
+                  >
+                    Delete
+                  </button>
+                )}
               </div>
             </div>
+            {renaming && !isSyntheticStaff && onRenameThread && (
+              <form
+                className="row"
+                style={{ padding: "8px 12px", borderTop: "1px solid var(--rfs-line)", gap: 6, flexWrap: "wrap" }}
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const next = renameDraft.trim();
+                  if (!next) return;
+                  await onRenameThread(next);
+                  setRenaming(false);
+                }}
+              >
+                <input
+                  className="rfs-input"
+                  style={{ flex: 1, minWidth: 160 }}
+                  value={renameDraft}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") setRenaming(false);
+                  }}
+                  placeholder="New thread title..."
+                  autoFocus
+                />
+                <button className="rfs-btn rfs-btn-horizon" type="submit" style={{ padding: "4px 10px" }}>
+                  Save Title
+                </button>
+                <button className="rfs-btn rfs-btn-outline" type="button" style={{ padding: "4px 10px" }} onClick={() => setRenaming(false)}>
+                  Cancel
+                </button>
+              </form>
+            )}
           </div>
 
           {agentTurns.length === 0 ? (
@@ -352,7 +461,11 @@ export function ThreadTimelineView({
               e.preventDefault();
               const v = reply.trim();
               if (!v && replyAtts.length === 0) return;
-              const ok = await onSendTurn(v || `Attached ${replyAtts.length} file(s)`, replyAtts);
+              const ok = await onSendTurn(
+                v || `Attached ${replyAtts.length} file(s)`,
+                replyAtts,
+                isAgentRunning ? "queue" : "auto"
+              );
               if (ok) {
                 setReply("");
                 setReplyCursor(0);
@@ -488,10 +601,36 @@ export function ThreadTimelineView({
                   placeholder={`Reply to ${agent.name} — type / for skills, @ for files...`}
                 />
                 <AttachButton currentCount={replyAtts.length} onAdd={(items) => setReplyAtts((prev) => [...prev, ...items])} onToast={onToast} />
-                <button className="rfs-btn rfs-btn-horizon" type="submit">
-                  <span>{activeMode === "plan" ? "Draft Plan" : "Send Turn"}</span>
-                  <UiIcon name="arrow-right" size={12} />
-                </button>
+                {isAgentRunning && !isSyntheticStaff ? (
+                  <>
+                    <button className="rfs-btn rfs-btn-outline" type="submit" title="Queue prompt to run right after the active turn finishes">
+                      Queue Next
+                    </button>
+                    <button
+                      className="rfs-btn rfs-btn-horizon"
+                      type="button"
+                      title="Steer the currently running turn with this instruction"
+                      onClick={async () => {
+                        const v = reply.trim();
+                        if (!v && replyAtts.length === 0) return;
+                        const ok = await onSendTurn(v || `Attached ${replyAtts.length} file(s)`, replyAtts, "steer");
+                        if (ok) {
+                          setReply("");
+                          setReplyCursor(0);
+                          setReplyAtts([]);
+                        }
+                      }}
+                    >
+                      <span>Steer</span>
+                      <UiIcon name="arrow-right" size={12} />
+                    </button>
+                  </>
+                ) : (
+                  <button className="rfs-btn rfs-btn-horizon" type="submit">
+                    <span>{activeMode === "plan" ? "Draft Plan" : "Send Turn"}</span>
+                    <UiIcon name="arrow-right" size={12} />
+                  </button>
+                )}
               </div>
             </div>
           </form>
@@ -507,7 +646,10 @@ export function ThreadTimelineView({
               </span>
             </div>
             <div className="rfs-card-body" style={{ display: "grid", gap: 8 }}>
-              {agentCkpts.map((c) => (
+              {agentCkpts.map((c) => {
+                const diffState = ckptDiffs[c.id];
+                const isShowingDiff = diffState !== undefined;
+                return (
                 <div
                   key={c.id}
                   style={{
@@ -519,22 +661,68 @@ export function ThreadTimelineView({
                     gap: 5
                   }}
                 >
-                  <div className="row" style={{ justifyContent: "space-between" }}>
+                  <div className="row" style={{ justifyContent: "space-between", gap: 6, flexWrap: "wrap" }}>
                     <strong className="mono">#{c.num} · {c.time}</strong>
-                    {c.isHead ? (
-                      <span className="rfs-badge b-beacon">
-                        <span className="k">[head]</span>
-                      </span>
-                    ) : (
-                      <button className="rfs-btn" type="button" style={{ padding: "2px 7px", fontSize: 11 }} onClick={() => onRequestRollback(c)}>
-                        Rollback...
-                      </button>
-                    )}
+                    <div className="row" style={{ gap: 5 }}>
+                      {onPreviewCheckpointDiff && (
+                        <button
+                          className="rfs-btn rfs-btn-outline"
+                          type="button"
+                          style={{ padding: "2px 7px", fontSize: 11 }}
+                          onClick={async () => {
+                            if (isShowingDiff) {
+                              setCkptDiffs((prev) => {
+                                const next = { ...prev };
+                                delete next[c.id];
+                                return next;
+                              });
+                              return;
+                            }
+                            setCkptDiffs((prev) => ({ ...prev, [c.id]: "loading" }));
+                            const res = await onPreviewCheckpointDiff(c);
+                            setCkptDiffs((prev) => ({
+                              ...prev,
+                              [c.id]: res && res.rawDiff.trim() ? res : "empty"
+                            }));
+                          }}
+                        >
+                          {isShowingDiff ? "Hide Diff" : "Diff"}
+                        </button>
+                      )}
+                      {c.isHead ? (
+                        <span className="rfs-badge b-beacon">
+                          <span className="k">[head]</span>
+                        </span>
+                      ) : (
+                        <button className="rfs-btn" type="button" style={{ padding: "2px 7px", fontSize: 11 }} onClick={() => onRequestRollback(c)}>
+                          Rollback...
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="mute" style={{ fontSize: 12 }}>{c.summary}</div>
                   <div className="mono mute" style={{ fontSize: 11 }}>{c.stats}</div>
+                  {diffState === "loading" && (
+                    <div className="mono mute" style={{ fontSize: 11 }}>[sync] Loading turn diff...</div>
+                  )}
+                  {diffState === "empty" && (
+                    <div className="mono mute" style={{ fontSize: 11 }}>[clean] No file diff recorded for checkpoint #{c.num}.</div>
+                  )}
+                  {diffState && diffState !== "loading" && diffState !== "empty" && (
+                    <div style={{ display: "grid", gap: 4, marginTop: 4 }}>
+                      <div className="mono t-steel" style={{ fontSize: 10 }}>
+                        {diffState.files.length} file{diffState.files.length === 1 ? "" : "s"} changed (turn {diffState.fromTurnCount} -&gt; {diffState.toTurnCount})
+                      </div>
+                      <RfsCodeBlock
+                        code={diffState.rawDiff.slice(0, 6000)}
+                        lang="diff"
+                        style={{ maxHeight: 220, overflowY: "auto", fontSize: 11 }}
+                      />
+                    </div>
+                  )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           </aside>
         )}

@@ -2,6 +2,21 @@
 
 All notable changes to `stage-floor` are documented in this file.
 
+## 0.2.0 (2026-12-07)
+
+### T3 Code Native Workflow Suite
+- **Per-Thread Lifecycle:** Added native `thread.pin`/`thread.unpin`, `thread.metadata.update` (inline Rename), `thread.settle`/`thread.unsettle`, `thread.archive`/`thread.unarchive`, and `thread.delete` (gated behind `DestructiveDialog`) in Thread Timeline headers and agent context menus.
+- **Pin Favorite Floors & Active-Only Filter:** Added native `project.update { pinned: true | false }` floor pinning (pinned floors sort first with `[pin]` badges) and an **Active Only (`N`)** filter pill on Building Directory HQ to focus strictly on running, gated, or question-blocked floors.
+- **Remote Host Folder Browser (`filesystem.browse`):** Added a `Browse...` directory navigator inside `+ Spawn -> + Add Folder` with parent (`Up`), subfolder drill-down, `Pick`, and `Use This Folder` controls so new projects can be registered cleanly from phones or remote browsers without typing full host paths.
+- **Server-Wide History Search (`orchestration.searchThreads`):** Added **Search All Server History** in the sidebar and live server history results inside `Ctrl+K` Command Palette so older settled threads can be located and opened on demand without hydrating thousands of historical threads upfront.
+- **Queue & Steer Mid-Turn Prompts:** Added **Queue Next** (`dispatchMode: "queue_after_active"` + `explicitQueue: true`) and **Steer** (`dispatchMode: "steer_active"` + `deliveryIntent: "steer"`) composer actions whenever a live agent is mid-turn.
+- **Isolated Git Worktree Launch & Checkpoint Diff Preview:** Added an **Isolated Git Worktree** toggle (with configurable `baseRef`) in `+ Spawn` backed by `orchestration.launchThread`, plus inline **Diff** previews on Thread Timeline checkpoints backed by `orchestration.getTurnDiff`.
+
+### Mobile, Notifications & Packaging QOL
+- **One-Tap Paste & Camera QR Pairing:** Added **Paste Link** (`navigator.clipboard.readText()`) and **Scan QR** (`getUserMedia` + native `BarcodeDetector`) inside `ConnectModal`.
+- **Desktop & Android Notifications:** Expanded `tauri-plugin-notification` + Web Notification alerts (`src/engine/notify.ts`) to cover pending approval gates, `user_input_request` questions, and background turn completions.
+- **Mobile Long-Press Action Sheets & Android Build Hook:** Added touch long-press (`src/engine/touch.ts`) on Building Directory floor cards and mobile drawer thread rows opening a responsive bottom-sheet `RfsContextMenu`, and added `scripts/prepare-android.mjs` automatically invoked by `pnpm tauri:android` to ensure `usesCleartextTraffic = "true"`, `CAMERA`, and `POST_NOTIFICATIONS` permissions on fresh Android builds.
+
 ## 0.1.4 (2026-12-07)
 
 ### Floor Archiving (Settle), Restore & Delete

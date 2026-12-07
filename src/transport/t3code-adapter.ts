@@ -9,6 +9,7 @@ import type {
   CreateScheduledTaskInput,
   CreateThreadInput,
   DiffFileEntry,
+  FilesystemBrowseResult,
   FloorAgent,
   HairStyle,
   InteractionMode,
@@ -20,9 +21,11 @@ import type {
   ProviderQuota,
   StageTransport,
   ThinkingLevel,
+  ThreadSearchHit,
   ThreadTurn,
   TransportEvent,
   TurnAttachment,
+  TurnDiffPreview,
   UserInputQuestion
 } from "./types";
 
@@ -34,6 +37,7 @@ export interface T3ProjectShell {
   id: string;
   title?: string;
   workspaceRoot?: string;
+  pinnedAt?: string | null;
   archivedAt?: string | null;
 }
 
@@ -68,6 +72,8 @@ export interface T3ThreadShell {
   hasActionableProposedPlan?: boolean;
   branch?: string | null;
   worktreePath?: string | null;
+  activeRunId?: string | null;
+  pinnedAt?: string | null;
   status?: string;
   activityRunStatus?: string | null;
   pendingRuntimeRequest?: T3PendingRuntimeRequest | null;
@@ -797,6 +803,8 @@ export function mapT3ThreadToFloorAgent(
     worktree: rawBranch,
     cwd: resolvedCwd,
     hasIsolatedWorktree,
+    pinnedAt: thread.pinnedAt ?? null,
+    activeRunId: thread.activeRunId ?? null,
     permissionMode: perm,
     interactionMode,
     hasActionableProposedPlan: Boolean(thread.hasActionableProposedPlan),
@@ -1675,8 +1683,24 @@ export class T3CodeTransport implements StageTransport {
   >();
   private pendingProjectMutations = new Map<
     string,
-    { resolve: (ok: boolean) => void; kind: "archive" | "restore" | "delete"; projectId: string; title: string }
+    { resolve: (ok: boolean) => void; kind: "archive" | "restore" | "pin" | "unpin" | "delete"; projectId: string; title: string }
   >();
+  private pendingThreadMutations = new Map<
+    string,
+    {
+      resolve: (ok: boolean) => void;
+      kind: "settle" | "unsettle" | "archive" | "unarchive" | "pin" | "unpin" | "rename" | "delete";
+      threadId: string;
+      title?: string;
+    }
+  >();
+  private pendingBrowseRequests = new Map<string, (res: FilesystemBrowseResult | null) => void>();
+  private pendingThreadSearchRequests = new Map<string, (hits: ThreadSearchHit[]) => void>();
+  private pendingTurnDiffRequests = new Map<
+    string,
+    { resolve: (res: TurnDiffPreview | null) => void; threadId: string; fromTurnCount: number; toTurnCount: number }
+  >();
+  private searchedThreadShells = new Map<string, T3ThreadShell>();
   private pendingThreadCreates = new Map<string, { resolve: (ok: boolean) => void; title: string; repo: string }>();
   private pendingQuestionCommands = new Map<
     string,
@@ -1724,6 +1748,14 @@ export class T3CodeTransport implements StageTransport {
     this.pendingProjectCreates.clear();
     for (const pending of this.pendingProjectMutations.values()) pending.resolve(false);
     this.pendingProjectMutations.clear();
+    for (const pending of this.pendingThreadMutations.values()) pending.resolve(false);
+    this.pendingThreadMutations.clear();
+    for (const resolve of this.pendingBrowseRequests.values()) resolve(null);
+    this.pendingBrowseRequests.clear();
+    for (const resolve of this.pendingThreadSearchRequests.values()) resolve([]);
+    this.pendingThreadSearchRequests.clear();
+    for (const pending of this.pendingTurnDiffRequests.values()) pending.resolve(null);
+    this.pendingTurnDiffRequests.clear();
     for (const pending of this.pendingThreadCreates.values()) pending.resolve(false);
     this.pendingThreadCreates.clear();
     this.pendingQuestionCommands.clear();
@@ -1913,6 +1945,14 @@ export class T3CodeTransport implements StageTransport {
           this.pendingProjectCreates.clear();
           for (const pending of this.pendingProjectMutations.values()) pending.resolve(false);
           this.pendingProjectMutations.clear();
+          for (const pending of this.pendingThreadMutations.values()) pending.resolve(false);
+          this.pendingThreadMutations.clear();
+          for (const resolve of this.pendingBrowseRequests.values()) resolve(null);
+          this.pendingBrowseRequests.clear();
+          for (const resolve of this.pendingThreadSearchRequests.values()) resolve([]);
+          this.pendingThreadSearchRequests.clear();
+          for (const pending of this.pendingTurnDiffRequests.values()) pending.resolve(null);
+          this.pendingTurnDiffRequests.clear();
           for (const pending of this.pendingThreadCreates.values()) pending.resolve(false);
           this.pendingThreadCreates.clear();
           this.pendingQuestionCommands.clear();
@@ -2055,6 +2095,9 @@ export class T3CodeTransport implements StageTransport {
     const activeThreads = [...this.threads.values()]
       .filter((t) => !t.archivedAt && !archivedProjectIds.has(t.projectId))
       .sort((a, b) => {
+        const pinA = a.pinnedAt ? 0 : 1;
+        const pinB = b.pinnedAt ? 0 : 1;
+        if (pinA !== pinB) return pinA - pinB;
         const pa = threadPriority(a);
         const pb = threadPriority(b);
         if (pa !== pb) return pa - pb;
@@ -2091,13 +2134,16 @@ export class T3CodeTransport implements StageTransport {
       agents,
       gates,
       questions,
-      projects: [...this.projects.values()].map((p) => ({
-        id: p.id,
-        title: projectRepoName(p),
-        workspaceRoot: p.workspaceRoot ?? "",
-        archivedAt: p.archivedAt ?? null,
-        threadCount: threadCountByProject.get(p.id) ?? 0
-      })),
+      projects: [...this.projects.values()]
+        .sort((a, b) => (a.pinnedAt ? 0 : 1) - (b.pinnedAt ? 0 : 1))
+        .map((p) => ({
+          id: p.id,
+          title: projectRepoName(p),
+          workspaceRoot: p.workspaceRoot ?? "",
+          pinnedAt: p.pinnedAt ?? null,
+          archivedAt: p.archivedAt ?? null,
+          threadCount: threadCountByProject.get(p.id) ?? 0
+        })),
       serverLabel
     });
     if (firstUserInputThreadId && !this.activeThreadId) {
@@ -2130,6 +2176,7 @@ export class T3CodeTransport implements StageTransport {
             !prev ||
             prev.title !== proj.title ||
             prev.workspaceRoot !== proj.workspaceRoot ||
+            (prev.pinnedAt ?? null) !== (proj.pinnedAt ?? null) ||
             (prev.archivedAt ?? null) !== (proj.archivedAt ?? null)
           ) {
             changed = true;
@@ -2510,6 +2557,14 @@ export class T3CodeTransport implements StageTransport {
       this.pendingProjectCreates.delete(requestId);
       const pendingProjMut = this.pendingProjectMutations.get(requestId);
       this.pendingProjectMutations.delete(requestId);
+      const pendingThreadMut = this.pendingThreadMutations.get(requestId);
+      this.pendingThreadMutations.delete(requestId);
+      const browseResolve = this.pendingBrowseRequests.get(requestId);
+      this.pendingBrowseRequests.delete(requestId);
+      const threadSearchResolve = this.pendingThreadSearchRequests.get(requestId);
+      this.pendingThreadSearchRequests.delete(requestId);
+      const turnDiffPending = this.pendingTurnDiffRequests.get(requestId);
+      this.pendingTurnDiffRequests.delete(requestId);
       const pendingThreadCreate = this.pendingThreadCreates.get(requestId);
       this.pendingThreadCreates.delete(requestId);
       const pendingQCmd = this.pendingQuestionCommands.get(requestId);
@@ -2582,10 +2637,15 @@ export class T3CodeTransport implements StageTransport {
                 ...(prev ?? { id: pendingProjMut.projectId, title: pendingProjMut.title }),
                 ...returned,
                 id: pendingProjMut.projectId,
-                archivedAt:
-                  pendingProjMut.kind === "archive"
-                    ? (returned.archivedAt ?? new Date().toISOString())
-                    : null
+                ...(pendingProjMut.kind === "archive"
+                  ? { archivedAt: returned.archivedAt ?? new Date().toISOString() }
+                  : pendingProjMut.kind === "restore"
+                    ? { archivedAt: null }
+                    : pendingProjMut.kind === "pin"
+                      ? { pinnedAt: returned.pinnedAt ?? new Date().toISOString() }
+                      : pendingProjMut.kind === "unpin"
+                        ? { pinnedAt: null }
+                        : {})
               };
               this.projects.set(nextProj.id, nextProj);
             }
@@ -2595,10 +2655,118 @@ export class T3CodeTransport implements StageTransport {
               message:
                 pendingProjMut.kind === "archive"
                   ? `[ok] archived floor "${pendingProjMut.title}" (threads & files kept)`
-                  : `[ok] restored floor "${pendingProjMut.title}"`
+                  : pendingProjMut.kind === "restore"
+                    ? `[ok] restored floor "${pendingProjMut.title}"`
+                    : pendingProjMut.kind === "pin"
+                      ? `[ok] pinned floor "${pendingProjMut.title}" to top`
+                      : `[ok] unpinned floor "${pendingProjMut.title}"`
             });
           }
           pendingProjMut.resolve(true);
+        } else if (pendingThreadMut) {
+          const cur = this.threads.get(pendingThreadMut.threadId);
+          if (pendingThreadMut.kind === "delete" || pendingThreadMut.kind === "archive") {
+            this.threads.delete(pendingThreadMut.threadId);
+            this.threadSlots.delete(pendingThreadMut.threadId);
+            this.emit({ type: "agent_removed", agentId: pendingThreadMut.threadId });
+          } else if (cur) {
+            const next: T3ThreadShell = {
+              ...cur,
+              ...(pendingThreadMut.kind === "pin"
+                ? { pinnedAt: new Date().toISOString() }
+                : pendingThreadMut.kind === "unpin"
+                  ? { pinnedAt: null }
+                  : pendingThreadMut.kind === "rename" && pendingThreadMut.title
+                    ? { title: pendingThreadMut.title }
+                    : pendingThreadMut.kind === "settle"
+                      ? { status: "settled" }
+                      : pendingThreadMut.kind === "unsettle"
+                        ? { status: "idle" }
+                        : {})
+            };
+            this.threads.set(cur.id, next);
+            this.rebuildAndEmitShellSnapshot();
+          }
+          const labels: Record<typeof pendingThreadMut.kind, string> = {
+            settle: "[ok] settled thread",
+            unsettle: "[ok] unsettled thread",
+            archive: "[ok] archived thread",
+            unarchive: "[ok] restored thread",
+            pin: "[ok] pinned thread to top",
+            unpin: "[ok] unpinned thread",
+            rename: `[ok] renamed thread -> "${pendingThreadMut.title ?? ""}"`,
+            delete: "[ok] deleted thread from T3 Code"
+          };
+          this.emit({ type: "toast", message: labels[pendingThreadMut.kind] });
+          pendingThreadMut.resolve(true);
+        } else if (rpcTag === "filesystem.browse" && browseResolve) {
+          const v = (value && typeof value === "object" ? value : {}) as {
+            parentPath?: string;
+            entries?: Array<{ name?: string; fullPath?: string }>;
+          };
+          browseResolve({
+            parentPath: typeof v.parentPath === "string" ? v.parentPath : "",
+            entries: Array.isArray(v.entries)
+              ? v.entries
+                  .filter((e) => e && typeof e.fullPath === "string")
+                  .map((e) => ({ name: String(e.name ?? e.fullPath), fullPath: String(e.fullPath) }))
+              : []
+          });
+        } else if (rpcTag === "orchestration.searchThreads" && threadSearchResolve) {
+          const v = (value && typeof value === "object" ? value : {}) as {
+            matches?: Array<{
+              threadId?: string;
+              projectId?: string;
+              source?: string;
+              snippet?: string;
+              messageCreatedAt?: string | null;
+            }>;
+            threads?: T3ThreadShell[];
+          };
+          const byId = new Map<string, T3ThreadShell>();
+          for (const th of v.threads ?? []) {
+            if (th?.id) {
+              byId.set(th.id, th);
+              this.searchedThreadShells.set(th.id, th);
+            }
+          }
+          const hits: ThreadSearchHit[] = [];
+          const seen = new Set<string>();
+          for (const m of v.matches ?? []) {
+            if (!m?.threadId || seen.has(m.threadId)) continue;
+            seen.add(m.threadId);
+            const th = byId.get(m.threadId) ?? this.threads.get(m.threadId);
+            const proj = this.projects.get(m.projectId ?? th?.projectId ?? "");
+            hits.push({
+              threadId: m.threadId,
+              projectId: m.projectId ?? th?.projectId ?? "",
+              repo: projectRepoName(proj),
+              title: th?.title?.trim() || m.threadId.slice(0, 14),
+              snippet: String(m.snippet ?? "").trim(),
+              source: m.source,
+              createdAt: m.messageCreatedAt ?? th?.updatedAt ?? null
+            });
+          }
+          threadSearchResolve(hits);
+        } else if (rpcTag === "orchestration.getTurnDiff" && turnDiffPending) {
+          const v = (value && typeof value === "object" ? value : {}) as {
+            diff?: string;
+            repositories?: Array<{ name?: string; relativePath?: string; diff?: string }>;
+          };
+          const combinedDiff =
+            typeof v.diff === "string" && v.diff.trim()
+              ? v.diff
+              : (v.repositories ?? [])
+                  .map((r) => r.diff ?? "")
+                  .filter(Boolean)
+                  .join("\n");
+          turnDiffPending.resolve({
+            threadId: turnDiffPending.threadId,
+            fromTurnCount: turnDiffPending.fromTurnCount,
+            toTurnCount: turnDiffPending.toTurnCount,
+            files: combinedDiff ? parseUnifiedDiffFiles(combinedDiff, "commit") : [],
+            rawDiff: combinedDiff
+          });
         } else if (rpcTag === "projects.searchEntries" && searchResolve) {
           const entries = Array.isArray((value as { entries?: unknown[] })?.entries)
             ? ((value as { entries: Array<{ path?: string; kind?: string; ignored?: boolean }> }).entries)
@@ -2623,6 +2791,10 @@ export class T3CodeTransport implements StageTransport {
         if (searchResolve) searchResolve([]);
         if (pendingProjCreate) pendingProjCreate.resolve(null);
         if (pendingProjMut) pendingProjMut.resolve(false);
+        if (pendingThreadMut) pendingThreadMut.resolve(false);
+        if (browseResolve) browseResolve(null);
+        if (threadSearchResolve) threadSearchResolve([]);
+        if (turnDiffPending) turnDiffPending.resolve(null);
         if (pendingThreadCreate) pendingThreadCreate.resolve(false);
         const wasInterrupted = wasClientInterrupted || isRpcInterruptExit(exit);
         if (wasInterrupted) {
@@ -3172,6 +3344,217 @@ export class T3CodeTransport implements StageTransport {
     });
   }
 
+  async setProjectPinned(projectIdOrTitle: string, pinned: boolean): Promise<boolean> {
+    const proj = this.resolveProjectEntry(projectIdOrTitle);
+    if (!proj?.id) {
+      this.emit({ type: "toast", message: `[!] could not find T3 Code project "${projectIdOrTitle}"` });
+      return false;
+    }
+    const title = projectRepoName(proj);
+    return new Promise<boolean>((resolve) => {
+      const reqId = this.sendRpc("projects.mutate", {
+        type: "project.update",
+        commandId: makeCommandId("cmd-proj-pin"),
+        projectId: proj.id,
+        pinned
+      });
+      if (!reqId) {
+        resolve(false);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        if (this.pendingProjectMutations.has(reqId)) {
+          this.pendingProjectMutations.delete(reqId);
+          resolve(false);
+        }
+      }, 6000);
+      this.pendingProjectMutations.set(reqId, {
+        resolve: (ok) => {
+          window.clearTimeout(timer);
+          resolve(ok);
+        },
+        kind: pinned ? "pin" : "unpin",
+        projectId: proj.id,
+        title
+      });
+    });
+  }
+
+  private dispatchThreadMutation(
+    kind: "settle" | "unsettle" | "archive" | "unarchive" | "pin" | "unpin" | "rename" | "delete",
+    threadId: string,
+    payload: Record<string, unknown>,
+    title?: string
+  ): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      const reqId = this.sendRpc("orchestration.dispatchCommand", payload);
+      if (!reqId) {
+        resolve(false);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        if (this.pendingThreadMutations.has(reqId)) {
+          this.pendingThreadMutations.delete(reqId);
+          resolve(false);
+        }
+      }, 6000);
+      this.pendingThreadMutations.set(reqId, {
+        resolve: (ok) => {
+          window.clearTimeout(timer);
+          resolve(ok);
+        },
+        kind,
+        threadId,
+        title
+      });
+    });
+  }
+
+  async setThreadSettled(threadId: string, settled: boolean): Promise<boolean> {
+    return this.dispatchThreadMutation(
+      settled ? "settle" : "unsettle",
+      threadId,
+      settled
+        ? { type: "thread.settle", commandId: makeCommandId("cmd-th-settle"), threadId }
+        : { type: "thread.unsettle", commandId: makeCommandId("cmd-th-unsettle"), threadId, reason: "user" }
+    );
+  }
+
+  async setThreadArchived(threadId: string, archived: boolean): Promise<boolean> {
+    return this.dispatchThreadMutation(archived ? "archive" : "unarchive", threadId, {
+      type: archived ? "thread.archive" : "thread.unarchive",
+      commandId: makeCommandId("cmd-th-arch"),
+      threadId
+    });
+  }
+
+  async setThreadPinned(threadId: string, pinned: boolean): Promise<boolean> {
+    return this.dispatchThreadMutation(pinned ? "pin" : "unpin", threadId, {
+      type: pinned ? "thread.pin" : "thread.unpin",
+      commandId: makeCommandId("cmd-th-pin"),
+      threadId
+    });
+  }
+
+  async renameThread(threadId: string, title: string): Promise<boolean> {
+    const clean = title.trim();
+    if (!clean) return false;
+    return this.dispatchThreadMutation(
+      "rename",
+      threadId,
+      {
+        type: "thread.metadata.update",
+        commandId: makeCommandId("cmd-th-ren"),
+        threadId,
+        title: clean
+      },
+      clean
+    );
+  }
+
+  async deleteThread(threadId: string): Promise<boolean> {
+    return this.dispatchThreadMutation("delete", threadId, {
+      type: "thread.delete",
+      commandId: makeCommandId("cmd-th-del"),
+      threadId
+    });
+  }
+
+  async browseFilesystem(partialPath: string, cwd?: string): Promise<FilesystemBrowseResult | null> {
+    const cleanPath = partialPath.trim() || "~";
+    return new Promise<FilesystemBrowseResult | null>((resolve) => {
+      const reqId = this.sendRpc("filesystem.browse", {
+        partialPath: cleanPath,
+        ...(cwd?.trim() ? { cwd: cwd.trim() } : {})
+      });
+      if (!reqId) {
+        resolve(null);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        if (this.pendingBrowseRequests.has(reqId)) {
+          this.pendingBrowseRequests.delete(reqId);
+          resolve(null);
+        }
+      }, 5000);
+      this.pendingBrowseRequests.set(reqId, (res) => {
+        window.clearTimeout(timer);
+        resolve(res);
+      });
+    });
+  }
+
+  async searchThreads(query: string, limit = 25): Promise<ThreadSearchHit[]> {
+    const clean = query.trim();
+    if (clean.length < 2) return [];
+    return new Promise<ThreadSearchHit[]>((resolve) => {
+      const reqId = this.sendRpc("orchestration.searchThreads", {
+        query: clean.slice(0, 200),
+        limit: Math.max(1, Math.min(50, limit))
+      });
+      if (!reqId) {
+        resolve([]);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        if (this.pendingThreadSearchRequests.has(reqId)) {
+          this.pendingThreadSearchRequests.delete(reqId);
+          resolve([]);
+        }
+      }, 6000);
+      this.pendingThreadSearchRequests.set(reqId, (hits) => {
+        window.clearTimeout(timer);
+        resolve(hits);
+      });
+    });
+  }
+
+  openSearchedThread(threadId: string): boolean {
+    const existing = this.threads.get(threadId) ?? this.searchedThreadShells.get(threadId);
+    if (!existing) return false;
+    if (!this.threads.has(threadId)) {
+      this.threads.set(threadId, existing);
+      const proj = this.projects.get(existing.projectId);
+      const slot = this.threadSlots.get(threadId) ?? this.threads.size;
+      this.threadSlots.set(threadId, slot);
+      const { agent, gate, question } = mapT3ThreadToFloorAgent(existing, proj, slot);
+      this.emit({ type: "agent_upserted", agent, gate, question });
+    }
+    this.subscribeThread(threadId);
+    return true;
+  }
+
+  async getTurnDiff(threadId: string, fromTurnCount: number, toTurnCount: number): Promise<TurnDiffPreview | null> {
+    const from = Math.max(0, Math.min(fromTurnCount, toTurnCount));
+    const to = Math.max(from, toTurnCount);
+    return new Promise<TurnDiffPreview | null>((resolve) => {
+      const reqId = this.sendRpc("orchestration.getTurnDiff", {
+        threadId,
+        fromTurnCount: from,
+        toTurnCount: to
+      });
+      if (!reqId) {
+        resolve(null);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        if (this.pendingTurnDiffRequests.has(reqId)) {
+          this.pendingTurnDiffRequests.delete(reqId);
+          resolve(null);
+        }
+      }, 6000);
+      this.pendingTurnDiffRequests.set(reqId, {
+        resolve: (res) => {
+          window.clearTimeout(timer);
+          resolve(res);
+        },
+        threadId,
+        fromTurnCount: from,
+        toTurnCount: to
+      });
+    });
+  }
+
   async deleteProject(projectIdOrTitle: string, force = true): Promise<boolean> {
     const proj = this.resolveProjectEntry(projectIdOrTitle);
     if (!proj?.id) {
@@ -3238,25 +3621,44 @@ export class T3CodeTransport implements StageTransport {
       input.thinkingLevel === "off" ? {} : { [effortKey]: input.thinkingLevel };
     const cleanTitle = input.title.trim() || "New Thread";
     const repoName = projectRepoName(projectEntry);
+    const runtimeMode = input.permissionMode === "supervised" ? "auto-accept-edits" : input.permissionMode;
+    const interactionMode = input.interactionMode ?? "default";
+    const modelSelection = {
+      instanceId,
+      model: input.model,
+      ...(Object.keys(options).length > 0 ? { options } : {})
+    };
     return new Promise<boolean>((resolve) => {
-      const reqId = this.sendRpc("orchestration.dispatchCommand", {
-        type: "thread.create",
-        commandId: makeCommandId("cmd-create"),
-        threadId: makeCommandId("th"),
-        projectId: projectEntry.id,
-        title: cleanTitle,
-        modelSelection: {
-          instanceId,
-          model: input.model,
-          ...(Object.keys(options).length > 0 ? { options } : {})
-        },
-        runtimeMode: input.permissionMode === "supervised" ? "auto-accept-edits" : input.permissionMode,
-        interactionMode: input.interactionMode ?? "default",
-        branch: input.branch?.trim() || null,
-        worktreePath: null,
-        createdBy: "user",
-        creationSource: "web"
-      });
+      const reqId = input.useWorktree
+        ? this.sendRpc("orchestration.launchThread", {
+            commandId: makeCommandId("cmd-launch"),
+            creationSource: "web",
+            threadId: makeCommandId("th"),
+            projectId: projectEntry.id,
+            title: cleanTitle,
+            modelSelection,
+            runtimeMode,
+            interactionMode,
+            workspaceStrategy: {
+              type: "worktree",
+              baseRef: input.baseRef?.trim() || "HEAD",
+              ...(input.branch?.trim() ? { branch: input.branch.trim() } : {})
+            }
+          })
+        : this.sendRpc("orchestration.dispatchCommand", {
+            type: "thread.create",
+            commandId: makeCommandId("cmd-create"),
+            threadId: makeCommandId("th"),
+            projectId: projectEntry.id,
+            title: cleanTitle,
+            modelSelection,
+            runtimeMode,
+            interactionMode,
+            branch: input.branch?.trim() || null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web"
+          });
       if (!reqId) {
         resolve(false);
         return;
@@ -3282,7 +3684,12 @@ export class T3CodeTransport implements StageTransport {
   async sendTurn(
     agentId: string,
     text: string,
-    opts?: { permissionMode?: PermissionMode; worktree?: boolean; attachments?: TurnAttachment[] }
+    opts?: {
+      permissionMode?: PermissionMode;
+      worktree?: boolean;
+      attachments?: TurnAttachment[];
+      dispatchMode?: "auto" | "queue" | "steer";
+    }
   ): Promise<boolean> {
     const attachments = opts?.attachments && opts.attachments.length > 0 ? opts.attachments : undefined;
     const wireAttachments = (attachments ?? []).map((a) => ({
@@ -3292,6 +3699,16 @@ export class T3CodeTransport implements StageTransport {
       sizeBytes: a.sizeBytes,
       ...(a.dataUrl ? { dataUrl: a.dataUrl } : {})
     }));
+    const th = this.threads.get(agentId);
+    const mode = opts?.dispatchMode ?? "auto";
+    const wireDispatchMode =
+      mode === "queue"
+        ? { type: "queue_after_active" as const }
+        : mode === "steer"
+          ? th?.activeRunId
+            ? { type: "steer_active" as const, targetRunId: th.activeRunId }
+            : { type: "queue_after_active" as const }
+          : { type: "start_immediately" as const };
     const reqId = this.sendRpc("orchestration.dispatchCommand", {
       type: "message.dispatch",
       commandId: makeCommandId("cmd-msg"),
@@ -3299,7 +3716,9 @@ export class T3CodeTransport implements StageTransport {
       messageId: makeCommandId("msg"),
       text,
       attachments: wireAttachments,
-      dispatchMode: { type: "start_immediately" },
+      dispatchMode: wireDispatchMode,
+      ...(mode === "queue" ? { explicitQueue: true } : {}),
+      ...(mode === "steer" ? { deliveryIntent: "steer" } : {}),
       createdBy: "user",
       creationSource: "web"
     });
@@ -3309,9 +3728,15 @@ export class T3CodeTransport implements StageTransport {
       type: "turn_added",
       turn: { id: `turn-${Date.now()}`, agentId, role: "operator", timestamp: now, text, attachments }
     });
-    this.emit({ type: "agent_bubble", agentId, bubble: text.slice(0, 24), state: "typing" });
+    this.emit({
+      type: "agent_bubble",
+      agentId,
+      bubble: mode === "queue" ? "[queued] next turn" : mode === "steer" ? "[steer] redirecting" : text.slice(0, 24),
+      state: "typing"
+    });
     const attNote = attachments ? ` [+${attachments.length} file${attachments.length > 1 ? "s" : ""}]` : "";
-    this.emit({ type: "pty_chunk", agentId, chunk: `\r\n$ ${text}${attNote}\r\n[t3code] message.dispatch sent\r\n` });
+    const modeNote = mode === "queue" ? " (queued)" : mode === "steer" ? " (steer)" : "";
+    this.emit({ type: "pty_chunk", agentId, chunk: `\r\n$ ${text}${attNote}\r\n[t3code] message.dispatch${modeNote} sent\r\n` });
     return true;
   }
 

@@ -5,6 +5,7 @@ import { VH, VW } from "../engine/collision";
 import { drawMiniSuiteCutaway, drawStaticRoomBase, getWorldPalette, type SuiteRenderOptions } from "../engine/worlds";
 import { AgentPortrait } from "./AgentPortrait";
 import { UiIcon } from "./NavIcon";
+import { createLongPressProps } from "../engine/touch";
 
 interface MiniCanvasProps {
   summary: RepoSuiteSummary;
@@ -93,34 +94,40 @@ export interface ArchivedFloorItem {
 interface Props {
   suites: RepoSuiteSummary[];
   archivedFloors?: ArchivedFloorItem[];
+  pinnedRepos?: ReadonlySet<string>;
   agents: FloorAgent[];
   selectedId: string | null;
   pendingGateCount: number;
+  pendingQuestionAgentIds?: ReadonlySet<string>;
   worldId: WorldId;
   isLight: boolean;
   hqDisplayName?: string;
   onEnterSuite: (repo: string, targetAgentId?: string) => void;
   onSelectAgent: (agentId: string | null) => void;
   onOpenInbox: () => void;
+  onTogglePinFloor?: (repo: string) => void;
   onArchiveFloor?: (repo: string) => void;
   onRestoreFloor?: (idOrRepo: string) => void;
   onDeleteFloor?: (idOrRepo: string, displayName: string) => void;
-  onContextSuite?: (e: React.MouseEvent, repo: string) => void;
+  onContextSuite?: (e: { clientX: number; clientY: number }, repo: string) => void;
   onContextAgent?: (e: React.MouseEvent, agent: FloorAgent) => void;
 }
 
 export function BuildingDirectoryView({
   suites,
   archivedFloors = [],
+  pinnedRepos,
   agents,
   selectedId,
   pendingGateCount,
+  pendingQuestionAgentIds,
   worldId,
   isLight,
   hqDisplayName = "Building Directory HQ",
   onEnterSuite,
   onSelectAgent,
   onOpenInbox,
+  onTogglePinFloor,
   onArchiveFloor,
   onRestoreFloor,
   onDeleteFloor,
@@ -128,8 +135,15 @@ export function BuildingDirectoryView({
   onContextAgent
 }: Props) {
   const [showArchived, setShowArchived] = useState(false);
+  const [activeOnly, setActiveOnly] = useState(false);
   const hqStaff = agents.filter((a) => a.id === "ORCH-01" || a.id === "FRONT-01");
   const totalOpenTasks = suites.reduce((sum, s) => sum + s.openTasks, 0);
+  const isSuiteActiveNow = (s: RepoSuiteSummary) =>
+    s.runningCount > 0 ||
+    s.gatedCount > 0 ||
+    (pendingQuestionAgentIds ? s.agents.some((a) => pendingQuestionAgentIds.has(a.id)) : false);
+  const activeSuiteCount = suites.filter(isSuiteActiveNow).length;
+  const displayedSuites = activeOnly ? suites.filter(isSuiteActiveNow) : suites;
   const archivedPanelOpen = archivedFloors.length > 0 && (showArchived || suites.length === 0);
 
   return (
@@ -144,6 +158,20 @@ export function BuildingDirectoryView({
           </span>
         </div>
         <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className="rfs-btn rfs-btn-outline"
+            aria-pressed={activeOnly}
+            style={{
+              padding: "2px 8px",
+              fontSize: 10,
+              borderColor: activeOnly ? "var(--rfs-beacon)" : undefined,
+              color: activeOnly ? "var(--rfs-beacon-ink)" : undefined
+            }}
+            onClick={() => setActiveOnly((v) => !v)}
+          >
+            Active Only ({activeSuiteCount})
+          </button>
           {archivedFloors.length > 0 && (
             <button
               type="button"
@@ -213,11 +241,27 @@ export function BuildingDirectoryView({
       )}
 
       {/* Multi-Repo Miniature Suite Cutaway Grid */}
+      {displayedSuites.length === 0 && activeOnly ? (
+        <div className="hq-archived-panel" style={{ marginTop: 10, textAlign: "center", padding: 18 }}>
+          <div className="mono mute" style={{ fontSize: 12 }}>
+            0 floors currently running or gated.
+          </div>
+          <div style={{ justifySelf: "center" }}>
+            <button type="button" className="rfs-btn rfs-btn-outline" onClick={() => setActiveOnly(false)}>
+              Show All {suites.length} Floors
+            </button>
+          </div>
+        </div>
+      ) : (
       <div className="hq-dir-grid">
-        {suites.map((suite) => {
+        {displayedSuites.map((suite) => {
           const crewPreview = suite.agents.slice(0, 5);
           const overflow = Math.max(0, suite.agents.length - crewPreview.length);
           const hasGates = suite.pendingGates.length > 0;
+          const isPinned = Boolean(pinnedRepos?.has(suite.repo));
+          const longPress = onContextSuite
+            ? createLongPressProps((pos) => onContextSuite(pos, suite.repo))
+            : {};
           return (
             <article
               key={suite.repo}
@@ -228,8 +272,9 @@ export function BuildingDirectoryView({
                 if (!onContextSuite) return;
                 e.preventDefault();
                 e.stopPropagation();
-                onContextSuite(e, suite.repo);
+                onContextSuite({ clientX: e.clientX, clientY: e.clientY }, suite.repo);
               }}
+              {...longPress}
             >
               <div className="hq-suite-rule" />
               <div className="hq-suite-head">
@@ -238,6 +283,11 @@ export function BuildingDirectoryView({
                   <strong className="hq-repo-name" title={suite.displayName !== suite.repo ? `${suite.displayName} (${suite.repo})` : suite.repo}>
                     {suite.displayName}
                   </strong>
+                  {isPinned && (
+                    <span className="rfs-badge b-beacon" style={{ padding: "0 4px", fontSize: 9 }}>
+                      <span className="k">[pin]</span>
+                    </span>
+                  )}
                 </div>
                 <div className="row" style={{ gap: 5 }}>
                   <span className="hq-branch-pill">{suite.primaryBranch}</span>
@@ -286,6 +336,22 @@ export function BuildingDirectoryView({
                   </span>
                 </div>
                 <div className="hq-suite-actions">
+                  {onTogglePinFloor && (
+                    <button
+                      type="button"
+                      className="rfs-btn rfs-btn-outline hq-suite-act-btn"
+                      aria-pressed={isPinned}
+                      style={isPinned ? { borderColor: "var(--rfs-beacon)", color: "var(--rfs-beacon-ink)" } : undefined}
+                      title={isPinned ? `Unpin ${suite.displayName}` : `Pin ${suite.displayName} to top`}
+                      aria-label={isPinned ? `Unpin floor ${suite.displayName}` : `Pin floor ${suite.displayName}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onTogglePinFloor(suite.repo);
+                      }}
+                    >
+                      {isPinned ? "Pinned" : "Pin"}
+                    </button>
+                  )}
                   {onArchiveFloor && (
                     <button
                       type="button"
@@ -332,6 +398,7 @@ export function BuildingDirectoryView({
           );
         })}
       </div>
+      )}
 
       {/* Collapsible Settled / Archived Floors Shelf */}
       {archivedPanelOpen && (

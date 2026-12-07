@@ -21,6 +21,7 @@ import type {
   StudioProjectSummary,
   StudioSettings,
   ThinkingLevel,
+  ThreadSearchHit,
   ThreadTurn,
   TurnAttachment,
   WorldId
@@ -76,11 +77,12 @@ import {
   type HiveHandoff
 } from "./transport/hive-client";
 import { playStudioTone } from "./engine/audio";
+import { sendOperatorNotification } from "./engine/notify";
+import { createLongPressProps } from "./engine/touch";
 import {
   ensureDesktopBackends,
   getDesktopBackendStatus,
   listenDesktopEvents,
-  sendDesktopGateNotification,
   stopManagedDesktopBackends,
   type DesktopBackendStatus
 } from "./engine/desktop-bridge";
@@ -178,6 +180,8 @@ export default function App() {
   });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [searchRoster, setSearchRoster] = useState("");
+  const [serverSearchHits, setServerSearchHits] = useState<ThreadSearchHit[]>([]);
+  const [searchingServer, setSearchingServer] = useState(false);
   const [collapsedFloors, setCollapsedFloors] = useState<Record<string, boolean>>({});
   const [expandedSuiteLimits, setExpandedSuiteLimits] = useState<Record<string, number>>({});
   const [gates, setGates] = useState<ApprovalGate[]>(INITIAL_GATES);
@@ -239,6 +243,12 @@ export default function App() {
   customAppearancesRef.current = settings.customAppearances ?? {};
   const connStatusRef = useRef(connStatus);
   connStatusRef.current = connStatus;
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
+  const notifiedGateIdsRef = useRef(new Set<string>());
+  const notifiedQuestionIdsRef = useRef(new Set<string>());
 
   const pushTicker = (text: string) => {
     setTicker({ time: new Date().toTimeString().slice(0, 5), text });
@@ -332,6 +342,18 @@ export default function App() {
         setAgents((prev) => {
           const existing = prev.find((a) => a.id === nextAgent.id);
           if (existing) {
+            if (
+              existing.state === "typing" &&
+              nextAgent.state === "idle" &&
+              desktopGateNotificationsRef.current &&
+              (document.hidden || pageRef.current !== "thread" || selectedIdRef.current !== nextAgent.id)
+            ) {
+              void sendOperatorNotification(
+                `Stage-Floor Done: ${nextAgent.name}`,
+                `${nextAgent.repo} · ${nextAgent.bubble || "turn finished"}`,
+                true
+              );
+            }
             return prev.map((a) =>
               a.id === nextAgent.id
                 ? { ...nextAgent, ptyLog: existing.ptyLog.length > 0 ? existing.ptyLog : nextAgent.ptyLog, ptyTotal: existing.ptyTotal }
@@ -343,10 +365,27 @@ export default function App() {
         if (ev.gate) {
           const gate = ev.gate;
           setGates((prev) => (prev.some((g) => g.id === gate.id) ? prev.map((g) => (g.id === gate.id ? gate : g)) : [gate, ...prev]));
+          if (gate.status === "pending" && !notifiedGateIdsRef.current.has(gate.id)) {
+            notifiedGateIdsRef.current.add(gate.id);
+            void sendOperatorNotification(
+              `Stage-Floor Gate: ${gate.agentName}`,
+              `${gate.title} — $ ${gate.command}`,
+              desktopGateNotificationsRef.current
+            );
+          }
         } else if (ev.clearGateForAgent) {
           setGates((prev) => prev.filter((g) => !(g.agentId === ev.agent.id && g.status === "pending")));
         }
         if (ev.question || ev.clearQuestionForAgent) {
+          if (ev.question && ev.question.status === "pending" && !notifiedQuestionIdsRef.current.has(ev.question.id)) {
+            notifiedQuestionIdsRef.current.add(ev.question.id);
+            const firstPrompt = ev.question.questions[0]?.question || "Waiting for your answer";
+            void sendOperatorNotification(
+              `Stage-Floor Question: ${ev.question.agentName}`,
+              firstPrompt,
+              desktopGateNotificationsRef.current
+            );
+          }
           setQuestions((prev) =>
             mergeQuestionOnAgentUpsert(prev, ev.agent.id, ev.question, ev.clearQuestionForAgent)
           );
@@ -481,10 +520,12 @@ export default function App() {
         setAgents((prev) =>
           prev.map((a) => (a.id === ev.gate.agentId ? { ...a, state: "alert", bubble: `$ ${ev.gate.command.slice(0, 18)} (!)` } : a))
         );
-        if (desktopGateNotificationsRef.current) {
-          void sendDesktopGateNotification(
+        if (desktopGateNotificationsRef.current && !notifiedGateIdsRef.current.has(ev.gate.id)) {
+          notifiedGateIdsRef.current.add(ev.gate.id);
+          void sendOperatorNotification(
             `Stage-Floor Gate: ${ev.gate.agentName}`,
-            `${ev.gate.title} — $ ${ev.gate.command}`
+            `${ev.gate.title} — $ ${ev.gate.command}`,
+            true
           );
         }
       } else if (ev.type === "gate_resolved") {
@@ -493,6 +534,15 @@ export default function App() {
         setQuestions((prev) => mergeQuestionUpdate(prev, ev.request));
         setTurns((prev) => syncTurnsForQuestionUpdate(prev, ev.request));
         if (ev.request.status === "pending") {
+          if (desktopGateNotificationsRef.current && !notifiedQuestionIdsRef.current.has(ev.request.id)) {
+            notifiedQuestionIdsRef.current.add(ev.request.id);
+            const firstPrompt = ev.request.questions[0]?.question || "Waiting for your answer";
+            void sendOperatorNotification(
+              `Stage-Floor Question: ${ev.request.agentName}`,
+              firstPrompt,
+              true
+            );
+          }
           setAgents((prev) =>
             prev.map((a) => (a.id === ev.request.agentId ? { ...a, state: "alert", bubble: "? question (!)" } : a))
           );
@@ -898,7 +948,13 @@ export default function App() {
   const sendAgentTurn = async (
     agentId: string,
     text: string,
-    opts?: { permissionMode?: PermissionMode; worktree?: boolean; attachments?: TurnAttachment[]; stayOnPage?: boolean }
+    opts?: {
+      permissionMode?: PermissionMode;
+      worktree?: boolean;
+      attachments?: TurnAttachment[];
+      stayOnPage?: boolean;
+      dispatchMode?: "auto" | "queue" | "steer";
+    }
   ): Promise<boolean> => {
     // Synthetic Director (ORCH-01) is local to Stage-Floor; never dispatch an invalid thread ID to a live T3 Code server
     if (agentId === "ORCH-01" && transportRef.current.mode === "t3code") {
@@ -1182,12 +1238,128 @@ export default function App() {
     [settings.floorDisplayNames]
   );
 
+  const pinnedRepoSet = useMemo(() => {
+    if (connStatus === "connected") {
+      return new Set(liveProjects.filter((p) => !p.archivedAt && Boolean(p.pinnedAt)).map((p) => p.title));
+    }
+    return new Set(settings.pinnedFloors ?? []);
+  }, [connStatus, liveProjects, settings.pinnedFloors]);
+
+  const pendingQuestionAgentIds = useMemo(
+    () => new Set(questions.filter((q) => q.status === "pending").map((q) => q.agentId)),
+    [questions]
+  );
+
   const repoSuites = useMemo(() => {
     const activeTasks = archivedRepoSet.size === 0 ? tasks : tasks.filter((t) => !t.repo || !archivedRepoSet.has(t.repo));
-    return buildRepoDirectorySummaries(visibleAgents, gates, activeTasks, settings.floorDisplayNames).filter(
+    const base = buildRepoDirectorySummaries(visibleAgents, gates, activeTasks, settings.floorDisplayNames).filter(
       (s) => !archivedRepoSet.has(s.repo)
     );
-  }, [visibleAgents, gates, tasks, settings.floorDisplayNames, archivedRepoSet]);
+    if (pinnedRepoSet.size === 0) return base;
+    return [...base]
+      .sort((a, b) => (pinnedRepoSet.has(a.repo) ? 0 : 1) - (pinnedRepoSet.has(b.repo) ? 0 : 1))
+      .map((s, idx) => ({ ...s, theme: getRepoSuiteTheme(s.repo, idx) }));
+  }, [visibleAgents, gates, tasks, settings.floorDisplayNames, archivedRepoSet, pinnedRepoSet]);
+
+  const handleTogglePinFloor = async (idOrRepo: string) => {
+    const matchedProj = liveProjects.find((p) => p.id === idOrRepo || p.title === idOrRepo);
+    const repoKey = matchedProj?.title ?? idOrRepo;
+    const nextPinned = !pinnedRepoSet.has(repoKey);
+    if (connStatus === "connected" && transportRef.current.setProjectPinned) {
+      await transportRef.current.setProjectPinned(matchedProj?.id ?? idOrRepo, nextPinned);
+      return;
+    }
+    setSettings((prev) => {
+      const cur = new Set(prev.pinnedFloors ?? []);
+      if (nextPinned) cur.add(repoKey);
+      else cur.delete(repoKey);
+      return { ...prev, pinnedFloors: [...cur] };
+    });
+    const label = resolveFloorDisplayName(repoKey, settings.floorDisplayNames);
+    showToast(nextPinned ? `[ok] pinned floor "${label}" to top` : `[ok] unpinned floor "${label}"`);
+  };
+
+  const handleTogglePinThread = async (agent: FloorAgent) => {
+    const nextPinned = !agent.pinnedAt;
+    if (connStatus === "connected" && transportRef.current.setThreadPinned) {
+      await transportRef.current.setThreadPinned(agent.id, nextPinned);
+      return;
+    }
+    setAgents((prev) =>
+      prev.map((a) => (a.id === agent.id ? { ...a, pinnedAt: nextPinned ? new Date().toISOString() : null } : a))
+    );
+    showToast(nextPinned ? `[ok] pinned ${agent.name}` : `[ok] unpinned ${agent.name}`);
+  };
+
+  const handleToggleSettleThread = async (agent: FloorAgent) => {
+    const nextSettled = agent.state !== "sleeping";
+    if (connStatus === "connected" && transportRef.current.setThreadSettled) {
+      await transportRef.current.setThreadSettled(agent.id, nextSettled);
+      return;
+    }
+    setAgents((prev) =>
+      prev.map((a) =>
+        a.id === agent.id ? { ...a, state: nextSettled ? "sleeping" : "idle", bubble: nextSettled ? "zZ · settled" : "ready" } : a
+      )
+    );
+    showToast(nextSettled ? `[ok] settled ${agent.name}` : `[ok] unsettled ${agent.name}`);
+  };
+
+  const handleArchiveThread = async (agent: FloorAgent) => {
+    if (connStatus === "connected" && transportRef.current.setThreadArchived) {
+      const ok = await transportRef.current.setThreadArchived(agent.id, true);
+      if (ok && selectedId === agent.id) setSelectedId(null);
+      return;
+    }
+    setAgents((prev) => prev.filter((a) => a.id === "ORCH-01" || a.id !== agent.id));
+    if (selectedId === agent.id) setSelectedId(null);
+    showToast(`[ok] archived ${agent.name}`);
+  };
+
+  const handleRenameThread = async (agent: FloorAgent, nextTitle: string) => {
+    const clean = nextTitle.trim();
+    if (!clean) return;
+    if (connStatus === "connected" && transportRef.current.renameThread) {
+      await transportRef.current.renameThread(agent.id, clean);
+      return;
+    }
+    setAgents((prev) => prev.map((a) => (a.id === agent.id ? { ...a, name: clean.slice(0, 18) } : a)));
+    showToast(`[ok] renamed thread -> "${clean}"`);
+  };
+
+  const handleRequestDeleteThread = (agent: FloorAgent) => {
+    setDestructive({
+      title: `DELETE THREAD "${agent.name.toUpperCase()}"?`,
+      body:
+        connStatus === "connected"
+          ? `Deletes "${agent.name}" (${formatShortAgentId(agent.id)}) from T3 Code. Your repository files on disk are not deleted.`
+          : `Removes sandbox bay "${agent.name}" from this session.`,
+      confirmLabel: "Delete Thread",
+      onConfirm: () => {
+        if (connStatus === "connected" && transportRef.current.deleteThread) {
+          void transportRef.current.deleteThread(agent.id).then((ok) => {
+            if (ok && selectedId === agent.id) setSelectedId(null);
+          });
+          return;
+        }
+        setAgents((prev) => prev.filter((a) => a.id === "ORCH-01" || a.id !== agent.id));
+        if (selectedId === agent.id) setSelectedId(null);
+        showToast(`[ok] deleted ${agent.name}`);
+      }
+    });
+  };
+
+  const handleOpenSearchedThread = (hit: ThreadSearchHit) => {
+    const ok = transportRef.current.openSearchedThread?.(hit.threadId);
+    if (!ok) {
+      showToast(`[!] could not open thread "${hit.title}"`);
+      return;
+    }
+    setSelectedId(hit.threadId);
+    setLayout("studio");
+    setPage("thread");
+    setMobileDrawerOpen(false);
+  };
 
   const archivedFloorItems: ArchivedFloorItem[] = useMemo(() => {
     if (connStatus === "connected") {
@@ -1348,8 +1520,9 @@ export default function App() {
     showToast("[ok] workspace reset to studio defaults");
   };
 
-  const openAgentContextMenu = (e: React.MouseEvent, agent: FloorAgent) => {
+  const openAgentContextMenu = (e: { clientX: number; clientY: number }, agent: FloorAgent) => {
     const isSel = selectedId === agent.id;
+    const isSynthetic = agent.id === "ORCH-01" || agent.id === "FRONT-01";
     setCtxMenu({
       x: e.clientX,
       y: e.clientY,
@@ -1392,6 +1565,33 @@ export default function App() {
             setPage("diffs");
           }
         },
+        ...(!isSynthetic
+          ? [
+              { type: "separator" as const },
+              {
+                id: "ctx-pin-thread",
+                label: agent.pinnedAt ? "Unpin Thread" : "Pin Thread to Top",
+                checked: Boolean(agent.pinnedAt),
+                onSelect: () => void handleTogglePinThread(agent)
+              },
+              {
+                id: "ctx-settle-thread",
+                label: agent.state === "sleeping" ? "Unsettle Thread" : "Settle Thread",
+                onSelect: () => void handleToggleSettleThread(agent)
+              },
+              {
+                id: "ctx-archive-thread",
+                label: "Archive Thread",
+                onSelect: () => void handleArchiveThread(agent)
+              },
+              {
+                id: "ctx-delete-thread",
+                label: "Delete Thread...",
+                danger: true,
+                onSelect: () => handleRequestDeleteThread(agent)
+              }
+            ]
+          : []),
         { type: "separator" },
         ...PERMISSION_MODE_OPTIONS.map((opt) => ({
           id: `ctx-perm-${opt.value}`,
@@ -1463,12 +1663,13 @@ export default function App() {
     });
   };
 
-  const openSuiteContextMenu = (e: React.MouseEvent, repo: string, showCollapseToggle = false) => {
+  const openSuiteContextMenu = (e: { clientX: number; clientY: number }, repo: string, showCollapseToggle = false) => {
     const suite = repoSuites.find((s) => s.repo === repo);
     const label = suite?.theme.floorLabel ?? "Suite";
     const displayName = suite?.displayName ?? resolveFloorDisplayName(repo, settings.floorDisplayNames);
     const isCustom = Boolean(settings.floorDisplayNames?.[repo]?.trim());
     const isCollapsed = Boolean(collapsedFloors[repo]);
+    const isPinned = pinnedRepoSet.has(repo);
     setCtxMenu({
       x: e.clientX,
       y: e.clientY,
@@ -1528,6 +1729,12 @@ export default function App() {
           onSelect: () => setNewAgentOpen(true)
         },
         { type: "separator" },
+        {
+          id: "ctx-pin-floor",
+          label: isPinned ? "Unpin Floor" : "Pin Floor to Top",
+          checked: isPinned,
+          onSelect: () => void handleTogglePinFloor(repo)
+        },
         {
           id: "ctx-archive-floor",
           label: "Archive / Settle Floor",
@@ -1768,9 +1975,55 @@ export default function App() {
                   className="rfs-input sb-hide"
                   style={{ margin: "3px 0 6px", padding: "5px 7px", fontSize: 11 }}
                   value={searchRoster}
-                  onChange={(e) => setSearchRoster(e.target.value)}
+                  onChange={(e) => {
+                    setSearchRoster(e.target.value);
+                    if (e.target.value.trim().length < 2) setServerSearchHits([]);
+                  }}
                   placeholder="Filter agents & worktrees..."
                 />
+                {connStatus === "connected" && searchRoster.trim().length >= 2 && (
+                  <div className="sb-hide" style={{ display: "grid", gap: 4, marginBottom: 6 }}>
+                    <button
+                      type="button"
+                      className="rfs-btn rfs-btn-outline"
+                      style={{ width: "100%", justifyContent: "center", fontSize: 10, height: 26 }}
+                      onClick={async () => {
+                        setSearchingServer(true);
+                        const hits = (await transportRef.current.searchThreads?.(searchRoster.trim(), 20)) ?? [];
+                        setServerSearchHits(hits);
+                        setSearchingServer(false);
+                        if (hits.length === 0) showToast(`[ok] 0 older server threads matched "${searchRoster.trim()}"`);
+                      }}
+                    >
+                      {searchingServer ? "Searching server history..." : `Search All Server History ("${searchRoster.trim().slice(0, 14)}")`}
+                    </button>
+                    {serverSearchHits.length > 0 && (
+                      <div style={{ display: "grid", gap: 3, padding: 6, borderRadius: 5, border: "1px dashed var(--rfs-line-strong)", background: "var(--rfs-code-bg)" }}>
+                        <div className="mono mute" style={{ fontSize: 10 }}>
+                          SERVER HISTORY ({serverSearchHits.length})
+                        </div>
+                        {serverSearchHits.slice(0, 8).map((hit) => (
+                          <button
+                            key={hit.threadId}
+                            type="button"
+                            className="roster-row"
+                            style={{ padding: "5px 6px", gridTemplateColumns: "minmax(0, 1fr)" }}
+                            onClick={() => handleOpenSearchedThread(hit)}
+                          >
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontSize: 11, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                {hit.title}
+                              </div>
+                              <div className="mono mute" style={{ fontSize: 10, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                [{hit.repo}] {hit.snippet || "Open thread"}
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
                 <div className="sb-hide">
                   <button
                     type="button"
@@ -1954,19 +2207,22 @@ export default function App() {
                     <BuildingDirectoryView
                       suites={repoSuites}
                       archivedFloors={archivedFloorItems}
+                      pinnedRepos={pinnedRepoSet}
                       agents={visibleAgents}
                       selectedId={selectedId}
                       pendingGateCount={pendingCount}
+                      pendingQuestionAgentIds={pendingQuestionAgentIds}
                       worldId={worldId}
                       isLight={isLight}
                       hqDisplayName={hqDisplayName}
                       onEnterSuite={enterRepoSuite}
                       onSelectAgent={setSelectedId}
                       onOpenInbox={() => setPage("inbox")}
+                      onTogglePinFloor={(repo) => void handleTogglePinFloor(repo)}
                       onArchiveFloor={(repo) => void handleArchiveFloor(repo, true)}
                       onRestoreFloor={(idOrRepo) => void handleArchiveFloor(idOrRepo, false)}
                       onDeleteFloor={handleRequestDeleteFloor}
-                      onContextSuite={(e, repo) => openSuiteContextMenu(e, repo, false)}
+                      onContextSuite={(pos, repo) => openSuiteContextMenu(pos, repo, false)}
                       onContextAgent={openAgentContextMenu}
                     />
                   ) : (
@@ -1987,6 +2243,8 @@ export default function App() {
                       soundOn={soundOn}
                       onSelectAgent={setSelectedId}
                       onSwitchToHq={() => setActiveRepo("all")}
+                      suitePinned={pinnedRepoSet.has(activeRepo)}
+                      onTogglePinSuite={() => void handleTogglePinFloor(activeRepo)}
                       onArchiveSuite={() => void handleArchiveFloor(activeRepo, true)}
                       onDeleteSuite={() =>
                         handleRequestDeleteFloor(
@@ -2182,7 +2440,9 @@ export default function App() {
                   modelCatalog={modelCatalog}
                   skills={activeSkills}
                   isHydrating={hydratingThreadId === selectedAgent.id}
-                  onSendTurn={(text, attachments) => sendAgentTurn(selectedAgent.id, text, { stayOnPage: true, attachments })}
+                  onSendTurn={(text, attachments, dispatchMode) =>
+                    sendAgentTurn(selectedAgent.id, text, { stayOnPage: true, attachments, dispatchMode })
+                  }
                   onToast={showToast}
                   onInterrupt={() => void transportRef.current.interruptTurn(selectedAgent.id)}
                   onRunInTerminal={(cmd) => {
@@ -2198,6 +2458,16 @@ export default function App() {
                   onSetRuntimeMode={(m) => handleSetRuntimeMode(selectedAgent.id, m)}
                   onUpdateModel={(mid, think, opt) => handleUpdateThreadModel(selectedAgent.id, mid, think, opt)}
                   onSearchFiles={(q) => handleSearchProjectEntries(selectedAgent.id === "ORCH-01" ? selectedAgent.repo : selectedAgent.id, q)}
+                  onTogglePinThread={() => handleTogglePinThread(selectedAgent)}
+                  onToggleSettleThread={() => handleToggleSettleThread(selectedAgent)}
+                  onArchiveThread={() => handleArchiveThread(selectedAgent)}
+                  onRenameThread={(nextTitle) => handleRenameThread(selectedAgent, nextTitle)}
+                  onDeleteThread={() => handleRequestDeleteThread(selectedAgent)}
+                  onPreviewCheckpointDiff={(ckpt) =>
+                    transportRef.current.getTurnDiff
+                      ? transportRef.current.getTurnDiff(selectedAgent.id, Math.max(0, ckpt.num - 1), ckpt.num)
+                      : Promise.resolve(null)
+                  }
                   onRequestRollback={(ckpt) =>
                     setDestructive({
                       title: `ROLLBACK TO CHECKPOINT #${ckpt.num}?`,
@@ -3388,28 +3658,35 @@ export default function App() {
                       </span>
                     )}
                   </button>
-                  {suite.agents.slice(0, 12).map((a) => (
-                    <button
-                      key={a.id}
-                      type="button"
-                      className={`roster-row ${a.id === selectedId ? "is-active" : ""}`}
-                      onClick={() => {
-                        enterRepoSuite(suite.repo, a.id);
-                        setMobileDrawerOpen(false);
-                      }}
-                    >
-                      <AgentPortrait appearance={a.appearance} size={28} isLight={isLight} />
-                      <div style={{ minWidth: 0 }}>
-                        <div className="row" style={{ justifyContent: "space-between", gap: 4 }}>
-                          <strong style={{ fontSize: 12 }}>{a.name}</strong>
-                          <span className="mono mute" style={{ fontSize: 10 }}>
-                            [{a.state === "alert" ? "gate" : a.state === "typing" ? "run" : a.state === "sleeping" ? "zzz" : "idle"}]
-                          </span>
+                  {suite.agents.slice(0, 12).map((a) => {
+                    const lp = createLongPressProps((pos) => openAgentContextMenu(pos, a));
+                    return (
+                      <button
+                        key={a.id}
+                        type="button"
+                        className={`roster-row ${a.id === selectedId ? "is-active" : ""}`}
+                        onClick={() => {
+                          enterRepoSuite(suite.repo, a.id);
+                          setMobileDrawerOpen(false);
+                        }}
+                        {...lp}
+                      >
+                        <AgentPortrait appearance={a.appearance} size={28} isLight={isLight} />
+                        <div style={{ minWidth: 0 }}>
+                          <div className="row" style={{ justifyContent: "space-between", gap: 4 }}>
+                            <strong style={{ fontSize: 12 }}>
+                              {a.pinnedAt ? "[pin] " : ""}
+                              {a.name}
+                            </strong>
+                            <span className="mono mute" style={{ fontSize: 10 }}>
+                              [{a.state === "alert" ? "gate" : a.state === "typing" ? "run" : a.state === "sleeping" ? "zzz" : "idle"}]
+                            </span>
+                          </div>
+                          <div className="mono mute" style={{ fontSize: 10 }}>{a.model} · {a.worktree}</div>
                         </div>
-                        <div className="mono mute" style={{ fontSize: 10 }}>{a.model} · {a.worktree}</div>
-                      </div>
-                    </button>
-                  ))}
+                      </button>
+                    );
+                  })}
                   {suite.agents.length > 12 && (
                     <div className="mono mute" style={{ fontSize: 10, padding: "4px 8px" }}>
                       +{suite.agents.length - 12} more in {suite.displayName} (enter suite or filter)
@@ -3461,7 +3738,17 @@ export default function App() {
       )}
 
       {/* MODALS */}
-      <CommandPalette open={paletteOpen} actions={paletteActions} onClose={() => setPaletteOpen(false)} />
+      <CommandPalette
+        open={paletteOpen}
+        actions={paletteActions}
+        onSearchServerThreads={
+          connStatus === "connected" && transportRef.current.searchThreads
+            ? (q) => transportRef.current.searchThreads!(q, 20)
+            : undefined
+        }
+        onOpenSearchedThread={handleOpenSearchedThread}
+        onClose={() => setPaletteOpen(false)}
+      />
       <NewAgentModal
         open={newAgentOpen}
         isLight={isLight}
@@ -3474,7 +3761,13 @@ export default function App() {
         isLiveConnected={connStatus === "connected"}
         defaultRepo={activeRepo}
         defaultPermissionMode={settings.defaultPermissionMode}
+        defaultWorktreeIsolated={settings.defaultWorktreeIsolated}
         repoDefaultProviders={settings.repoDefaultProviders}
+        onBrowseFilesystem={
+          connStatus === "connected" && transportRef.current.browseFilesystem
+            ? (partialPath) => transportRef.current.browseFilesystem!(partialPath)
+            : undefined
+        }
         onClose={() => setNewAgentOpen(false)}
         onSaveCustomAppearance={(repoKey, title, app) => {
           const key = makeAppearanceKey(repoKey, title);

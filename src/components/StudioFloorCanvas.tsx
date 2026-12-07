@@ -124,6 +124,8 @@ interface Props {
   soundOn: boolean;
   onSelectAgent: (id: string | null) => void;
   onSwitchToHq?: () => void;
+  suitePinned?: boolean;
+  onTogglePinSuite?: () => void;
   onArchiveSuite?: () => void;
   onDeleteSuite?: () => void;
   onResolveGate?: (gateId: string, decision: "approved" | "denied", always?: boolean) => Promise<boolean> | boolean | void;
@@ -161,6 +163,8 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     soundOn,
     onSelectAgent,
     onSwitchToHq,
+    suitePinned = false,
+    onTogglePinSuite,
     onArchiveSuite,
     onDeleteSuite,
     onResolveGate,
@@ -1475,6 +1479,23 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
             >
               {mobileZoomed ? "1x Fit" : "1.6x Zoom"}
             </button>
+            {onTogglePinSuite && (
+              <button
+                type="button"
+                className="rfs-btn rfs-btn-outline"
+                aria-pressed={suitePinned}
+                style={{
+                  padding: "2px 7px",
+                  fontSize: 10,
+                  borderColor: suitePinned ? "var(--rfs-beacon)" : undefined,
+                  color: suitePinned ? "var(--rfs-beacon-ink)" : undefined
+                }}
+                title={suitePinned ? "Unpin this floor" : "Pin this floor to top"}
+                onClick={onTogglePinSuite}
+              >
+                {suitePinned ? "Pinned" : "Pin"}
+              </button>
+            )}
             {onArchiveSuite && (
               <button
                 type="button"

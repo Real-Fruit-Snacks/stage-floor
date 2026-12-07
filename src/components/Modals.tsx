@@ -10,6 +10,7 @@ function dismissOnBackdropPointerDown(e: React.PointerEvent<HTMLDialogElement>, 
 import type {
   AgentAppearance,
   CreateThreadInput,
+  FilesystemBrowseResult,
   FloorAgent,
   HairStyle,
   InteractionMode,
@@ -17,7 +18,8 @@ import type {
   PermissionMode,
   ProviderQuota,
   ServerProfile,
-  ThinkingLevel
+  ThinkingLevel,
+  ThreadSearchHit
 } from "../transport/types";
 import {
   extractPairingInput,
@@ -216,16 +218,22 @@ export interface PaletteAction {
 export function CommandPalette({
   open,
   actions,
+  onSearchServerThreads,
+  onOpenSearchedThread,
   onClose
 }: {
   open: boolean;
   actions: PaletteAction[];
+  onSearchServerThreads?: (query: string) => Promise<ThreadSearchHit[]>;
+  onOpenSearchedThread?: (hit: ThreadSearchHit) => void;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [q, setQ] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
+  const [serverHits, setServerHits] = useState<ThreadSearchHit[]>([]);
+  const [searchingServer, setSearchingServer] = useState(false);
 
   useEffect(() => {
     itemRefs.current[activeIdx]?.scrollIntoView({ block: "nearest" });
@@ -237,16 +245,55 @@ export function CommandPalette({
     if (open && !dlg.open) {
       setQ("");
       setActiveIdx(0);
+      setServerHits([]);
+      setSearchingServer(false);
       dlg.showModal();
     } else if (!open && dlg.open) {
       dlg.close();
     }
   }, [open]);
 
+  useEffect(() => {
+    if (!open || !onSearchServerThreads) {
+      setServerHits([]);
+      setSearchingServer(false);
+      return;
+    }
+    const clean = q.trim();
+    if (clean.length < 2) {
+      setServerHits([]);
+      setSearchingServer(false);
+      return;
+    }
+    let cancelled = false;
+    setSearchingServer(true);
+    const timer = window.setTimeout(() => {
+      void onSearchServerThreads(clean).then((hits) => {
+        if (cancelled) return;
+        setServerHits(hits);
+        setSearchingServer(false);
+      });
+    }, 260);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, q, onSearchServerThreads]);
+
   const filtered = actions.filter(
     (a) => !q.trim() || a.label.toLowerCase().includes(q.toLowerCase()) || a.tag.toLowerCase().includes(q.toLowerCase())
   );
-  itemRefs.current.length = filtered.length;
+  const serverActions: PaletteAction[] = onOpenSearchedThread
+    ? serverHits.map((hit) => ({
+        id: `srv-hit-${hit.threadId}`,
+        tag: `[history · ${hit.repo}]`,
+        label: hit.title,
+        hint: hit.snippet ? hit.snippet.slice(0, 36) : "Server Thread",
+        run: () => onOpenSearchedThread(hit)
+      }))
+    : [];
+  const combined = [...filtered, ...serverActions];
+  itemRefs.current.length = combined.length;
 
   useEffect(() => {
     setActiveIdx(0);
@@ -271,28 +318,32 @@ export function CommandPalette({
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
-            if (!filtered.length) return;
+            if (!combined.length) return;
             if (e.key === "ArrowDown") {
               e.preventDefault();
-              setActiveIdx((i) => (i + 1) % filtered.length);
+              setActiveIdx((i) => (i + 1) % combined.length);
             } else if (e.key === "ArrowUp") {
               e.preventDefault();
-              setActiveIdx((i) => (i - 1 + filtered.length) % filtered.length);
+              setActiveIdx((i) => (i - 1 + combined.length) % combined.length);
             } else if (e.key === "Enter") {
               e.preventDefault();
-              const picked = filtered[activeIdx] ?? filtered[0];
+              const picked = combined[activeIdx] ?? combined[0];
               if (picked) {
                 picked.run();
                 onClose();
               }
             }
           }}
-          placeholder="Type a command, thread, world, or layout..."
+          placeholder={
+            onSearchServerThreads
+              ? "Type a command, thread, or search all server history..."
+              : "Type a command, thread, world, or layout..."
+          }
           autoFocus
         />
       </div>
-      <div style={{ maxHeight: 300, overflowY: "auto" }}>
-        {filtered.map((a, idx) => (
+      <div style={{ maxHeight: 320, overflowY: "auto" }}>
+        {combined.map((a, idx) => (
           <button
             key={a.id}
             ref={(el) => {
@@ -314,16 +365,23 @@ export function CommandPalette({
               onClose();
             }}
           >
-            <span>
-              <span className="rfs-badge b-steel" style={{ marginRight: 8 }}>
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              <span className={`rfs-badge ${a.id.startsWith("srv-hit-") ? "b-beacon" : "b-steel"}`} style={{ marginRight: 8 }}>
                 <span className="k">{a.tag}</span>
               </span>
               {a.label}
             </span>
-            <span className="mono mute" style={{ fontSize: 11 }}>{a.hint}</span>
+            <span className="mono mute" style={{ fontSize: 11, flexShrink: 0, marginLeft: 8 }}>{a.hint}</span>
           </button>
         ))}
-        {filtered.length === 0 && <div className="mono mute" style={{ padding: 14 }}>0 matching commands</div>}
+        {searchingServer && (
+          <div className="mono mute" style={{ padding: "8px 14px", fontSize: 11 }}>
+            [sync] Searching older &amp; settled T3 Code threads...
+          </div>
+        )}
+        {combined.length === 0 && !searchingServer && (
+          <div className="mono mute" style={{ padding: 14 }}>0 matching commands or threads</div>
+        )}
       </div>
     </dialog>
   );
@@ -438,10 +496,12 @@ export function NewAgentModal({
   isLiveConnected = false,
   defaultRepo,
   defaultPermissionMode = "full-access",
+  defaultWorktreeIsolated = false,
   repoDefaultProviders = {},
   onClose,
   onCreate,
   onCreateLiveThread,
+  onBrowseFilesystem,
   onSaveCustomAppearance
 }: {
   open: boolean;
@@ -455,10 +515,12 @@ export function NewAgentModal({
   isLiveConnected?: boolean;
   defaultRepo?: string;
   defaultPermissionMode?: PermissionMode;
+  defaultWorktreeIsolated?: boolean;
   repoDefaultProviders?: Record<string, string>;
   onClose: () => void;
   onCreate: (agent: FloorAgent) => void;
   onCreateLiveThread?: (input: CreateThreadInput) => Promise<boolean>;
+  onBrowseFilesystem?: (partialPath: string) => Promise<FilesystemBrowseResult | null>;
   onSaveCustomAppearance?: (repo: string, title: string, appearance: AgentAppearance) => () => void;
 }) {
   const ref = useRef<HTMLDialogElement | null>(null);
@@ -472,6 +534,11 @@ export function NewAgentModal({
   const [repo, setRepo] = useState(initialRepo);
   const [workspaceRoot, setWorkspaceRoot] = useState("");
   const [addingProject, setAddingProject] = useState(false);
+  const [browseOpen, setBrowseOpen] = useState(false);
+  const [browseLoading, setBrowseLoading] = useState(false);
+  const [browseRes, setBrowseRes] = useState<FilesystemBrowseResult | null>(null);
+  const [useWorktree, setUseWorktree] = useState(defaultWorktreeIsolated);
+  const [baseRef, setBaseRef] = useState("HEAD");
   const [providerId, setProviderId] = useState(() =>
     resolveLiveProviderId(repoDefaultProviders[initialRepo], providers)
   );
@@ -548,6 +615,10 @@ export function NewAgentModal({
       setRepo(targetRepo);
       setWorkspaceRoot("");
       setAddingProject(isLiveConnected && repos.length === 0);
+      setBrowseOpen(false);
+      setBrowseRes(null);
+      setUseWorktree(defaultWorktreeIsolated);
+      setBaseRef("HEAD");
       setPerm(defaultPermissionMode);
       setInteractionMode("default");
       setWt(isLiveConnected ? "" : "wt/security-audit");
@@ -636,7 +707,9 @@ export function NewAgentModal({
               effortKey: activeModel?.effortKey,
               permissionMode: perm,
               interactionMode,
-              branch: wt.trim() || undefined
+              branch: wt.trim() || undefined,
+              useWorktree,
+              baseRef: baseRef.trim() || "HEAD"
             });
             setSubmitting(false);
             if (!ok) {
@@ -914,20 +987,136 @@ export function NewAgentModal({
                   )}
                 </div>
                 {isNewWorkspaceMode ? (
-                  <div style={{ display: "grid", gap: 4 }}>
-                    <input
-                      id="new-agent-ws-root"
-                      className="rfs-input mono"
-                      style={{ width: "100%" }}
-                      value={workspaceRoot}
-                      placeholder="C:\\path\\to\\repo or /home/user/repo"
-                      onChange={(e) => setWorkspaceRoot(e.target.value)}
-                      required
-                    />
+                  <div style={{ display: "grid", gap: 6 }}>
+                    <div className="row" style={{ gap: 6 }}>
+                      <input
+                        id="new-agent-ws-root"
+                        className="rfs-input mono"
+                        style={{ flex: 1, minWidth: 0 }}
+                        value={workspaceRoot}
+                        placeholder="C:\\path\\to\\repo or /home/user/repo"
+                        onChange={(e) => setWorkspaceRoot(e.target.value)}
+                        required
+                      />
+                      {onBrowseFilesystem && (
+                        <button
+                          type="button"
+                          className="rfs-btn rfs-btn-outline"
+                          style={{ height: 32, padding: "0 10px", fontSize: 11, flexShrink: 0 }}
+                          onClick={async () => {
+                            const nextOpen = !browseOpen;
+                            setBrowseOpen(nextOpen);
+                            if (nextOpen) {
+                              setBrowseLoading(true);
+                              const res = await onBrowseFilesystem(workspaceRoot.trim() || "~");
+                              setBrowseRes(res);
+                              setBrowseLoading(false);
+                            }
+                          }}
+                        >
+                          {browseOpen ? "Hide" : "Browse..."}
+                        </button>
+                      )}
+                    </div>
+                    {browseOpen && onBrowseFilesystem && (
+                      <div
+                        style={{
+                          border: "1px solid var(--rfs-line-strong)",
+                          borderRadius: 5,
+                          background: "var(--rfs-code-bg)",
+                          padding: 8,
+                          display: "grid",
+                          gap: 6
+                        }}
+                      >
+                        <div className="row" style={{ justifyContent: "space-between", gap: 6, flexWrap: "wrap" }}>
+                          <span className="mono mute" style={{ fontSize: 10, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {browseRes?.parentPath || workspaceRoot || "Host filesystem"}
+                          </span>
+                          <div className="row" style={{ gap: 4 }}>
+                            {browseRes?.parentPath && (
+                              <button
+                                type="button"
+                                className="rfs-btn rfs-btn-outline"
+                                style={{ height: 22, padding: "0 7px", fontSize: 10 }}
+                                onClick={async () => {
+                                  const up = browseRes.parentPath.replace(/[\\/]+$/, "").replace(/[\\/][^\\/]+$/, "") || browseRes.parentPath;
+                                  setBrowseLoading(true);
+                                  const res = await onBrowseFilesystem(up.endsWith(":") ? `${up}\\` : up);
+                                  setBrowseRes(res);
+                                  setBrowseLoading(false);
+                                }}
+                              >
+                                Up
+                              </button>
+                            )}
+                            {browseRes?.parentPath && (
+                              <button
+                                type="button"
+                                className="rfs-btn rfs-btn-steel"
+                                style={{ height: 22, padding: "0 7px", fontSize: 10 }}
+                                onClick={() => {
+                                  setWorkspaceRoot(browseRes.parentPath);
+                                  setBrowseOpen(false);
+                                }}
+                              >
+                                Use This Folder
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        {browseLoading ? (
+                          <div className="mono mute" style={{ fontSize: 11 }}>[sync] Reading host folders...</div>
+                        ) : !browseRes || browseRes.entries.length === 0 ? (
+                          <div className="mono mute" style={{ fontSize: 11 }}>No subfolders found at this path.</div>
+                        ) : (
+                          <div style={{ maxHeight: 148, overflowY: "auto", display: "grid", gap: 3 }}>
+                            {browseRes.entries.slice(0, 40).map((ent) => (
+                              <div key={ent.fullPath} className="row" style={{ justifyContent: "space-between", gap: 4 }}>
+                                <button
+                                  type="button"
+                                  className="rfs-btn rfs-btn-outline"
+                                  style={{
+                                    flex: 1,
+                                    justifyContent: "flex-start",
+                                    height: 26,
+                                    padding: "0 8px",
+                                    fontSize: 11,
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    whiteSpace: "nowrap"
+                                  }}
+                                  onClick={async () => {
+                                    setWorkspaceRoot(ent.fullPath);
+                                    setBrowseLoading(true);
+                                    const res = await onBrowseFilesystem(`${ent.fullPath}${ent.fullPath.includes("\\") ? "\\" : "/"}`);
+                                    setBrowseRes(res);
+                                    setBrowseLoading(false);
+                                  }}
+                                >
+                                  [dir] {ent.name}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="rfs-btn rfs-btn-outline"
+                                  style={{ height: 26, padding: "0 7px", fontSize: 10, flexShrink: 0 }}
+                                  onClick={() => {
+                                    setWorkspaceRoot(ent.fullPath);
+                                    setBrowseOpen(false);
+                                  }}
+                                >
+                                  Pick
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                     <span className="mono mute" style={{ fontSize: 10 }}>
                       {workspaceRoot.trim()
                         ? `Registers T3 Code project "${deriveFolderName(workspaceRoot) || "workspace"}" via projects.mutate`
-                        : "No T3 Code project selected — paste a local repo folder path on the server host."}
+                        : "No T3 Code project selected — paste a path or tap Browse... to pick a folder on the host."}
                     </span>
                   </div>
                 ) : repoOptions.length > 0 ? (
@@ -1053,16 +1242,47 @@ export function NewAgentModal({
                 </div>
               </div>
 
-              <label className="mono mute" style={{ fontSize: 11, display: "grid", gap: 4 }}>
-                {isLiveConnected ? "GIT BRANCH (OPTIONAL)" : "GIT WORKTREE"}
-                <input
-                  className="rfs-input"
-                  style={{ width: "100%" }}
-                  value={wt}
-                  placeholder={isLiveConnected ? "Leave blank for repo default branch" : "wt/new-task"}
-                  onChange={(e) => setWt(e.target.value)}
-                />
-              </label>
+              {isLiveConnected && (
+                <label className={`char-gear-card ${useWorktree ? "is-on" : ""}`} style={{ padding: "7px 10px" }}>
+                  <div style={{ display: "grid", gap: 2 }}>
+                    <span style={{ fontSize: 11, fontWeight: 600 }}>Isolated Git Worktree</span>
+                    <span className="mono mute" style={{ fontSize: 10 }}>
+                      Creates a clean parallel worktree via orchestration.launchThread
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    className="rfs-switch"
+                    checked={useWorktree}
+                    onChange={(e) => setUseWorktree(e.target.checked)}
+                  />
+                </label>
+              )}
+
+              <div style={{ display: "grid", gridTemplateColumns: isLiveConnected && useWorktree ? "minmax(0, 1fr) minmax(0, 1fr)" : "minmax(0, 1fr)", gap: 8 }}>
+                <label className="mono mute" style={{ fontSize: 11, display: "grid", gap: 4 }}>
+                  {isLiveConnected ? (useWorktree ? "WORKTREE BRANCH (OPTIONAL)" : "GIT BRANCH (OPTIONAL)") : "GIT WORKTREE"}
+                  <input
+                    className="rfs-input"
+                    style={{ width: "100%" }}
+                    value={wt}
+                    placeholder={isLiveConnected ? (useWorktree ? "Auto-generated if blank" : "Leave blank for repo default branch") : "wt/new-task"}
+                    onChange={(e) => setWt(e.target.value)}
+                  />
+                </label>
+                {isLiveConnected && useWorktree && (
+                  <label className="mono mute" style={{ fontSize: 11, display: "grid", gap: 4 }}>
+                    BASE REF
+                    <input
+                      className="rfs-input mono"
+                      style={{ width: "100%" }}
+                      value={baseRef}
+                      placeholder="HEAD"
+                      onChange={(e) => setBaseRef(e.target.value)}
+                    />
+                  </label>
+                )}
+              </div>
 
               <div className="char-builder-note">
                 {isLiveConnected
@@ -1113,10 +1333,81 @@ export function ConnectModal({
   onUseDemo: () => void;
 }) {
   const ref = useRef<HTMLDialogElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const scanTimerRef = useRef<number | null>(null);
   const [url, setUrl] = useState(defaultUrl);
   const [token, setToken] = useState("");
   const [probe, setProbe] = useState<T3ServerProbeResult | null>(null);
   const [probing, setProbing] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [qrStatus, setQrStatus] = useState<string | null>(null);
+
+  const stopQrScanner = () => {
+    if (scanTimerRef.current !== null) {
+      window.clearInterval(scanTimerRef.current);
+      scanTimerRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    setQrOpen(false);
+  };
+
+  const applyPastedOrScanned = (val: string) => {
+    const clean = val.trim();
+    if (!clean) return;
+    setToken(clean);
+    const parsed = extractPairingInput(clean);
+    if (parsed.derivedWsUrl) {
+      setUrl(parsed.derivedWsUrl);
+      void runProbe(parsed.derivedWsUrl);
+    }
+  };
+
+  const startQrScanner = async () => {
+    setQrStatus(null);
+    const BarcodeDet = (window as unknown as { BarcodeDetector?: new (opts?: { formats?: string[] }) => { detect: (src: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>> } }).BarcodeDetector;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setQrStatus("Camera access is unavailable on this browser — use Paste instead.");
+      return;
+    }
+    if (!BarcodeDet) {
+      setQrStatus("Native QR BarcodeDetector is unavailable here — copy the pairing link and tap Paste.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      streamRef.current = stream;
+      setQrOpen(true);
+      setQrStatus("Point camera at T3 Code's Remote Access pairing QR code...");
+      const detector = new BarcodeDet({ formats: ["qr_code"] });
+      window.requestAnimationFrame(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          void videoRef.current.play().catch(() => {});
+        }
+      });
+      scanTimerRef.current = window.setInterval(async () => {
+        if (!videoRef.current || videoRef.current.readyState < 2) return;
+        try {
+          const codes = await detector.detect(videoRef.current);
+          const hit = codes.find((c) => typeof c.rawValue === "string" && c.rawValue.trim());
+          if (hit?.rawValue) {
+            applyPastedOrScanned(hit.rawValue);
+            stopQrScanner();
+            setQrStatus("[ok] QR pairing link captured — tap Connect Live.");
+          }
+        } catch {
+          /* ignore single-frame decode errors */
+        }
+      }, 280);
+    } catch {
+      stopQrScanner();
+      setQrStatus("Camera permission denied — grant camera access or tap Paste.");
+    }
+  };
 
   const runProbe = async (target: string) => {
     setProbing(true);
@@ -1130,11 +1421,14 @@ export function ConnectModal({
     if (!dlg) return;
     if (open) {
       setUrl(defaultUrl);
+      setQrStatus(null);
       if (!dlg.open) dlg.showModal();
       void runProbe(defaultUrl);
-    } else if (dlg.open) {
-      dlg.close();
+    } else {
+      stopQrScanner();
+      if (dlg.open) dlg.close();
     }
+    return () => stopQrScanner();
   }, [open, defaultUrl]);
 
   return (
@@ -1230,12 +1524,47 @@ export function ConnectModal({
           SERVER WEBSOCKET URL
           <input className="rfs-input" style={{ width: "100%", marginTop: 4 }} value={url} onChange={(e) => setUrl(e.target.value)} required />
         </label>
-        <label className="mono mute" style={{ fontSize: 11 }}>
-          PAIRING LINK / CODE OR BEARER TOKEN
+        <div style={{ display: "grid", gap: 4 }}>
+          <div className="row" style={{ justifyContent: "space-between", gap: 6, flexWrap: "wrap" }}>
+            <label htmlFor="connect-token-input" className="mono mute" style={{ fontSize: 11 }}>
+              PAIRING LINK / CODE OR BEARER TOKEN
+            </label>
+            <div className="row" style={{ gap: 5 }}>
+              <button
+                type="button"
+                className="rfs-btn rfs-btn-outline"
+                style={{ height: 24, padding: "0 8px", fontSize: 10 }}
+                onClick={async () => {
+                  try {
+                    const clip = await navigator.clipboard.readText();
+                    if (clip.trim()) {
+                      applyPastedOrScanned(clip);
+                      setQrStatus("[ok] pasted pairing link from clipboard");
+                    } else {
+                      setQrStatus("Clipboard is empty.");
+                    }
+                  } catch {
+                    setQrStatus("Clipboard read blocked — paste directly into the field below.");
+                  }
+                }}
+              >
+                Paste Link
+              </button>
+              <button
+                type="button"
+                className="rfs-btn rfs-btn-outline"
+                style={{ height: 24, padding: "0 8px", fontSize: 10 }}
+                onClick={() => (qrOpen ? stopQrScanner() : void startQrScanner())}
+              >
+                {qrOpen ? "Stop Camera" : "Scan QR"}
+              </button>
+            </div>
+          </div>
           <input
+            id="connect-token-input"
             className="rfs-input"
             type="password"
-            style={{ width: "100%", marginTop: 4 }}
+            style={{ width: "100%" }}
             value={token}
             onChange={(e) => {
               const val = e.target.value;
@@ -1245,7 +1574,15 @@ export function ConnectModal({
             }}
             placeholder="Paste T3 Code pairing link, pairing code, or bearer token..."
           />
-        </label>
+          {qrOpen && (
+            <div style={{ border: "1px solid var(--rfs-beacon)", borderRadius: 6, overflow: "hidden", background: "#000" }}>
+              <video ref={videoRef} playsInline muted style={{ width: "100%", maxHeight: 200, display: "block", objectFit: "cover" }} />
+            </div>
+          )}
+          {qrStatus && (
+            <span className="mono mute" style={{ fontSize: 10 }}>{qrStatus}</span>
+          )}
+        </div>
         <div className="rfs-dialog-actions">
           <button
             className="rfs-btn rfs-btn-outline"

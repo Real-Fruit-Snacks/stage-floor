@@ -47,6 +47,8 @@ export interface FloorAgent {
   worktree: string;
   cwd?: string;
   hasIsolatedWorktree?: boolean;
+  pinnedAt?: string | null;
+  activeRunId?: string | null;
   permissionMode: PermissionMode;
   interactionMode?: InteractionMode;
   hasActionableProposedPlan?: boolean;
@@ -262,6 +264,7 @@ export interface StudioSettings {
   repoDefaultProviders: Record<string, string>;
   floorDisplayNames?: Record<string, string>;
   archivedFloors?: string[];
+  pinnedFloors?: string[];
   customAppearances?: Record<string, AgentAppearance>;
   serverProfiles: ServerProfile[];
 }
@@ -333,8 +336,37 @@ export interface StudioProjectSummary {
   id: string;
   title: string;
   workspaceRoot: string;
+  pinnedAt?: string | null;
   archivedAt?: string | null;
   threadCount?: number;
+}
+
+export interface FilesystemBrowseEntry {
+  name: string;
+  fullPath: string;
+}
+
+export interface FilesystemBrowseResult {
+  parentPath: string;
+  entries: FilesystemBrowseEntry[];
+}
+
+export interface ThreadSearchHit {
+  threadId: string;
+  projectId: string;
+  repo: string;
+  title: string;
+  snippet: string;
+  source?: string;
+  createdAt?: string | null;
+}
+
+export interface TurnDiffPreview {
+  threadId: string;
+  fromTurnCount: number;
+  toTurnCount: number;
+  files: DiffFileEntry[];
+  rawDiff: string;
 }
 
 export interface CreateThreadInput {
@@ -349,6 +381,8 @@ export interface CreateThreadInput {
   permissionMode: PermissionMode;
   interactionMode?: InteractionMode;
   branch?: string;
+  useWorktree?: boolean;
+  baseRef?: string;
 }
 
 export interface StageTransport {
@@ -358,7 +392,12 @@ export interface StageTransport {
   sendTurn(
     agentId: string,
     text: string,
-    opts?: { permissionMode?: PermissionMode; worktree?: boolean; attachments?: TurnAttachment[] }
+    opts?: {
+      permissionMode?: PermissionMode;
+      worktree?: boolean;
+      attachments?: TurnAttachment[];
+      dispatchMode?: "auto" | "queue" | "steer";
+    }
   ): Promise<boolean>;
   resolveGate(gateId: string, decision: "approved" | "denied", always?: boolean): Promise<boolean>;
   interruptTurn(agentId: string): Promise<boolean>;
@@ -390,7 +429,17 @@ export interface StageTransport {
   deleteScheduledTask?(id: string): Promise<boolean>;
   createProject?(title: string, workspaceRoot: string): Promise<string | null>;
   setProjectArchived?(projectIdOrTitle: string, archived: boolean): Promise<boolean>;
+  setProjectPinned?(projectIdOrTitle: string, pinned: boolean): Promise<boolean>;
   deleteProject?(projectIdOrTitle: string, force?: boolean): Promise<boolean>;
+  setThreadSettled?(threadId: string, settled: boolean): Promise<boolean>;
+  setThreadArchived?(threadId: string, archived: boolean): Promise<boolean>;
+  setThreadPinned?(threadId: string, pinned: boolean): Promise<boolean>;
+  renameThread?(threadId: string, title: string): Promise<boolean>;
+  deleteThread?(threadId: string): Promise<boolean>;
+  browseFilesystem?(partialPath: string, cwd?: string): Promise<FilesystemBrowseResult | null>;
+  searchThreads?(query: string, limit?: number): Promise<ThreadSearchHit[]>;
+  openSearchedThread?(threadId: string): boolean;
+  getTurnDiff?(threadId: string, fromTurnCount: number, toTurnCount: number): Promise<TurnDiffPreview | null>;
   createThread?(input: CreateThreadInput): Promise<boolean>;
   onEvent(listener: (ev: TransportEvent) => void): () => void;
 }

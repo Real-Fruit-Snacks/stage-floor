@@ -624,6 +624,28 @@
   border: 1px solid var(--rfs-line);
   background: var(--rfs-surface);
 }
+.rfs-ctx-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 5, 7, 0.56);
+  z-index: 999;
+}
+.rfs-ctx-menu.is-mobile-sheet {
+  left: 10px;
+  right: 10px;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 66px);
+  top: auto;
+  width: auto;
+  max-width: none;
+  max-height: 62vh;
+  overflow-y: auto;
+  z-index: 1000;
+  padding-bottom: 6px;
+}
+.rfs-ctx-menu.is-mobile-sheet .rfs-ctx-item {
+  min-height: 40px;
+  font-size: 13px;
+}
 .hq-avatar-row {
   display: inline-flex;
   align-items: center;

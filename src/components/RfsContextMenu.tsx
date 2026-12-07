@@ -100,17 +100,26 @@ export function RfsContextMenu({
   }, [menu, activeIdx, actionable, onClose]);
 
   if (!menu) return null;
+  const isMobileSheet = typeof window !== "undefined" && window.innerWidth <= 640;
 
   return (
-    <div
-      ref={ref}
-      tabIndex={-1}
-      role="menu"
-      aria-label={menu.header ?? "Context menu"}
-      className="rfs-ctx-menu"
-      style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
-      onContextMenu={(e) => e.preventDefault()}
-    >
+    <>
+      {isMobileSheet && (
+        <div
+          className="rfs-ctx-backdrop"
+          aria-hidden="true"
+          onClick={onClose}
+        />
+      )}
+      <div
+        ref={ref}
+        tabIndex={-1}
+        role="menu"
+        aria-label={menu.header ?? "Context menu"}
+        className={`rfs-ctx-menu ${isMobileSheet ? "is-mobile-sheet" : ""}`}
+        style={isMobileSheet ? undefined : { left: `${pos.left}px`, top: `${pos.top}px` }}
+        onContextMenu={(e) => e.preventDefault()}
+      >
       {menu.header && <div className="rfs-ctx-head">{menu.header}</div>}
       {menu.items.map((item, idx) => {
         if (item.type === "separator") {
@@ -157,6 +166,7 @@ export function RfsContextMenu({
           </button>
         );
       })}
-    </div>
+      </div>
+    </>
   );
 }
