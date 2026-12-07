@@ -2,6 +2,19 @@
 
 All notable changes to `stage-floor` are documented in this file.
 
+## 0.1.2 (2026-12-07)
+
+### Live T3 Code Protocol & Studio Parity
+- Fixed `server.getUsageSummary` to send the required `{ sinceDay, untilDay, timeZone }` payload on both initial connect and manual `Refresh Usage` so live 5h provider usage buckets hydrate cleanly without RPC validation errors.
+- Detected T3 Code pairing links (`/pair#token=...`) and uppercase one-time pairing codes in `extractPairingInput` so `connect()` exchanges them via `POST /oauth/token` before requesting a `wsTicket`, avoiding spurious pre-exchange `401` errors.
+- Cleared Sandbox demo turns and PTY lines from the fallback `Director` (`ORCH-01`) when a live T3 Code server connects, synced `Director` and untouched Role Tier defaults to the server's live flagship model, and added a friendly empty-state hint popover when searching `@files` with no workspace thread attached.
+- Updated `pnpm studio --lan` (`scripts/launch-studio.mjs`) to pass `--host 0.0.0.0` to Vite alongside headless `t3code` for private-mesh devices.
+
+### Icons, Hive MCP, Packaging & GitHub Pages
+- Rebuilt `docs/icon.svg` and `public/icon.svg` with full-bleed `64x64` chassis rects + separate hairline stroke, regenerated true full-bleed opaque `apple-touch-icon.png` and `icon-maskable-512.png`, synced crisp anti-aliased `icon-192/512.png` across `docs/`, `public/`, and `src-tauri/icons/`, and separated `"purpose": "any"` and `"purpose": "maskable"` in `public/manifest.webmanifest`.
+- Wired `stagefloor-hive` MCP `initialize` to read `package.json` version dynamically, enforced strict fatal UTF-8 decoding (HTTP `400` on invalid UTF-8 bytes) in `server/hive-mcp/http-api.mjs`, and added `.gitattributes` (`* text=auto eol=lf`) so release source archives preserve LF line endings for POSIX shebangs.
+- Polished GitHub Pages mobile and tablet layouts (stacked `data-label` protocol cards below `640px`, interactive desktop topology SVG hidden on narrow phones, edge-to-edge footer band, WCAG AA Horizon CTA gradient stops, `>= 44px` coarse-pointer tap targets, skip link, and filtered tablet trailing-card spans), updated covers to `15 MCP tools`, aligned docs with `.msi` installers and Android build steps, and upgraded CI workflows to Node-24-native SHA-pinned actions with Dependabot enabled.
+
 ## 0.1.1 (2026-12-07)
 
 ### Syntax Highlighting & Mobile Polish
