@@ -225,11 +225,21 @@ const SHIRT_SWATCHES = [
   { base: "#5E2D3D", hi: "#8A445B", sh: "#3D1B26" }
 ];
 
+function providerToCli(providerId?: string): string {
+  if (providerId === "codex") return "codex-cli";
+  if (providerId === "gemini") return "antigravity";
+  if (providerId === "ollama") return "opencode";
+  return "claude-code";
+}
+
 export function NewAgentModal({
   open,
   isLight,
   nextNum,
   existingAgents,
+  defaultRepo,
+  defaultPermissionMode = "full-access",
+  repoDefaultProviders = {},
   onClose,
   onCreate
 }: {
@@ -237,14 +247,19 @@ export function NewAgentModal({
   isLight: boolean;
   nextNum: number;
   existingAgents: FloorAgent[];
+  defaultRepo?: string;
+  defaultPermissionMode?: PermissionMode;
+  repoDefaultProviders?: Record<string, string>;
   onClose: () => void;
   onCreate: (agent: FloorAgent) => void;
 }) {
   const ref = useRef<HTMLDialogElement | null>(null);
   const [name, setName] = useState("Sentinel");
-  const [repo, setRepo] = useState("stage-floor");
-  const [cli, setCli] = useState("claude-code");
-  const [perm, setPerm] = useState<PermissionMode>("full-access");
+  const [repo, setRepo] = useState(defaultRepo && defaultRepo !== "all" ? defaultRepo : "stage-floor");
+  const [cli, setCli] = useState(() =>
+    providerToCli(repoDefaultProviders[defaultRepo && defaultRepo !== "all" ? defaultRepo : "stage-floor"])
+  );
+  const [perm, setPerm] = useState<PermissionMode>(defaultPermissionMode);
   const [wt, setWt] = useState("wt/security-audit");
   const [appearance, setAppearance] = useState<AgentAppearance>({
     hairStyle: "part",
@@ -266,7 +281,15 @@ export function NewAgentModal({
   useEffect(() => {
     const dlg = ref.current;
     if (!dlg) return;
-    if (open && !dlg.open) dlg.showModal();
+    if (open && !dlg.open) {
+      const targetRepo = defaultRepo && defaultRepo !== "all" ? defaultRepo : repo;
+      setRepo(targetRepo);
+      setPerm(defaultPermissionMode);
+      if (repoDefaultProviders[targetRepo]) {
+        setCli(providerToCli(repoDefaultProviders[targetRepo]));
+      }
+      dlg.showModal();
+    }
     if (!open && dlg.open) dlg.close();
   }, [open]);
 
@@ -333,7 +356,7 @@ export function NewAgentModal({
       >
         <div className="row" style={{ justifyContent: "space-between" }}>
           <h2 className="rfs-dialog-title">SPAWN T3CODE THREAD &amp; AGENT</h2>
-          <span className="rfs-badge b-steel"><span className="k">[tall crew]</span> Option B</span>
+          <span className="rfs-badge b-steel"><span className="k">[new bay]</span> worktree</span>
         </div>
 
         <div className="two-col" style={{ gap: 12 }}>
@@ -344,7 +367,17 @@ export function NewAgentModal({
             </label>
             <label className="mono mute" style={{ fontSize: 11 }}>
               PROJECT
-              <input className="rfs-input" style={{ width: "100%", marginTop: 4 }} value={repo} onChange={(e) => setRepo(e.target.value)} />
+              <input
+                className="rfs-input"
+                style={{ width: "100%", marginTop: 4 }}
+                value={repo}
+                onChange={(e) => {
+                  const nextRepo = e.target.value;
+                  setRepo(nextRepo);
+                  const mappedProv = repoDefaultProviders[nextRepo.trim()];
+                  if (mappedProv) setCli(providerToCli(mappedProv));
+                }}
+              />
             </label>
             <div style={{ display: "grid", gap: 4 }}>
               <label htmlFor="new-agent-cli" className="mono mute" style={{ fontSize: 11 }}>

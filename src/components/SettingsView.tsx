@@ -1,18 +1,24 @@
 import { useState } from "react";
 import type {
+  ConnectionStatus,
   ProviderQuota,
   ServerProfile,
   StudioSettings,
   WorldId
 } from "../transport/types";
 import type { DesktopBackendStatus } from "../engine/desktop-bridge";
+import { getRepoSuiteTheme } from "../engine/suites";
+import { extractPairingInput, probeT3Server } from "../transport/t3code-adapter";
 import { PERMISSION_MODE_OPTIONS, RfsSelect } from "./RfsSelect";
+import { UiIcon } from "./NavIcon";
 
 interface Props {
   settings: StudioSettings;
   repos: string[];
   providers: ProviderQuota[];
   isLight: boolean;
+  activeProfileId?: string;
+  connStatus?: ConnectionStatus;
   desktopBackends?: DesktopBackendStatus | null;
   onEnsureDesktopBackends?: (lanMode: boolean) => void;
   onStopManagedBackends?: () => void;
@@ -34,6 +40,8 @@ export function SettingsView({
   repos,
   providers,
   isLight,
+  activeProfileId,
+  connStatus = "demo",
   desktopBackends,
   onEnsureDesktopBackends,
   onStopManagedBackends,
@@ -43,24 +51,43 @@ export function SettingsView({
   onRequestResetWorkspace
 }: Props) {
   const [newLabel, setNewLabel] = useState("");
-  const [newUrl, setNewUrl] = useState("ws://127.0.0.1:3773/ws");
+  const [newUrl, setNewUrl] = useState("");
+  const [newToken, setNewToken] = useState("");
+  const [probeState, setProbeState] = useState<Record<string, { status: "checking" | "up" | "down"; detail?: string }>>({});
 
   const addProfile = (e: React.FormEvent) => {
     e.preventDefault();
     const label = newLabel.trim();
-    const url = newUrl.trim();
+    const parsedCred = newToken.trim() ? extractPairingInput(newToken) : { token: "" };
+    const url = (newUrl.trim() || parsedCred.derivedWsUrl || "").trim();
     if (!label || !url) return;
     const prof: ServerProfile = {
       id: `srv-${Date.now().toString(36)}`,
       label,
-      url
+      url,
+      ...(parsedCred.token ? { token: parsedCred.token } : {})
     };
     onUpdateSettings({
       ...settings,
       serverProfiles: [...settings.serverProfiles, prof]
     });
     setNewLabel("");
-    setNewUrl("ws://");
+    setNewUrl("");
+    setNewToken("");
+  };
+
+  const handleProbe = async (profile: ServerProfile) => {
+    setProbeState((prev) => ({ ...prev, [profile.id]: { status: "checking" } }));
+    const res = await probeT3Server(profile.url);
+    setProbeState((prev) => ({
+      ...prev,
+      [profile.id]: res.reachable
+        ? {
+            status: "up",
+            detail: res.serverVersion ? `v${res.serverVersion}` : res.requiresAuth ? "auth req" : "ready"
+          }
+        : { status: "down", detail: "unreachable" }
+    }));
   };
 
   return (
@@ -119,40 +146,81 @@ export function SettingsView({
           </div>
           <div className="rfs-card-body" style={{ display: "grid", gap: 10 }}>
             <div style={{ display: "grid", gap: 6 }}>
-              {settings.serverProfiles.map((p) => (
-                <div key={p.id} className="breaker-row">
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>{p.label}</div>
-                    <div className="mono mute" style={{ fontSize: 11, wordBreak: "break-all" }}>{p.url}</div>
-                  </div>
-                  <div className="row" style={{ gap: 5, flexShrink: 0 }}>
-                    <button
-                      type="button"
-                      className="rfs-btn rfs-btn-steel"
-                      style={{ padding: "3px 8px", fontSize: 11 }}
-                      onClick={() => onConnectProfile(p)}
-                    >
-                      Use
-                    </button>
-                    {p.id !== "demo" && (
+              {settings.serverProfiles.map((p) => {
+                const isActive =
+                  p.id === activeProfileId ||
+                  (p.id !== "demo" && connStatus === "connected" && settings.lastConnectedUrl === p.url);
+                const probe = probeState[p.id];
+                return (
+                  <div
+                    key={p.id}
+                    className="breaker-row"
+                    style={{ borderColor: isActive ? "var(--rfs-beacon)" : undefined }}
+                  >
+                    <div style={{ minWidth: 0, display: "grid", gap: 3 }}>
+                      <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                        <span style={{ fontWeight: 600, fontSize: 13 }}>{p.label}</span>
+                        {isActive && (
+                          <span className={`rfs-badge ${connStatus === "connected" ? "b-ok" : "b-beacon"}`} style={{ fontSize: 10, padding: "0 5px" }}>
+                            <span className="k">[{connStatus === "connected" && p.id !== "demo" ? "live" : "active"}]</span>
+                          </span>
+                        )}
+                        {p.token && (
+                          <span className="rfs-badge b-steel" style={{ fontSize: 10, padding: "0 5px" }}>
+                            <span className="k">[paired]</span>
+                          </span>
+                        )}
+                        {probe && (
+                          <span
+                            className={`rfs-badge ${probe.status === "up" ? "b-ok" : probe.status === "down" ? "b-fail" : "b-steel"}`}
+                            style={{ fontSize: 10, padding: "0 5px" }}
+                          >
+                            <span className="k">[{probe.status}]</span> {probe.detail ?? "..."}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mono mute" style={{ fontSize: 11, wordBreak: "break-all" }}>{p.url}</div>
+                    </div>
+                    <div className="row" style={{ gap: 5, flexShrink: 0 }}>
+                      {p.id !== "demo" && (
+                        <button
+                          type="button"
+                          className="rfs-btn rfs-btn-outline"
+                          style={{ padding: "3px 7px", fontSize: 11 }}
+                          onClick={() => void handleProbe(p)}
+                        >
+                          Probe
+                        </button>
+                      )}
                       <button
                         type="button"
-                        className="rfs-btn rfs-btn-outline"
-                        style={{ padding: "3px 7px", fontSize: 11 }}
-                        aria-label={`Remove profile ${p.label}`}
-                        onClick={() =>
-                          onUpdateSettings({
-                            ...settings,
-                            serverProfiles: settings.serverProfiles.filter((x) => x.id !== p.id)
-                          })
-                        }
+                        className="rfs-btn rfs-btn-steel"
+                        style={{ padding: "3px 8px", fontSize: 11 }}
+                        onClick={() => onConnectProfile(p)}
                       >
-                        Remove
+                        {isActive ? "Reconnect" : "Use"}
                       </button>
-                    )}
+                      {p.id !== "demo" && (
+                        <button
+                          type="button"
+                          className="rfs-btn rfs-btn-outline"
+                          style={{ padding: "3px 6px", fontSize: 11 }}
+                          aria-label={`Remove profile ${p.label}`}
+                          title={`Remove ${p.label}`}
+                          onClick={() =>
+                            onUpdateSettings({
+                              ...settings,
+                              serverProfiles: settings.serverProfiles.filter((x) => x.id !== p.id)
+                            })
+                          }
+                        >
+                          <UiIcon name="close" size={11} />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             <form onSubmit={addProfile} style={{ display: "grid", gap: 7, paddingTop: 6, borderTop: "1px solid var(--rfs-line)" }}>
@@ -163,6 +231,19 @@ export function SettingsView({
                 onChange={(e) => setNewLabel(e.target.value)}
                 placeholder="Label (e.g. [net] Lab Pi · 10.10.14.9)"
               />
+              <input
+                className="rfs-input"
+                value={newToken}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setNewToken(raw);
+                  const parsed = extractPairingInput(raw);
+                  if (parsed.derivedWsUrl && !newUrl.trim()) {
+                    setNewUrl(parsed.derivedWsUrl);
+                  }
+                }}
+                placeholder="Optional pairing link (http://.../pair?token=...) or bearer token"
+              />
               <div className="row">
                 <input
                   className="rfs-input"
@@ -172,7 +253,8 @@ export function SettingsView({
                   placeholder="ws://10.10.14.9:3773/ws"
                 />
                 <button className="rfs-btn rfs-btn-horizon" type="submit">
-                  + Save Host
+                  <UiIcon name="plus" size={12} />
+                  <span>Save Host</span>
                 </button>
               </div>
             </form>
@@ -264,25 +346,33 @@ export function SettingsView({
             </div>
 
             <div style={{ display: "grid", gap: 6, paddingTop: 6, borderTop: "1px solid var(--rfs-line)" }}>
-              <span className="mono mute" style={{ fontSize: 11 }}>PER-REPO DEFAULT PROVIDER</span>
-              {repos.map((repo) => (
-                <div key={repo} className="breaker-row">
-                  <span className="mono" style={{ fontSize: 12 }}>{repo}</span>
-                  <RfsSelect
-                    align="end"
-                    style={{ minWidth: 156 }}
-                    ariaLabel={`Default provider for ${repo}`}
-                    value={settings.repoDefaultProviders[repo] ?? "claude"}
-                    options={providers.map((pr) => ({ value: pr.id, label: pr.name }))}
-                    onChange={(val) =>
-                      onUpdateSettings({
-                        ...settings,
-                        repoDefaultProviders: { ...settings.repoDefaultProviders, [repo]: val }
-                      })
-                    }
-                  />
-                </div>
-              ))}
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <span className="mono mute" style={{ fontSize: 11 }}>PER-REPO DEFAULT PROVIDER</span>
+                <span className="mono mute" style={{ fontSize: 10 }}>pre-selected in + Spawn</span>
+              </div>
+              {repos.map((repo, idx) => {
+                const theme = getRepoSuiteTheme(repo, idx);
+                return (
+                  <div key={repo} className="breaker-row">
+                    <span className="rfs-badge" style={{ borderColor: theme.accent }}>
+                      <span className="k" style={{ color: theme.accent }}>[{theme.floorLabel}]</span> {repo}
+                    </span>
+                    <RfsSelect
+                      align="end"
+                      style={{ minWidth: 156 }}
+                      ariaLabel={`Default provider for ${repo}`}
+                      value={settings.repoDefaultProviders[repo] ?? "claude"}
+                      options={providers.map((pr) => ({ value: pr.id, label: pr.name }))}
+                      onChange={(val) =>
+                        onUpdateSettings({
+                          ...settings,
+                          repoDefaultProviders: { ...settings.repoDefaultProviders, [repo]: val }
+                        })
+                      }
+                    />
+                  </div>
+                );
+              })}
             </div>
           </div>
         </section>
@@ -314,7 +404,7 @@ export function SettingsView({
             <div className="breaker-row">
               <div>
                 <div style={{ fontWeight: 600, fontSize: 13 }}>Pending Approval Alerts</div>
-                <div className="mute" style={{ fontSize: 11 }}>Highlight blocked bays across repo suites and tray</div>
+                <div className="mute" style={{ fontSize: 11 }}>Send native OS notifications when an agent pauses on an approval gate</div>
               </div>
               <input
                 type="checkbox"
@@ -337,12 +427,12 @@ export function SettingsView({
           </div>
           <div className="rfs-card-body" style={{ display: "grid", gap: 10 }}>
             <p className="mute" style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>
-              Kanban cards, pinned Hive Memory facts, spawned crew bays, provider soft-cap settings, MCP toggles, and saved server profiles are persisted automatically to browser storage (<code className="mono">stage-floor:workspace:v1</code>).
+              Kanban cards, Hive Memory facts &amp; project rules, spawned crew bays, routing tiers, and saved server profiles are persisted automatically to local storage (<code className="mono">stage-floor:workspace:v1</code>).
             </p>
             <div className="row" style={{ justifyContent: "space-between", paddingTop: 6, borderTop: "1px solid var(--rfs-line)" }}>
               <span className="mono mute" style={{ fontSize: 11 }}>Zero telemetry · 100% local state</span>
               <button className="rfs-btn rfs-btn-fault" type="button" onClick={onRequestResetWorkspace}>
-                Reset Demo State...
+                Reset Local State...
               </button>
             </div>
           </div>

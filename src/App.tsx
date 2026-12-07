@@ -197,6 +197,8 @@ export default function App() {
   const floorRef = useRef<StudioFloorHandle | null>(null);
   const transportRef = useRef<StageTransport>(new MockTransport());
   const toastTimer = useRef<number | null>(null);
+  const desktopGateNotificationsRef = useRef(settings.desktopGateNotifications);
+  desktopGateNotificationsRef.current = settings.desktopGateNotifications;
 
   const pushTicker = (text: string) => {
     setTicker({ time: new Date().toTimeString().slice(0, 5), text });
@@ -359,7 +361,7 @@ export default function App() {
         setAgents((prev) =>
           prev.map((a) => (a.id === ev.gate.agentId ? { ...a, state: "alert", bubble: `$ ${ev.gate.command.slice(0, 18)} (!)` } : a))
         );
-        if (settings.desktopGateNotifications) {
+        if (desktopGateNotificationsRef.current) {
           void sendDesktopGateNotification(
             `Stage-Floor Gate: ${ev.gate.agentName}`,
             `${ev.gate.title} — $ ${ev.gate.command}`
@@ -2037,6 +2039,8 @@ export default function App() {
                   repos={repos}
                   providers={providers}
                   isLight={isLight}
+                  activeProfileId={activeProfile}
+                  connStatus={connStatus}
                   desktopBackends={desktopBackends}
                   onEnsureDesktopBackends={(lan) => {
                     void ensureDesktopBackends(lan).then((st) => {
@@ -2611,6 +2615,9 @@ export default function App() {
         isLight={isLight}
         nextNum={agents.length + 1}
         existingAgents={agents}
+        defaultRepo={activeRepo}
+        defaultPermissionMode={settings.defaultPermissionMode}
+        repoDefaultProviders={settings.repoDefaultProviders}
         onClose={() => setNewAgentOpen(false)}
         onCreate={(ag) => {
           setAgents((prev) => [...prev, ag]);
