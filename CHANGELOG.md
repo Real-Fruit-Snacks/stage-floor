@@ -2,6 +2,17 @@
 
 All notable changes to `stage-floor` are documented in this file.
 
+## 0.1.4 (2026-12-07)
+
+### Floor Archiving (Settle), Restore & Delete
+- Wired T3 Code's native `projects.mutate` `project.update` (`{ archived: true | false }`) and `project.delete` (`{ force: true }`) RPCs into `T3CodeTransport` (`setProjectArchived` and `deleteProject`), preserving archived project metadata and thread counts while hiding settled floors and their threads from the active workspace until restored.
+- Auto-restores an archived project cleanly if the same workspace folder is re-added via `+ Spawn`.
+- Added touch-friendly **Archive** and **Delete** controls to every Building Directory HQ floor card, every open Floor Suite header, and desktop right-click floor context menus, gated behind the branded `DestructiveDialog` (confirming local repository files on disk stay untouched).
+- Added a collapsible **Archived (`N`) / Settled Floors** shelf in Building Directory HQ and the mobile `Crew & Suites` drawer with one-tap **Restore** and **Delete...** actions (with local persistence in Offline Sandbox mode as well).
+
+### Android LAN & Private-Mesh Pairing
+- Enabled cleartext LAN/private-mesh traffic (`usesCleartextTraffic = "true"`) in Android release builds so the signed ARM64 APK pairs and connects cleanly to local and WireGuard/NetBird/Tailscale `http://` and `ws://` T3 Code servers.
+
 ## 0.1.3 (2026-12-07)
 
 ### Live T3 Code v0.1.15 Protocol Parity

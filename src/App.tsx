@@ -18,6 +18,7 @@ import type {
   RoleTier,
   ServerProfile,
   StageTransport,
+  StudioProjectSummary,
   StudioSettings,
   ThinkingLevel,
   ThreadTurn,
@@ -99,7 +100,7 @@ import {
   HQ_FLOOR_KEY,
   resolveFloorDisplayName
 } from "./engine/suites";
-import { BuildingDirectoryView } from "./components/BuildingDirectoryView";
+import { BuildingDirectoryView, type ArchivedFloorItem } from "./components/BuildingDirectoryView";
 import { StudioFloorCanvas, type StudioFloorHandle } from "./components/StudioFloorCanvas";
 import { AgentPortrait } from "./components/AgentPortrait";
 import { RfsContextMenu, type ContextMenuState } from "./components/RfsContextMenu";
@@ -194,7 +195,7 @@ export default function App() {
   const [projectRules, setProjectRules] = useState<Record<string, string>>(() => initialSaved?.projectRules ?? {});
   const [mcps, setMcps] = useState<McpServerItem[]>(() => initialSaved?.mcps ?? INITIAL_MCPS);
   const [liveTools, setLiveTools] = useState<LiveToolInventory | null>(null);
-  const [liveProjects, setLiveProjects] = useState<Array<{ id: string; title: string; workspaceRoot: string }>>([]);
+  const [liveProjects, setLiveProjects] = useState<StudioProjectSummary[]>([]);
   const [automations, setAutomations] = useState<AutomationItem[]>(() => initialSaved?.automations ?? INITIAL_AUTOMATIONS);
   const [liveAutomations, setLiveAutomations] = useState<AutomationItem[] | null>(null);
   const [hiveOnline, setHiveOnline] = useState(false);
@@ -279,7 +280,7 @@ export default function App() {
         const director = INITIAL_AGENTS[0];
         const liveRepos = [
           ...new Set([
-            ...(ev.projects ?? []).map((p) => p.title).filter(Boolean),
+            ...(ev.projects ?? []).filter((p) => !p.archivedAt).map((p) => p.title).filter(Boolean),
             ...ev.agents.map((a) => a.repo)
           ])
         ];
@@ -1161,15 +1162,108 @@ export default function App() {
     });
   }, [tasks, facts, projectRules, providers, tiers, mcps, automations, agents, settings, connStatus]);
 
+  const archivedRepoSet = useMemo(() => {
+    if (connStatus === "connected") {
+      return new Set(liveProjects.filter((p) => Boolean(p.archivedAt)).map((p) => p.title));
+    }
+    return new Set(settings.archivedFloors ?? []);
+  }, [connStatus, liveProjects, settings.archivedFloors]);
+
+  const visibleAgents = useMemo(
+    () =>
+      archivedRepoSet.size === 0
+        ? agents
+        : agents.filter((a) => a.id === "ORCH-01" || !archivedRepoSet.has(a.repo)),
+    [agents, archivedRepoSet]
+  );
+
   const hqDisplayName = useMemo(
     () => resolveFloorDisplayName(HQ_FLOOR_KEY, settings.floorDisplayNames),
     [settings.floorDisplayNames]
   );
 
-  const repoSuites = useMemo(
-    () => buildRepoDirectorySummaries(agents, gates, tasks, settings.floorDisplayNames),
-    [agents, gates, tasks, settings.floorDisplayNames]
-  );
+  const repoSuites = useMemo(() => {
+    const activeTasks = archivedRepoSet.size === 0 ? tasks : tasks.filter((t) => !t.repo || !archivedRepoSet.has(t.repo));
+    return buildRepoDirectorySummaries(visibleAgents, gates, activeTasks, settings.floorDisplayNames).filter(
+      (s) => !archivedRepoSet.has(s.repo)
+    );
+  }, [visibleAgents, gates, tasks, settings.floorDisplayNames, archivedRepoSet]);
+
+  const archivedFloorItems: ArchivedFloorItem[] = useMemo(() => {
+    if (connStatus === "connected") {
+      return liveProjects
+        .filter((p) => Boolean(p.archivedAt))
+        .map((p) => ({
+          id: p.id,
+          repo: p.title,
+          displayName: resolveFloorDisplayName(p.title, settings.floorDisplayNames),
+          workspaceRoot: p.workspaceRoot,
+          archivedAt: p.archivedAt,
+          threadCount: p.threadCount ?? 0
+        }));
+    }
+    const archivedList = settings.archivedFloors ?? [];
+    return archivedList.map((repoKey) => ({
+      id: repoKey,
+      repo: repoKey,
+      displayName: resolveFloorDisplayName(repoKey, settings.floorDisplayNames),
+      threadCount: agents.filter((a) => a.id !== "ORCH-01" && a.repo === repoKey).length
+    }));
+  }, [connStatus, liveProjects, settings.archivedFloors, settings.floorDisplayNames, agents]);
+
+  const handleArchiveFloor = async (idOrRepo: string, archived: boolean) => {
+    const matchedProj = liveProjects.find((p) => p.id === idOrRepo || p.title === idOrRepo);
+    const repoKey = matchedProj?.title ?? idOrRepo;
+    if (connStatus === "connected" && transportRef.current.setProjectArchived) {
+      const ok = await transportRef.current.setProjectArchived(matchedProj?.id ?? idOrRepo, archived);
+      if (ok && archived && activeRepo === repoKey) {
+        setActiveRepo("all");
+      }
+      return;
+    }
+    setSettings((prev) => {
+      const cur = new Set(prev.archivedFloors ?? []);
+      if (archived) cur.add(repoKey);
+      else cur.delete(repoKey);
+      return { ...prev, archivedFloors: [...cur] };
+    });
+    if (archived && activeRepo === repoKey) {
+      setActiveRepo("all");
+    }
+    const label = resolveFloorDisplayName(repoKey, settings.floorDisplayNames);
+    showToast(archived ? `[ok] archived floor "${label}" (threads kept)` : `[ok] restored floor "${label}"`);
+  };
+
+  const handleRequestDeleteFloor = (idOrRepo: string, displayName: string) => {
+    const matchedProj = liveProjects.find((p) => p.id === idOrRepo || p.title === idOrRepo);
+    const repoKey = matchedProj?.title ?? idOrRepo;
+    const isLive = connStatus === "connected";
+    setDestructive({
+      title: `DELETE FLOOR "${displayName.toUpperCase()}"?`,
+      body: isLive
+        ? `Removes "${displayName}" from your T3 Code server. Your local repository and files on disk are NOT deleted — you can re-add the folder later via + Spawn.`
+        : `Removes demo floor "${displayName}" and its local sandbox bays from this session.`,
+      confirmLabel: "Delete Floor",
+      onConfirm: () => {
+        if (isLive && transportRef.current.deleteProject) {
+          void transportRef.current.deleteProject(matchedProj?.id ?? idOrRepo, true).then((ok) => {
+            if (ok && activeRepo === repoKey) {
+              setActiveRepo("all");
+            }
+          });
+          return;
+        }
+        setAgents((prev) => prev.filter((a) => a.id === "ORCH-01" || a.repo !== repoKey));
+        setTasks((prev) => prev.filter((t) => t.repo !== repoKey));
+        setSettings((prev) => ({
+          ...prev,
+          archivedFloors: (prev.archivedFloors ?? []).filter((r) => r !== repoKey)
+        }));
+        if (activeRepo === repoKey) setActiveRepo("all");
+        showToast(`[ok] deleted floor "${displayName}"`);
+      }
+    });
+  };
 
   const saveFloorDisplayName = (repoKey: string, nextName: string) => {
     const clean = nextName.trim();
@@ -1432,6 +1526,18 @@ export default function App() {
           label: "Spawn New Agent...",
           icon: "plus",
           onSelect: () => setNewAgentOpen(true)
+        },
+        { type: "separator" },
+        {
+          id: "ctx-archive-floor",
+          label: "Archive / Settle Floor",
+          onSelect: () => void handleArchiveFloor(repo, true)
+        },
+        {
+          id: "ctx-delete-floor",
+          label: "Delete Floor...",
+          danger: true,
+          onSelect: () => handleRequestDeleteFloor(repo, displayName)
         }
       ]
     });
@@ -1570,7 +1676,7 @@ export default function App() {
               aria-expanded={mobileDrawerOpen}
               onClick={() => setMobileDrawerOpen(true)}
             >
-              Crew ({agents.length})
+              Crew ({visibleAgents.length})
             </button>
             <button className="rfs-btn" type="button" onClick={() => setPaletteOpen(true)}>
               Ctrl+K
@@ -1653,7 +1759,7 @@ export default function App() {
                 ))}
 
                 <div className="sb-div sb-hide">
-                  <span>THREADS · {agents.length}</span>
+                  <span>THREADS · {visibleAgents.length}</span>
                   <button className="rfs-btn" type="button" style={{ padding: "1px 6px", fontSize: 10 }} onClick={() => setNewAgentOpen(true)}>
                     + Spawn
                   </button>
@@ -1684,12 +1790,12 @@ export default function App() {
                     <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       F1 · {hqDisplayName}
                     </span>
-                    <span className="t-steel">{repos.length} suites</span>
+                    <span className="t-steel">{repoSuites.length} suites</span>
                   </button>
                   {repoSuites.map((suite) => {
                     const repo = suite.repo;
                     const q = searchRoster.trim().toLowerCase();
-                    const list = agents.filter(
+                    const list = visibleAgents.filter(
                       (a) =>
                         a.repo === repo &&
                         (!q || a.name.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || a.worktree.toLowerCase().includes(q))
@@ -1847,7 +1953,8 @@ export default function App() {
                   {activeRepo === "all" ? (
                     <BuildingDirectoryView
                       suites={repoSuites}
-                      agents={agents}
+                      archivedFloors={archivedFloorItems}
+                      agents={visibleAgents}
                       selectedId={selectedId}
                       pendingGateCount={pendingCount}
                       worldId={worldId}
@@ -1856,6 +1963,9 @@ export default function App() {
                       onEnterSuite={enterRepoSuite}
                       onSelectAgent={setSelectedId}
                       onOpenInbox={() => setPage("inbox")}
+                      onArchiveFloor={(repo) => void handleArchiveFloor(repo, true)}
+                      onRestoreFloor={(idOrRepo) => void handleArchiveFloor(idOrRepo, false)}
+                      onDeleteFloor={handleRequestDeleteFloor}
                       onContextSuite={(e, repo) => openSuiteContextMenu(e, repo, false)}
                       onContextAgent={openAgentContextMenu}
                     />
@@ -1877,6 +1987,13 @@ export default function App() {
                       soundOn={soundOn}
                       onSelectAgent={setSelectedId}
                       onSwitchToHq={() => setActiveRepo("all")}
+                      onArchiveSuite={() => void handleArchiveFloor(activeRepo, true)}
+                      onDeleteSuite={() =>
+                        handleRequestDeleteFloor(
+                          activeRepo,
+                          activeSuiteSummary?.displayName ?? resolveFloorDisplayName(activeRepo, settings.floorDisplayNames)
+                        )
+                      }
                       onResolveGate={(id, d, always) => handleResolveGate(id, d, always)}
                       onOpenInbox={() => setPage("inbox")}
                       onFloorEvent={pushTicker}
@@ -3241,7 +3358,7 @@ export default function App() {
                 }}
               >
                 <span>F1 · {hqDisplayName}</span>
-                <span className="t-steel">{repos.length} suites</span>
+                <span className="t-steel">{repoSuites.length} suites</span>
               </button>
               {repoSuites.map((suite) => (
                 <div key={suite.repo} style={{ marginTop: 4 }}>
@@ -3300,6 +3417,44 @@ export default function App() {
                   )}
                 </div>
               ))}
+              {archivedFloorItems.length > 0 && (
+                <div style={{ marginTop: 10, paddingTop: 8, borderTop: "1px dashed var(--rfs-line-strong)", display: "grid", gap: 6 }}>
+                  <div className="sb-div" style={{ marginTop: 0 }}>
+                    <span>ARCHIVED FLOORS · {archivedFloorItems.length}</span>
+                  </div>
+                  {archivedFloorItems.map((af) => (
+                    <div
+                      key={af.id}
+                      className="row"
+                      style={{
+                        justifyContent: "space-between",
+                        gap: 6,
+                        padding: "6px 8px",
+                        borderRadius: 5,
+                        border: "1px solid var(--rfs-line)",
+                        background: "var(--rfs-code-bg)"
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 12, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {af.displayName}
+                        </div>
+                        <div className="mono mute" style={{ fontSize: 10 }}>
+                          {af.threadCount} thread{af.threadCount === 1 ? "" : "s"} kept
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="rfs-btn rfs-btn-outline"
+                        style={{ padding: "2px 8px", fontSize: 10, flexShrink: 0 }}
+                        onClick={() => void handleArchiveFloor(af.id, false)}
+                      >
+                        Restore
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </aside>
         </div>
@@ -3314,7 +3469,7 @@ export default function App() {
         existingAgents={agents}
         providers={providers}
         modelCatalog={modelCatalog}
-        repos={connStatus === "connected" ? [...new Set(liveProjects.map((p) => p.title).filter(Boolean))] : repos}
+        repos={connStatus === "connected" ? [...new Set(liveProjects.filter((p) => !p.archivedAt).map((p) => p.title).filter(Boolean))] : repos}
         floorDisplayNames={settings.floorDisplayNames}
         isLiveConnected={connStatus === "connected"}
         defaultRepo={activeRepo}

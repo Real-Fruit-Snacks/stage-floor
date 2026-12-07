@@ -1673,6 +1673,10 @@ export class T3CodeTransport implements StageTransport {
     string,
     { resolve: (projectId: string | null) => void; fallbackId: string; title: string; workspaceRoot: string }
   >();
+  private pendingProjectMutations = new Map<
+    string,
+    { resolve: (ok: boolean) => void; kind: "archive" | "restore" | "delete"; projectId: string; title: string }
+  >();
   private pendingThreadCreates = new Map<string, { resolve: (ok: boolean) => void; title: string; repo: string }>();
   private pendingQuestionCommands = new Map<
     string,
@@ -1718,6 +1722,8 @@ export class T3CodeTransport implements StageTransport {
     this.pendingSearchRequests.clear();
     for (const pending of this.pendingProjectCreates.values()) pending.resolve(null);
     this.pendingProjectCreates.clear();
+    for (const pending of this.pendingProjectMutations.values()) pending.resolve(false);
+    this.pendingProjectMutations.clear();
     for (const pending of this.pendingThreadCreates.values()) pending.resolve(false);
     this.pendingThreadCreates.clear();
     this.pendingQuestionCommands.clear();
@@ -1905,6 +1911,8 @@ export class T3CodeTransport implements StageTransport {
           this.pendingSearchRequests.clear();
           for (const pending of this.pendingProjectCreates.values()) pending.resolve(null);
           this.pendingProjectCreates.clear();
+          for (const pending of this.pendingProjectMutations.values()) pending.resolve(false);
+          this.pendingProjectMutations.clear();
           for (const pending of this.pendingThreadCreates.values()) pending.resolve(false);
           this.pendingThreadCreates.clear();
           this.pendingQuestionCommands.clear();
@@ -2034,8 +2042,18 @@ export class T3CodeTransport implements StageTransport {
       const ms = Date.parse(raw);
       return Number.isFinite(ms) ? ms : 0;
     };
+    const archivedProjectIds = new Set<string>();
+    for (const p of this.projects.values()) {
+      if (p.archivedAt) archivedProjectIds.add(p.id);
+    }
+    const threadCountByProject = new Map<string, number>();
+    for (const t of this.threads.values()) {
+      if (!t.archivedAt) {
+        threadCountByProject.set(t.projectId, (threadCountByProject.get(t.projectId) ?? 0) + 1);
+      }
+    }
     const activeThreads = [...this.threads.values()]
-      .filter((t) => !t.archivedAt)
+      .filter((t) => !t.archivedAt && !archivedProjectIds.has(t.projectId))
       .sort((a, b) => {
         const pa = threadPriority(a);
         const pb = threadPriority(b);
@@ -2076,7 +2094,9 @@ export class T3CodeTransport implements StageTransport {
       projects: [...this.projects.values()].map((p) => ({
         id: p.id,
         title: projectRepoName(p),
-        workspaceRoot: p.workspaceRoot ?? ""
+        workspaceRoot: p.workspaceRoot ?? "",
+        archivedAt: p.archivedAt ?? null,
+        threadCount: threadCountByProject.get(p.id) ?? 0
       })),
       serverLabel
     });
@@ -2105,15 +2125,16 @@ export class T3CodeTransport implements StageTransport {
         let changed = false;
         for (const proj of snap.projects ?? []) {
           if (!proj?.id) continue;
-          if (proj.archivedAt) {
-            if (this.projects.delete(proj.id)) changed = true;
-          } else {
-            const prev = this.projects.get(proj.id);
-            if (!prev || prev.title !== proj.title || prev.workspaceRoot !== proj.workspaceRoot) {
-              changed = true;
-            }
-            this.projects.set(proj.id, { ...(prev ?? {}), ...proj });
+          const prev = this.projects.get(proj.id);
+          if (
+            !prev ||
+            prev.title !== proj.title ||
+            prev.workspaceRoot !== proj.workspaceRoot ||
+            (prev.archivedAt ?? null) !== (proj.archivedAt ?? null)
+          ) {
+            changed = true;
           }
+          this.projects.set(proj.id, { ...(prev ?? {}), ...proj });
         }
         for (const th of snap.threads ?? []) {
           if (th?.id) {
@@ -2129,7 +2150,7 @@ export class T3CodeTransport implements StageTransport {
       this.projects.clear();
       this.threads.clear();
       for (const proj of snap.projects ?? []) {
-        if (proj?.id && !proj.archivedAt) this.projects.set(proj.id, proj);
+        if (proj?.id) this.projects.set(proj.id, proj);
       }
       for (const th of snap.threads ?? []) {
         if (th?.id) this.threads.set(th.id, th);
@@ -2138,12 +2159,17 @@ export class T3CodeTransport implements StageTransport {
     } else if (kind === "project.updated" && item.project && typeof item.project === "object") {
       const proj = item.project as T3ProjectShell;
       if (proj.id) {
-        if (proj.archivedAt) this.projects.delete(proj.id);
-        else this.projects.set(proj.id, proj);
+        this.projects.set(proj.id, proj);
         this.rebuildAndEmitShellSnapshot();
       }
     } else if (kind === "project.removed" && typeof item.projectId === "string") {
       this.projects.delete(item.projectId);
+      for (const [tid, th] of [...this.threads.entries()]) {
+        if (th.projectId === item.projectId) {
+          this.threads.delete(tid);
+          this.threadSlots.delete(tid);
+        }
+      }
       this.rebuildAndEmitShellSnapshot();
     } else if (kind === "thread.patched" && typeof item.threadId === "string" && item.patch && typeof item.patch === "object") {
       const existing = this.threads.get(item.threadId);
@@ -2157,6 +2183,7 @@ export class T3CodeTransport implements StageTransport {
       }
       this.threads.set(item.threadId, mergedThread);
       const proj = this.projects.get(mergedThread.projectId);
+      if (proj?.archivedAt) return;
       const slot = this.threadSlots.get(item.threadId) ?? 0;
       const { agent, gate, question } = mapT3ThreadToFloorAgent(mergedThread, proj, slot);
       if (gate) this.gateToThread.set(gate.id, item.threadId);
@@ -2179,6 +2206,7 @@ export class T3CodeTransport implements StageTransport {
       }
       this.threads.set(th.id, th);
       const proj = this.projects.get(th.projectId);
+      if (proj?.archivedAt) return;
       const repoKey = projectRepoName(proj);
       let slot = this.threadSlots.get(th.id);
       if (slot === undefined) {
@@ -2480,6 +2508,8 @@ export class T3CodeTransport implements StageTransport {
       this.pendingSearchRequests.delete(requestId);
       const pendingProjCreate = this.pendingProjectCreates.get(requestId);
       this.pendingProjectCreates.delete(requestId);
+      const pendingProjMut = this.pendingProjectMutations.get(requestId);
+      this.pendingProjectMutations.delete(requestId);
       const pendingThreadCreate = this.pendingThreadCreates.get(requestId);
       this.pendingThreadCreates.delete(requestId);
       const pendingQCmd = this.pendingQuestionCommands.get(requestId);
@@ -2533,6 +2563,42 @@ export class T3CodeTransport implements StageTransport {
           this.rebuildAndEmitShellSnapshot();
           this.emit({ type: "toast", message: `[ok] added workspace project "${projectRepoName(createdProject)}"` });
           pendingProjCreate.resolve(createdProject.id);
+        } else if (rpcTag === "projects.mutate" && pendingProjMut) {
+          if (pendingProjMut.kind === "delete") {
+            this.projects.delete(pendingProjMut.projectId);
+            for (const [tid, th] of [...this.threads.entries()]) {
+              if (th.projectId === pendingProjMut.projectId) {
+                this.threads.delete(tid);
+                this.threadSlots.delete(tid);
+              }
+            }
+            this.rebuildAndEmitShellSnapshot();
+            this.emit({ type: "toast", message: `[ok] deleted floor "${pendingProjMut.title}" from T3 Code` });
+          } else {
+            const returned = (value && typeof value === "object" ? value : {}) as Partial<T3ProjectShell>;
+            const prev = this.projects.get(pendingProjMut.projectId);
+            if (prev || returned.id) {
+              const nextProj: T3ProjectShell = {
+                ...(prev ?? { id: pendingProjMut.projectId, title: pendingProjMut.title }),
+                ...returned,
+                id: pendingProjMut.projectId,
+                archivedAt:
+                  pendingProjMut.kind === "archive"
+                    ? (returned.archivedAt ?? new Date().toISOString())
+                    : null
+              };
+              this.projects.set(nextProj.id, nextProj);
+            }
+            this.rebuildAndEmitShellSnapshot();
+            this.emit({
+              type: "toast",
+              message:
+                pendingProjMut.kind === "archive"
+                  ? `[ok] archived floor "${pendingProjMut.title}" (threads & files kept)`
+                  : `[ok] restored floor "${pendingProjMut.title}"`
+            });
+          }
+          pendingProjMut.resolve(true);
         } else if (rpcTag === "projects.searchEntries" && searchResolve) {
           const entries = Array.isArray((value as { entries?: unknown[] })?.entries)
             ? ((value as { entries: Array<{ path?: string; kind?: string; ignored?: boolean }> }).entries)
@@ -2556,6 +2622,7 @@ export class T3CodeTransport implements StageTransport {
       } else if (exit?._tag === "Failure" && rpcTag) {
         if (searchResolve) searchResolve([]);
         if (pendingProjCreate) pendingProjCreate.resolve(null);
+        if (pendingProjMut) pendingProjMut.resolve(false);
         if (pendingThreadCreate) pendingThreadCreate.resolve(false);
         const wasInterrupted = wasClientInterrupted || isRpcInterruptExit(exit);
         if (wasInterrupted) {
@@ -2955,7 +3022,7 @@ export class T3CodeTransport implements StageTransport {
   }
 
   async createScheduledTask(input: CreateScheduledTaskInput): Promise<boolean> {
-    const allProjects = [...this.projects.values()];
+    const allProjects = [...this.projects.values()].filter((p) => !p.archivedAt);
     const projectEntry = input.repo?.trim()
       ? allProjects.find((p) => projectRepoName(p) === input.repo?.trim())
       : allProjects[0];
@@ -3014,9 +3081,15 @@ export class T3CodeTransport implements StageTransport {
     if (!cleanRoot) return null;
     const norm = (p: string) => p.trim().replace(/[\\/]+$/, "").toLowerCase();
     const existing = [...this.projects.values()].find(
-      (p) => !p.archivedAt && p.workspaceRoot && norm(p.workspaceRoot) === norm(cleanRoot)
+      (p) => p.workspaceRoot && norm(p.workspaceRoot) === norm(cleanRoot)
     );
-    if (existing?.id) return existing.id;
+    if (existing?.id) {
+      if (existing.archivedAt) {
+        const restored = await this.setProjectArchived(existing.id, false);
+        return restored ? existing.id : null;
+      }
+      return existing.id;
+    }
 
     const derivedName =
       cleanRoot
@@ -3057,9 +3130,87 @@ export class T3CodeTransport implements StageTransport {
     });
   }
 
+  private resolveProjectEntry(projectIdOrTitle: string): T3ProjectShell | undefined {
+    const key = projectIdOrTitle.trim();
+    if (!key) return undefined;
+    return this.projects.get(key) ?? [...this.projects.values()].find((p) => projectRepoName(p) === key);
+  }
+
+  async setProjectArchived(projectIdOrTitle: string, archived: boolean): Promise<boolean> {
+    const proj = this.resolveProjectEntry(projectIdOrTitle);
+    if (!proj?.id) {
+      this.emit({ type: "toast", message: `[!] could not find T3 Code project "${projectIdOrTitle}"` });
+      return false;
+    }
+    const title = projectRepoName(proj);
+    return new Promise<boolean>((resolve) => {
+      const reqId = this.sendRpc("projects.mutate", {
+        type: "project.update",
+        commandId: makeCommandId("cmd-proj-arch"),
+        projectId: proj.id,
+        archived
+      });
+      if (!reqId) {
+        resolve(false);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        if (this.pendingProjectMutations.has(reqId)) {
+          this.pendingProjectMutations.delete(reqId);
+          resolve(false);
+        }
+      }, 6000);
+      this.pendingProjectMutations.set(reqId, {
+        resolve: (ok) => {
+          window.clearTimeout(timer);
+          resolve(ok);
+        },
+        kind: archived ? "archive" : "restore",
+        projectId: proj.id,
+        title
+      });
+    });
+  }
+
+  async deleteProject(projectIdOrTitle: string, force = true): Promise<boolean> {
+    const proj = this.resolveProjectEntry(projectIdOrTitle);
+    if (!proj?.id) {
+      this.emit({ type: "toast", message: `[!] could not find T3 Code project "${projectIdOrTitle}"` });
+      return false;
+    }
+    const title = projectRepoName(proj);
+    return new Promise<boolean>((resolve) => {
+      const reqId = this.sendRpc("projects.mutate", {
+        type: "project.delete",
+        commandId: makeCommandId("cmd-proj-del"),
+        projectId: proj.id,
+        force
+      });
+      if (!reqId) {
+        resolve(false);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        if (this.pendingProjectMutations.has(reqId)) {
+          this.pendingProjectMutations.delete(reqId);
+          resolve(false);
+        }
+      }, 6000);
+      this.pendingProjectMutations.set(reqId, {
+        resolve: (ok) => {
+          window.clearTimeout(timer);
+          resolve(ok);
+        },
+        kind: "delete",
+        projectId: proj.id,
+        title
+      });
+    });
+  }
+
   async createThread(input: CreateThreadInput): Promise<boolean> {
     const normPath = (p?: string) => (p ?? "").trim().replace(/[\\/]+$/, "").toLowerCase();
-    const allProjects = [...this.projects.values()];
+    const allProjects = [...this.projects.values()].filter((p) => !p.archivedAt);
     let projectEntry = input.workspaceRoot?.trim()
       ? allProjects.find((p) => p.workspaceRoot && normPath(p.workspaceRoot) === normPath(input.workspaceRoot))
       : undefined;

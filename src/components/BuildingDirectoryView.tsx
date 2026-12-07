@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FloorAgent, WorldId } from "../transport/types";
 import type { RepoSuiteSummary } from "../engine/suites";
 import { VH, VW } from "../engine/collision";
@@ -81,8 +81,18 @@ function MiniSuiteCanvas({ summary, worldId, isLight }: MiniCanvasProps) {
   );
 }
 
+export interface ArchivedFloorItem {
+  id: string;
+  repo: string;
+  displayName: string;
+  workspaceRoot?: string;
+  archivedAt?: string | null;
+  threadCount: number;
+}
+
 interface Props {
   suites: RepoSuiteSummary[];
+  archivedFloors?: ArchivedFloorItem[];
   agents: FloorAgent[];
   selectedId: string | null;
   pendingGateCount: number;
@@ -92,12 +102,16 @@ interface Props {
   onEnterSuite: (repo: string, targetAgentId?: string) => void;
   onSelectAgent: (agentId: string | null) => void;
   onOpenInbox: () => void;
+  onArchiveFloor?: (repo: string) => void;
+  onRestoreFloor?: (idOrRepo: string) => void;
+  onDeleteFloor?: (idOrRepo: string, displayName: string) => void;
   onContextSuite?: (e: React.MouseEvent, repo: string) => void;
   onContextAgent?: (e: React.MouseEvent, agent: FloorAgent) => void;
 }
 
 export function BuildingDirectoryView({
   suites,
+  archivedFloors = [],
   agents,
   selectedId,
   pendingGateCount,
@@ -107,11 +121,16 @@ export function BuildingDirectoryView({
   onEnterSuite,
   onSelectAgent,
   onOpenInbox,
+  onArchiveFloor,
+  onRestoreFloor,
+  onDeleteFloor,
   onContextSuite,
   onContextAgent
 }: Props) {
+  const [showArchived, setShowArchived] = useState(false);
   const hqStaff = agents.filter((a) => a.id === "ORCH-01" || a.id === "FRONT-01");
   const totalOpenTasks = suites.reduce((sum, s) => sum + s.openTasks, 0);
+  const archivedPanelOpen = archivedFloors.length > 0 && (showArchived || suites.length === 0);
 
   return (
     <section className="floor-bezel hq-dir-bezel" aria-label="Studio HQ Building Directory">
@@ -124,7 +143,23 @@ export function BuildingDirectoryView({
             {suites.length} repo suite{suites.length === 1 ? "" : "s"} · {agents.length} bays · {totalOpenTasks} open task{totalOpenTasks === 1 ? "" : "s"}
           </span>
         </div>
-        <div className="row" style={{ gap: 6 }}>
+        <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+          {archivedFloors.length > 0 && (
+            <button
+              type="button"
+              className="rfs-btn rfs-btn-outline"
+              aria-expanded={archivedPanelOpen}
+              style={{
+                padding: "2px 8px",
+                fontSize: 10,
+                borderColor: archivedPanelOpen ? "var(--rfs-steel-ink)" : undefined,
+                color: archivedPanelOpen ? "var(--rfs-steel-ink)" : undefined
+              }}
+              onClick={() => setShowArchived((v) => !v)}
+            >
+              Archived ({archivedFloors.length})
+            </button>
+          )}
           {pendingGateCount > 0 && (
             <button
               type="button"
@@ -250,23 +285,123 @@ export function BuildingDirectoryView({
                     {` · ${suite.openTasks} task${suite.openTasks === 1 ? "" : "s"}`}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  className="hq-enter-cta hq-enter-btn row"
-                  style={{ gap: 4 }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onEnterSuite(suite.repo);
-                  }}
-                >
-                  <span>Enter Suite</span>
-                  <UiIcon name="arrow-right" size={12} />
-                </button>
+                <div className="hq-suite-actions">
+                  {onArchiveFloor && (
+                    <button
+                      type="button"
+                      className="rfs-btn rfs-btn-outline hq-suite-act-btn"
+                      title={`Archive / settle ${suite.displayName} (keeps threads & files)`}
+                      aria-label={`Archive floor ${suite.displayName}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onArchiveFloor(suite.repo);
+                      }}
+                    >
+                      Archive
+                    </button>
+                  )}
+                  {onDeleteFloor && (
+                    <button
+                      type="button"
+                      className="rfs-btn rfs-btn-outline hq-suite-act-btn is-danger"
+                      title={`Delete floor ${suite.displayName}...`}
+                      aria-label={`Delete floor ${suite.displayName}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteFloor(suite.repo, suite.displayName);
+                      }}
+                    >
+                      Delete
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="hq-enter-cta hq-enter-btn row"
+                    style={{ gap: 4 }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onEnterSuite(suite.repo);
+                    }}
+                  >
+                    <span>Enter Suite</span>
+                    <UiIcon name="arrow-right" size={12} />
+                  </button>
+                </div>
               </div>
             </article>
           );
         })}
       </div>
+
+      {/* Collapsible Settled / Archived Floors Shelf */}
+      {archivedPanelOpen && (
+        <div className="hq-archived-panel" aria-label="Archived studio floors">
+          <div className="row" style={{ justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+            <div className="row" style={{ gap: 6 }}>
+              <span className="rfs-badge b-steel">
+                <span className="k">[archived]</span> SETTLED FLOORS ({archivedFloors.length})
+              </span>
+              <span className="mono mute" style={{ fontSize: 10 }}>
+                Threads &amp; files are kept — restore any floor whenever you need it.
+              </span>
+            </div>
+            {suites.length > 0 && (
+              <button
+                type="button"
+                className="rfs-btn rfs-btn-outline"
+                style={{ padding: "2px 7px", fontSize: 10 }}
+                onClick={() => setShowArchived(false)}
+              >
+                Hide
+              </button>
+            )}
+          </div>
+          <div className="hq-archived-list">
+            {archivedFloors.map((af) => (
+              <div key={af.id} className="hq-archived-row">
+                <div style={{ minWidth: 0, display: "grid", gap: 2 }}>
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <strong style={{ fontSize: 12 }}>{af.displayName}</strong>
+                    <span className="mono mute" style={{ fontSize: 10 }}>
+                      {af.threadCount} thread{af.threadCount === 1 ? "" : "s"} kept
+                    </span>
+                  </div>
+                  {af.workspaceRoot && (
+                    <div
+                      className="mono mute"
+                      style={{ fontSize: 10, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                      title={af.workspaceRoot}
+                    >
+                      {af.workspaceRoot}
+                    </div>
+                  )}
+                </div>
+                <div className="row" style={{ gap: 6, flexShrink: 0 }}>
+                  {onRestoreFloor && (
+                    <button
+                      type="button"
+                      className="rfs-btn rfs-btn-outline hq-suite-act-btn"
+                      style={{ borderColor: "var(--rfs-steel-ink)", color: "var(--rfs-steel-ink)" }}
+                      onClick={() => onRestoreFloor(af.id)}
+                    >
+                      Restore
+                    </button>
+                  )}
+                  {onDeleteFloor && (
+                    <button
+                      type="button"
+                      className="rfs-btn rfs-btn-outline hq-suite-act-btn is-danger"
+                      onClick={() => onDeleteFloor(af.id, af.displayName)}
+                    >
+                      Delete...
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

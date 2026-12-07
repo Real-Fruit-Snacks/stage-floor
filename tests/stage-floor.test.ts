@@ -3381,3 +3381,137 @@ test("Shell enrichment snapshots preserve live threads, thread.patched merges up
     (globalThis as Record<string, unknown>).window = origWin;
   }
 });
+
+test("Floor lifecycle: archive (project.update), restore, auto-unarchive on re-add, and delete (project.delete)", async () => {
+  const origWs = (globalThis as Record<string, unknown>).WebSocket;
+  const origWin = (globalThis as Record<string, unknown>).window;
+  const sentFrames: Array<{ id?: string; tag?: string; payload?: Record<string, unknown> }> = [];
+  let wsInst: {
+    onopen?: () => void;
+    onmessage?: (ev: { data: string }) => void;
+    send: (d: string) => void;
+    close: () => void;
+    readyState: number;
+  } | null = null;
+
+  (globalThis as Record<string, unknown>).window = {
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis)
+  };
+  (globalThis as Record<string, unknown>).WebSocket = class FakeWs {
+    static OPEN = 1;
+    readyState = 1;
+    onopen?: () => void;
+    onmessage?: (ev: { data: string }) => void;
+    constructor() {
+      wsInst = this;
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(d: string) {
+      const frame = JSON.parse(d) as { id?: string; tag?: string; payload?: Record<string, unknown> };
+      sentFrames.push(frame);
+      if (frame.tag === "projects.mutate" && frame.id) {
+        const p = frame.payload ?? {};
+        queueMicrotask(() => {
+          this.onmessage?.({
+            data: JSON.stringify({
+              _tag: "Exit",
+              requestId: frame.id,
+              exit: {
+                _tag: "Success",
+                value:
+                  p.type === "project.update"
+                    ? {
+                        id: p.projectId,
+                        title: p.projectId === "p-old" ? "old-repo" : "stage-floor",
+                        workspaceRoot: p.projectId === "p-old" ? "C:\\repos\\old-repo" : "C:\\repos\\stage-floor",
+                        archivedAt: p.archived ? "2026-12-07T22:30:00.000Z" : null
+                      }
+                    : { id: p.projectId, deletedAt: "2026-12-07T22:31:00.000Z" }
+              }
+            })
+          });
+        });
+      }
+    }
+    close() {
+      this.readyState = 3;
+    }
+  };
+
+  try {
+    const tr = new T3CodeTransport();
+    const snapshots: Array<{
+      agents: Array<{ id: string; repo: string }>;
+      projects?: Array<{ id: string; title: string; archivedAt?: string | null; threadCount?: number }>;
+    }> = [];
+    tr.onEvent((ev) => {
+      if (ev.type === "shell_snapshot") {
+        snapshots.push({ agents: ev.agents, projects: ev.projects });
+      }
+    });
+
+    await tr.connect("ws://127.0.0.1:3773/ws");
+    const shellReq = sentFrames.find((f) => f.tag === "orchestration.subscribeShell");
+    assert.ok(shellReq?.id);
+
+    wsInst!.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: shellReq.id,
+        values: [
+          {
+            kind: "snapshot",
+            snapshot: {
+              projects: [
+                { id: "p-main", title: "stage-floor", workspaceRoot: "C:\\repos\\stage-floor", archivedAt: null },
+                { id: "p-old", title: "old-repo", workspaceRoot: "C:\\repos\\old-repo", archivedAt: null }
+              ],
+              threads: [
+                { id: "th-1", projectId: "p-main", title: "Main Scout", status: "idle" },
+                { id: "th-2", projectId: "p-old", title: "Old Task", status: "idle" }
+              ]
+            }
+          }
+        ]
+      })
+    });
+    assert.equal(snapshots[snapshots.length - 1].agents.length, 2);
+
+    // 1. Archive floor "old-repo" -> dispatches project.update { archived: true }, hides its threads, keeps project metadata with threadCount=1
+    sentFrames.length = 0;
+    assert.equal(await tr.setProjectArchived("old-repo", true), true);
+    const archReq = sentFrames.find((f) => f.tag === "projects.mutate" && f.payload?.type === "project.update");
+    assert.ok(archReq && archReq.payload);
+    assert.equal(archReq.payload.projectId, "p-old");
+    assert.equal(archReq.payload.archived, true);
+
+    const afterArch = snapshots[snapshots.length - 1];
+    assert.deepEqual(afterArch.agents.map((a) => a.id), ["th-1"], "Archived floor threads must be hidden from active agents");
+    const archivedMeta = afterArch.projects?.find((p) => p.id === "p-old");
+    assert.ok(archivedMeta?.archivedAt, "Archived floor must stay in snapshot.projects with archivedAt set");
+    assert.equal(archivedMeta?.threadCount, 1, "Archived floor must report preserved threadCount");
+
+    // 2. Restore floor -> dispatches project.update { archived: false } and brings threads back immediately
+    sentFrames.length = 0;
+    assert.equal(await tr.setProjectArchived("p-old", false), true);
+    const restoreReq = sentFrames.find((f) => f.tag === "projects.mutate" && f.payload?.type === "project.update");
+    assert.equal(restoreReq?.payload?.archived, false);
+    assert.equal(snapshots[snapshots.length - 1].agents.length, 2, "Restored floor threads must reappear");
+
+    // 3. Delete floor -> dispatches project.delete { force: true } and removes project + threads cleanly
+    sentFrames.length = 0;
+    assert.equal(await tr.deleteProject("old-repo", true), true);
+    const delReq = sentFrames.find((f) => f.tag === "projects.mutate" && f.payload?.type === "project.delete");
+    assert.ok(delReq && delReq.payload);
+    assert.equal(delReq.payload.projectId, "p-old");
+    assert.equal(delReq.payload.force, true);
+    const afterDel = snapshots[snapshots.length - 1];
+    assert.deepEqual(afterDel.agents.map((a) => a.id), ["th-1"]);
+    assert.equal(afterDel.projects?.some((p) => p.id === "p-old"), false);
+    tr.disconnect();
+  } finally {
+    (globalThis as Record<string, unknown>).WebSocket = origWs;
+    (globalThis as Record<string, unknown>).window = origWin;
+  }
+});

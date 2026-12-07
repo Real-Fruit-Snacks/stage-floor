@@ -261,6 +261,7 @@ export interface StudioSettings {
   desktopGateNotifications: boolean;
   repoDefaultProviders: Record<string, string>;
   floorDisplayNames?: Record<string, string>;
+  archivedFloors?: string[];
   customAppearances?: Record<string, AgentAppearance>;
   serverProfiles: ServerProfile[];
 }
@@ -328,6 +329,14 @@ export interface CreateScheduledTaskInput {
   providerId?: string;
 }
 
+export interface StudioProjectSummary {
+  id: string;
+  title: string;
+  workspaceRoot: string;
+  archivedAt?: string | null;
+  threadCount?: number;
+}
+
 export interface CreateThreadInput {
   title: string;
   repo: string;
@@ -380,6 +389,8 @@ export interface StageTransport {
   runScheduledTaskNow?(id: string): Promise<boolean>;
   deleteScheduledTask?(id: string): Promise<boolean>;
   createProject?(title: string, workspaceRoot: string): Promise<string | null>;
+  setProjectArchived?(projectIdOrTitle: string, archived: boolean): Promise<boolean>;
+  deleteProject?(projectIdOrTitle: string, force?: boolean): Promise<boolean>;
   createThread?(input: CreateThreadInput): Promise<boolean>;
   onEvent(listener: (ev: TransportEvent) => void): () => void;
 }
@@ -391,7 +402,7 @@ export type TransportEvent =
       agents: FloorAgent[];
       gates: ApprovalGate[];
       questions?: PendingQuestionRequest[];
-      projects?: Array<{ id: string; title: string; workspaceRoot: string }>;
+      projects?: StudioProjectSummary[];
       serverLabel?: string;
     }
   | { type: "agent_upserted"; agent: FloorAgent; gate?: ApprovalGate; clearGateForAgent?: boolean; question?: PendingQuestionRequest; clearQuestionForAgent?: boolean }

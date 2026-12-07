@@ -124,6 +124,8 @@ interface Props {
   soundOn: boolean;
   onSelectAgent: (id: string | null) => void;
   onSwitchToHq?: () => void;
+  onArchiveSuite?: () => void;
+  onDeleteSuite?: () => void;
   onResolveGate?: (gateId: string, decision: "approved" | "denied", always?: boolean) => Promise<boolean> | boolean | void;
   onOpenInbox?: () => void;
   onFloorEvent?: (text: string) => void;
@@ -159,6 +161,8 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     soundOn,
     onSelectAgent,
     onSwitchToHq,
+    onArchiveSuite,
+    onDeleteSuite,
     onResolveGate,
     onOpenInbox,
     onFloorEvent,
@@ -1471,6 +1475,28 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
             >
               {mobileZoomed ? "1x Fit" : "1.6x Zoom"}
             </button>
+            {onArchiveSuite && (
+              <button
+                type="button"
+                className="rfs-btn rfs-btn-outline"
+                style={{ padding: "2px 7px", fontSize: 10 }}
+                title="Archive / settle this floor (keeps threads & files)"
+                onClick={onArchiveSuite}
+              >
+                Archive
+              </button>
+            )}
+            {onDeleteSuite && (
+              <button
+                type="button"
+                className="rfs-btn rfs-btn-outline"
+                style={{ padding: "2px 7px", fontSize: 10, color: "var(--rfs-fail)" }}
+                title="Delete this floor..."
+                onClick={onDeleteSuite}
+              >
+                Delete
+              </button>
+            )}
             {onSwitchToHq && (
               <button type="button" className="rfs-btn rfs-btn-outline" style={{ padding: "2px 8px", fontSize: 11 }} onClick={onSwitchToHq}>
                 <UiIcon name="arrow-left" size={12} />
