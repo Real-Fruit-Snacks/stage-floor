@@ -5,6 +5,10 @@
   "description": "2D pixel-art studio floor and agent console for T3 Code",
   "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=22.18.0",
+    "pnpm": ">=9.0.0"
+  },
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5174",
     "build": "tsc --noEmit && vite build",

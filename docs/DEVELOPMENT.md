@@ -12,7 +12,7 @@
 pnpm install      # install frontend dependencies
 pnpm dev          # Vite dev server on http://127.0.0.1:5174
 pnpm hive:http    # stagefloor-hive HTTP API on http://127.0.0.1:3774
-pnpm studio       # run both Hive HTTP API and Vite dev server
+pnpm studio       # run Hive HTTP API, Vite dev server, and local headless t3code (:3773) if installed (supports --lan)
 pnpm typecheck    # tsc --noEmit
 pnpm test         # run Node test suite (tests/stage-floor.test.ts)
 pnpm build        # typecheck + production Vite bundle into dist/
@@ -20,17 +20,23 @@ pnpm build        # typecheck + production Vite bundle into dist/
 
 ## Native Builds (Tauri v2)
 
-### Windows x64 Installer
+### Windows x64 Installers (`.exe` & `.msi`)
 ```sh
 pnpm tauri:build
 ```
-Produces the NSIS installer under `src-tauri/target/release/bundle/nsis/`.
+Produces the NSIS installer under `src-tauri/target/release/bundle/nsis/` and the MSI package under `src-tauri/target/release/bundle/msi/`.
 
 ### Android ARM64 APK
+On a fresh clone (`src-tauri/gen/` is gitignored), initialize the Android project and apply the cleartext private-mesh patch (`usesCleartextTraffic="true"` for local/mesh `ws://` connections) before building and signing:
 ```sh
+pnpm tauri android init
+node scripts/patch-android-gen.mjs
 pnpm tauri:android
 ```
-Produces the ARM64 APK under `src-tauri/gen/android/app/build/outputs/apk/universal/release/`.
+The unsigned release APK is emitted under `src-tauri/gen/android/app/build/outputs/apk/` (`universal/release/` or `arm64/release/`). Align and sign it with Android Build Tools (`zipalign -p 4` followed by `apksigner sign --ks <your.keystore>`) before sideloading via `adb install -r`.
+
+### Studio Launcher Environment Variables
+`pnpm studio` (`scripts/launch-studio.mjs`) accepts `--lan` (binds Vite and headless `t3code` on LAN/private-mesh interfaces) and optional env overrides: `T3CODE_PORT`, `T3CODE_INSTALL_DIR`, `STAGEFLOOR_HIVE_PORT`, and `STAGEFLOOR_UI_PORT`.
 
 ## Repository Layout
 

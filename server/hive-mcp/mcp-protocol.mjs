@@ -1,4 +1,15 @@
+import fs from "node:fs";
 import path from "node:path";
+
+const PKG_VERSION = (() => {
+  try {
+    const pkgPath = path.resolve(import.meta.dirname, "..", "..", "package.json");
+    const parsed = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+    return typeof parsed?.version === "string" && parsed.version ? parsed.version : "0.1.1";
+  } catch {
+    return "0.1.1";
+  }
+})();
 
 export const HIVE_MCP_TOOLS = [
   /* 1. Hive Memory Blackboard (FTS5) */
@@ -347,7 +358,7 @@ export function handleMcpMessage(hive, msg) {
       result: {
         protocolVersion: typeof params?.protocolVersion === "string" ? params.protocolVersion : "2024-11-05",
         capabilities: { tools: {} },
-        serverInfo: { name: "stagefloor-hive", version: "0.1.0" }
+        serverInfo: { name: "stagefloor-hive", version: PKG_VERSION }
       }
     };
   }

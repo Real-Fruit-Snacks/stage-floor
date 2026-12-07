@@ -51,6 +51,34 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 
+code, pre {
+  font-variant-ligatures: none;
+}
+
+.rfs-skip {
+  position: absolute;
+  left: -9999px;
+  top: 0.5rem;
+  z-index: 999;
+  padding: 0.55rem 0.9rem;
+  border-radius: var(--rfs-radius-sm);
+  background: var(--rfs-surface);
+  color: var(--rfs-text);
+  border: 1px solid var(--rfs-beacon);
+  font-family: var(--rfs-font-mono);
+  font-size: 0.8rem;
+  text-decoration: none;
+}
+
+.rfs-skip:focus-visible {
+  left: 0.75rem;
+}
+
+/* Darken Horizon CTA right stops so white button text clears WCAG AA >= 4.5:1 across the full gradient */
+.rfs-btn-horizon::before {
+  background: linear-gradient(90deg in oklab, #2c5b82 0%, #5c4b4e 42%, #9a390d 72%, #b4430c 100%) !important;
+}
+
 html {
   height: 100%;
   overflow: hidden;
@@ -456,6 +484,39 @@ body.rfs-shell {
   height: auto;
 }
 
+.topo-svg-node {
+  cursor: pointer;
+  outline: none;
+}
+
+.topo-svg-node rect {
+  transition: stroke-width 140ms var(--rfs-ease-detent), fill 140ms var(--rfs-ease-detent);
+}
+
+.topo-svg-node:hover rect,
+.topo-svg-node:focus-visible rect {
+  stroke-width: 2.5;
+}
+
+.topo-svg-node.is-steel.is-active rect {
+  stroke-width: 2.75;
+  fill: color-mix(in oklab, var(--rfs-steel-ink) 14%, var(--rfs-surface));
+}
+
+.topo-svg-node.is-beacon.is-active rect {
+  stroke-width: 2.75;
+  fill: color-mix(in oklab, var(--rfs-beacon) 14%, var(--rfs-surface));
+}
+
+.topo-svg-node.is-mint.is-active rect {
+  stroke-width: 2.75;
+  fill: color-mix(in oklab, var(--rfs-signal) 14%, var(--rfs-surface));
+}
+
+@media (max-width: 600px) {
+  .topo-svg { display: none; }
+}
+
 .topo-node-btn {
   appearance: none;
   width: 100%;
@@ -483,8 +544,18 @@ body.rfs-shell {
 }
 
 .topo-node-btn[aria-pressed="true"] {
+  border-color: var(--rfs-steel-ink);
+  background: color-mix(in oklab, var(--rfs-steel-ink) 12%, var(--rfs-surface));
+}
+
+.topo-node-btn.is-beacon[aria-pressed="true"] {
   border-color: var(--rfs-beacon);
   background: color-mix(in oklab, var(--rfs-beacon) 12%, var(--rfs-surface));
+}
+
+.topo-node-btn.is-mint[aria-pressed="true"] {
+  border-color: var(--rfs-signal);
+  background: color-mix(in oklab, var(--rfs-signal) 12%, var(--rfs-surface));
 }
 
 .topo-node-title {
@@ -560,8 +631,11 @@ body.rfs-shell {
   gap: 0.9rem;
 }
 
-@media (max-width: 960px) {
+@media (max-width: 960px) and (min-width: 601px) {
   .surface-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .surface-card:not([hidden]):last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
 }
 
 @media (max-width: 600px) {
@@ -668,6 +742,47 @@ body.rfs-shell {
   font-family: var(--rfs-font-mono);
   font-size: 0.78rem;
   color: var(--rfs-steel-ink);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .proto-table-wrap {
+    overflow-x: visible;
+  }
+  .proto-table,
+  .proto-table tbody,
+  .proto-table tr,
+  .proto-table td {
+    display: block;
+    width: 100%;
+  }
+  .proto-table thead {
+    display: none;
+  }
+  .proto-table tr {
+    padding: 0.85rem 0.9rem;
+    border-bottom: 1px solid var(--rfs-line);
+    display: grid;
+    gap: 0.45rem;
+  }
+  .proto-table tr:last-child {
+    border-bottom: 0;
+  }
+  .proto-table td {
+    padding: 0;
+    border-bottom: 0;
+    display: grid;
+    gap: 0.18rem;
+  }
+  .proto-table td::before {
+    content: attr(data-label);
+    font-family: var(--rfs-font-mono);
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--rfs-mute);
+  }
 }
 
 /* Release Strip */
@@ -733,11 +848,24 @@ body.rfs-shell {
   text-decoration: underline;
 }
 
-/* Coarse pointer tap-target floor */
+.rfs-toast.is-warn {
+  border-color: var(--rfs-beacon);
+  color: var(--rfs-text);
+}
+
+/* Coarse pointer tap-target floor (WCAG / RFS >= 44px) */
 @media (pointer: coarse) {
   .stage-tab,
   .topo-node-btn,
-  .hdr-actions .rfs-btn {
+  .hdr-actions .rfs-btn,
+  .hero-ctas .rfs-btn,
+  .copy-btn {
+    min-block-size: 2.75rem !important;
+  }
+  .brand,
+  .footer-links a {
+    display: inline-flex;
+    align-items: center;
     min-block-size: 2.75rem;
   }
 }

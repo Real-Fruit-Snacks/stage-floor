@@ -30,7 +30,13 @@ function readJsonBody(req, maxBytes = 1024 * 1024) {
     req.on("end", () => {
       if (settled) return;
       settled = true;
-      const raw = Buffer.concat(chunks).toString("utf8");
+      let raw = "";
+      try {
+        raw = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+      } catch {
+        reject(new HttpError(400, "Invalid UTF-8 body"));
+        return;
+      }
       if (!raw.trim()) {
         resolve({});
         return;

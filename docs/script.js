@@ -104,12 +104,12 @@
       badge: "[stage-floor] Thin Studio Client",
       badgeClass: "b-beacon",
       title: "2D Studio Floor & Operator Console",
-      copy: "Renders every active repository as a live 16x16 studio floor with A* pathfinding while exposing Thread Timeline, Plan Mode, Ask-Question cards, @xterm/xterm PTYs, and Git Diffs.",
+      copy: "Renders every active repository as a live 16x16 pixel-art studio floor with A* pathfinding while exposing Thread Timeline, Plan Mode, Ask-Question cards, @xterm/xterm PTYs, and Git Diffs.",
       items: [
-        "Floor Engine: 60x34 A* grid, 6 bullpen + 6 War-Room bays, auto wings (13+)",
+        "Floor Engine: 480x272 virtual canvas (60x34 A* grid of 8x8 px cells), 6 bullpen + 6 War-Room bays, auto wings (13+)",
         "Native UX: user_input_request cards, todo_list, proposed_plan approval, /skill + @file",
         "Layouts: Full 2D Studio + Building Directory HQ + Classic Split + 390px mobile PWA",
-        "Targets: Web browser, Windows x64 Tauri v2 installer, Android ARM64 APK",
+        "Targets: Web browser, Windows x64 Tauri v2 installers (.exe & .msi), Android ARM64 APK",
         "Privacy: Zero telemetry, zero external font CDNs, localStorage preferences only"
       ]
     },
@@ -129,6 +129,7 @@
   };
 
   const topoBtns = Array.from(document.querySelectorAll("[data-topo-node]"));
+  const topoSvgNodes = Array.from(document.querySelectorAll("[data-topo-svg]"));
   const topoBadge = document.getElementById("topo-badge");
   const topoTitle = document.getElementById("topo-title");
   const topoCopy = document.getElementById("topo-copy");
@@ -138,6 +139,7 @@
     const spec = TOPO_SPECS[id];
     if (!spec) return;
     topoBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.getAttribute("data-topo-node") === id)));
+    topoSvgNodes.forEach((g) => g.classList.toggle("is-active", g.getAttribute("data-topo-svg") === id));
     if (topoBadge) {
       topoBadge.className = `rfs-badge ${spec.badgeClass}`;
       const [tag, ...rest] = spec.badge.split(" ");
@@ -161,6 +163,15 @@
   topoBtns.forEach((btn) => {
     btn.addEventListener("click", () => selectTopo(btn.getAttribute("data-topo-node")));
   });
+  topoSvgNodes.forEach((node) => {
+    node.addEventListener("click", () => selectTopo(node.getAttribute("data-topo-svg")));
+    node.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        selectTopo(node.getAttribute("data-topo-svg"));
+      }
+    });
+  });
 
   /* 4. Surface Matrix Filter Tabs */
   const filterBtns = Array.from(document.querySelectorAll("[data-surface-filter]"));
@@ -179,11 +190,11 @@
 
   /* 5. Copy Code Cards with Non-Blocking Toast */
   const toastStack = document.getElementById("rfs-toast-stack");
-  const showToast = (msg) => {
+  const showToast = (msg, isWarn = false) => {
     if (!toastStack) return;
     try { if (!toastStack.matches(":popover-open")) toastStack.showPopover(); } catch {}
     const el = document.createElement("div");
-    el.className = "rfs-toast is-ok";
+    el.className = isWarn ? "rfs-toast is-warn" : "rfs-toast is-ok";
     el.setAttribute("role", "status");
     el.textContent = msg;
     toastStack.replaceChildren(el);
@@ -203,7 +214,7 @@
         await navigator.clipboard.writeText(text);
         showToast("[ok] Copied command to clipboard.");
       } catch {
-        showToast("[!] Clipboard unavailable — select text to copy.");
+        showToast("[!] Clipboard unavailable — select text to copy.", true);
       }
     });
   });

@@ -34,6 +34,6 @@ All notable changes to `stage-floor` are documented in this file.
 - Added mid-thread Model, Thinking effort, and Supervision mode switching (`thread.model-selection.set`, `thread.runtime-mode.set`) and Git Diff preview with durable checkpoints.
 
 ### Operator Console, Hive MCP & Packaging
-- Added Studio and Classic Split layouts, `@xterm/xterm` Terminal Deck with ANSI handling, Unified Approval Inbox, Director Role Tiers with 429 soft-cap failover, Tasks Kanban, and local Field Capture attachments.
+- Added Studio and Classic Split layouts, `@xterm/xterm` Terminal Deck with ANSI handling, Unified Approval Inbox, Director Role Tiers with 429 soft-cap failover, Tasks Kanban, and local image & file attachments.
 - Added `stagefloor-hive` local SQLite FTS5 + WAL server exposing 15 Stdio MCP tools (`pin_fact`, `search_facts`, `list_facts`, `list_tasks`, `create_task`, `claim_task`, `advance_task`, `edit_task`, `delete_task`, `post_handoff`, `read_inbox`, `ack_handoff`, `report_status`, `record_cron_run`, `get_recent_runs`) and a hardened localhost HTTP API with Host, CORS, `Content-Type: application/json`, and payload-size guards.
 - Packaged Windows x64 installer (Tauri v2), Android ARM64 APK, and installable offline PWA with explicit `LX 263` dark default and opt-in `LX 512` light mode.

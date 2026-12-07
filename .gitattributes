@@ -1,0 +1,13 @@
+* text=auto eol=lf
+*.png binary
+*.webp binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.icns binary
+*.woff2 binary
+*.zip binary
+*.exe binary
+*.msi binary
+*.apk binary
+*.db binary

@@ -25,16 +25,16 @@
 
 | Domain | RPC / Command Tags |
 |---|---|
-| Discovery & Live Catalog | `server.getConfig`, `server.getUsageSummary`, `tools.list`, `scheduledTasks.subscribe` |
+| Discovery & Live Catalog | `server.getConfig`, `server.getUsageSummary`, `tools.list`, `scheduledTasks.subscribe`, `scheduledTasks.upsert`, `scheduledTasks.setEnabled`, `scheduledTasks.runNow`, `scheduledTasks.delete` |
 | Shell & Thread Streams | `orchestration.subscribeShell`, `orchestration.subscribeThread` |
-| Turn & Mode Dispatch | `thread.create`, `message.dispatch` (with `sourcePlanRef`), `thread.interaction-mode.set`, `thread.model-selection.set`, `thread.runtime-mode.set` |
+| Turn & Mode Dispatch | `thread.create`, `thread.stop`, `message.dispatch` (with `sourcePlanRef`), `thread.interaction-mode.set`, `thread.model-selection.set`, `thread.runtime-mode.set` |
 | Approvals & Questions | `runtime-request.respond` (`decision` or `answers`), `thread.user-input.dismiss` |
-| Workspace & Git | `projects.searchEntries`, `review.getDiffPreview`, `vcs.removeWorktree` |
-| PTY Streaming | `terminal.attach` / live stream chunks mapped into `@xterm/xterm` |
+| Workspace & Git | `projects.searchEntries`, `review.getDiffPreview`, `git.runStackedAction`, `checkpoint.rollback`, `vcs.removeWorktree` |
+| PTY Streaming | `terminal.attach`, `terminal.write` / live stream chunks mapped into `@xterm/xterm` |
 
 ## 2D Studio Engine (`src/engine/`)
 
-- **`collision.ts`:** Defines the `60x34` tile grid (`16x16` base tiles, `480x272` virtual canvas), 6 bullpen desks, 6 War-Room overflow seats, solid furniture bounds, and A* pathfinding for autonomous crew choreography (coffee, server rack, conference table, water cooler).
+- **`collision.ts`:** Defines the `60x34` navigation grid (`8x8 px` A* cells across the `480x272` virtual canvas; `16x16 px` pixel-art floor tiles = `30x17` base tiles), 6 bullpen desks, 6 War-Room overflow seats, solid furniture bounds, and A* pathfinding for autonomous crew choreography (coffee, server rack, conference table, water cooler).
 - **`sprites-tall.ts`:** Renders tall multi-part pixel-art crew sprites across 4 directions, seated desk occlusion, and integer-scaled `14x13` portrait headshots (`28/56/84/112px`).
 - **`worlds.ts`:** Draws four distinct studio palettes (`Cyclorama Studio`, `Starbridge Deck`, `Broadcast Control`, `Alabaster Loft`) and recessed architectural windows with time-of-day sky gradients (`dawn`, `day`, `dusk`, `night`) and skyline silhouettes.
 - **`suites.ts`:** Computes per-repo floor directories, hybrid wing pagination (`12` seats per wing), and live miniature cutaways.

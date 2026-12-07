@@ -11,12 +11,12 @@
       if (saved === "light" || saved === "dark") {
         document.documentElement.setAttribute("data-rfs-theme", saved);
         document.querySelector('meta[name="color-scheme"]').content = saved;
-        document.querySelector('meta[name="theme-color"]').content = saved === "light" ? "#eef2f6" : "#050507";
+        document.querySelector('meta[name="theme-color"]').content = saved === "light" ? "#f5f7f9" : "#050507";
       }
     } catch (e) {}
   </script>
-  <title>stage-floor — Real-Fruit-Snacks</title>
-  <meta name="description" content="Local 2D studio floor frontend for t3code with A* agent choreography, multi-agent threads, terminal deck, and approval inbox.">
+  <title>stage-floor — 2D pixel-art studio floor and agent console for T3 Code</title>
+  <meta name="description" content="2D pixel-art studio floor and agent console for T3 Code">
   <link rel="canonical" href="https://real-fruit-snacks.github.io/stage-floor/">
   <script type="application/ld+json">
     {
@@ -24,7 +24,7 @@
       "@type": "SoftwareApplication",
       "name": "stage-floor",
       "applicationCategory": "DeveloperApplication",
-      "operatingSystem": "Windows, macOS, Linux, Android",
+      "operatingSystem": "Windows, Android, Web",
       "license": "https://opensource.org/licenses/MIT",
       "url": "https://real-fruit-snacks.github.io/stage-floor/"
     }

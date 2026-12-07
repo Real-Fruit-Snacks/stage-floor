@@ -2919,3 +2919,88 @@ test("Question synchronization prunes stale pending prompts, preserves hydrated 
   assert.equal(upgraded.length, 1);
   assert.equal(upgraded[0].questions[0].options.length, 2);
 });
+
+test("Repo, Pages, manifest, icon parity, MCP version, strict UTF-8, and CI workflow invariants", async () => {
+  const root = path.resolve(import.meta.dirname, "..");
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as { version: string; description: string };
+
+  // 1. MCP initialize reports exact package.json version
+  const hive = openHiveDb(":memory:");
+  try {
+    const initResp = handleMcpMessage(hive, { jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
+    assert.equal(initResp?.result?.serverInfo?.version, pkg.version, "stagefloor-hive MCP version must match package.json");
+
+    // 2. HTTP API rejects invalid UTF-8 bytes with HTTP 400
+    const srv = createHiveHttpServer(hive, { port: 0 });
+    const { port } = await srv.listen();
+    try {
+      const badUtf8Res = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const req = http.request(
+          {
+            hostname: "127.0.0.1",
+            port,
+            path: "/api/hive/facts",
+            method: "POST",
+            headers: {
+              Host: `127.0.0.1:${port}`,
+              "Content-Type": "application/json",
+              Connection: "close"
+            }
+          },
+          (res) => {
+            let body = "";
+            res.on("data", (d) => (body += d.toString("utf8")));
+            res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+          }
+        );
+        req.on("error", reject);
+        req.write(Buffer.from([0x7b, 0x22, 0x74, 0x65, 0x78, 0x74, 0x22, 0x3a, 0x22, 0xff, 0xfe, 0x22, 0x7d]));
+        req.end();
+      });
+      assert.equal(badUtf8Res.status, 400, "Invalid UTF-8 body must return HTTP 400");
+      assert.ok(badUtf8Res.body.includes("UTF-8"));
+    } finally {
+      await srv.close();
+    }
+  } finally {
+    hive.close();
+  }
+
+  // 3. Cover, docs, manifest, icon byte-parity, and .gitattributes LF enforcement
+  const coverToml = fs.readFileSync(path.join(root, "docs", "assets", "cover.toml"), "utf8");
+  assert.equal(coverToml.includes("7 bays"), false, "cover.toml must not contradict 6+6 bays with 7 bays");
+  assert.ok(coverToml.includes("15 MCP tools"));
+
+  const usageMd = fs.readFileSync(path.join(root, "docs", "USAGE.md"), "utf8");
+  assert.equal(/\bseamless/i.test(usageMd), false, "docs/USAGE.md must avoid banned marketing word 'seamless'");
+
+  const pubManifest = JSON.parse(fs.readFileSync(path.join(root, "public", "manifest.webmanifest"), "utf8")) as {
+    description: string;
+    icons: Array<{ src: string; purpose?: string }>;
+  };
+  assert.equal(pubManifest.description, pkg.description);
+  assert.equal(pubManifest.icons.some((ic) => ic.purpose === "any maskable"), false);
+  assert.ok(pubManifest.icons.some((ic) => ic.src.includes("icon-maskable-512.png") && ic.purpose === "maskable"));
+
+  assert.equal(
+    fs.readFileSync(path.join(root, "public", "icon-512.png")).equals(fs.readFileSync(path.join(root, "docs", "icon-512.png"))),
+    true,
+    "public/icon-512.png must match docs/icon-512.png byte-for-byte"
+  );
+  assert.ok(fs.readFileSync(path.join(root, ".gitattributes"), "utf8").includes("eol=lf"));
+
+  // 4. Pages mobile card table, interactive SVG nodes, skip link, og:image:alt, and full-bleed footer outside <main>
+  const pagesHtml = fs.readFileSync(path.join(root, "docs", "index.html"), "utf8");
+  assert.ok(pagesHtml.includes('data-label="Behavior"'));
+  assert.ok(pagesHtml.includes('data-topo-svg="server"'));
+  assert.ok(pagesHtml.includes('class="rfs-skip"'));
+  assert.ok(pagesHtml.includes('property="og:image:alt"'));
+  assert.ok(pagesHtml.indexOf("</main>") < pagesHtml.indexOf('<footer class="site-footer">'));
+
+  // 5. CI Node-24 actions & Pages scoped deploy permissions
+  const ciYml = fs.readFileSync(path.join(root, ".github", "workflows", "ci.yml"), "utf8");
+  assert.ok(ciYml.includes("pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115"));
+  assert.ok(ciYml.includes("actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"));
+  const pagesYml = fs.readFileSync(path.join(root, ".github", "workflows", "pages.yml"), "utf8");
+  assert.ok(pagesYml.indexOf("deploy:") < pagesYml.indexOf("pages: write"), "pages: write must be scoped to deploy job");
+});

@@ -17,7 +17,7 @@ pnpm studio
 - **Native T3 Code agent workflow:** Full Thread Timeline with structured `todo_list` checklists, `proposed_plan` cards (`Approve & Implement Plan`), interactive `user_input_request` cards, `/` skill & `@file` workspace autocomplete, mid-thread model/thinking/supervision switching, Git Diffs with checkpoints, `@xterm/xterm` Terminal Deck, and Unified Approval Inbox.
 - **Shared Hive MCP & Director routing:** Ships with `stagefloor-hive` (local SQLite FTS5 blackboard + Kanban over Stdio MCP and localhost HTTP API) for Claude Code, Codex CLI, Gemini, and OpenCode, plus role-tier 429 failover and local cron/MCP breakers.
 - **Similar to:** T3 Code's web interface or an agent mission-control dashboard, adding a visual multi-repo studio floor, local SQLite Hive MCP, and desktop/Android packaging.
-- **Platforms:** Web/PWA (desktop & mobile), Windows x64 installer (`.exe`), and Android ARM64 APK (`.apk`) on [Releases](https://github.com/Real-Fruit-Snacks/stage-floor/releases/latest).
+- **Platforms:** Web/PWA (desktop & mobile), Windows x64 installers (`.exe` & `.msi`), and Android ARM64 APK (`.apk`) on [Releases](https://github.com/Real-Fruit-Snacks/stage-floor/releases/latest).
 
 ## Documentation
 
