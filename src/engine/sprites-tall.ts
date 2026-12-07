@@ -379,7 +379,7 @@ export function drawBullpenDeskHands(
   onPhone = false
 ) {
   if (state === "sleeping") return;
-  const active = state === "typing" || state === "alert";
+  const active = !onPhone && (state === "typing" || state === "alert");
   const { mx, my } = getMouseOffset(tSec, seed, active);
   const tap = active ? Math.floor((tSec + seed) * 5.2) % 2 : 0;
   const shiftL = active ? (Math.floor((tSec + seed) * 2.1) % 3) - 1 : 0;
@@ -456,7 +456,7 @@ export function drawSouthDeskHands(
   onPhone = false
 ) {
   if (state === "sleeping") return;
-  const active = state === "typing" || state === "alert";
+  const active = !onPhone && (state === "typing" || state === "alert");
   const { mx, my } = getMouseOffset(tSec, seed, active);
   const tap = active ? Math.floor((tSec + seed) * 5.0) % 2 : 0;
   const shiftR = active ? (Math.floor((tSec + seed) * 2.1) % 3) - 1 : 0;
