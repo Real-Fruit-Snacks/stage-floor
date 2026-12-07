@@ -7,8 +7,10 @@ import {
   CELL,
   DESKS,
   findAStar,
+  FLOOR_WING_CAPACITY,
   SOLID_PROPS,
-  WALLS
+  WALLS,
+  WAR_ROOM_SEATS
 } from "../src/engine/collision.ts";
 import { getPendingPtyLines, processTerminalChunk, resolveGlobalShortcut } from "../src/engine/shortcuts.ts";
 import {
@@ -19,6 +21,7 @@ import {
 import { drawBullpenDeskHands, drawTallCrewSprite } from "../src/engine/sprites-tall.ts";
 import {
   buildRepoDirectorySummaries,
+  computeFloorWingLayout,
   getRepoSuiteTheme,
   HQ_FLOOR_KEY,
   isPointInElevator,
@@ -1488,4 +1491,80 @@ test("In-app RfsSelect replaces all native selects and default agent supervision
   savePersistedWorkspace({ settings: { ...DEFAULT_SETTINGS, defaultPermissionMode: "supervised", supervisionDefaultV2: true } }, mockStore);
   const preserved = loadPersistedWorkspace(mockStore);
   assert.equal(preserved?.settings?.defaultPermissionMode, "supervised");
+});
+
+test("Hybrid Floor Scaling: 6 Bullpen + 6 War-Room seats (12 visible), Auto Wings (13+), active-first priority & Hide Settled", () => {
+  assert.equal(FLOOR_WING_CAPACITY, 12);
+  assert.equal(WAR_ROOM_SEATS.length, 6);
+
+  // 1. Every War-Room seat exits cleanly onto a walkable A* cell reachable from the bullpen
+  const grid = buildCollisionGrid();
+  for (const seat of WAR_ROOM_SEATS) {
+    const pathFromBullpen = findAStar(grid, 112, 188, seat.exitX, seat.exitY);
+    assert.ok(pathFromBullpen.length > 0, `War-Room seat ${seat.id} exit (${seat.exitX},${seat.exitY}) must be A*-reachable`);
+    assert.equal(grid[Math.floor(seat.exitY / CELL)][Math.floor(seat.exitX / CELL)], 0, `War-Room seat ${seat.id} exit must be walkable`);
+  }
+
+  // 2. Live adapter maps slot 6 (7th agent) to Conference War-Room seat 1 instead of stacking onto Desk 0
+  const seventh = mapT3ThreadToFloorAgent({ id: "th-7", projectId: "p", title: "Seventh", status: "running" }, undefined, 6);
+  assert.equal(seventh.agent.seatType, "war-room");
+  assert.equal(seventh.agent.deskId, WAR_ROOM_SEATS[0].id);
+
+  // 3. Build 15 agents on one repo (plus Director anchor): 4 sleeping, 5 idle, 4 typing, 2 gated (placed at end of array!)
+  const template = INITIAL_AGENTS[1];
+  const director = INITIAL_AGENTS[0];
+  const states: Array<"sleeping" | "idle" | "typing" | "alert"> = [
+    "sleeping", "sleeping", "sleeping", "sleeping",
+    "idle", "idle", "idle", "idle", "idle",
+    "typing", "typing", "typing", "typing",
+    "alert", "alert"
+  ];
+  const crowd = states.map((st, idx) => ({
+    ...template,
+    id: `AG-${idx + 1}`,
+    num: idx + 2,
+    name: `Agent ${idx + 1}`,
+    repo: "stage-floor",
+    state: st,
+    seatType: "bullpen" as const,
+    deskId: undefined
+  }));
+  const gates = [
+    { id: "g-14", agentId: "AG-14", agentName: "Agent 14", worktree: "wt/a", scope: "s", title: "t", command: "c", age: "1m", status: "pending" as const },
+    { id: "g-15", agentId: "AG-15", agentName: "Agent 15", worktree: "wt/b", scope: "s", title: "t", command: "c", age: "1m", status: "pending" as const }
+  ];
+
+  // Wing A (index 0): Director + 6 Bullpen (2 alert + 4 typing!) + 6 War-Room (5 idle + 1 sleeping)
+  const wingA = computeFloorWingLayout([director, ...crowd], gates, { activeWing: 0 });
+  assert.equal(wingA.totalWings, 2);
+  assert.equal(wingA.wings[0].label, "Wing A");
+  assert.equal(wingA.wings[0].count, 12);
+  assert.equal(wingA.wings[0].warRoomCount, 6);
+  assert.equal(wingA.wings[0].gatedCount, 2);
+  assert.equal(wingA.wings[1].label, "Wing B");
+  assert.equal(wingA.wings[1].count, 3);
+  assert.equal(wingA.wings[1].warRoomCount, 0);
+
+  const bullpenA = wingA.visibleAgents.filter((a) => a.seatType === "bullpen");
+  const warRoomA = wingA.visibleAgents.filter((a) => a.seatType === "war-room");
+  assert.equal(bullpenA.length, 6);
+  assert.equal(warRoomA.length, 6);
+  assert.equal(new Set(bullpenA.map((a) => a.deskId)).size, 6, "All 6 bullpen desks must be unique");
+  assert.equal(new Set(warRoomA.map((a) => a.deskId)).size, 6, "All 6 War-Room seats must be unique");
+  assert.ok(bullpenA.some((a) => a.id === "AG-14") && bullpenA.some((a) => a.id === "AG-15"), "Gated agents must be promoted to Wing A Bullpen");
+  assert.ok(bullpenA.every((a) => a.state === "alert" || a.state === "typing"), "Active-first seating must place alert + typing ahead of idle/sleeping");
+
+  // Wing B (index 1): 3 remaining sleeping agents seated cleanly in Wing B Bullpen, no duplicate Director anchor
+  const wingB = computeFloorWingLayout([director, ...crowd], gates, { activeWing: 1 });
+  assert.equal(wingB.activeWing, 1);
+  assert.equal(wingB.visibleAgents.some((a) => a.id === "ORCH-01"), false);
+  assert.equal(wingB.visibleAgents.length, 3);
+  assert.ok(wingB.visibleAgents.every((a) => a.seatType === "bullpen"));
+
+  // Hide Settled removes all 4 non-gated sleeping agents -> collapses cleanly to 1 Wing (11 crew: 6 Bullpen + 5 War-Room)
+  const filtered = computeFloorWingLayout([director, ...crowd], gates, { hideSettled: true, activeWing: 0 });
+  assert.equal(filtered.totalSettledCount, 4);
+  assert.equal(filtered.hiddenSettledCount, 4);
+  assert.equal(filtered.totalWings, 1);
+  assert.equal(filtered.warRoomCount, 5);
 });

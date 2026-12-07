@@ -1,7 +1,16 @@
-import type { AgentAppearance, AgentState, FloorAgent, WorldId } from "../transport/types";
-import { DESKS, WALLS, VW, VH, type DeskStation } from "./collision.ts";
+import type { AgentAppearance, AgentState, FacingDir, FloorAgent, WorldId } from "../transport/types";
+import { DESKS, WALLS, WAR_ROOM_SEATS, VW, VH, type DeskStation } from "./collision.ts";
 import { drawBullpenDeskHands, drawSouthDeskHands, drawTallCrewSprite, getMouseOffset } from "./sprites-tall.ts";
-import type { RepoSuiteSummary } from "./suites";
+import { computeFloorWingLayout, type RepoSuiteSummary } from "./suites.ts";
+
+export interface WarRoomOccupant {
+  agent: FloorAgent;
+  x: number;
+  y: number;
+  dir: FacingDir;
+  state: AgentState;
+  seated: boolean;
+}
 
 export interface SuiteRenderOptions {
   repo: string;
@@ -1453,8 +1462,10 @@ export function drawMiniSuiteCutaway(
   cachedRoomBase?: HTMLCanvasElement | null
 ) {
   const p = getWorldPalette(worldId, isLight);
-  const dirMeta = summary.agents.find((a) => a.id === "ORCH-01");
-  const recMeta = summary.agents.find((a) => a.id === "FRONT-01");
+  const wingLayout = computeFloorWingLayout(summary.agents, summary.pendingGates, { activeWing: 0 });
+  const visibleAgents = wingLayout.visibleAgents;
+  const dirMeta = visibleAgents.find((a) => a.id === "ORCH-01");
+  const recMeta = visibleAgents.find((a) => a.id === "FRONT-01");
 
   const suiteOpts: SuiteRenderOptions = {
     repo: summary.repo,
@@ -1519,8 +1530,21 @@ export function drawMiniSuiteCutaway(
     }
   });
 
-  // Conference room, Break Nook (Water Cooler + Espresso), copier, and plants
-  renderables.push({ y: 76, draw: () => drawConferenceRoomSuite(ctx, p) });
+  // Conference room (with War-Room overflow seats 7..12), Break Nook (Water Cooler + Espresso), copier, and plants
+  const warRoomOccupants = new Map<string, WarRoomOccupant>();
+  visibleAgents
+    .filter((a) => a.seatType === "war-room" && a.deskId)
+    .forEach((a) => {
+      warRoomOccupants.set(a.deskId!, {
+        agent: a,
+        x: a.seatX,
+        y: a.seatY,
+        dir: a.homeFace,
+        state: a.state,
+        seated: true
+      });
+    });
+  renderables.push({ y: 76, draw: () => drawConferenceRoomSuite(ctx, p, warRoomOccupants, tSec) });
   renderables.push({
     y: 136,
     draw: () => {
@@ -1562,20 +1586,14 @@ export function drawMiniSuiteCutaway(
     });
   }
 
-  // Bullpen desks mapped 1:1 to this suite's bullpen agents
-  const bullpenCrew = summary.agents.filter(
-    (a) => a.id !== "ORCH-01" && a.id !== "FRONT-01" && a.seatType !== "standing"
+  // Bullpen desks mapped 1:1 to this wing's bullpen agents (slots 1..6)
+  const bullpenCrew = visibleAgents.filter(
+    (a) => a.id !== "ORCH-01" && a.id !== "FRONT-01" && a.seatType === "bullpen"
   );
   const deskOwner = new Map<string, FloorAgent>();
-  const unassigned: FloorAgent[] = [];
   bullpenCrew.forEach((a) => {
-    const match = DESKS.find((d) => d.id === a.deskId || d.agentId === a.id);
+    const match = DESKS.find((d) => d.id === a.deskId);
     if (match && !deskOwner.has(match.id)) deskOwner.set(match.id, a);
-    else unassigned.push(a);
-  });
-  unassigned.forEach((a) => {
-    const free = DESKS.find((d) => !deskOwner.has(d.id));
-    if (free) deskOwner.set(free.id, a);
   });
 
   DESKS.forEach((d) => {
@@ -1606,7 +1624,7 @@ export function drawMiniSuiteCutaway(
   });
 
   // Standing crew (e.g. Archivist by server racks)
-  summary.agents
+  visibleAgents
     .filter((a) => a.seatType === "standing")
     .forEach((stander) => {
       renderables.push({
@@ -1629,10 +1647,9 @@ export function drawMiniSuiteCutaway(
   renderables.forEach((r) => r.draw());
 
   // 3. Crisp at-a-glance status beacons above gated ([!]) or sleeping (zZ) agents
-  summary.agents.forEach((a) => {
-    const assignedDesk = DESKS.find((d) => deskOwner.get(d.id)?.id === a.id);
-    const ax = assignedDesk ? assignedDesk.seatX : a.seatX;
-    const ay = assignedDesk ? assignedDesk.seatY : a.seatY;
+  visibleAgents.forEach((a) => {
+    const ax = a.seatX;
+    const ay = a.seatY;
     if (a.state === "alert") {
       const pulse = Math.floor(tSec * 2.4) % 2 === 0;
       ctx.fillStyle = INK;
@@ -1710,21 +1727,134 @@ export function drawCopier(ctx: CanvasRenderingContext2D, p: WorldThemePalette, 
   ctx.fillStyle = "#7D8898"; ctx.fillRect(299, 207, 6, 1); ctx.fillRect(299, 211, 6, 1);
 }
 
-/** Y-sortable conference room table + 10 chairs (shifted up 4px so corridor r=12 is 100% open). */
-export function drawConferenceRoomSuite(ctx: CanvasRenderingContext2D, p: WorldThemePalette) {
-  for (let cx = 194; cx <= 270; cx += 22) drawChairSeat(ctx, cx, 49, p);
+/** Compact open pixel-art laptop for Conference War-Room overflow seats (slots 7..12). */
+function drawWarRoomLaptop(
+  ctx: CanvasRenderingContext2D,
+  lx: number,
+  ly: number,
+  side: "north" | "south",
+  state: AgentState,
+  tSec: number
+) {
+  const active = state === "typing" || state === "alert";
+  const screenGlow =
+    state === "alert"
+      ? Math.floor(tSec * 2.5) % 2
+        ? "#FFC247"
+        : "#F06E2B"
+      : state === "sleeping"
+        ? "#1F547A"
+        : active
+          ? "#74B8E8"
+          : "#3DDC97";
+
+  if (side === "north") {
+    // Facing south toward north-seated agent: aluminum lid back + subtle glow onto tabletop
+    ctx.fillStyle = INK;
+    ctx.fillRect(lx, ly, 10, 6);
+    ctx.fillStyle = "#3E4759";
+    ctx.fillRect(lx + 1, ly + 1, 8, 4);
+    ctx.fillStyle = "#69758C";
+    ctx.fillRect(lx + 1, ly + 1, 8, 1);
+    ctx.fillStyle = screenGlow;
+    ctx.fillRect(lx + 4, ly + 2, 2, 1);
+    if (active) {
+      ctx.fillStyle = state === "alert" ? "rgba(255,194,71,0.22)" : "rgba(116,184,232,0.22)";
+      ctx.fillRect(lx + 1, ly - 1, 8, 1);
+    }
+  } else {
+    // Facing north toward south-seated agent: visible glowing laptop screen + keyboard deck
+    ctx.fillStyle = INK;
+    ctx.fillRect(lx, ly, 10, 7);
+    ctx.fillStyle = "#080B12";
+    ctx.fillRect(lx + 1, ly + 1, 8, 3);
+    ctx.fillStyle = screenGlow;
+    ctx.fillRect(lx + 2, ly + 2, active ? 5 + (Math.floor(tSec * 3 + lx) % 2) : 4, 1);
+    ctx.fillStyle = "#3A4254";
+    ctx.fillRect(lx + 1, ly + 5, 8, 1);
+  }
+}
+
+/** Y-sortable conference room table + 10 chairs + live War-Room seated overflow agents & laptops. */
+export function drawConferenceRoomSuite(
+  ctx: CanvasRenderingContext2D,
+  p: WorldThemePalette,
+  occupants?: Map<string, WarRoomOccupant>,
+  tSec = 0
+) {
+  const northByX = new Map<number, WarRoomOccupant>();
+  const southByX = new Map<number, WarRoomOccupant>();
+  if (occupants) {
+    for (const seat of WAR_ROOM_SEATS) {
+      const occ = occupants.get(seat.id);
+      if (!occ || !occ.seated) continue;
+      if (seat.side === "north") northByX.set(seat.seatX, occ);
+      else southByX.set(seat.seatX, occ);
+    }
+  }
+
+  // 1. North chairs + seated north War-Room crew (drawn BEHIND the conference table)
+  for (let cx = 194; cx <= 270; cx += 22) {
+    drawChairSeat(ctx, cx, 49, p);
+    const occ = northByX.get(cx);
+    if (occ) {
+      drawTallCrewSprite(ctx, {
+        x: occ.x,
+        y: occ.y,
+        dir: occ.dir,
+        state: occ.state,
+        seated: true,
+        seed: occ.agent.num * 1.1,
+        appearance: occ.agent.appearance,
+        tSec
+      });
+    }
+  }
+
+  // 2. Side chairs & Conference Table
   drawChairSeat(ctx, 173, 67, p); drawChairSeat(ctx, 291, 67, p);
   ctx.fillStyle = p.ao; ctx.fillRect(182, 82, 104, 5);
   ctx.fillStyle = INK; ctx.fillRect(180, 52, 104, 30);
   ctx.fillStyle = p.confTop; ctx.fillRect(181, 53, 102, 23);
   ctx.fillStyle = p.deskHi; ctx.fillRect(181, 53, 102, 2);
   ctx.fillStyle = p.confFront; ctx.fillRect(181, 76, 102, 5);
-  ctx.fillStyle = "#1E222E"; ctx.fillRect(194, 59, 12, 8); ctx.fillStyle = "#74B8E8"; ctx.fillRect(196, 60, 8, 4);
+
+  const hasWarCrew = Boolean(occupants && occupants.size > 0);
+  if (!hasWarCrew) {
+    ctx.fillStyle = "#1E222E"; ctx.fillRect(194, 59, 12, 8); ctx.fillStyle = "#74B8E8"; ctx.fillRect(196, 60, 8, 4);
+  }
   ctx.fillStyle = "#1B1E28"; ctx.fillRect(228, 62, 8, 6); ctx.fillStyle = "#3DDC97"; ctx.fillRect(231, 64, 2, 2);
   ctx.fillStyle = "#B84A20"; ctx.fillRect(256, 63, 6, 4);
   ctx.fillStyle = "#29845E"; ctx.fillRect(255, 60, 8, 3);
   ctx.fillStyle = "#63CF9E"; ctx.fillRect(257, 59, 4, 2);
-  for (let cx = 194; cx <= 270; cx += 22) drawChairBackrestInFront(ctx, cx, 84, p);
+
+  // 3. Open glowing War-Room laptops on table in front of each occupied seat
+  if (occupants) {
+    for (const seat of WAR_ROOM_SEATS) {
+      const occ = occupants.get(seat.id);
+      if (!occ) continue;
+      drawWarRoomLaptop(ctx, seat.laptopX, seat.laptopY, seat.side, occ.seated ? occ.state : "idle", tSec);
+    }
+  }
+
+  // 4. South chairs + seated south War-Room crew (seat -> sprite -> backrest in front!)
+  for (let cx = 194; cx <= 270; cx += 22) {
+    const occ = southByX.get(cx);
+    if (occ) {
+      drawChairSeat(ctx, cx, 84, p);
+      drawTallCrewSprite(ctx, {
+        x: occ.x,
+        y: occ.y,
+        dir: occ.dir,
+        state: occ.state,
+        seated: true,
+        seed: occ.agent.num * 1.1,
+        appearance: occ.agent.appearance,
+        tSec
+      });
+    }
+    drawChairBackrestInFront(ctx, cx, 84, p);
+  }
 }
 
 export const STATIC_PLANTS: Array<[number, number]> = [

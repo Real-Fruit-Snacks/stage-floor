@@ -54,7 +54,7 @@ export interface FloorAgent {
   perk: string;
   state: AgentState;
   bubble: string;
-  seatType: "behind-desk" | "bullpen" | "standing";
+  seatType: "behind-desk" | "bullpen" | "war-room" | "standing";
   deskId?: string;
   seatX: number;
   seatY: number;

@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, useState, forwardRef } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, forwardRef } from "react";
 import type { AgentState, ApprovalGate, FacingDir, FloorAgent, WorldId } from "../transport/types";
 import {
   buildCollisionGrid,
@@ -30,9 +30,10 @@ import {
   drawWaterCooler,
   getWorldPalette,
   STATIC_PLANTS,
-  type SuiteRenderOptions
+  type SuiteRenderOptions,
+  type WarRoomOccupant
 } from "../engine/worlds";
-import { isPointInElevator, type SuiteVisualTheme } from "../engine/suites";
+import { computeFloorWingLayout, isPointInElevator, type SuiteVisualTheme } from "../engine/suites";
 import { formatShortAgentId } from "../transport/t3code-adapter";
 import { UiIcon } from "./NavIcon";
 import { playStudioTone } from "../engine/audio";
@@ -165,8 +166,34 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
   const canvasSizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
   const gatePopRef = useRef<HTMLDivElement | null>(null);
 
-  const agentsRef = useRef<FloorAgent[]>(agents);
-  agentsRef.current = agents;
+  const [activeWing, setActiveWing] = useState(0);
+  const [hideSettled, setHideSettled] = useState(false);
+
+  const wingLayout = useMemo(
+    () => computeFloorWingLayout(agents, pendingGates, { hideSettled, activeWing }),
+    [agents, pendingGates, hideSettled, activeWing]
+  );
+  const seatedAgents = wingLayout.visibleAgents;
+
+  // Reset active wing on repo change
+  useEffect(() => {
+    setActiveWing(0);
+  }, [activeRepo]);
+
+  // Auto-follow selected agent to its wing ONLY when selectedId changes (never override manual Wing tab clicks!)
+  const prevSelectedIdRef = useRef<string | null>(selectedId);
+  useEffect(() => {
+    if (prevSelectedIdRef.current === selectedId) return;
+    prevSelectedIdRef.current = selectedId;
+    if (!selectedId) return;
+    const targetWing = wingLayout.wings.find((w) => w.agentIds.includes(selectedId));
+    if (targetWing) {
+      setActiveWing(targetWing.index);
+    }
+  }, [selectedId, wingLayout.wings]);
+
+  const agentsRef = useRef<FloorAgent[]>(seatedAgents);
+  agentsRef.current = seatedAgents;
 
   const simMapRef = useRef<Map<string, AgentSim>>(new Map());
   const gridRef = useRef<Uint8Array[]>(buildCollisionGrid());
@@ -265,10 +292,14 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     return () => window.removeEventListener("keydown", onEsc);
   }, [openGateId]);
 
-  // Sync agent list into sim states without losing active walking positions
+  // Sync seated wing agents into sim states without losing active walking positions
   useEffect(() => {
     const map = simMapRef.current;
-    agents.forEach((a) => {
+    const liveIds = new Set(seatedAgents.map((a) => a.id));
+    for (const id of [...map.keys()]) {
+      if (!liveIds.has(id)) map.delete(id);
+    }
+    seatedAgents.forEach((a) => {
       const existing = map.get(a.id);
       if (!existing) {
         map.set(a.id, {
@@ -284,9 +315,15 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         });
       } else if (!existing.jobs.length) {
         existing.state = a.state;
+        // Re-seat smoothly when active-first seating or Wing pagination moves an idle seated agent
+        if (existing.seated && a.seatType !== "standing") {
+          existing.x = a.seatX;
+          existing.y = a.seatY;
+          existing.dir = a.homeFace;
+        }
       }
     });
-  }, [agents]);
+  }, [seatedAgents]);
 
   const walkAgentTo = (
     agentId: string,
@@ -772,10 +809,26 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         }
       });
 
-      // Conference Room Suite (Y-sorted at y=76)
+      // Conference Room Suite + War-Room Overflow Seats (slots 7..12, Y-sorted at y=76)
+      const warRoomOccupants = new Map<string, WarRoomOccupant>();
+      agentsRef.current.forEach((meta) => {
+        if (meta.seatType !== "war-room" || !meta.deskId) return;
+        const sim = simMapRef.current.get(meta.id);
+        if (!sim) return;
+        const effectiveDir =
+          sim.faceOverride && sim.faceOverrideUntil && tSec < sim.faceOverrideUntil ? sim.faceOverride : sim.dir;
+        warRoomOccupants.set(meta.deskId, {
+          agent: meta,
+          x: sim.x,
+          y: sim.y,
+          dir: effectiveDir,
+          state: sim.state,
+          seated: sim.seated
+        });
+      });
       renderables.push({
         y: 76,
-        draw: () => drawConferenceRoomSuite(ctx, p)
+        draw: () => drawConferenceRoomSuite(ctx, p, warRoomOccupants, tSec)
       });
 
       // Commercial Espresso Nook + Relocated Water Cooler (Y-sorted at y=136 in Break Nook, safely outside Server Room)
@@ -848,11 +901,9 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         });
       });
 
-      // Bullpen Desks (including any newly spawned agents assigned to vacant desks!)
+      // Bullpen Desks (mapped 1:1 to current wing's bullpen agents via computeFloorWingLayout)
       DESKS.forEach((d) => {
-        const occ =
-          agentsRef.current.find((a) => a.deskId === d.id) ??
-          (d.agentId ? agentsRef.current.find((a) => a.id === d.agentId) : undefined);
+        const occ = agentsRef.current.find((a) => a.seatType === "bullpen" && a.deskId === d.id);
         const sim = occ ? simMapRef.current.get(occ.id) : undefined;
         const seatedHere = Boolean(occ && sim && sim.seated);
         renderables.push({
@@ -1183,7 +1234,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
   const hitTestAgent = (vx: number, vy: number): FloorAgent | null => {
     let hit: FloorAgent | null = null;
     let best = 16;
-    agents.forEach((a) => {
+    seatedAgents.forEach((a) => {
       const sim = simMapRef.current.get(a.id);
       if (!sim) return;
       const d = Math.hypot(vx - sim.x, vy - sim.y);
@@ -1279,11 +1330,12 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     }
     if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
       e.preventDefault();
-      const idx = agents.findIndex((a) => a.id === selectedId);
+      if (!seatedAgents.length) return;
+      const idx = seatedAgents.findIndex((a) => a.id === selectedId);
       const baseIdx = idx >= 0 ? idx : (e.key === "ArrowRight" ? -1 : 0);
-      const nextIdx = (baseIdx + (e.key === "ArrowRight" ? 1 : -1) + agents.length) % agents.length;
-      if (agents[nextIdx]) {
-        onSelectAgent(agents[nextIdx].id);
+      const nextIdx = (baseIdx + (e.key === "ArrowRight" ? 1 : -1) + seatedAgents.length) % seatedAgents.length;
+      if (seatedAgents[nextIdx]) {
+        onSelectAgent(seatedAgents[nextIdx].id);
         playStudioTone(soundOn, "click");
       }
     } else if (e.key === "Enter" || e.key === " ") {
@@ -1295,35 +1347,77 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     }
   };
 
+  const showSuiteBar =
+    activeRepo !== "all" ||
+    wingLayout.totalWings > 1 ||
+    wingLayout.warRoomCount > 0 ||
+    wingLayout.totalSettledCount > 0;
+
   return (
     <div className="floor-bezel">
-      {activeRepo !== "all" && (
+      {showSuiteBar && (
         <div className="suite-bar">
-          <div className="row" style={{ gap: 7 }}>
-            <span
-              className="rfs-badge"
-              style={{
-                borderColor: suiteTheme?.accent ?? "var(--rfs-beacon)",
-                color: isLight ? "var(--rfs-text)" : (suiteTheme?.accent ?? "var(--rfs-beacon-ink)"),
-                background: isLight ? "var(--rfs-surface)" : "rgba(255,255,255,0.03)"
-              }}
-            >
-              <span className="k" style={{ color: suiteTheme?.accent ?? "var(--rfs-beacon)" }}>
-                [{suiteTheme?.floorLabel ?? "suite"}]
-              </span>{" "}
-              {suiteDisplayName ?? activeRepo}
-            </span>
+          <div className="row" style={{ gap: 7, flexWrap: "wrap" }}>
+            {activeRepo !== "all" && (
+              <span
+                className="rfs-badge"
+                style={{
+                  borderColor: suiteTheme?.accent ?? "var(--rfs-beacon)",
+                  color: isLight ? "var(--rfs-text)" : (suiteTheme?.accent ?? "var(--rfs-beacon-ink)"),
+                  background: isLight ? "var(--rfs-surface)" : "rgba(255,255,255,0.03)"
+                }}
+              >
+                <span className="k" style={{ color: suiteTheme?.accent ?? "var(--rfs-beacon)" }}>
+                  [{suiteTheme?.floorLabel ?? "suite"}]
+                </span>{" "}
+                {suiteDisplayName ?? activeRepo}
+              </span>
+            )}
             {suiteBranch && (
               <span className="mono mute" style={{ fontSize: 11 }}>
                 {suiteBranch}
               </span>
             )}
             <span className="mono mute" style={{ fontSize: 11 }}>
-              · {agents.length} bay{agents.length === 1 ? "" : "s"}
+              · {wingLayout.totalWings > 1 || wingLayout.hiddenSettledCount > 0 ? `${seatedAgents.length}/${agents.length}` : agents.length} bay{agents.length === 1 ? "" : "s"}
               {typeof suiteOpenTasks === "number" ? ` · ${suiteOpenTasks} open task${suiteOpenTasks === 1 ? "" : "s"}` : ""}
             </span>
+            {wingLayout.warRoomCount > 0 && (
+              <span className="rfs-badge b-steel" style={{ fontSize: 10, padding: "0 5px" }} title="Conference War-Room overflow laptop seats active (slots 7-12)">
+                <span className="k">[war-room]</span> +{wingLayout.warRoomCount}
+              </span>
+            )}
+            {wingLayout.totalWings > 1 && (
+              <div className="rfs-seg" role="group" aria-label="Floor wings">
+                {wingLayout.wings.map((w) => (
+                  <button
+                    key={w.index}
+                    type="button"
+                    className="rfs-seg-btn"
+                    style={{ padding: "2px 7px", fontSize: 10 }}
+                    aria-pressed={wingLayout.activeWing === w.index}
+                    onClick={() => setActiveWing(w.index)}
+                  >
+                    {w.label} ({w.count})
+                    {w.gatedCount > 0 ? ` [!${w.gatedCount}]` : ""}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-          <div className="row" style={{ gap: 6 }}>
+          <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+            {wingLayout.totalSettledCount > 0 && (
+              <button
+                type="button"
+                className={`rfs-btn ${hideSettled ? "rfs-btn-steel" : "rfs-btn-outline"}`}
+                aria-pressed={hideSettled}
+                style={{ padding: "2px 7px", fontSize: 10 }}
+                title="Hide sleeping/settled threads from the 2D floor (still accessible in the sidebar)"
+                onClick={() => setHideSettled((h) => !h)}
+              >
+                {hideSettled ? `Show settled (+${wingLayout.hiddenSettledCount})` : `Hide settled (${wingLayout.totalSettledCount})`}
+              </button>
+            )}
             {otherRepoGateCount > 0 && (
               <button
                 type="button"

@@ -76,6 +76,21 @@ export const SOLID_PROPS: SolidRect[] = [
   { id: "p5", x: 444, y: 230, w: 16, h: 20 }
 ];
 
+export interface WarRoomSeat {
+  id: string;
+  side: "north" | "south";
+  x: number;
+  y: number;
+  seatX: number;
+  seatY: number;
+  exitX: number;
+  exitY: number;
+  exitPath?: Array<{ x: number; y: number }>;
+  face: "up" | "down";
+  laptopX: number;
+  laptopY: number;
+}
+
 export const DESKS: DeskStation[] = [
   { id: "bay-arch", agentId: "CLAUDE-A", x: 68, y: 158, seatX: 68, seatY: 169, exitX: 68, exitY: 188, roleL: "code", roleR: "diff" },
   { id: "bay-ver", agentId: "CODEX-B", x: 152, y: 158, seatX: 152, seatY: 169, exitX: 152, exitY: 188, roleL: "code", roleR: "diff" },
@@ -84,6 +99,57 @@ export const DESKS: DeskStation[] = [
   { id: "bay-scr", agentId: "WRITER-E", x: 152, y: 222, seatX: 152, seatY: 233, exitX: 152, exitY: 248, roleL: "code", roleR: "code" },
   { id: "bay-vac2", agentId: null, x: 236, y: 222, seatX: 236, seatY: 233, exitX: 236, exitY: 248, roleL: "code", roleR: "code" }
 ];
+
+/** 6 overflow laptop seats around the Conference War-Room table (slots 7..12 per wing, staggered X for visual clarity). */
+export const WAR_ROOM_SEATS: WarRoomSeat[] = [
+  { id: "wr-s1", side: "south", x: 194, y: 74, seatX: 194, seatY: 81, exitX: 194, exitY: 100, face: "up", laptopX: 189, laptopY: 70 },
+  {
+    id: "wr-n2",
+    side: "north",
+    x: 216,
+    y: 54,
+    seatX: 216,
+    seatY: 48,
+    exitX: 156,
+    exitY: 100,
+    exitPath: [{ x: 156, y: 48 }, { x: 156, y: 100 }],
+    face: "down",
+    laptopX: 211,
+    laptopY: 56
+  },
+  { id: "wr-s3", side: "south", x: 238, y: 74, seatX: 238, seatY: 81, exitX: 238, exitY: 100, face: "up", laptopX: 233, laptopY: 70 },
+  {
+    id: "wr-n4",
+    side: "north",
+    x: 260,
+    y: 54,
+    seatX: 260,
+    seatY: 48,
+    exitX: 156,
+    exitY: 100,
+    exitPath: [{ x: 156, y: 48 }, { x: 156, y: 100 }],
+    face: "down",
+    laptopX: 255,
+    laptopY: 56
+  },
+  { id: "wr-s4", side: "south", x: 260, y: 74, seatX: 260, seatY: 81, exitX: 260, exitY: 100, face: "up", laptopX: 255, laptopY: 70 },
+  {
+    id: "wr-n1",
+    side: "north",
+    x: 194,
+    y: 54,
+    seatX: 194,
+    seatY: 48,
+    exitX: 156,
+    exitY: 100,
+    exitPath: [{ x: 156, y: 48 }, { x: 156, y: 100 }],
+    face: "down",
+    laptopX: 189,
+    laptopY: 56
+  }
+];
+
+export const FLOOR_WING_CAPACITY = DESKS.length + WAR_ROOM_SEATS.length;
 
 export function buildCollisionGrid(): Uint8Array[] {
   const grid = Array.from({ length: ROWS }, () => new Uint8Array(COLS));

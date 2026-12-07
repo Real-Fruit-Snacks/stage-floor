@@ -26,7 +26,7 @@ import {
 } from "../transport/t3code-adapter";
 import { THINKING_LEVELS } from "../transport/mock-adapter";
 import { getRepoSuiteTheme, resolveFloorDisplayName } from "../engine/suites";
-import { DESKS } from "../engine/collision";
+import { DESKS, WAR_ROOM_SEATS } from "../engine/collision";
 import { AgentPortrait } from "./AgentPortrait";
 import { UiIcon } from "./NavIcon";
 import { PERMISSION_MODE_OPTIONS, RfsSelect } from "./RfsSelect";
@@ -515,17 +515,14 @@ export function NewAgentModal({
           }
 
           const slug = `${cli.split("-")[0].toUpperCase()}-${nextNum}`;
-          // Assign to the first vacant bullpen desk before falling back to non-overlapping floor spots
-          const takenDesks = new Set(existingAgents.map((a) => a.deskId).filter(Boolean));
+          // Assign first vacant bullpen desk on this repo, then Conference War-Room seat (slots 7..12)
+          const sameRepoAgents = existingAgents.filter((a) => a.repo === repo);
+          const takenDesks = new Set(sameRepoAgents.map((a) => a.deskId).filter(Boolean));
           const freeDesk = DESKS.find((d) => !takenDesks.has(d.id));
-          const extraIdx = Math.max(0, existingAgents.length - 7);
-          const standSpots = [
-            { x: 296, y: 146 },
-            { x: 274, y: 186 },
-            { x: 356, y: 146 },
-            { x: 376, y: 162 }
-          ];
-          const spot = standSpots[extraIdx % standSpots.length];
+          const freeWarSeat = !freeDesk
+            ? WAR_ROOM_SEATS.find((w) => !takenDesks.has(w.id)) ??
+              WAR_ROOM_SEATS[sameRepoAgents.length % WAR_ROOM_SEATS.length]
+            : null;
           onCreate({
             id: slug,
             num: nextNum,
@@ -548,13 +545,14 @@ export function NewAgentModal({
             perk: `Think: ${activeThinking}`,
             state: "typing",
             bubble: "initialized",
-            seatType: freeDesk ? "bullpen" : "standing",
-            deskId: freeDesk?.id,
-            seatX: freeDesk ? freeDesk.seatX : spot.x,
-            seatY: freeDesk ? freeDesk.seatY : spot.y,
-            exitX: freeDesk ? freeDesk.exitX : spot.x,
-            exitY: freeDesk ? freeDesk.exitY : spot.y,
-            homeFace: freeDesk ? "up" : "down",
+            seatType: freeDesk ? "bullpen" : "war-room",
+            deskId: freeDesk ? freeDesk.id : freeWarSeat!.id,
+            seatX: freeDesk ? freeDesk.seatX : freeWarSeat!.seatX,
+            seatY: freeDesk ? freeDesk.seatY : freeWarSeat!.seatY,
+            exitX: freeDesk ? freeDesk.exitX : freeWarSeat!.exitX,
+            exitY: freeDesk ? freeDesk.exitY : freeWarSeat!.exitY,
+            exitPath: freeWarSeat?.exitPath,
+            homeFace: freeDesk ? "up" : freeWarSeat!.face,
             appearance,
             ptyLog: [`$ ${cli} --model ${activeModel?.id ?? "default"} --worktree ${wt.trim() || "wt/new-task"}`, "[ok] sandbox bay spawned"]
           });

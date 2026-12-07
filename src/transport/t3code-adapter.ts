@@ -1,4 +1,4 @@
-import { DESKS } from "../engine/collision.ts";
+import { DESKS, FLOOR_WING_CAPACITY, WAR_ROOM_SEATS } from "../engine/collision.ts";
 import type {
   AgentAppearance,
   AgentDiffSnapshot,
@@ -721,7 +721,9 @@ export function mapT3ThreadToFloorAgent(
   );
   const model = thread.modelSelection?.model ?? thread.modelSelection?.modelId ?? prov.defaultModel;
   const thinkingLevel = extractThinkingLevel(thread.modelSelection?.options);
-  const desk = DESKS[slotIndex % DESKS.length];
+  const wingSlot = slotIndex % FLOOR_WING_CAPACITY;
+  const desk = wingSlot < DESKS.length ? DESKS[wingSlot] : null;
+  const warSeat = !desk ? WAR_ROOM_SEATS[(wingSlot - DESKS.length) % WAR_ROOM_SEATS.length] : null;
   const state = mapThreadStatusToAgentState(thread);
   const shortName = (thread.title?.trim() || thread.id.slice(0, 12)).slice(0, 18);
   const rawBranch = thread.branch?.trim() || (thread.worktreePath ? thread.worktreePath.split(/[\\/]/).pop() : null) || "main";
@@ -770,13 +772,14 @@ export function mapT3ThreadToFloorAgent(
     perk: `Provider: ${prov.providerId}`,
     state,
     bubble,
-    seatType: "bullpen",
-    deskId: desk.id,
-    seatX: desk.seatX,
-    seatY: desk.seatY,
-    exitX: desk.exitX,
-    exitY: desk.exitY,
-    homeFace: "up",
+    seatType: desk ? "bullpen" : "war-room",
+    deskId: desk ? desk.id : warSeat!.id,
+    seatX: desk ? desk.seatX : warSeat!.seatX,
+    seatY: desk ? desk.seatY : warSeat!.seatY,
+    exitX: desk ? desk.exitX : warSeat!.exitX,
+    exitY: desk ? desk.exitY : warSeat!.exitY,
+    exitPath: warSeat?.exitPath,
+    homeFace: desk ? "up" : warSeat!.face,
     appearance: buildAppearanceForThread(thread.id, prov.providerId),
     ptyLog: [
       `[t3code] live thread ${shortId} attached (${repo} · ${rawBranch})`,

@@ -1,4 +1,5 @@
 import type { ApprovalGate, FloorAgent, KanbanTask } from "../transport/types";
+import { DESKS, FLOOR_WING_CAPACITY, WAR_ROOM_SEATS } from "./collision.ts";
 
 export interface SuiteVisualTheme {
   repo: string;
@@ -178,4 +179,175 @@ export function buildRepoDirectorySummaries(
       primaryBranch: primaryWorktreeAgent?.worktree ?? "main"
     };
   });
+}
+
+export interface FloorWingSummary {
+  index: number;
+  label: string;
+  count: number;
+  bullpenCount: number;
+  warRoomCount: number;
+  activeCount: number;
+  gatedCount: number;
+  agentIds: string[];
+}
+
+export interface FloorWingLayout {
+  totalWings: number;
+  activeWing: number;
+  wings: FloorWingSummary[];
+  visibleAgents: FloorAgent[];
+  warRoomCount: number;
+  totalSettledCount: number;
+  hiddenSettledCount: number;
+}
+
+function isFixedFloorAnchor(a: FloorAgent): boolean {
+  return (
+    a.id === "ORCH-01" ||
+    a.id === "FRONT-01" ||
+    a.seatType === "behind-desk" ||
+    a.seatType === "standing"
+  );
+}
+
+function activePriorityRank(a: FloorAgent, gatedIds: Set<string>): number {
+  if (a.state === "alert" || gatedIds.has(a.id)) return 0;
+  if (a.state === "typing" || a.state === "walking") return 1;
+  if (a.state === "idle") return 2;
+  return 3;
+}
+
+/**
+ * Active-first Hybrid Floor Seating Engine:
+ * - Slots 1..6 per wing: Bullpen dual-monitor desks (preserving existing desk affinity within the wing)
+ * - Slots 7..12 per wing: Conference War-Room laptop seats
+ * - 13+ agents: Auto-paginated Wings (Wing A, Wing B, ...) with active & gated threads promoted to Wing A
+ * - Optional `hideSettled` filter to tuck away sleeping non-gated historical threads
+ */
+export function computeFloorWingLayout(
+  floorAgents: FloorAgent[],
+  pendingGates: ApprovalGate[] = [],
+  opts: { hideSettled?: boolean; activeWing?: number } = {}
+): FloorWingLayout {
+  const gatedIds = new Set(
+    pendingGates.filter((g) => g.status === "pending").map((g) => g.agentId)
+  );
+  const anchors = floorAgents.filter(isFixedFloorAnchor);
+  const crew = floorAgents.filter((a) => !isFixedFloorAnchor(a));
+
+  const isSettled = (a: FloorAgent) => a.state === "sleeping" && !gatedIds.has(a.id);
+  const totalSettledCount = crew.filter(isSettled).length;
+  const visibleCrew = opts.hideSettled ? crew.filter((a) => !isSettled(a)) : crew;
+  const hiddenSettledCount = crew.length - visibleCrew.length;
+
+  // Stable active-first sort: [gate/alert] -> [typing/walking] -> [idle] -> [sleeping]
+  const sortedCrew = visibleCrew
+    .map((agent, originalIdx) => ({
+      agent,
+      originalIdx,
+      rank: activePriorityRank(agent, gatedIds)
+    }))
+    .sort((a, b) => a.rank - b.rank || a.originalIdx - b.originalIdx)
+    .map((x) => x.agent);
+
+  const totalWings = Math.max(1, Math.ceil(sortedCrew.length / FLOOR_WING_CAPACITY));
+  const activeWing = Math.max(0, Math.min(totalWings - 1, opts.activeWing ?? 0));
+
+  const wings: FloorWingSummary[] = [];
+  for (let w = 0; w < totalWings; w++) {
+    const slice = sortedCrew.slice(w * FLOOR_WING_CAPACITY, (w + 1) * FLOOR_WING_CAPACITY);
+    const bullpenCount = Math.min(DESKS.length, slice.length);
+    const warRoomCount = Math.max(0, slice.length - DESKS.length);
+    const activeCount = slice.filter((a) => a.state === "typing" || a.state === "walking").length;
+    const gatedCount = slice.filter((a) => a.state === "alert" || gatedIds.has(a.id)).length;
+    wings.push({
+      index: w,
+      label: `Wing ${String.fromCharCode(65 + w)}`,
+      count: slice.length,
+      bullpenCount,
+      warRoomCount,
+      activeCount,
+      gatedCount,
+      agentIds: slice.map((a) => a.id)
+    });
+  }
+
+  const currentSlice = sortedCrew.slice(
+    activeWing * FLOOR_WING_CAPACITY,
+    (activeWing + 1) * FLOOR_WING_CAPACITY
+  );
+  const bullpenSlice = currentSlice.slice(0, DESKS.length);
+  const warRoomSlice = currentSlice.slice(DESKS.length, FLOOR_WING_CAPACITY);
+
+  // Assign bullpen agents, preserving existing DESKS affinity first so nobody jumps seats needlessly
+  const assignedDeskByAgent = new Map<string, (typeof DESKS)[number]>();
+  const claimedDeskIds = new Set<string>();
+  const unseatedBullpen: FloorAgent[] = [];
+
+  for (const a of bullpenSlice) {
+    const preferred = DESKS.find(
+      (d) => (d.id === a.deskId || d.agentId === a.id) && !claimedDeskIds.has(d.id)
+    );
+    if (preferred) {
+      assignedDeskByAgent.set(a.id, preferred);
+      claimedDeskIds.add(preferred.id);
+    } else {
+      unseatedBullpen.push(a);
+    }
+  }
+  for (const a of unseatedBullpen) {
+    const free = DESKS.find((d) => !claimedDeskIds.has(d.id));
+    if (free) {
+      assignedDeskByAgent.set(a.id, free);
+      claimedDeskIds.add(free.id);
+    }
+  }
+
+  const seatedBullpen: FloorAgent[] = bullpenSlice.map((a) => {
+    const desk = assignedDeskByAgent.get(a.id) ?? DESKS[0];
+    return {
+      ...a,
+      seatType: "bullpen",
+      deskId: desk.id,
+      seatX: desk.seatX,
+      seatY: desk.seatY,
+      exitX: desk.exitX,
+      exitY: desk.exitY,
+      exitPath: undefined,
+      homeFace: "up"
+    };
+  });
+
+  // Assign War-Room overflow agents (slots 7..12) to the 6 Conference War-Room seats
+  const seatedWarRoom: FloorAgent[] = warRoomSlice.map((a, idx) => {
+    const seat = WAR_ROOM_SEATS[idx % WAR_ROOM_SEATS.length];
+    return {
+      ...a,
+      seatType: "war-room",
+      deskId: seat.id,
+      seatX: seat.seatX,
+      seatY: seat.seatY,
+      exitX: seat.exitX,
+      exitY: seat.exitY,
+      exitPath: seat.exitPath,
+      homeFace: seat.face
+    };
+  });
+
+  const visibleAgents = [
+    ...(activeWing === 0 ? anchors : []),
+    ...seatedBullpen,
+    ...seatedWarRoom
+  ];
+
+  return {
+    totalWings,
+    activeWing,
+    wings,
+    visibleAgents,
+    warRoomCount: seatedWarRoom.length,
+    totalSettledCount,
+    hiddenSettledCount
+  };
 }
