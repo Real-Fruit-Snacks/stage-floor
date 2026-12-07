@@ -169,8 +169,8 @@
               <span>click a stage to inspect</span>
             </div>
             <div class="topo-diagram">
-              <svg class="topo-svg" viewBox="0 0 640 120" role="img" aria-label="Three-stage local topology: T3 Code Server streams Effect-RPC v2 into stage-floor client, which syncs with stagefloor-hive SQLite FTS5 MCP">
-                <g class="topo-svg-node is-steel is-active" data-topo-svg="server" role="button" tabindex="0" aria-label="Inspect stage 01: T3 Code Host">
+              <svg class="topo-svg" viewBox="0 0 640 120" aria-hidden="true">
+                <g class="topo-svg-node is-steel is-active" data-topo-svg="server">
                   <rect x="8" y="16" width="176" height="88" rx="8" fill="var(--rfs-code-bg)" stroke="var(--rfs-steel-ink)" stroke-width="1.75"/>
                   <text x="24" y="42" fill="var(--rfs-steel-ink)" font-family="Azeret Mono, monospace" font-size="11" font-weight="600">[01] T3 CODE HOST</text>
                   <text x="24" y="64" fill="var(--rfs-text)" font-family="Albert Sans, sans-serif" font-size="14" font-weight="700">Effect-RPC v2 /ws</text>
@@ -180,7 +180,7 @@
                 <line x1="184" y1="60" x2="226" y2="60" stroke="var(--rfs-beacon-ink)" stroke-width="2.5"/>
                 <polygon points="224,54 234,60 224,66" fill="var(--rfs-beacon-ink)"/>
 
-                <g class="topo-svg-node is-beacon" data-topo-svg="client" role="button" tabindex="0" aria-label="Inspect stage 02: stage-floor client">
+                <g class="topo-svg-node is-beacon" data-topo-svg="client">
                   <rect x="234" y="16" width="176" height="88" rx="8" fill="var(--rfs-code-bg)" stroke="var(--rfs-beacon-ink)" stroke-width="1.75"/>
                   <text x="250" y="42" fill="var(--rfs-beacon-ink)" font-family="Azeret Mono, monospace" font-size="11" font-weight="600">[02] STAGE-FLOOR</text>
                   <text x="250" y="64" fill="var(--rfs-text)" font-family="Albert Sans, sans-serif" font-size="14" font-weight="700">2D Floor + Console</text>
@@ -190,7 +190,7 @@
                 <line x1="410" y1="60" x2="452" y2="60" stroke="var(--rfs-signal)" stroke-width="2.5"/>
                 <polygon points="450,54 460,60 450,66" fill="var(--rfs-signal)"/>
 
-                <g class="topo-svg-node is-mint" data-topo-svg="hive" role="button" tabindex="0" aria-label="Inspect stage 03: Hive MCP">
+                <g class="topo-svg-node is-mint" data-topo-svg="hive">
                   <rect x="460" y="16" width="172" height="88" rx="8" fill="var(--rfs-code-bg)" stroke="var(--rfs-signal)" stroke-width="1.75"/>
                   <text x="476" y="42" fill="var(--rfs-signal)" font-family="Azeret Mono, monospace" font-size="11" font-weight="600">[03] HIVE MCP</text>
                   <text x="476" y="64" fill="var(--rfs-text)" font-family="Albert Sans, sans-serif" font-size="14" font-weight="700">SQLite WAL + FTS5</text>

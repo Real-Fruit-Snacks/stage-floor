@@ -633,7 +633,7 @@ body.rfs-shell {
 
 @media (max-width: 960px) and (min-width: 601px) {
   .surface-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .surface-card:not([hidden]):last-child:nth-child(odd) {
+  .surface-card:nth-child(odd of .surface-card:not([hidden])):nth-last-child(1 of .surface-card:not([hidden])) {
     grid-column: 1 / -1;
   }
 }

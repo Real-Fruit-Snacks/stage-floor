@@ -151,11 +151,15 @@ async function main() {
     if (await isPortOpen(UI_PORT)) {
       console.log(`[studio] Stage-Floor UI already running at http://127.0.0.1:${UI_PORT}/`);
     } else {
-      const viteChild = spawn(process.platform === "win32" ? "pnpm.cmd" : "pnpm", ["dev", "--port", String(UI_PORT)], {
-        cwd: rootDir,
-        stdio: "inherit",
-        shell: process.platform === "win32"
-      });
+      const viteChild = spawn(
+        process.platform === "win32" ? "pnpm.cmd" : "pnpm",
+        ["dev", "--port", String(UI_PORT), ...(lanMode ? ["--host", "0.0.0.0"] : [])],
+        {
+          cwd: rootDir,
+          stdio: "inherit",
+          shell: process.platform === "win32"
+        }
+      );
       children.push(viteChild);
     }
   } catch (err) {
