@@ -230,25 +230,213 @@ export function getStudioSkyStops(
   hour: number,
   isLight: boolean,
   suiteHorizon: string
-): { top: string; mid: string; horizon: string; isNight: boolean } {
+): { top: string; mid: string; horizon: string; glow: string; isNight: boolean } {
   if (hour >= 20 || hour < 5) {
     return isLight
-      ? { top: "#274162", mid: "#4A698E", horizon: suiteHorizon, isNight: false }
-      : { top: "#060A14", mid: "#0E1B30", horizon: "#1F3554", isNight: true };
+      ? { top: "#274970", mid: "#517CA6", horizon: "#A8C6E0", glow: suiteHorizon, isNight: false }
+      : { top: "#050A14", mid: "#0C1930", horizon: "#1A3356", glow: "#284B78", isNight: true };
   }
   if (hour >= 17 && hour < 20) {
     return isLight
-      ? { top: "#3D6C9E", mid: "#8AA3C4", horizon: suiteHorizon, isNight: false }
-      : { top: "#142642", mid: "#3A4266", horizon: suiteHorizon, isNight: false };
+      ? { top: "#386FA4", mid: "#7EA8CE", horizon: "#E2C3B2", glow: suiteHorizon, isNight: false }
+      : { top: "#101E38", mid: "#283B5E", horizon: "#5C4752", glow: suiteHorizon, isNight: false };
   }
   if (hour >= 9 && hour < 17) {
     return isLight
-      ? { top: "#4D94CC", mid: "#8FC5EA", horizon: "#DCEFFA", isNight: false }
-      : { top: "#15436B", mid: "#2C6B99", horizon: "#5DA2D6", isNight: false };
+      ? { top: "#3F87C4", mid: "#7FB9E6", horizon: "#C8E4F7", glow: "#EDF6FC", isNight: false }
+      : { top: "#123C63", mid: "#266391", horizon: "#5696C8", glow: "#8CC1E8", isNight: false };
   }
   return isLight
-    ? { top: "#5DA2D6", mid: "#A6D5F4", horizon: suiteHorizon, isNight: false }
-    : { top: "#123450", mid: "#1F547A", horizon: suiteHorizon, isNight: false };
+    ? { top: "#488CC4", mid: "#8EC3E8", horizon: "#DCE8F4", glow: suiteHorizon, isNight: false }
+    : { top: "#0F2B47", mid: "#1F5078", horizon: "#4F6B88", glow: suiteHorizon, isNight: false };
+}
+
+export interface StudioWindowSpec {
+  x: number;
+  w: number;
+  bays: number;
+  roomMinX: number;
+  roomMaxX: number;
+  kind: "studio" | "server";
+}
+
+/**
+ * Architectural recessed studio window with anodized casing, vertical multi-stop sky,
+ * distant skyline silhouette, roller-shade valance, transom + mullions, specular glass
+ * sheen, beveled stone/aluminum sill, and pane-split floor light shafts.
+ */
+export function drawArchitecturalWindow(
+  ctx: CanvasRenderingContext2D,
+  win: StudioWindowSpec,
+  sky: ReturnType<typeof getStudioSkyStops>,
+  p: WorldThemePalette,
+  index: number
+) {
+  const { x: wx, w: ww, bays, roomMinX, roomMaxX, kind } = win;
+  const wy = 15;
+  const wh = 16;
+
+  // 1. Subtle lintel highlight on wall face & outer recessed frame border
+  ctx.fillStyle = p.light ? "rgba(255,255,255,0.65)" : "rgba(255,255,255,0.10)";
+  ctx.fillRect(wx - 2, wy - 3, ww + 4, 1);
+  ctx.fillStyle = INK;
+  ctx.fillRect(wx - 2, wy - 2, ww + 4, wh + 3);
+
+  // 2. Anodized aluminum casing bevel (top + side jambs)
+  const frameOuter = p.light ? "#7A8798" : "#444E61";
+  const frameHi = p.light ? "#AEBAC8" : "#62708A";
+  ctx.fillStyle = frameOuter;
+  ctx.fillRect(wx - 1, wy - 1, ww + 2, wh + 1);
+  ctx.fillStyle = frameHi;
+  ctx.fillRect(wx - 1, wy - 1, ww + 2, 1);
+  ctx.fillRect(wx - 1, wy - 1, 1, wh + 1);
+
+  // 3. True vertical sky gradient inside the recessed glazing
+  const g = ctx.createLinearGradient(wx, wy, wx, wy + wh);
+  g.addColorStop(0, sky.top);
+  g.addColorStop(0.52, sky.mid);
+  g.addColorStop(0.84, sky.horizon);
+  g.addColorStop(1, sky.glow);
+  ctx.fillStyle = g;
+  ctx.fillRect(wx, wy, ww, wh);
+
+  // Server room subtle cool architectural tint
+  if (kind === "server") {
+    ctx.fillStyle = p.light ? "rgba(180,214,238,0.22)" : "rgba(18,48,74,0.26)";
+    ctx.fillRect(wx, wy, ww, wh);
+  }
+
+  // 4. Exterior sky / horizon scene (stars + crescent moon at night, wispy clouds by day, distant skyline silhouette)
+  if (sky.isNight) {
+    ctx.fillStyle = "rgba(232,242,255,0.82)";
+    ctx.fillRect(wx + 5 + ((index * 5) % 8), wy + 3, 1, 1);
+    ctx.fillRect(wx + ww - 7 - ((index * 3) % 6), wy + 4, 1, 1);
+    ctx.fillStyle = "rgba(180,210,248,0.55)";
+    ctx.fillRect(wx + Math.floor(ww * 0.34), wy + 6, 1, 1);
+    ctx.fillRect(wx + Math.floor(ww * 0.68), wy + 3, 1, 1);
+    if (index === 1) {
+      // Subtle pixel crescent moon in the center conference window
+      ctx.fillStyle = "#F4F7FC";
+      ctx.fillRect(wx + 27, wy + 3, 2, 1);
+      ctx.fillRect(wx + 26, wy + 4, 2, 2);
+      ctx.fillRect(wx + 27, wy + 6, 2, 1);
+      ctx.fillStyle = sky.top;
+      ctx.fillRect(wx + 28, wy + 4, 1, 2);
+    }
+  } else {
+    // Soft high-altitude studio clouds
+    ctx.fillStyle = p.light ? "rgba(255,255,255,0.52)" : "rgba(255,244,232,0.22)";
+    const c1 = wx + 4 + ((index * 7) % 10);
+    ctx.fillRect(c1, wy + 4, 8, 1);
+    ctx.fillRect(c1 + 2, wy + 3, 4, 1);
+    const c2 = wx + Math.floor(ww * 0.56);
+    ctx.fillRect(c2, wy + 6, 9, 1);
+    ctx.fillRect(c2 + 2, wy + 5, 5, 1);
+  }
+
+  // Layered distant architectural skyline along lower 5px of glass
+  const skyFar = sky.isNight
+    ? "#0D1829"
+    : p.light
+      ? "rgba(42,74,106,0.22)"
+      : "rgba(14,24,40,0.44)";
+  const skyNear = sky.isNight
+    ? "#08101C"
+    : p.light
+      ? "rgba(28,54,82,0.34)"
+      : "rgba(9,16,28,0.62)";
+  const heights = [3, 5, 4, 6, 3, 5, 4, 6, 3, 4, 5, 3];
+  for (let bx = 0, bi = 0; bx < ww; bx += 5, bi++) {
+    const bw = Math.min(5, ww - bx);
+    const bh = heights[(bi + index * 3) % heights.length];
+    ctx.fillStyle = bi % 2 === 0 ? skyFar : skyNear;
+    ctx.fillRect(wx + bx, wy + wh - bh, bw, bh);
+    if (sky.isNight && bh >= 5 && bw >= 4) {
+      // Sparse distant lit office tower windows
+      ctx.fillStyle = (bi + index) % 3 === 0 ? "rgba(240,170,76,0.72)" : "rgba(116,184,232,0.52)";
+      ctx.fillRect(wx + bx + 1, wy + wh - bh + 1, 1, 1);
+      if (bh >= 6) {
+        ctx.fillRect(wx + bx + 3, wy + wh - bh + 3, 1, 1);
+      }
+    }
+  }
+
+  // 5. Recessed inner jamb shadow + sleek architectural roller-shade valance at top
+  ctx.fillStyle = "rgba(0,0,0,0.32)";
+  ctx.fillRect(wx, wy, ww, 1);
+  ctx.fillRect(wx, wy, 1, wh);
+  ctx.fillStyle = p.light ? "#DCE4EE" : "#252B38";
+  ctx.fillRect(wx, wy, ww, 2);
+  ctx.fillStyle = p.light ? "#8C98A9" : "#4A5468";
+  ctx.fillRect(wx, wy + 2, ww, 1);
+  // Subtle shade pull-chain bead on right edge of conference windows
+  if (kind === "studio") {
+    ctx.fillStyle = p.light ? "#707D8F" : "#6A768C";
+    ctx.fillRect(wx + ww - 2, wy + 3, 1, 4);
+    ctx.fillStyle = p.light ? "#FFFFFF" : "#A2AFC4";
+    ctx.fillRect(wx + ww - 2, wy + 7, 1, 1);
+  }
+
+  // 6. Clean diagonal specular glazing highlights per bay
+  const bayW = ww / bays;
+  const sheen = p.light ? "rgba(255,255,255,0.30)" : "rgba(255,255,255,0.14)";
+  ctx.fillStyle = sheen;
+  for (let b = 0; b < bays; b++) {
+    const bx = Math.round(wx + b * bayW);
+    for (let s = 0; s < 5; s++) {
+      ctx.fillRect(bx + 3 + s, wy + 10 - s, 2, 1);
+    }
+    for (let s = 0; s < 3; s++) {
+      ctx.fillRect(bx + 9 + s, wy + 12 - s, 1, 1);
+    }
+  }
+
+  // 7. Horizontal architectural transom rail (y=20) + anodized vertical mullions
+  const transomY = wy + 5;
+  ctx.fillStyle = INK;
+  ctx.fillRect(wx, transomY, ww, 1);
+  ctx.fillStyle = frameHi;
+  ctx.fillRect(wx, transomY - 1, ww, 1);
+
+  for (let b = 1; b < bays; b++) {
+    const mx = Math.round(wx + b * bayW) - 1;
+    ctx.fillStyle = INK;
+    ctx.fillRect(mx, wy, 2, wh);
+    ctx.fillStyle = frameHi;
+    ctx.fillRect(mx, wy, 1, wh);
+  }
+
+  // 8. Substantial beveled architectural window sill + cast wall shadow below
+  ctx.fillStyle = p.ao;
+  ctx.fillRect(wx - 2, wy + wh + 3, ww + 4, 2);
+  ctx.fillStyle = INK;
+  ctx.fillRect(wx - 3, wy + wh, ww + 6, 3);
+  ctx.fillStyle = p.light ? "#FFFFFF" : "#647088";
+  ctx.fillRect(wx - 2, wy + wh, ww + 4, 1);
+  ctx.fillStyle = p.light ? "#AAB7C7" : "#3A4252";
+  ctx.fillRect(wx - 2, wy + wh + 1, ww + 4, 1);
+
+  // 9. Pane-split atmospheric floor light shafts (strictly clipped inside room bounds)
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(roomMinX, 36, roomMaxX - roomMinX, 28);
+  ctx.clip();
+  const bg = ctx.createLinearGradient(wx, 36, wx, 64);
+  bg.addColorStop(0, sky.isNight ? "rgba(116,184,232,0.085)" : p.sunBeam);
+  bg.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = bg;
+  for (let b = 0; b < bays; b++) {
+    const px1 = Math.round(wx + b * bayW) + (b === 0 ? 0 : 1);
+    const px2 = Math.round(wx + (b + 1) * bayW) - (b === bays - 1 ? 0 : 1);
+    ctx.beginPath();
+    ctx.moveTo(px1, 36);
+    ctx.lineTo(px2, 36);
+    ctx.lineTo(px2 + 7, 64);
+    ctx.lineTo(px1 + 5, 64);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
 }
   /** Compact under-desk / office steel mesh wastebasket (with optional crumpled paper). */
 export function drawTrashCan(
@@ -996,51 +1184,17 @@ export function drawStaticRoomBase(
   ctx.fillRect(366, 102, 28, 3);
   ctx.restore();
 
-  // Back wall + real local-clock time-of-day windows (strictly inside room bounds — zero wall overlap)
+  // Back wall + architectural time-of-day windows (strictly inside room bounds — zero wall overlap)
   drawWall(ctx, 10, 8, VW - 20, 6, 22, p);
   const nowHour = new Date().getHours();
   const sky = getStudioSkyStops(nowHour, p.light, winHorizon);
-  const windows: Array<{ x: number; w: number; roomMinX: number; roomMaxX: number }> = [
-    { x: 158, w: 40, roomMinX: 142, roomMaxX: 328 },
-    { x: 214, w: 40, roomMinX: 142, roomMaxX: 328 },
-    { x: 270, w: 40, roomMinX: 142, roomMaxX: 328 },
-    { x: 362, w: 64, roomMinX: 338, roomMaxX: 468 }
+  const windows: StudioWindowSpec[] = [
+    { x: 158, w: 40, bays: 2, roomMinX: 142, roomMaxX: 328, kind: "studio" },
+    { x: 214, w: 40, bays: 2, roomMinX: 142, roomMaxX: 328, kind: "studio" },
+    { x: 270, w: 40, bays: 2, roomMinX: 142, roomMaxX: 328, kind: "studio" },
+    { x: 356, w: 66, bays: 3, roomMinX: 338, roomMaxX: 468, kind: "server" }
   ];
-  windows.forEach((win, wi) => {
-    const { x: wx, w: ww, roomMinX, roomMaxX } = win;
-    ctx.fillStyle = INK; ctx.fillRect(wx - 1, 14, ww + 2, 18);
-    const g = ctx.createLinearGradient(wx, 15, wx + ww, 31);
-    g.addColorStop(0, sky.top);
-    g.addColorStop(0.62, sky.mid);
-    g.addColorStop(1, sky.horizon);
-    ctx.fillStyle = g; ctx.fillRect(wx, 15, ww, 16);
-    if (sky.isNight) {
-      // Crisp 1px stars visible through the night studio windows
-      ctx.fillStyle = "rgba(232,240,255,0.75)";
-      ctx.fillRect(wx + 5 + (wi * 3) % 9, 17, 1, 1);
-      ctx.fillRect(wx + ww - 8 - (wi * 2) % 6, 19, 1, 1);
-      ctx.fillRect(wx + Math.floor(ww * 0.35), 22, 1, 1);
-    }
-    ctx.fillStyle = p.wallCap; ctx.fillRect(wx + Math.floor(ww / 2), 15, 2, 16); ctx.fillRect(wx - 2, 31, ww + 4, 2);
-
-    // Soft floor sunbeam / moonlight clipped strictly inside this room's walls (and drawn BEFORE walls/furniture!)
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(roomMinX, 36, roomMaxX - roomMinX, 26);
-    ctx.clip();
-    const bg = ctx.createLinearGradient(wx, 36, wx, 62);
-    bg.addColorStop(0, sky.isNight ? "rgba(116,184,232,0.08)" : p.sunBeam);
-    bg.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = bg;
-    ctx.beginPath();
-    ctx.moveTo(wx, 36);
-    ctx.lineTo(wx + ww, 36);
-    ctx.lineTo(wx + ww + 7, 62);
-    ctx.lineTo(wx + 5, 62);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-  });
+  windows.forEach((win, wi) => drawArchitecturalWindow(ctx, win, sky, p, wi));
 
   // Handcrafted executive walnut bookcase (x=18..54, y=14..38) with recessed cavities, varied volumes, plant & credenza base
   ctx.fillStyle = p.ao;

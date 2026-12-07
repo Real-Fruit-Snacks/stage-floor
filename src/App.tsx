@@ -216,6 +216,8 @@ export default function App() {
   const toastTimer = useRef<number | null>(null);
   const desktopGateNotificationsRef = useRef(settings.desktopGateNotifications);
   desktopGateNotificationsRef.current = settings.desktopGateNotifications;
+  const customAppearancesRef = useRef(settings.customAppearances ?? {});
+  customAppearancesRef.current = settings.customAppearances ?? {};
   const connStatusRef = useRef(connStatus);
   connStatusRef.current = connStatus;
 
@@ -263,7 +265,12 @@ export default function App() {
           bubble: ev.agents.length > 0 ? `routing ${ev.agents.length} live` : "awaiting threads",
           shipped: `${ev.agents.length} live · ${liveRepos.length} repo${liveRepos.length === 1 ? "" : "s"}`
         };
-        const merged = [updatedDirector, ...ev.agents];
+        const applyAppearanceOverride = (a: FloorAgent): FloorAgent => {
+          const map = customAppearancesRef.current;
+          const hit = map[a.id] ?? map[`${a.repo}::${a.name.trim().toLowerCase()}`];
+          return hit ? { ...a, appearance: hit } : a;
+        };
+        const merged = [updatedDirector, ...ev.agents.map(applyAppearanceOverride)];
         setAgents(merged);
         setGates(ev.gates);
         const liveIds = new Set(ev.agents.map((a) => a.id));
@@ -280,16 +287,19 @@ export default function App() {
           `[t3code] hydrated ${ev.agents.length} live thread${ev.agents.length === 1 ? "" : "s"} across ${liveRepos.length} repo${liveRepos.length === 1 ? "" : "s"}`
         );
       } else if (ev.type === "agent_upserted") {
+        const map = customAppearancesRef.current;
+        const customApp = map[ev.agent.id] ?? map[`${ev.agent.repo}::${ev.agent.name.trim().toLowerCase()}`];
+        const nextAgent = customApp ? { ...ev.agent, appearance: customApp } : ev.agent;
         setAgents((prev) => {
-          const existing = prev.find((a) => a.id === ev.agent.id);
+          const existing = prev.find((a) => a.id === nextAgent.id);
           if (existing) {
             return prev.map((a) =>
-              a.id === ev.agent.id
-                ? { ...ev.agent, ptyLog: existing.ptyLog.length > 0 ? existing.ptyLog : ev.agent.ptyLog, ptyTotal: existing.ptyTotal }
+              a.id === nextAgent.id
+                ? { ...nextAgent, ptyLog: existing.ptyLog.length > 0 ? existing.ptyLog : nextAgent.ptyLog, ptyTotal: existing.ptyTotal }
                 : a
             );
           }
-          return [...prev, ev.agent];
+          return [...prev, nextAgent];
         });
         if (ev.gate) {
           const gate = ev.gate;
@@ -2963,6 +2973,14 @@ export default function App() {
         defaultPermissionMode={settings.defaultPermissionMode}
         repoDefaultProviders={settings.repoDefaultProviders}
         onClose={() => setNewAgentOpen(false)}
+        onSaveCustomAppearance={(repoKey, title, app) => {
+          const key = `${repoKey}::${title.trim().toLowerCase()}`;
+          customAppearancesRef.current = { ...customAppearancesRef.current, [key]: app };
+          setSettings((prev) => ({
+            ...prev,
+            customAppearances: { ...(prev.customAppearances ?? {}), [key]: app }
+          }));
+        }}
         onCreateLiveThread={async (input) => {
           if (!transportRef.current.createThread) return false;
           const ok = await transportRef.current.createThread(input);

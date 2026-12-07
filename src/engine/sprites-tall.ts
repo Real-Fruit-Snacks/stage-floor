@@ -51,7 +51,7 @@ const HAIR_FRONT: Record<AgentAppearance["hairStyle"], string[]> = {
   part: [".....oooooo.....", "...ooHHHHhhoo...", "..oHHhhhhhhddo..", "..ohhhddddhhdo.."],
   bob: ["....oooooooo....", "...oHHHHHHHHo...", "..oHhhhhhhhhdo..", "..ohhhddddhhdo.."],
   curly: ["...oo.oooo.oo...", "..oHhoHHHHohho..", "..oHhhhhhhhhdo..", ".oohhhddddhhdoo."],
-  pony: ["....oooooooo....", "...oHHhhhhhho...", "..oHhhhhhhhhdoo.", "..ohhhddddhhdHho"],
+  pony: ["....oooooooo....", "...oHHhhhhhho...", "..oHhhhhhhhhdoo.", "..ohhhddddhhdHo."],
   cap: ["....oooooooo....", "...oHHhhhhhho...", "..oHHHHHHHHHho..", "..ooooooooooooo."],
   messy: ["...oo.oooo.oo...", "...oHHhhhhhho...", "..oHhhhhhhhhdo..", "..ohddhhhdhhdo.."]
 };
@@ -515,7 +515,10 @@ export function drawSouthDeskHands(
   drawSouthArm(seatX + 3, seatX + 4, rx, ry, "right");
 }
 
-/** Renders a crisp zoomed front-facing portrait onto any square canvas (Sidebar, Strip, Baseball Card, Avatar Builder). */
+/** Tight headshot source crop (14x13) covering full hair, face, glasses, headset & upper collar. */
+export const PORTRAIT_CROP = { sx: 1, sy: 1, sw: 14, sh: 13 } as const;
+
+/** Renders a crisp zoomed front-facing headshot portrait onto any square canvas (Sidebar, Strip, Baseball Card, Avatar Builder). */
 export function drawTallCrewPortrait(
   canvas: HTMLCanvasElement,
   appearance: AgentAppearance,
@@ -527,12 +530,21 @@ export function drawTallCrewPortrait(
   const h = canvas.height;
   ctx.imageSmoothingEnabled = false;
 
-  ctx.fillStyle = isLight ? "#E9EEF2" : "#0A0B10";
+  ctx.fillStyle = isLight ? "#EBF0F6" : "#0A0C12";
   ctx.fillRect(0, 0, w, h);
+
+  // Subtle Cyclorama studio rim-light backdrop tinted softly by outfit & dawn horizon
   const g = ctx.createLinearGradient(0, h, w, 0);
-  g.addColorStop(0, "rgba(31,84,122,0.34)");
-  g.addColorStop(1, "rgba(240,110,43,0.24)");
+  g.addColorStop(0, isLight ? "rgba(31,84,122,0.16)" : "rgba(31,84,122,0.34)");
+  g.addColorStop(0.55, isLight ? "rgba(255,255,255,0.12)" : "rgba(18,22,34,0.10)");
+  g.addColorStop(1, isLight ? "rgba(240,110,43,0.18)" : "rgba(240,110,43,0.26)");
   ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+
+  const glow = ctx.createRadialGradient(w * 0.5, h * 0.44, Math.max(1, w * 0.08), w * 0.5, h * 0.46, w * 0.62);
+  glow.addColorStop(0, isLight ? "rgba(255,255,255,0.45)" : "rgba(116,184,232,0.16)");
+  glow.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = glow;
   ctx.fillRect(0, 0, w, h);
 
   const tmp = document.createElement("canvas");
@@ -553,11 +565,21 @@ export function drawTallCrewPortrait(
     tSec: 0.5
   });
 
-  // Strict integer pixel magnification so eyes, glasses & earcups never warp across uneven widths
-  const scale = Math.max(1, Math.floor(Math.min(w, h) / 16));
-  const dw = 16 * scale;
-  const dh = 16 * scale;
+  // Strict integer pixel magnification on the tight 14x13 headshot crop so the head dominates the frame cleanly
+  const scale = Math.max(1, Math.floor(Math.min(w / PORTRAIT_CROP.sw, h / (PORTRAIT_CROP.sh + 1))));
+  const dw = PORTRAIT_CROP.sw * scale;
+  const dh = PORTRAIT_CROP.sh * scale;
   const dx = Math.floor((w - dw) / 2);
   const dy = h - dh;
-  ctx.drawImage(tmp, dx, dy, dw, dh);
+  ctx.drawImage(
+    tmp,
+    PORTRAIT_CROP.sx,
+    PORTRAIT_CROP.sy,
+    PORTRAIT_CROP.sw,
+    PORTRAIT_CROP.sh,
+    dx,
+    dy,
+    dw,
+    dh
+  );
 }

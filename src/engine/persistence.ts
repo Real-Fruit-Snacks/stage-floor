@@ -1,7 +1,9 @@
 import type {
+  AgentAppearance,
   AutomationItem,
   BlackboardFact,
   FloorAgent,
+  HairStyle,
   KanbanTask,
   McpServerItem,
   ProviderQuota,
@@ -61,6 +63,49 @@ function getStorage(override?: StorageLike | null): StorageLike | null {
 
 function isPlainObj(v: unknown): v is Record<string, unknown> {
   return Boolean(v && typeof v === "object" && !Array.isArray(v));
+}
+
+const VALID_HAIR_STYLES = new Set<HairStyle>(["part", "bob", "curly", "pony", "cap", "messy"]);
+
+function sanitizeAppearanceRecord(raw: unknown): Record<string, AgentAppearance> {
+  if (!isPlainObj(raw)) return {};
+  const out: Record<string, AgentAppearance> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!isPlainObj(v)) continue;
+    if (
+      typeof v.hairStyle === "string" &&
+      VALID_HAIR_STYLES.has(v.hairStyle as HairStyle) &&
+      typeof v.hair === "string" &&
+      typeof v.hairHi === "string" &&
+      typeof v.hairSh === "string" &&
+      typeof v.skin === "string" &&
+      typeof v.skinHi === "string" &&
+      typeof v.skinSh === "string" &&
+      typeof v.shirt === "string" &&
+      typeof v.shirtHi === "string" &&
+      typeof v.shirtSh === "string" &&
+      typeof v.accent === "string" &&
+      typeof v.pants === "string"
+    ) {
+      out[k] = {
+        hairStyle: v.hairStyle as HairStyle,
+        hair: v.hair,
+        hairHi: v.hairHi,
+        hairSh: v.hairSh,
+        skin: v.skin,
+        skinHi: v.skinHi,
+        skinSh: v.skinSh,
+        shirt: v.shirt,
+        shirtHi: v.shirtHi,
+        shirtSh: v.shirtSh,
+        accent: v.accent,
+        pants: v.pants,
+        glasses: Boolean(v.glasses),
+        headset: Boolean(v.headset)
+      };
+    }
+  }
+  return out;
 }
 
 function sanitizeStringRecord(raw: unknown): Record<string, string> {
@@ -178,6 +223,7 @@ export function loadPersistedWorkspace(storage?: StorageLike | null): PersistedW
               ...sanitizeStringRecord(rawSettings.repoDefaultProviders)
             },
             floorDisplayNames: sanitizeStringRecord(rawSettings.floorDisplayNames),
+            customAppearances: sanitizeAppearanceRecord(rawSettings.customAppearances),
             serverProfiles: validProfiles.length > 0 ? validProfiles : DEFAULT_SERVER_PROFILES
           }
         : undefined

@@ -19,7 +19,7 @@ import {
   invalidateJobPathIfSafe,
   isGoHomePathBlocked
 } from "../src/engine/sim-helpers.ts";
-import { drawBullpenDeskHands, drawTallCrewSprite } from "../src/engine/sprites-tall.ts";
+import { drawBullpenDeskHands, drawTallCrewSprite, PORTRAIT_CROP } from "../src/engine/sprites-tall.ts";
 import {
   buildRepoDirectorySummaries,
   computeFloorWingLayout,
@@ -28,7 +28,7 @@ import {
   isPointInElevator,
   resolveFloorDisplayName
 } from "../src/engine/suites.ts";
-import { drawMiniSuiteCutaway } from "../src/engine/worlds.ts";
+import { drawArchitecturalWindow, drawMiniSuiteCutaway, getStudioSkyStops, getWorldPalette } from "../src/engine/worlds.ts";
 import { openHiveDb } from "../server/hive-mcp/db.mjs";
 import { buildCliRegistrationConfigs, handleMcpMessage, HIVE_MCP_TOOLS } from "../server/hive-mcp/mcp-protocol.mjs";
 import { createHiveHttpServer } from "../server/hive-mcp/http-api.mjs";
@@ -1980,4 +1980,117 @@ test("Persistence hardening, Director empty-provider resilience, War-Room seat a
     assert.ok(contrast(lightInk, "#FFFFFF") >= 4.5, `Light --rfs-suite-${i} (${lightInk}) must meet WCAG AA on #FFFFFF`);
     assert.ok(contrast(lightInk, "#F2F5F9") >= 4.5, `Light --rfs-suite-${i} (${lightInk}) must meet WCAG AA on #F2F5F9`);
   }
+});
+
+test("Portrait headshot crop framing, architectural windows (4 phases x Dark/Light), and customAppearances persistence", () => {
+  // 1. Tight headshot crop (14x13) covers full hair/head/headset for every hairstyle with zero horizontal clip
+  assert.equal(PORTRAIT_CROP.sx, 1);
+  assert.equal(PORTRAIT_CROP.sy, 1);
+  assert.equal(PORTRAIT_CROP.sw, 14);
+  assert.equal(PORTRAIT_CROP.sh, 13);
+
+  const hairStyles = ["part", "bob", "curly", "pony", "cap", "messy"] as const;
+  for (const hairStyle of hairStyles) {
+    let minX = 999;
+    let maxX = -999;
+    let minY = 999;
+    const mockCtx = {
+      fillStyle: "",
+      fillRect(x: number, y: number, w: number, h: number) {
+        // Ignore non-head torso rows below y=13
+        if (y >= 14) return;
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x + w - 1);
+        minY = Math.min(minY, y);
+        void h;
+      }
+    } as unknown as CanvasRenderingContext2D;
+
+    drawTallCrewSprite(mockCtx, {
+      x: 8,
+      y: 12,
+      dir: "down",
+      state: "idle",
+      seated: true,
+      seed: 0,
+      appearance: { ...INITIAL_AGENTS[0].appearance, hairStyle, glasses: true, headset: true },
+      tSec: 0.5
+    });
+    assert.ok(minX >= PORTRAIT_CROP.sx, `${hairStyle} left pixel (${minX}) must stay inside PORTRAIT_CROP.sx`);
+    assert.ok(maxX <= PORTRAIT_CROP.sx + PORTRAIT_CROP.sw - 1, `${hairStyle} right pixel (${maxX}) must stay inside PORTRAIT_CROP`);
+    assert.ok(minY >= PORTRAIT_CROP.sy, `${hairStyle} top pixel (${minY}) must stay inside PORTRAIT_CROP.sy`);
+  }
+
+  // 2. Architectural windows render across dawn/day/dusk/night in both Dark and Light with vertical sky & room-clipped shafts
+  for (const isLight of [false, true]) {
+    const p = getWorldPalette("studio", isLight);
+    for (const hour of [7, 13, 18, 22]) {
+      const sky = getStudioSkyStops(hour, isLight, "#F06E2B");
+      assert.ok(sky.top && sky.mid && sky.horizon && sky.glow);
+      let verticalGradCount = 0;
+      let clipRects = 0;
+      let fillCount = 0;
+      const ctx = {
+        fillStyle: "",
+        save() {},
+        restore() {},
+        beginPath() {},
+        rect() { clipRects++; },
+        clip() {},
+        moveTo() {},
+        lineTo() {},
+        closePath() {},
+        fill() { fillCount++; },
+        fillRect() { fillCount++; },
+        createLinearGradient(x0: number, y0: number, x1: number, y1: number) {
+          if (x0 === x1 && y1 > y0) verticalGradCount++;
+          return { addColorStop() {} };
+        }
+      } as unknown as CanvasRenderingContext2D;
+      drawArchitecturalWindow(ctx, { x: 214, w: 40, bays: 2, roomMinX: 142, roomMaxX: 328, kind: "studio" }, sky, p, 1);
+      drawArchitecturalWindow(ctx, { x: 356, w: 66, bays: 3, roomMinX: 338, roomMaxX: 468, kind: "server" }, sky, p, 3);
+      assert.ok(verticalGradCount >= 4, `Expected vertical sky + light-shaft gradients at hour=${hour}, isLight=${isLight}`);
+      assert.equal(clipRects, 2, "Each window must clip floor light shafts to its room bounds");
+      assert.ok(fillCount > 40, "Expected architectural casing, mullions, skyline, valance, sheen & sill fills");
+    }
+  }
+
+  // 3. customAppearances round-trips through persistence.ts and strips corrupt entries
+  const mem = new Map<string, string>();
+  const store = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => void mem.set(k, v),
+    removeItem: (k: string) => void mem.delete(k)
+  };
+  savePersistedWorkspace(
+    {
+      settings: {
+        ...DEFAULT_SETTINGS,
+        customAppearances: {
+          "stage-floor::sentinel": INITIAL_AGENTS[1].appearance
+        }
+      }
+    },
+    store
+  );
+  const loaded = loadPersistedWorkspace(store);
+  assert.deepEqual(loaded?.settings?.customAppearances?.["stage-floor::sentinel"], INITIAL_AGENTS[1].appearance);
+
+  // Corrupt appearance entry is rejected safely
+  mem.set(
+    "stage-floor:workspace:v1",
+    JSON.stringify({
+      version: 1,
+      settings: {
+        ...DEFAULT_SETTINGS,
+        customAppearances: {
+          bad: { hairStyle: "invalid-style", hair: 123 },
+          good: INITIAL_AGENTS[0].appearance
+        }
+      }
+    })
+  );
+  const sanitized = loadPersistedWorkspace(store);
+  assert.equal(sanitized?.settings?.customAppearances?.bad, undefined);
+  assert.equal(sanitized?.settings?.customAppearances?.good?.hairStyle, INITIAL_AGENTS[0].appearance.hairStyle);
 });

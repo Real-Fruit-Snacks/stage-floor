@@ -200,6 +200,7 @@ export interface StudioSettings {
   desktopGateNotifications: boolean;
   repoDefaultProviders: Record<string, string>;
   floorDisplayNames?: Record<string, string>;
+  customAppearances?: Record<string, AgentAppearance>;
   serverProfiles: ServerProfile[];
 }
 

@@ -329,7 +329,7 @@ export function CommandPalette({
 }
 
 /* --------------------------------------------------------------------------
-   3. + NEW THREAD / AGENT MODAL WITH TALL STUDIO CREW AVATAR CUSTOMIZER
+   3. + NEW THREAD / AGENT MODAL WITH STUDIO CHARACTER BUILDER
    -------------------------------------------------------------------------- */
 const HAIRS: Array<{ style: HairStyle; label: string }> = [
   { style: "part", label: "Parted" },
@@ -339,12 +339,70 @@ const HAIRS: Array<{ style: HairStyle; label: string }> = [
   { style: "cap", label: "Cap" },
   { style: "messy", label: "Messy" }
 ];
+const HAIR_SWATCHES = [
+  { name: "Espresso", base: "#3A241B", hi: "#664232", sh: "#241510" },
+  { name: "Obsidian", base: "#1B1E28", hi: "#3A4258", sh: "#101218" },
+  { name: "Chestnut", base: "#6A3B23", hi: "#965A38", sh: "#442414" },
+  { name: "Auburn", base: "#8D351E", hi: "#BF5234", sh: "#591E0F" },
+  { name: "Silver", base: "#8E98A8", hi: "#C2CBD8", sh: "#5E6776" },
+  { name: "Steel Blue", base: "#214A6B", hi: "#427AA8", sh: "#132E45" }
+];
+const SKIN_SWATCHES = [
+  { name: "Porcelain", base: "#FADAC2", hi: "#FFEDE0", sh: "#DCA986" },
+  { name: "Warm Peach", base: "#F4C9A4", hi: "#FFE0C4", sh: "#D49E74" },
+  { name: "Golden Tan", base: "#DDA374", hi: "#F2BD91", sh: "#B37A4E" },
+  { name: "Caramel", base: "#B2744C", hi: "#CC8E64", sh: "#875232" },
+  { name: "Deep Umber", base: "#73462F", hi: "#945F44", sh: "#4F2D1C" }
+];
 const SHIRT_SWATCHES = [
-  { base: "#1F547A", hi: "#3579A8", sh: "#133650" },
-  { base: "#C84D12", hi: "#F06E2B", sh: "#8E3308" },
-  { base: "#1B6B4F", hi: "#2F9672", sh: "#114634" },
-  { base: "#3A3F50", hi: "#575F78", sh: "#242834" },
-  { base: "#5E2D3D", hi: "#8A445B", sh: "#3D1B26" }
+  { name: "Steel Navy", base: "#1F547A", hi: "#3579A8", sh: "#133650", accent: "#F06E2B" },
+  { name: "Beacon Rust", base: "#C84D12", hi: "#F06E2B", sh: "#8E3308", accent: "#74B8E8" },
+  { name: "Emerald Lab", base: "#1B6B4F", hi: "#2F9672", sh: "#114634", accent: "#FFC247" },
+  { name: "Carbon Slate", base: "#3A3F50", hi: "#575F78", sh: "#242834", accent: "#F06E2B" },
+  { name: "Burgundy", base: "#5E2D3D", hi: "#8A445B", sh: "#3D1B26", accent: "#74B8E8" },
+  { name: "Ochre Gold", base: "#9C6B19", hi: "#C78D28", sh: "#6B470D", accent: "#1F547A" }
+];
+const CHARACTER_PRESETS: Array<{ label: string; appearance: AgentAppearance }> = [
+  {
+    label: "Architect",
+    appearance: {
+      hairStyle: "part",
+      hair: "#3A241B", hairHi: "#664232", hairSh: "#241510",
+      skin: "#F4C9A4", skinHi: "#FFE0C4", skinSh: "#D49E74",
+      shirt: "#1F547A", shirtHi: "#3579A8", shirtSh: "#133650",
+      accent: "#F06E2B", pants: "#1F2430", glasses: true, headset: false
+    }
+  },
+  {
+    label: "Verifier",
+    appearance: {
+      hairStyle: "cap",
+      hair: "#1B1E28", hairHi: "#3A4258", hairSh: "#101218",
+      skin: "#DDA374", skinHi: "#F2BD91", skinSh: "#B37A4E",
+      shirt: "#C84D12", shirtHi: "#F06E2B", shirtSh: "#8E3308",
+      accent: "#74B8E8", pants: "#1F2430", glasses: false, headset: true
+    }
+  },
+  {
+    label: "Designer",
+    appearance: {
+      hairStyle: "bob",
+      hair: "#8D351E", hairHi: "#BF5234", hairSh: "#591E0F",
+      skin: "#FADAC2", skinHi: "#FFEDE0", skinSh: "#DCA986",
+      shirt: "#1B6B4F", shirtHi: "#2F9672", shirtSh: "#114634",
+      accent: "#FFC247", pants: "#1F2430", glasses: true, headset: false
+    }
+  },
+  {
+    label: "Researcher",
+    appearance: {
+      hairStyle: "curly",
+      hair: "#1B1E28", hairHi: "#3A4258", hairSh: "#101218",
+      skin: "#73462F", skinHi: "#945F44", skinSh: "#4F2D1C",
+      shirt: "#5E2D3D", shirtHi: "#8A445B", shirtSh: "#3D1B26",
+      accent: "#74B8E8", pants: "#1F2430", glasses: true, headset: true
+    }
+  }
 ];
 
 function providerIdToCli(providerId: string): string {
@@ -371,7 +429,8 @@ export function NewAgentModal({
   repoDefaultProviders = {},
   onClose,
   onCreate,
-  onCreateLiveThread
+  onCreateLiveThread,
+  onSaveCustomAppearance
 }: {
   open: boolean;
   isLight: boolean;
@@ -388,6 +447,7 @@ export function NewAgentModal({
   onClose: () => void;
   onCreate: (agent: FloorAgent) => void;
   onCreateLiveThread?: (input: CreateThreadInput) => Promise<boolean>;
+  onSaveCustomAppearance?: (repo: string, title: string, appearance: AgentAppearance) => void;
 }) {
   const ref = useRef<HTMLDialogElement | null>(null);
   const initialRepo =
@@ -476,12 +536,42 @@ export function NewAgentModal({
     const display = resolveFloorDisplayName(r, floorDisplayNames);
     return { value: r, label: `[${theme.floorLabel}] ${display}`, hint: display !== r ? r : undefined };
   });
+  const activeRepoIdx = Math.max(0, repos.indexOf(repo));
+  const activeSuiteTheme = getRepoSuiteTheme(repo || "stage-floor", activeRepoIdx);
+  const activeFloorName = resolveFloorDisplayName(repo || "stage-floor", floorDisplayNames);
+  const activeHairSwatch = HAIR_SWATCHES.find((h) => h.base === appearance.hair)?.name ?? "Custom";
+  const activeSkinSwatch = SKIN_SWATCHES.find((s) => s.base === appearance.skin)?.name ?? "Custom";
+  const activeShirtSwatch = SHIRT_SWATCHES.find((s) => s.base === appearance.shirt)?.name ?? "Custom";
+  const activeHairLabel = HAIRS.find((h) => h.style === appearance.hairStyle)?.label ?? appearance.hairStyle;
+
+  const randomizeCharacter = () => {
+    const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
+    const hairStyle = pick(HAIRS).style;
+    const hair = pick(HAIR_SWATCHES);
+    const skin = pick(SKIN_SWATCHES);
+    const shirt = pick(SHIRT_SWATCHES);
+    setAppearance({
+      hairStyle,
+      hair: hair.base,
+      hairHi: hair.hi,
+      hairSh: hair.sh,
+      skin: skin.base,
+      skinHi: skin.hi,
+      skinSh: skin.sh,
+      shirt: shirt.base,
+      shirtHi: shirt.hi,
+      shirtSh: shirt.sh,
+      accent: shirt.accent,
+      pants: "#1F2430",
+      glasses: Math.random() > 0.45,
+      headset: Math.random() > 0.55
+    });
+  };
 
   return (
     <dialog
       ref={ref}
-      className="rfs-dialog"
-      style={{ width: "min(600px, calc(100vw - 28px))" }}
+      className="rfs-dialog char-builder-dialog"
       onPointerDown={(e) => dismissOnBackdropPointerDown(e, onClose)}
       onCancel={(e) => {
         e.preventDefault();
@@ -490,7 +580,7 @@ export function NewAgentModal({
     >
       <div className="rfs-dialog-bar" aria-hidden="true" />
       <form
-        className="rfs-dialog-body"
+        className="char-builder-form"
         onSubmit={async (e) => {
           e.preventDefault();
           if (submitting) return;
@@ -498,6 +588,7 @@ export function NewAgentModal({
           const cli = providerIdToCli(activeProviderId || "claude");
           if (isLiveConnected && onCreateLiveThread) {
             setSubmitting(true);
+            onSaveCustomAppearance?.(repo, cleanName, appearance);
             const ok = await onCreateLiveThread({
               title: cleanName,
               repo,
@@ -559,187 +650,339 @@ export function NewAgentModal({
           onClose();
         }}
       >
-        <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
-          <h2 className="rfs-dialog-title">SPAWN T3CODE THREAD &amp; AGENT</h2>
-          <span className={`rfs-badge ${isLiveConnected ? "b-ok" : "b-steel"}`}>
-            <span className="k">{isLiveConnected ? "[live]" : "[sandbox]"}</span>{" "}
-            {isLiveConnected ? "thread.create" : "local bay"}
-          </span>
+        <div className="char-builder-head">
+          <div className="row" style={{ gap: 8, minWidth: 0 }}>
+            <h2 className="rfs-dialog-title" style={{ fontSize: 19 }}>CHARACTER &amp; THREAD BUILDER</h2>
+          </div>
+          <div className="row" style={{ gap: 6 }}>
+            <span className="rfs-badge" style={{ borderColor: activeSuiteTheme.inkVar }}>
+              <span className="k" style={{ color: activeSuiteTheme.inkVar }}>[{activeSuiteTheme.floorLabel}]</span>{" "}
+              {activeFloorName}
+            </span>
+            <span className={`rfs-badge ${isLiveConnected ? "b-ok" : "b-steel"}`}>
+              <span className="k">{isLiveConnected ? "[live]" : "[sandbox]"}</span>{" "}
+              {isLiveConnected ? "thread.create" : "local bay"}
+            </span>
+          </div>
         </div>
 
-        <div className={isLiveConnected ? "" : "two-col"} style={{ display: "grid", gap: 12 }}>
-          <div style={{ display: "grid", gap: 9 }}>
-            <label className="mono mute" style={{ fontSize: 11 }}>
-              THREAD / AGENT NAME
-              <input className="rfs-input" style={{ width: "100%", marginTop: 4 }} value={name} onChange={(e) => setName(e.target.value)} required />
-            </label>
-            <div style={{ display: "grid", gap: 4 }}>
-              <label htmlFor="new-agent-repo" className="mono mute" style={{ fontSize: 11 }}>
-                PROJECT FLOOR
-              </label>
-              {repoOptions.length > 0 ? (
-                <RfsSelect
-                  id="new-agent-repo"
-                  style={{ width: "100%" }}
-                  value={repoOptions.some((o) => o.value === repo) ? repo : repoOptions[0].value}
-                  ariaLabel="Project floor"
-                  options={repoOptions}
-                  onChange={(nextRepo) => {
-                    setRepo(nextRepo);
-                    const mappedProv = repoDefaultProviders[nextRepo];
-                    if (mappedProv) syncProviderSelection(mappedProv);
-                  }}
-                />
-              ) : (
+        <div className="char-builder-scroll">
+          <div className="char-builder-grid">
+            {/* LEFT PANE: LIVE STUDIO CHARACTER STAGE & CUSTOMIZER */}
+            <section className="char-stage-panel" aria-label="Character appearance studio">
+              <div className="char-hero-stage" style={{ borderTop: `2px solid ${activeSuiteTheme.accent}` }}>
+                <div className="char-hero-row">
+                  <div className="char-portrait-frame">
+                    <AgentPortrait appearance={appearance} size={112} isLight={isLight} />
+                  </div>
+                  <div className="char-hero-meta">
+                    <div className="row" style={{ gap: 5 }}>
+                      <span className="rfs-badge" style={{ borderColor: activeSuiteTheme.inkVar, fontSize: 10, padding: "0 5px" }}>
+                        <span className="k" style={{ color: activeSuiteTheme.inkVar }}>[{activeSuiteTheme.floorLabel}]</span>{" "}
+                        {activeFloorName}
+                      </span>
+                    </div>
+                    <h3 className="char-hero-name" title={name.trim() || "New Agent"}>
+                      {name.trim() || "New Agent"}
+                    </h3>
+                    <div className="mono mute" style={{ fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {activeModel?.label ?? (modelId || "Provider Default")} · think:{activeThinking}
+                    </div>
+                    <div className="mono mute" style={{ fontSize: 10, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {wt.trim() || (isLiveConnected ? "repo default branch" : "wt/new-task")}
+                    </div>
+                  </div>
+                </div>
+                <div className="char-preset-bar">
+                  <span className="mono mute" style={{ fontSize: 10, marginRight: 2 }}>LOOKS:</span>
+                  {CHARACTER_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      className="char-preset-btn"
+                      onClick={() => setAppearance({ ...preset.appearance })}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="char-preset-btn"
+                    style={{ marginLeft: "auto", borderColor: "var(--rfs-steel-ink)", color: "var(--rfs-steel-ink)" }}
+                    onClick={randomizeCharacter}
+                  >
+                    Randomize
+                  </button>
+                </div>
+              </div>
+
+              <div className="char-section">
+                <div className="char-section-head">
+                  <span>Hairstyle</span>
+                  <span className="char-section-val">{activeHairLabel}</span>
+                </div>
+                <div className="char-hair-grid">
+                  {HAIRS.map((h) => (
+                    <button
+                      key={h.style}
+                      type="button"
+                      className={`char-hair-pill ${appearance.hairStyle === h.style ? "is-active" : ""}`}
+                      aria-pressed={appearance.hairStyle === h.style}
+                      onClick={() => setAppearance({ ...appearance, hairStyle: h.style })}
+                    >
+                      {h.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="char-section">
+                <div className="char-section-head">
+                  <span>Hair Color</span>
+                  <span className="char-section-val">{activeHairSwatch}</span>
+                </div>
+                <div className="char-swatch-row">
+                  {HAIR_SWATCHES.map((sw) => (
+                    <button
+                      key={sw.name}
+                      type="button"
+                      title={sw.name}
+                      aria-label={`Hair color ${sw.name}`}
+                      aria-pressed={appearance.hair === sw.base}
+                      className={`char-swatch ${appearance.hair === sw.base ? "is-active" : ""}`}
+                      style={{ background: sw.base }}
+                      onClick={() => setAppearance({ ...appearance, hair: sw.base, hairHi: sw.hi, hairSh: sw.sh })}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="char-section">
+                <div className="char-section-head">
+                  <span>Skin Tone</span>
+                  <span className="char-section-val">{activeSkinSwatch}</span>
+                </div>
+                <div className="char-swatch-row">
+                  {SKIN_SWATCHES.map((sw) => (
+                    <button
+                      key={sw.name}
+                      type="button"
+                      title={sw.name}
+                      aria-label={`Skin tone ${sw.name}`}
+                      aria-pressed={appearance.skin === sw.base}
+                      className={`char-swatch ${appearance.skin === sw.base ? "is-active" : ""}`}
+                      style={{ background: sw.base }}
+                      onClick={() => setAppearance({ ...appearance, skin: sw.base, skinHi: sw.hi, skinSh: sw.sh })}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="char-section">
+                <div className="char-section-head">
+                  <span>Studio Jacket</span>
+                  <span className="char-section-val">{activeShirtSwatch}</span>
+                </div>
+                <div className="char-swatch-row">
+                  {SHIRT_SWATCHES.map((sw) => (
+                    <button
+                      key={sw.name}
+                      type="button"
+                      title={sw.name}
+                      aria-label={`Jacket ${sw.name}`}
+                      aria-pressed={appearance.shirt === sw.base}
+                      className={`char-swatch ${appearance.shirt === sw.base ? "is-active" : ""}`}
+                      style={{ background: sw.base }}
+                      onClick={() =>
+                        setAppearance({ ...appearance, shirt: sw.base, shirtHi: sw.hi, shirtSh: sw.sh, accent: sw.accent })
+                      }
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="char-section">
+                <div className="char-section-head">
+                  <span>Studio Gear</span>
+                  <span className="char-section-val">
+                    {[appearance.glasses ? "Glasses" : "", appearance.headset ? "Headset" : ""].filter(Boolean).join(" + ") || "None"}
+                  </span>
+                </div>
+                <div className="char-gear-grid">
+                  <label className={`char-gear-card ${appearance.glasses ? "is-on" : ""}`}>
+                    <span>Glasses</span>
+                    <input
+                      type="checkbox"
+                      className="rfs-switch"
+                      checked={appearance.glasses}
+                      onChange={(e) => setAppearance({ ...appearance, glasses: e.target.checked })}
+                    />
+                  </label>
+                  <label className={`char-gear-card ${appearance.headset ? "is-on" : ""}`}>
+                    <span>Headset</span>
+                    <input
+                      type="checkbox"
+                      className="rfs-switch"
+                      checked={appearance.headset}
+                      onChange={(e) => setAppearance({ ...appearance, headset: e.target.checked })}
+                    />
+                  </label>
+                </div>
+              </div>
+            </section>
+
+            {/* RIGHT PANE: THREAD & T3 CODE DEPLOYMENT CONFIG */}
+            <section className="char-config-panel" aria-label="Thread configuration">
+              <div className="char-section-head">
+                <span>Deployment &amp; Worktree</span>
+                <span className="char-section-val">{isLiveConnected ? "T3 Code RPC" : "Local Studio"}</span>
+              </div>
+
+              <label className="mono mute" style={{ fontSize: 11, display: "grid", gap: 4 }}>
+                THREAD / AGENT NAME
                 <input
-                  id="new-agent-repo"
                   className="rfs-input"
                   style={{ width: "100%" }}
-                  value={repo}
-                  onChange={(e) => setRepo(e.target.value)}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  required
                 />
-              )}
-            </div>
-            <div style={{ display: "grid", gap: 4 }}>
-              <label htmlFor="new-agent-provider" className="mono mute" style={{ fontSize: 11 }}>
-                PROVIDER ({isLiveConnected ? "T3CODE LIVE" : "SANDBOX"})
               </label>
-              <RfsSelect
-                id="new-agent-provider"
-                style={{ width: "100%" }}
-                value={activeProviderId}
-                ariaLabel="Provider"
-                options={providers.map((pr) => ({
-                  value: pr.id,
-                  label: pr.name,
-                  hint: pr.local ? "local" : `${pr.usedPct}%`
-                }))}
-                onChange={syncProviderSelection}
-              />
-            </div>
-            <div style={{ display: "grid", gap: 4 }}>
-              <label htmlFor="new-agent-model" className="mono mute" style={{ fontSize: 11 }}>
-                MODEL
-              </label>
-              <RfsSelect
-                id="new-agent-model"
-                style={{ width: "100%" }}
-                value={activeModel?.id ?? ""}
-                ariaLabel="Model"
-                options={
-                  providerModels.length > 0
-                    ? providerModels.map((m) => ({ value: m.id, label: m.label, hint: m.id }))
-                    : [{ value: "default", label: "Provider Default" }]
-                }
-                onChange={(nextModelId) => {
-                  setModelId(nextModelId);
-                  const chosen = providerModels.find((m) => m.id === nextModelId);
-                  if (chosen && chosen.thinkingLevels.length > 0 && !chosen.thinkingLevels.includes(thinkingLevel)) {
-                    setThinkingLevel(chosen.thinkingLevels[chosen.thinkingLevels.length - 1]);
-                  }
-                }}
-              />
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 0.85fr) minmax(0, 1.15fr)", gap: 8 }}>
-              <div style={{ display: "grid", gap: 4 }}>
-                <label htmlFor="new-agent-thinking" className="mono mute" style={{ fontSize: 11 }}>
-                  THINKING
-                </label>
-                <RfsSelect
-                  id="new-agent-thinking"
-                  style={{ width: "100%" }}
-                  value={activeThinking}
-                  ariaLabel="Thinking level"
-                  options={THINKING_LEVELS.filter((lvl) => supportedThinking.includes(lvl.value)).map((lvl) => ({
-                    value: lvl.value,
-                    label: lvl.label,
-                    hint: lvl.hint
-                  }))}
-                  onChange={setThinkingLevel}
-                />
-              </div>
-              <div style={{ display: "grid", gap: 4 }}>
-                <label htmlFor="new-agent-perm" className="mono mute" style={{ fontSize: 11 }}>
-                  SUPERVISION
-                </label>
-                <RfsSelect
-                  id="new-agent-perm"
-                  style={{ width: "100%" }}
-                  value={perm}
-                  ariaLabel="Supervision mode"
-                  options={PERMISSION_MODE_OPTIONS}
-                  onChange={setPerm}
-                />
-              </div>
-            </div>
-            <label className="mono mute" style={{ fontSize: 11 }}>
-              {isLiveConnected ? "GIT BRANCH (OPTIONAL)" : "GIT WORKTREE"}
-              <input
-                className="rfs-input"
-                style={{ width: "100%", marginTop: 4 }}
-                value={wt}
-                placeholder={isLiveConnected ? "Leave blank for repo default branch" : "wt/new-task"}
-                onChange={(e) => setWt(e.target.value)}
-              />
-            </label>
-          </div>
 
-          {!isLiveConnected && (
-            <div style={{ display: "grid", gap: 10, alignContent: "start" }}>
-              <div style={{ display: "grid", placeItems: "center", padding: 12, background: "var(--rfs-code-bg)", border: "1px solid var(--rfs-line)", borderRadius: 6 }}>
-                <AgentPortrait appearance={appearance} size={96} isLight={isLight} />
-              </div>
-              <div className="row">
-                {HAIRS.map((h) => (
-                  <button
-                    key={h.style}
-                    type="button"
-                    className={`rfs-btn ${appearance.hairStyle === h.style ? "rfs-btn-steel" : ""}`}
-                    style={{ padding: "3px 7px", fontSize: 11 }}
-                    onClick={() => setAppearance({ ...appearance, hairStyle: h.style })}
-                  >
-                    {h.label}
-                  </button>
-                ))}
-              </div>
-              <div className="row">
-                {SHIRT_SWATCHES.map((sw) => (
-                  <button
-                    key={sw.base}
-                    type="button"
-                    aria-label={`Jacket ${sw.base}`}
-                    onClick={() => setAppearance({ ...appearance, shirt: sw.base, shirtHi: sw.hi, shirtSh: sw.sh })}
-                    style={{
-                      width: 24,
-                      height: 24,
-                      borderRadius: 4,
-                      background: sw.base,
-                      border: appearance.shirt === sw.base ? "2px solid var(--rfs-beacon)" : "1px solid var(--rfs-line-strong)",
-                      cursor: "pointer"
+              <div style={{ display: "grid", gap: 4 }}>
+                <label htmlFor="new-agent-repo" className="mono mute" style={{ fontSize: 11 }}>
+                  PROJECT FLOOR
+                </label>
+                {repoOptions.length > 0 ? (
+                  <RfsSelect
+                    id="new-agent-repo"
+                    style={{ width: "100%" }}
+                    value={repoOptions.some((o) => o.value === repo) ? repo : repoOptions[0].value}
+                    ariaLabel="Project floor"
+                    options={repoOptions}
+                    onChange={(nextRepo) => {
+                      setRepo(nextRepo);
+                      const mappedProv = repoDefaultProviders[nextRepo];
+                      if (mappedProv) syncProviderSelection(mappedProv);
                     }}
                   />
-                ))}
+                ) : (
+                  <input
+                    id="new-agent-repo"
+                    className="rfs-input"
+                    style={{ width: "100%" }}
+                    value={repo}
+                    onChange={(e) => setRepo(e.target.value)}
+                  />
+                )}
               </div>
-              <div className="row">
-                <label className="row" style={{ cursor: "pointer", fontSize: 12 }}>
-                  <input type="checkbox" className="rfs-switch" checked={appearance.glasses} onChange={(e) => setAppearance({ ...appearance, glasses: e.target.checked })} />
-                  Glasses
+
+              <div style={{ display: "grid", gap: 4 }}>
+                <label htmlFor="new-agent-provider" className="mono mute" style={{ fontSize: 11 }}>
+                  PROVIDER ({isLiveConnected ? "T3CODE LIVE" : "SANDBOX"})
                 </label>
-                <label className="row" style={{ cursor: "pointer", fontSize: 12 }}>
-                  <input type="checkbox" className="rfs-switch" checked={appearance.headset} onChange={(e) => setAppearance({ ...appearance, headset: e.target.checked })} />
-                  Headset
-                </label>
+                <RfsSelect
+                  id="new-agent-provider"
+                  style={{ width: "100%" }}
+                  value={activeProviderId}
+                  ariaLabel="Provider"
+                  options={providers.map((pr) => ({
+                    value: pr.id,
+                    label: pr.name,
+                    hint: pr.local ? "local" : `${pr.usedPct}%`
+                  }))}
+                  onChange={syncProviderSelection}
+                />
               </div>
-            </div>
-          )}
+
+              <div style={{ display: "grid", gap: 4 }}>
+                <label htmlFor="new-agent-model" className="mono mute" style={{ fontSize: 11 }}>
+                  MODEL
+                </label>
+                <RfsSelect
+                  id="new-agent-model"
+                  style={{ width: "100%" }}
+                  value={activeModel?.id ?? ""}
+                  ariaLabel="Model"
+                  options={
+                    providerModels.length > 0
+                      ? providerModels.map((m) => ({ value: m.id, label: m.label, hint: m.id }))
+                      : [{ value: "default", label: "Provider Default" }]
+                  }
+                  onChange={(nextModelId) => {
+                    setModelId(nextModelId);
+                    const chosen = providerModels.find((m) => m.id === nextModelId);
+                    if (chosen && chosen.thinkingLevels.length > 0 && !chosen.thinkingLevels.includes(thinkingLevel)) {
+                      setThinkingLevel(chosen.thinkingLevels[chosen.thinkingLevels.length - 1]);
+                    }
+                  }}
+                />
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 0.85fr) minmax(0, 1.15fr)", gap: 8 }}>
+                <div style={{ display: "grid", gap: 4 }}>
+                  <label htmlFor="new-agent-thinking" className="mono mute" style={{ fontSize: 11 }}>
+                    THINKING
+                  </label>
+                  <RfsSelect
+                    id="new-agent-thinking"
+                    style={{ width: "100%" }}
+                    value={activeThinking}
+                    ariaLabel="Thinking level"
+                    options={THINKING_LEVELS.filter((lvl) => supportedThinking.includes(lvl.value)).map((lvl) => ({
+                      value: lvl.value,
+                      label: lvl.label,
+                      hint: lvl.hint
+                    }))}
+                    onChange={setThinkingLevel}
+                  />
+                </div>
+                <div style={{ display: "grid", gap: 4 }}>
+                  <label htmlFor="new-agent-perm" className="mono mute" style={{ fontSize: 11 }}>
+                    SUPERVISION
+                  </label>
+                  <RfsSelect
+                    id="new-agent-perm"
+                    style={{ width: "100%" }}
+                    value={perm}
+                    ariaLabel="Supervision mode"
+                    options={PERMISSION_MODE_OPTIONS}
+                    onChange={setPerm}
+                  />
+                </div>
+              </div>
+
+              <label className="mono mute" style={{ fontSize: 11, display: "grid", gap: 4 }}>
+                {isLiveConnected ? "GIT BRANCH (OPTIONAL)" : "GIT WORKTREE"}
+                <input
+                  className="rfs-input"
+                  style={{ width: "100%" }}
+                  value={wt}
+                  placeholder={isLiveConnected ? "Leave blank for repo default branch" : "wt/new-task"}
+                  onChange={(e) => setWt(e.target.value)}
+                />
+              </label>
+
+              <div className="char-builder-note">
+                {isLiveConnected
+                  ? "Custom studio look is saved locally for this thread and applied automatically on your Studio Floor."
+                  : "Seats automatically at the first open Bullpen desk (slots 1–6) or Conference War-Room seat (slots 7–12)."}
+              </div>
+            </section>
+          </div>
         </div>
 
-        <div className="rfs-dialog-actions">
-          <button className="rfs-btn rfs-btn-outline" type="button" onClick={onClose}>Cancel</button>
-          <button className="rfs-btn rfs-btn-horizon" type="submit" disabled={submitting}>
-            <span>{submitting ? "Creating..." : isLiveConnected ? "Create Live Thread" : "Spawn on Floor"}</span>
-            <UiIcon name="arrow-right" size={12} />
-          </button>
+        <div className="char-builder-foot">
+          <span className="mono mute char-builder-foot-hint" style={{ fontSize: 11 }}>
+            {activeHairLabel} · {activeHairSwatch} · {activeShirtSwatch}
+          </span>
+          <div className="row" style={{ gap: 8, marginLeft: "auto" }}>
+            <button className="rfs-btn rfs-btn-outline" type="button" onClick={onClose}>Cancel</button>
+            <button className="rfs-btn rfs-btn-horizon" type="submit" disabled={submitting}>
+              <span>{submitting ? "Creating..." : isLiveConnected ? "Create Live Thread" : "Spawn on Floor"}</span>
+              <UiIcon name="arrow-right" size={12} />
+            </button>
+          </div>
         </div>
       </form>
     </dialog>

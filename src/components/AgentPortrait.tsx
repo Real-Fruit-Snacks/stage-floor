@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { AgentAppearance } from "../transport/types";
-import { drawTallCrewPortrait } from "../engine/sprites-tall";
+import { drawTallCrewPortrait, PORTRAIT_CROP } from "../engine/sprites-tall";
 
 interface Props {
   appearance: AgentAppearance;
@@ -16,7 +16,9 @@ export function AgentPortrait({ appearance, size = 28, isLight, className }: Pro
     const c = ref.current;
     if (!c) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
-    const px = Math.max(16, Math.round(size * dpr));
+    // Backing size is an exact integer multiple of PORTRAIT_CROP.sw (14px) so headshots fill the frame with 100% uniform pixels
+    const mult = Math.max(2, Math.ceil((size * dpr) / PORTRAIT_CROP.sw));
+    const px = PORTRAIT_CROP.sw * mult;
     if (c.width !== px || c.height !== px) {
       c.width = px;
       c.height = px;
@@ -31,10 +33,11 @@ export function AgentPortrait({ appearance, size = 28, isLight, className }: Pro
       style={{
         width: size,
         height: size,
-        borderRadius: 4,
+        borderRadius: 5,
         border: "1px solid var(--rfs-line-strong)",
         display: "block",
-        flexShrink: 0
+        flexShrink: 0,
+        imageRendering: "pixelated"
       }}
       aria-hidden="true"
     />
