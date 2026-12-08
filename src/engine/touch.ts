@@ -59,6 +59,7 @@ export function createLongPressController(delayMs = 520): LongPressController {
         startX = t.clientX;
         startY = t.clientY;
         fired = false;
+        suppressClickUntil = 0;
         clearTimer();
         timer = setTimeout(() => {
           timer = null;

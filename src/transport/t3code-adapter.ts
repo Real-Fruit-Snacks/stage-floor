@@ -413,6 +413,36 @@ export function extractPairingInput(rawInput: string): { token: string; derivedW
 }
 
 /**
+ * Validate a pasted or QR-scanned pairing payload before applying it in ConnectModal.
+ * Rejects bare URLs without tokens and arbitrary non-pairing QR strings.
+ */
+export function validatePairingCapture(
+  rawInput: string,
+  source: "paste" | "qr"
+): { ok: boolean; token?: string; derivedWsUrl?: string; error?: string } {
+  const clean = rawInput.trim();
+  if (!clean) return { ok: false, error: "Empty pairing input." };
+  const parsed = extractPairingInput(clean);
+  if (!parsed.token) {
+    return {
+      ok: false,
+      derivedWsUrl: parsed.derivedWsUrl,
+      error:
+        source === "qr"
+          ? "[!] Scanned QR does not contain a T3 Code pairing token."
+          : "[!] Pasted URL has no pairing token — paste the full /pair?token=... link or code."
+    };
+  }
+  if (source === "qr" && !parsed.derivedWsUrl && !parsed.isPairingCode) {
+    return {
+      ok: false,
+      error: "[!] Scanned QR is not a T3 Code pairing link or code."
+    };
+  }
+  return { ok: true, token: clean, derivedWsUrl: parsed.derivedWsUrl };
+}
+
+/**
  * Exchange a T3 Code one-time pairing code / link token via RFC 8693 POST /oauth/token
  * for a reusable Bearer access token.
  */
@@ -2073,6 +2103,7 @@ export class T3CodeTransport implements StageTransport {
     this.gateToThread.clear();
     this.searchedThreadShells.clear();
     this.pinnedOpenThreadIds.clear();
+    this.checkpointScopes.clear();
     this.emit({ type: "status", status: "disconnected", detail: "Disconnected by operator" });
   }
 
@@ -2742,7 +2773,7 @@ export class T3CodeTransport implements StageTransport {
             this.threadSlots.delete(pendingThreadMut.threadId);
             this.emit({ type: "agent_removed", agentId: pendingThreadMut.threadId });
           } else if (cur) {
-            if (pendingThreadMut.kind === "unarchive") {
+            if (pendingThreadMut.kind === "unarchive" && !this.projects.get(cur.projectId)?.archivedAt) {
               this.pinnedOpenThreadIds.delete(cur.id);
             }
             const next: T3ThreadShell = {
@@ -2756,7 +2787,7 @@ export class T3CodeTransport implements StageTransport {
                     : pendingThreadMut.kind === "settle"
                       ? { status: "settled", activityRunStatus: null }
                       : pendingThreadMut.kind === "unsettle"
-                        ? { status: "idle", snoozedUntil: null }
+                        ? { status: "idle", activityRunStatus: null, snoozedUntil: null }
                         : pendingThreadMut.kind === "unarchive"
                           ? { archivedAt: null }
                           : {})
@@ -2990,6 +3021,7 @@ export class T3CodeTransport implements StageTransport {
   }
 
   unsubscribeThread(): void {
+    const prevId = this.activeThreadId;
     this.desiredThreadId = null;
     this.threadMirror = null;
     if (this.activeThreadStreamId && this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -2998,6 +3030,9 @@ export class T3CodeTransport implements StageTransport {
     }
     this.activeThreadStreamId = null;
     this.activeThreadId = null;
+    if (prevId && this.pinnedOpenThreadIds.delete(prevId)) {
+      this.rebuildAndEmitShellSnapshot();
+    }
   }
 
   attachTerminal(agentId: string): void {
@@ -3265,6 +3300,7 @@ export class T3CodeTransport implements StageTransport {
       const timer = window.setTimeout(() => {
         if (this.pendingSearchRequests.has(reqId)) {
           this.pendingSearchRequests.delete(reqId);
+          this.pendingTags.delete(reqId);
           resolve([]);
         }
       }, 4000);
@@ -3618,28 +3654,32 @@ export class T3CodeTransport implements StageTransport {
   openSearchedThread(threadId: string): boolean {
     const existing = this.threads.get(threadId) ?? this.searchedThreadShells.get(threadId);
     if (!existing) return false;
-    this.pinnedOpenThreadIds.add(threadId);
+    const proj = this.projects.get(existing.projectId);
+    const isArchivedOrInArchivedFloor = Boolean(existing.archivedAt || proj?.archivedAt);
+    if (isArchivedOrInArchivedFloor) {
+      this.pinnedOpenThreadIds.add(threadId);
+    }
     if (!this.threads.has(threadId)) {
       this.threads.set(threadId, existing);
-      const proj = this.projects.get(existing.projectId);
-      const repoKey = projectRepoName(proj);
-      let slot = this.threadSlots.get(threadId);
-      if (slot === undefined) {
-        const usedSlots = new Set<number>();
-        for (const other of this.threads.values()) {
-          if (other.id === threadId) continue;
-          if (projectRepoName(this.projects.get(other.projectId)) === repoKey) {
-            const s = this.threadSlots.get(other.id);
-            if (s !== undefined) usedSlots.add(s);
-          }
-        }
-        slot = 0;
-        while (usedSlots.has(slot)) slot += 1;
-        this.threadSlots.set(threadId, slot);
-      }
-      const { agent, gate, question } = mapT3ThreadToFloorAgent(existing, proj, slot);
-      this.emit({ type: "agent_upserted", agent, gate, question });
     }
+    const repoKey = projectRepoName(proj);
+    let slot = this.threadSlots.get(threadId);
+    if (slot === undefined) {
+      const usedSlots = new Set<number>();
+      for (const other of this.threads.values()) {
+        if (other.id === threadId) continue;
+        if (projectRepoName(this.projects.get(other.projectId)) === repoKey) {
+          const s = this.threadSlots.get(other.id);
+          if (s !== undefined) usedSlots.add(s);
+        }
+      }
+      slot = 0;
+      while (usedSlots.has(slot)) slot += 1;
+      this.threadSlots.set(threadId, slot);
+    }
+    // Always upsert into UI agents (covers floors archived in-session where this.threads still holds the thread)
+    const { agent, gate, question } = mapT3ThreadToFloorAgent(existing, proj, slot);
+    this.emit({ type: "agent_upserted", agent, gate, question });
     this.subscribeThread(threadId);
     return true;
   }

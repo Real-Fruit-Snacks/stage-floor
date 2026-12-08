@@ -281,6 +281,28 @@ export function buildRepoDirectorySummaries(
   });
 }
 
+/**
+ * Filter approval gates and interactive questions to only visible (non-archived) agents
+ * and compute the unified pending inbox badge count shared by HQ, Sidebar, Split, and Footer.
+ */
+export function filterVisibleStudioInbox<
+  G extends { agentId: string; status: string },
+  Q extends { agentId: string; status: string }
+>(
+  visibleAgents: ReadonlyArray<{ id: string }>,
+  gates: ReadonlyArray<G>,
+  questions: ReadonlyArray<Q>,
+  hasArchivedFloors: boolean
+): { visibleGates: G[]; visibleQuestions: Q[]; pendingCount: number } {
+  const visibleIds = new Set(visibleAgents.map((a) => a.id));
+  const visibleGates = hasArchivedFloors ? gates.filter((g) => visibleIds.has(g.agentId)) : [...gates];
+  const visibleQuestions = hasArchivedFloors ? questions.filter((q) => visibleIds.has(q.agentId)) : [...questions];
+  const pendingCount =
+    visibleGates.filter((g) => g.status === "pending").length +
+    visibleQuestions.filter((q) => q.status === "pending").length;
+  return { visibleGates, visibleQuestions, pendingCount };
+}
+
 export interface FloorWingSummary {
   index: number;
   label: string;

@@ -27,6 +27,7 @@ import {
   formatBrowseDirPath,
   probeT3Server,
   resolveLiveProviderId,
+  validatePairingCapture,
   type T3ServerProbeResult
 } from "../transport/t3code-adapter";
 import { THINKING_LEVELS } from "../transport/mock-adapter";
@@ -502,6 +503,7 @@ export function NewAgentModal({
   providers,
   modelCatalog,
   repos,
+  repoChoices,
   floorDisplayNames = {},
   isLiveConnected = false,
   defaultRepo,
@@ -521,6 +523,7 @@ export function NewAgentModal({
   providers: ProviderQuota[];
   modelCatalog: ModelOption[];
   repos: string[];
+  repoChoices?: Array<{ value: string; repo: string; label: string; hint?: string }>;
   floorDisplayNames?: Record<string, string>;
   isLiveConnected?: boolean;
   defaultRepo?: string;
@@ -615,17 +618,19 @@ export function NewAgentModal({
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
+  const availableRepoValues = repoChoices ? repoChoices.map((c) => c.value) : repos;
+
   useEffect(() => {
     const dlg = ref.current;
     if (!dlg) return;
     if (open && !dlg.open) {
       const targetRepo =
-        defaultRepo && defaultRepo !== "all" && repos.includes(defaultRepo)
+        defaultRepo && defaultRepo !== "all" && availableRepoValues.includes(defaultRepo)
           ? defaultRepo
-          : repos[0] ?? (isLiveConnected ? "" : repo);
+          : availableRepoValues[0] ?? (isLiveConnected ? "" : repo);
       setRepo(targetRepo);
       setWorkspaceRoot("");
-      setAddingProject(isLiveConnected && repos.length === 0);
+      setAddingProject(isLiveConnected && availableRepoValues.length === 0);
       browseSeqRef.current += 1;
       setBrowseOpen(false);
       setBrowseLoading(false);
@@ -638,7 +643,8 @@ export function NewAgentModal({
       setName(isLiveConnected ? `Thread ${nextNum}` : "Sentinel");
       setSubmitting(false);
       setCompactHero(typeof window !== "undefined" ? window.innerWidth <= 720 : false);
-      syncProviderSelection(repoDefaultProviders[targetRepo] ?? providers[0]?.id ?? "");
+      const selectedChoice = repoChoices?.find((c) => c.value === targetRepo);
+      syncProviderSelection(repoDefaultProviders[selectedChoice?.repo ?? targetRepo] ?? providers[0]?.id ?? "");
       dlg.showModal();
       if (scrollRef.current) scrollRef.current.scrollTop = 0;
     }
@@ -649,16 +655,26 @@ export function NewAgentModal({
     }
   }, [open]);
 
-  const repoOptions = repos.map((r, idx) => {
-    const theme = getRepoSuiteTheme(r, idx);
-    const display = resolveFloorDisplayName(r, floorDisplayNames);
-    return { value: r, label: `[${theme.floorLabel}] ${display}`, hint: display !== r ? r : undefined };
-  });
+  const repoOptions = repoChoices
+    ? repoChoices.map((c) => ({ value: c.value, label: c.label, hint: c.hint }))
+    : repos.map((r, idx) => {
+        const theme = getRepoSuiteTheme(r, idx);
+        const display = resolveFloorDisplayName(r, floorDisplayNames);
+        return { value: r, label: `[${theme.floorLabel}] ${display}`, hint: display !== r ? r : undefined };
+      });
   const isNewWorkspaceMode = isLiveConnected && (addingProject || repoOptions.length === 0);
-  const previewRepo = isNewWorkspaceMode ? deriveFolderName(workspaceRoot) || "new-project" : repo || "stage-floor";
-  const activeRepoIdx = Math.max(0, repos.indexOf(previewRepo));
+  const selectedRepoChoice = repoChoices?.find((c) => c.value === repo);
+  const previewRepo = isNewWorkspaceMode
+    ? deriveFolderName(workspaceRoot) || "new-project"
+    : selectedRepoChoice?.repo || repo || "stage-floor";
+  const activeRepoIdx = Math.max(
+    0,
+    repoChoices ? repoChoices.findIndex((c) => c.value === repo) : repos.indexOf(previewRepo)
+  );
   const activeSuiteTheme = getRepoSuiteTheme(previewRepo, activeRepoIdx);
-  const activeFloorName = resolveFloorDisplayName(previewRepo, floorDisplayNames);
+  const activeFloorName = selectedRepoChoice
+    ? selectedRepoChoice.label.replace(/^\[F\d+\]\s*/, "")
+    : resolveFloorDisplayName(previewRepo, floorDisplayNames);
   const activeHairSwatch = HAIR_SWATCHES.find((h) => h.base === appearance.hair)?.name ?? "Custom";
   const activeSkinSwatch = SKIN_SWATCHES.find((s) => s.base === appearance.skin)?.name ?? "Custom";
   const activeShirtSwatch = SHIRT_SWATCHES.find((s) => s.base === appearance.shirt)?.name ?? "Custom";
@@ -711,8 +727,9 @@ export function NewAgentModal({
             const cleanRoot = isNewWorkspaceMode ? workspaceRoot.trim() : "";
             if (isNewWorkspaceMode && !cleanRoot) return;
             const effectiveRepo = cleanRoot ? deriveFolderName(cleanRoot) || "workspace" : repo;
+            const appearanceRepo = cleanRoot ? effectiveRepo : (selectedRepoChoice?.repo || effectiveRepo);
             setSubmitting(true);
-            const rollback = onSaveCustomAppearance?.(effectiveRepo, cleanName, appearance);
+            const rollback = onSaveCustomAppearance?.(appearanceRepo, cleanName, appearance);
             const ok = await onCreateLiveThread({
               title: cleanName,
               repo: effectiveRepo,
@@ -1396,27 +1413,16 @@ export function ConnectModal({
   };
 
   const applyPastedOrScanned = (val: string, source: "paste" | "qr"): boolean => {
-    const clean = val.trim();
-    if (!clean) return false;
-    const parsed = extractPairingInput(clean);
-    // Reject bare URLs with no token/code when scanning a QR code (e.g. random website QR)
-    if (!parsed.token) {
-      setQrStatus(
-        source === "qr"
-          ? "[!] Scanned QR does not contain a T3 Code pairing token."
-          : "[!] Pasted URL has no pairing token — paste the full /pair?token=... link or code."
-      );
-      if (parsed.derivedWsUrl) setUrl(parsed.derivedWsUrl);
+    const res = validatePairingCapture(val, source);
+    if (!res.ok) {
+      if (res.error) setQrStatus(res.error);
+      if (res.derivedWsUrl) setUrl(res.derivedWsUrl);
       return false;
     }
-    if (source === "qr" && !parsed.derivedWsUrl && !parsed.isPairingCode) {
-      setQrStatus("[!] Scanned QR is not a T3 Code pairing link or code.");
-      return false;
-    }
-    setToken(clean);
-    if (parsed.derivedWsUrl) {
-      setUrl(parsed.derivedWsUrl);
-      void runProbe(parsed.derivedWsUrl);
+    if (res.token) setToken(res.token);
+    if (res.derivedWsUrl) {
+      setUrl(res.derivedWsUrl);
+      void runProbe(res.derivedWsUrl);
     }
     return true;
   };

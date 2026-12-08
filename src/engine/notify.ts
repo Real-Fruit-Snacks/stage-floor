@@ -43,9 +43,9 @@ export async function sendOperatorNotification(
         new Notification(title, { body });
         return true;
       } catch {
-        // Mobile Chrome/Vanadium throws on direct `new Notification()`; try active SW registration
-        if (typeof navigator !== "undefined" && navigator.serviceWorker?.ready) {
-          const reg = await navigator.serviceWorker.ready;
+        // Mobile Chrome/Vanadium throws on direct `new Notification()`; use active SW registration if present (never hang if none)
+        if (typeof navigator !== "undefined" && typeof navigator.serviceWorker?.getRegistration === "function") {
+          const reg = await navigator.serviceWorker.getRegistration();
           if (typeof reg?.showNotification === "function") {
             await reg.showNotification(title, { body });
             return true;

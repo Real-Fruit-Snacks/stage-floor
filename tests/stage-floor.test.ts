@@ -33,6 +33,7 @@ import { drawBullpenDeskHands, drawTallCrewPortrait, drawTallCrewSprite, PORTRAI
 import {
   buildRepoDirectorySummaries,
   computeFloorWingLayout,
+  filterVisibleStudioInbox,
   getRepoSuiteTheme,
   HQ_FLOOR_KEY,
   isPointInElevator,
@@ -87,7 +88,8 @@ import {
   probeT3Server,
   resolveLiveProviderId,
   shortProviderName,
-  T3CodeTransport
+  T3CodeTransport,
+  validatePairingCapture
 } from "../src/transport/t3code-adapter.ts";
 import type { TransportEvent } from "../src/transport/types.ts";
 
@@ -3911,7 +3913,15 @@ test("T3CodeTransport handles settled activityRunStatus, archived search retenti
               kind: "snapshot",
               projection: {
                 messages: [],
-                turnItems: [],
+                turnItems: [
+                  {
+                    id: "ti-q1",
+                    type: "user_input_request",
+                    requestId: "q-1",
+                    status: "pending",
+                    questions: [{ id: "q1", header: "Confirm", question: "Proceed?", options: [{ label: "Yes" }] }]
+                  }
+                ],
                 checkpoints: [],
                 runtimeRequests: [{ id: "q-1", kind: "user_input", status: "pending" }]
               }
@@ -4011,8 +4021,13 @@ test("T3CodeTransport handles settled activityRunStatus, archived search retenti
     // 6. Server-side Interrupt Failure MUST still roll back pendingQCmd & emit empty diff_loaded
     serverInterruptNextQ = true;
     await tr.respondUserInput("th-arch", "q-1", { q1: "yes" });
+    await new Promise((r) => setTimeout(r, 15));
     const latestHydrated = [...events].reverse().find((e) => e.type === "thread_hydrated" && e.agentId === "th-arch");
     assert.ok(latestHydrated && latestHydrated.type === "thread_hydrated");
+    assert.ok(
+      latestHydrated.questions?.some((q) => q.id === "q-1" && q.status === "pending"),
+      "server-side Interrupt MUST restore q-1 as pending"
+    );
 
     failNextDiff = true;
     tr.requestDiffPreview("th-completed");
@@ -4178,4 +4193,203 @@ test("prepare-android.mjs patches manifests accurately (never false-positives), 
   assert.ok(appSrc.includes("handleSearchServerThreads = useCallback"), "App memoizes CommandPalette search callback");
   assert.ok(appSrc.includes("prevAgentStatesRef"), "App computes turn-done notifications outside setAgents updater");
   assert.ok(appSrc.includes("ALL ${threadCount} thread"), "Delete Floor confirmation warns about deleting all threads");
+  assert.ok(appSrc.includes("filterVisibleStudioInbox("), "App delegates inbox archive filtering to filterVisibleStudioInbox");
+  assert.ok(appSrc.includes("visibleQuestions\n                      .filter"), "Classic Split inbox uses visibleQuestions");
+  assert.ok(appSrc.includes("{visibleGates.map"), "Classic Split inbox uses visibleGates");
+  assert.ok(appSrc.includes("activeRepo={activeRepoTitle}"), "Tasks Kanban and Hive Memory receive resolved repo titles");
+});
+
+// ---------------------------------------------------------------------------
+// 39. T3 Code lifecycle edge cases: running->settle, settled->unsettle, archived-floor search/restore,
+//     pendingTags timeout cleanup, inbox filtering, and QR/paste capture validation
+// ---------------------------------------------------------------------------
+test("T3 Code lifecycle edge cases: settle clears running activityRunStatus, archived-floor open/restore & unsubscribe, timeout pendingTags cleanup, inbox filtering, and pairing validation", async () => {
+  // 1. filterVisibleStudioInbox excludes archived floor gates & questions cleanly
+  const visAgents = [{ id: "ORCH-01" }, { id: "a-active" }];
+  const allGates = [
+    { id: "g-active", agentId: "a-active", status: "pending" },
+    { id: "g-arch", agentId: "a-archived", status: "pending" }
+  ];
+  const allQuestions = [
+    { id: "q-arch", agentId: "a-archived", status: "pending" }
+  ];
+  const filtered = filterVisibleStudioInbox(visAgents, allGates, allQuestions, true);
+  assert.deepEqual(filtered.visibleGates.map((g) => g.id), ["g-active"]);
+  assert.deepEqual(filtered.visibleQuestions.map((q) => q.id), []);
+  assert.equal(filtered.pendingCount, 1);
+
+  // 2. validatePairingCapture rejects bare URLs & non-pairing QR strings while accepting valid pairing links/codes
+  assert.equal(validatePairingCapture("https://example.com/pair", "qr").ok, false);
+  assert.equal(validatePairingCapture("https://example.com/pair", "paste").ok, false);
+  assert.equal(validatePairingCapture("not a valid qr payload at all!", "qr").ok, false);
+  assert.equal(validatePairingCapture("S3BFGLS6RZMW", "qr").ok, true);
+  const validLink = validatePairingCapture("https://studio.example.com/t3/pair?token=ABC999", "qr");
+  assert.equal(validLink.ok, true);
+  assert.equal(validLink.derivedWsUrl, "wss://studio.example.com/t3/ws");
+
+  // 3. T3CodeTransport: settle clears activityRunStatus="running", unsettle clears activityRunStatus="settled",
+  //    openSearchedThread on in-session archived floor emits agent_upserted, Restore Thread in archived project retains thread,
+  //    unsubscribeThread removes archived hit from pinnedOpenThreadIds, and RPC timeout cleans pendingTags
+  const origWs = globalThis.WebSocket;
+  const origWin = (globalThis as Record<string, unknown>).window;
+  const origFetch = globalThis.fetch;
+  const events: TransportEvent[] = [];
+  let dropNextBrowse = false;
+  let lastDroppedReqId = "";
+  let wsRef: { onmessage?: ((ev: { data: string }) => void) | null } | null = null;
+
+  class R2Ws {
+    static OPEN = 1;
+    readyState = 1;
+    onopen: (() => void) | null = null;
+    onmessage: ((ev: { data: string }) => void) | null = null;
+    onclose: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(_url: string) {
+      wsRef = this;
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(raw: string) {
+      const frame = JSON.parse(raw) as { _tag?: string; id?: string; tag?: string; payload?: Record<string, unknown> };
+      if (frame._tag !== "Request" || !frame.id) return;
+      const emitMsg = (obj: unknown) => queueMicrotask(() => this.onmessage?.({ data: JSON.stringify(obj) }));
+      if (frame.tag === "orchestration.subscribeShell") {
+        emitMsg({
+          _tag: "Chunk",
+          requestId: frame.id,
+          values: [
+            {
+              kind: "snapshot",
+              snapshot: {
+                projects: [
+                  { id: "p-live", title: "live-app", workspaceRoot: "/work/live-app", archivedAt: null },
+                  { id: "p-arch", title: "old-app", workspaceRoot: "/work/old-app", archivedAt: "2026-12-01T00:00:00Z" }
+                ],
+                threads: [
+                  {
+                    id: "th-running",
+                    projectId: "p-live",
+                    title: "Active Runner",
+                    status: "running",
+                    activityRunStatus: "running",
+                    activeRunId: "run-1"
+                  }
+                ]
+              }
+            }
+          ]
+        });
+      } else if (frame.tag === "projects.mutate") {
+        emitMsg({
+          _tag: "Exit",
+          requestId: frame.id,
+          exit: {
+            _tag: "Success",
+            value: { id: frame.payload?.projectId, archivedAt: frame.payload?.archived ? "2026-12-07T00:00:00Z" : null }
+          }
+        });
+      } else if (frame.tag === "orchestration.dispatchCommand") {
+        emitMsg({ _tag: "Exit", requestId: frame.id, exit: { _tag: "Success", value: {} } });
+      } else if (frame.tag === "orchestration.searchThreads") {
+        emitMsg({
+          _tag: "Exit",
+          requestId: frame.id,
+          exit: {
+            _tag: "Success",
+            value: {
+              matches: [{ threadId: "th-in-arch-proj", projectId: "p-arch", snippet: "old history" }],
+              threads: [
+                {
+                  id: "th-in-arch-proj",
+                  projectId: "p-arch",
+                  title: "Old Project Thread",
+                  status: "settled",
+                  archivedAt: "2026-12-01T00:00:00Z"
+                }
+              ]
+            }
+          }
+        });
+      } else if (frame.tag === "filesystem.browse" && dropNextBrowse) {
+        dropNextBrowse = false;
+        lastDroppedReqId = frame.id;
+        // Intentionally do not reply so timeout fires
+      }
+    }
+    close() {}
+  }
+
+  // Short-timeout window shim to verify timeout clears pendingTags without waiting 5s
+  const fastTimeout = (fn: () => void, ms?: number) => setTimeout(fn, ms && ms >= 4000 ? 25 : ms);
+  try {
+    (globalThis as Record<string, unknown>).WebSocket = R2Ws;
+    (globalThis as Record<string, unknown>).window = { setTimeout: fastTimeout, clearTimeout };
+    (globalThis as Record<string, unknown>).fetch = async () => ({
+      ok: true,
+      json: async () => ({ authenticated: true, auth: { policy: "loopback-open" } })
+    });
+
+    const tr = new T3CodeTransport();
+    tr.onEvent((e) => events.push(e));
+    await tr.connect("ws://127.0.0.1:3773/ws");
+    await new Promise((r) => setTimeout(r, 15));
+
+    // (a) Settling a thread whose activityRunStatus is "running" MUST clear activityRunStatus so state becomes "sleeping"
+    assert.equal(await tr.setThreadSettled("th-running", true), true);
+    const snapSettled = [...events].reverse().find((e) => e.type === "shell_snapshot");
+    assert.ok(snapSettled && snapSettled.type === "shell_snapshot");
+    assert.equal(snapSettled.agents.find((a) => a.id === "th-running")?.state, "sleeping");
+
+    // (b) Unsettling returns state to "idle"
+    assert.equal(await tr.setThreadSettled("th-running", false), true);
+    const snapUnsettled = [...events].reverse().find((e) => e.type === "shell_snapshot");
+    assert.ok(snapUnsettled && snapUnsettled.type === "shell_snapshot");
+    assert.equal(snapUnsettled.agents.find((a) => a.id === "th-running")?.state, "idle");
+
+    // (c) Archive floor p-live in-session, then openSearchedThread("th-running") MUST still emit agent_upserted
+    assert.equal(await tr.setProjectArchived("p-live", true), true);
+    const upsertsBefore = events.filter((e) => e.type === "agent_upserted" && e.agent.id === "th-running").length;
+    assert.equal(tr.openSearchedThread("th-running"), true);
+    const upsertsAfter = events.filter((e) => e.type === "agent_upserted" && e.agent.id === "th-running").length;
+    assert.equal(upsertsAfter, upsertsBefore + 1, "openSearchedThread emits agent_upserted for in-session archived floor");
+
+    // (d) Restore Thread inside an archived project p-arch MUST NOT immediately drop the viewed thread
+    await tr.searchThreads("old history");
+    assert.equal(tr.openSearchedThread("th-in-arch-proj"), true);
+    assert.equal(await tr.setThreadArchived("th-in-arch-proj", false), true);
+    const snapAfterUnarch = [...events].reverse().find((e) => e.type === "shell_snapshot");
+    assert.ok(snapAfterUnarch && snapAfterUnarch.type === "shell_snapshot");
+    assert.ok(
+      snapAfterUnarch.agents.some((a) => a.id === "th-in-arch-proj"),
+      "Restore Thread inside archived project keeps thread visible while open"
+    );
+
+    // (e) Unsubscribing removes archived thread from pinnedOpenThreadIds on next snapshot
+    tr.unsubscribeThread();
+    const snapAfterUnsub = [...events].reverse().find((e) => e.type === "shell_snapshot");
+    assert.ok(snapAfterUnsub && snapAfterUnsub.type === "shell_snapshot");
+    assert.equal(snapAfterUnsub.agents.some((a) => a.id === "th-in-arch-proj"), false);
+
+    // (f) Timeout cleans pendingTags so a late server Failure emits 0 error toasts
+    dropNextBrowse = true;
+    const browseRes = await tr.browseFilesystem("/tmp");
+    assert.equal(browseRes, null);
+    assert.ok(lastDroppedReqId);
+    const toastsBefore = events.filter((e) => e.type === "toast").length;
+    wsRef?.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Exit",
+        requestId: lastDroppedReqId,
+        exit: { _tag: "Failure", cause: { message: "late failure" } }
+      })
+    });
+    const toastsAfter = events.filter((e) => e.type === "toast").length;
+    assert.equal(toastsAfter, toastsBefore, "timed-out request MUST NOT toast on late Failure");
+
+    tr.disconnect();
+  } finally {
+    (globalThis as Record<string, unknown>).WebSocket = origWs;
+    (globalThis as Record<string, unknown>).window = origWin;
+    (globalThis as Record<string, unknown>).fetch = origFetch;
+  }
 });

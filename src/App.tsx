@@ -98,6 +98,7 @@ import {
 import { resolveGlobalShortcut } from "./engine/shortcuts";
 import {
   buildRepoDirectorySummaries,
+  filterVisibleStudioInbox,
   getRepoSuiteTheme,
   HQ_FLOOR_KEY,
   resolveFloorDisplayName
@@ -554,7 +555,7 @@ export default function App() {
           prev.map((a) => (a.id === ev.gate.agentId ? { ...a, state: "alert", bubble: `$ ${ev.gate.command.slice(0, 18)} (!)` } : a))
         );
         if (desktopGateNotificationsRef.current && !notifiedGateIdsRef.current.has(ev.gate.id)) {
-          notifiedGateIdsRef.current.add(ev.gate.id);
+          rememberNotifiedId(notifiedGateIdsRef.current, ev.gate.id);
           void sendOperatorNotification(
             `Stage-Floor Gate: ${ev.gate.agentName}`,
             `${ev.gate.title} — $ ${ev.gate.command}`,
@@ -568,7 +569,7 @@ export default function App() {
         setTurns((prev) => syncTurnsForQuestionUpdate(prev, ev.request));
         if (ev.request.status === "pending") {
           if (desktopGateNotificationsRef.current && !notifiedQuestionIdsRef.current.has(ev.request.id)) {
-            notifiedQuestionIdsRef.current.add(ev.request.id);
+            rememberNotifiedId(notifiedQuestionIdsRef.current, ev.request.id);
             const firstPrompt = ev.request.questions[0]?.question || "Waiting for your answer";
             void sendOperatorNotification(
               `Stage-Floor Question: ${ev.request.agentName}`,
@@ -840,23 +841,9 @@ export default function App() {
     return agents.filter((a) => a.id === "ORCH-01" || !archivedRepoSet.has(a.repo));
   }, [agents, archivedRepoSet, connStatus, selectedId]);
 
-  const visibleAgentIds = useMemo(() => new Set(visibleAgents.map((a) => a.id)), [visibleAgents]);
-
-  const visibleGates = useMemo(
-    () => (archivedRepoSet.size === 0 ? gates : gates.filter((g) => visibleAgentIds.has(g.agentId))),
-    [gates, archivedRepoSet, visibleAgentIds]
-  );
-
-  const visibleQuestions = useMemo(
-    () => (archivedRepoSet.size === 0 ? questions : questions.filter((q) => visibleAgentIds.has(q.agentId))),
-    [questions, archivedRepoSet, visibleAgentIds]
-  );
-
-  const pendingCount = useMemo(
-    () =>
-      visibleGates.filter((g) => g.status === "pending").length +
-      visibleQuestions.filter((q) => q.status === "pending").length,
-    [visibleGates, visibleQuestions]
+  const { visibleGates, visibleQuestions, pendingCount } = useMemo(
+    () => filterVisibleStudioInbox(visibleAgents, gates, questions, archivedRepoSet.size > 0),
+    [visibleAgents, gates, questions, archivedRepoSet]
   );
 
   const activeSkills = useMemo(
@@ -1222,71 +1209,6 @@ export default function App() {
     return [...visibleAgents].sort((a, b) => rank(a) - rank(b));
   }, [visibleAgents, selectedId]);
 
-  const paletteActions: PaletteAction[] = useMemo(
-    () => [
-      ...prioritizedAgents.slice(0, 60).map((a) => ({
-        id: `focus-${a.id}`,
-        tag: `[bay ${a.num}]`,
-        label: `Focus ${a.name} (${formatShortAgentId(a.id)} · ${a.worktree})`,
-        hint: "Agent",
-        run: () => setSelectedId(a.id)
-      })),
-      { id: "p-floor", tag: "[view]", label: "Go to 2D Studio Floor", hint: "Nav", run: () => { setLayout("studio"); setPage("floor"); } },
-      { id: "p-thread", tag: "[view]", label: "Open Structured Thread Timeline", hint: "Nav", run: () => { setLayout("studio"); setPage("thread"); } },
-      { id: "p-pty", tag: "[view]", label: "Open Multi-Terminal Deck (@xterm)", hint: "Nav", run: () => { setLayout("studio"); setPage("pty"); } },
-      { id: "p-diffs", tag: "[view]", label: "Open Git & Diffs Viewer", hint: "Nav", run: () => { setLayout("studio"); setPage("diffs"); } },
-      { id: "p-inbox", tag: "[gate]", label: `Open Approval Inbox (${pendingCount} pending)`, hint: "Nav", run: () => { setLayout("studio"); setPage("inbox"); } },
-      { id: "p-routing", tag: "[orch]", label: "Open Director Model Routing & 429 Failover", hint: "Nav", run: () => { setLayout("studio"); setPage("routing"); } },
-      { id: "p-tasks", tag: "[view]", label: "Open Tasks Kanban", hint: "Nav", run: () => { setLayout("studio"); setPage("tasks"); } },
-      { id: "p-memory", tag: "[view]", label: "Open Hive Memory & Project Instructions", hint: "Nav", run: () => { setLayout("studio"); setPage("memory"); } },
-      { id: "p-mcp", tag: "[view]", label: "Open MCP Servers & Cron Automations", hint: "Nav", run: () => { setLayout("studio"); setPage("mcp"); } },
-      { id: "p-settings", tag: "[view]", label: "Open Studio Settings & Saved Servers", hint: "Nav", run: () => { setLayout("studio"); setPage("settings"); } },
-      { id: "p-suite-hq", tag: "[suite]", label: `Open F1 ${resolveFloorDisplayName(HQ_FLOOR_KEY, settings.floorDisplayNames)} (All Repos)`, hint: activeRepo === "all" ? "Active" : "F1 HQ", run: () => { setActiveRepo("all"); setPage("floor"); } },
-      ...repos.map((r, idx) => ({
-        id: `suite-${r}`,
-        tag: `[F${idx + 2}]`,
-        label: `Enter Repo Suite: ${resolveFloorDisplayName(r, settings.floorDisplayNames)}`,
-        hint: activeRepo === r ? "Active" : `F${idx + 2}`,
-        run: () => enterRepoSuite(r)
-      })),
-      { id: "p-spawn", tag: "[new]", label: "Spawn New Agent & Worktree...", hint: "Agent", run: () => setNewAgentOpen(true) },
-      ...WORLDS.map((w) => ({
-        id: `world-${w.id}`,
-        tag: "[world]",
-        label: `Switch Studio World: ${w.name}`,
-        hint: worldId === w.id ? "Active" : "World",
-        run: () => { setLayout("studio"); setPage("floor"); setWorldId(w.id); }
-      })),
-      { id: "p-split", tag: "[layout]", label: `Switch to ${layout === "studio" ? "Classic Split" : "Studio"} layout`, hint: "Layout", run: () => setLayout((l) => (l === "studio" ? "split" : "studio")) },
-      { id: "p-theme", tag: "[theme]", label: `Switch to ${isLight ? "LX 263 Dark" : "LX 512 Light"}`, hint: "Theme", run: () => setTheme((t) => (t === "light" ? "dark" : "light")) },
-      { id: "p-dir-kanban", tag: "[orch]", label: "Director: Triage & Auto-Assign Queued Kanban", hint: "Kanban", run: () => { setSelectedId("ORCH-01"); void sendAgentTurn("ORCH-01", "triage kanban", { stayOnPage: true }); } },
-      { id: "p-dir-sitrep", tag: "[orch]", label: "Director: Run Full Studio Sitrep & Standup", hint: "Floor", run: () => { setSelectedId("ORCH-01"); void sendAgentTurn("ORCH-01", "studio status standup", { stayOnPage: true }); } },
-      { id: "p-sound", tag: "[audio]", label: soundOn ? "Mute Studio Sound Cues" : "Enable Studio Sound Cues", hint: "Audio", run: () => setSoundOn((s) => !s) },
-      { id: "p-connect", tag: "[rpc]", label: "Connect to Live t3code Server (/ws)", hint: "Server", run: () => setConnectOpen(true) }
-    ],
-    [agents, pendingCount, layout, isLight, soundOn, worldId, activeRepo, tasks, gates, providers, tiers, facts, mcps, automations]
-  );
-
-  // Auto-persist workspace state — NEVER persist live T3 Code threads or live provider catalog into Offline Sandbox storage!
-  useEffect(() => {
-    const isLiveTransport = transportRef.current.mode === "t3code" || connStatus === "connected" || connStatus === "connecting";
-    const prior = loadPersistedWorkspace();
-    const spawnedAgents = isLiveTransport
-      ? (prior?.spawnedAgents ?? [])
-      : agents.filter((a) => !BASE_AGENT_IDS.has(a.id));
-    savePersistedWorkspace({
-      tasks,
-      facts,
-      projectRules,
-      providers: isLiveTransport ? (prior?.providers ?? INITIAL_PROVIDERS) : providers,
-      tiers: isLiveTransport ? (prior?.tiers ?? INITIAL_TIERS) : tiers,
-      mcps,
-      automations,
-      spawnedAgents,
-      settings
-    });
-  }, [tasks, facts, projectRules, providers, tiers, mcps, automations, agents, settings, connStatus]);
-
   const hqDisplayName = useMemo(
     () => resolveFloorDisplayName(HQ_FLOOR_KEY, settings.floorDisplayNames),
     [settings.floorDisplayNames]
@@ -1316,14 +1238,81 @@ export default function App() {
       settings.floorDisplayNames,
       connStatus === "connected" ? liveProjects : undefined
     ).filter((s) => (connStatus === "connected" ? !s.projectId || !archivedRepoSet.has(s.projectId) : !archivedRepoSet.has(s.repo)));
-    if (pinnedRepoSet.size === 0) return base;
-    return [...base]
-      .sort(
-        (a, b) =>
-          (pinnedRepoSet.has(a.projectId ?? a.repo) ? 0 : 1) - (pinnedRepoSet.has(b.projectId ?? b.repo) ? 0 : 1)
-      )
-      .map((s, idx) => ({ ...s, theme: getRepoSuiteTheme(s.repo, idx) }));
+    const ordered =
+      pinnedRepoSet.size === 0
+        ? base
+        : [...base].sort(
+            (a, b) =>
+              (pinnedRepoSet.has(a.projectId ?? a.repo) ? 0 : 1) - (pinnedRepoSet.has(b.projectId ?? b.repo) ? 0 : 1)
+          );
+    // Always re-index floor themes (F2, F3, ...) after archive filtering and pin sorting
+    return ordered.map((s, idx) => ({ ...s, theme: getRepoSuiteTheme(s.repo, idx) }));
   }, [connStatus, liveProjects, visibleAgents, visibleGates, tasks, settings.floorDisplayNames, archivedRepoSet, pinnedRepoSet]);
+
+  const paletteActions: PaletteAction[] = useMemo(
+    () => [
+      ...prioritizedAgents.slice(0, 60).map((a) => ({
+        id: `focus-${a.id}`,
+        tag: `[bay ${a.num}]`,
+        label: `Focus ${a.name} (${formatShortAgentId(a.id)} · ${a.worktree})`,
+        hint: "Agent",
+        run: () => setSelectedId(a.id)
+      })),
+      { id: "p-floor", tag: "[view]", label: "Go to 2D Studio Floor", hint: "Nav", run: () => { setLayout("studio"); setPage("floor"); } },
+      { id: "p-thread", tag: "[view]", label: "Open Structured Thread Timeline", hint: "Nav", run: () => { setLayout("studio"); setPage("thread"); } },
+      { id: "p-pty", tag: "[view]", label: "Open Multi-Terminal Deck (@xterm)", hint: "Nav", run: () => { setLayout("studio"); setPage("pty"); } },
+      { id: "p-diffs", tag: "[view]", label: "Open Git & Diffs Viewer", hint: "Nav", run: () => { setLayout("studio"); setPage("diffs"); } },
+      { id: "p-inbox", tag: "[gate]", label: `Open Approval Inbox (${pendingCount} pending)`, hint: "Nav", run: () => { setLayout("studio"); setPage("inbox"); } },
+      { id: "p-routing", tag: "[orch]", label: "Open Director Model Routing & 429 Failover", hint: "Nav", run: () => { setLayout("studio"); setPage("routing"); } },
+      { id: "p-tasks", tag: "[view]", label: "Open Tasks Kanban", hint: "Nav", run: () => { setLayout("studio"); setPage("tasks"); } },
+      { id: "p-memory", tag: "[view]", label: "Open Hive Memory & Project Instructions", hint: "Nav", run: () => { setLayout("studio"); setPage("memory"); } },
+      { id: "p-mcp", tag: "[view]", label: "Open MCP Servers & Cron Automations", hint: "Nav", run: () => { setLayout("studio"); setPage("mcp"); } },
+      { id: "p-settings", tag: "[view]", label: "Open Studio Settings & Saved Servers", hint: "Nav", run: () => { setLayout("studio"); setPage("settings"); } },
+      { id: "p-suite-hq", tag: "[suite]", label: `Open F1 ${resolveFloorDisplayName(HQ_FLOOR_KEY, settings.floorDisplayNames)} (All Repos)`, hint: activeRepo === "all" ? "Active" : "F1 HQ", run: () => { setActiveRepo("all"); setPage("floor"); } },
+      ...repoSuites.map((s) => ({
+        id: `suite-${s.suiteKey}`,
+        tag: `[${s.theme.floorLabel}]`,
+        label: `Enter Repo Suite: ${s.displayName}`,
+        hint: activeRepo === s.suiteKey || activeRepo === s.repo ? "Active" : s.theme.floorLabel,
+        run: () => enterRepoSuite(s.suiteKey)
+      })),
+      { id: "p-spawn", tag: "[new]", label: "Spawn New Agent & Worktree...", hint: "Agent", run: () => setNewAgentOpen(true) },
+      ...WORLDS.map((w) => ({
+        id: `world-${w.id}`,
+        tag: "[world]",
+        label: `Switch Studio World: ${w.name}`,
+        hint: worldId === w.id ? "Active" : "World",
+        run: () => { setLayout("studio"); setPage("floor"); setWorldId(w.id); }
+      })),
+      { id: "p-split", tag: "[layout]", label: `Switch to ${layout === "studio" ? "Classic Split" : "Studio"} layout`, hint: "Layout", run: () => setLayout((l) => (l === "studio" ? "split" : "studio")) },
+      { id: "p-theme", tag: "[theme]", label: `Switch to ${isLight ? "LX 263 Dark" : "LX 512 Light"}`, hint: "Theme", run: () => setTheme((t) => (t === "light" ? "dark" : "light")) },
+      { id: "p-dir-kanban", tag: "[orch]", label: "Director: Triage & Auto-Assign Queued Kanban", hint: "Kanban", run: () => { setSelectedId("ORCH-01"); void sendAgentTurn("ORCH-01", "triage kanban", { stayOnPage: true }); } },
+      { id: "p-dir-sitrep", tag: "[orch]", label: "Director: Run Full Studio Sitrep & Standup", hint: "Floor", run: () => { setSelectedId("ORCH-01"); void sendAgentTurn("ORCH-01", "studio status standup", { stayOnPage: true }); } },
+      { id: "p-sound", tag: "[audio]", label: soundOn ? "Mute Studio Sound Cues" : "Enable Studio Sound Cues", hint: "Audio", run: () => setSoundOn((s) => !s) },
+      { id: "p-connect", tag: "[rpc]", label: "Connect to Live t3code Server (/ws)", hint: "Server", run: () => setConnectOpen(true) }
+    ],
+    [prioritizedAgents, repoSuites, pendingCount, layout, isLight, soundOn, worldId, activeRepo, settings.floorDisplayNames]
+  );
+
+  // Auto-persist workspace state — NEVER persist live T3 Code threads or live provider catalog into Offline Sandbox storage!
+  useEffect(() => {
+    const isLiveTransport = transportRef.current.mode === "t3code" || connStatus === "connected" || connStatus === "connecting";
+    const prior = loadPersistedWorkspace();
+    const spawnedAgents = isLiveTransport
+      ? (prior?.spawnedAgents ?? [])
+      : agents.filter((a) => !BASE_AGENT_IDS.has(a.id));
+    savePersistedWorkspace({
+      tasks,
+      facts,
+      projectRules,
+      providers: isLiveTransport ? (prior?.providers ?? INITIAL_PROVIDERS) : providers,
+      tiers: isLiveTransport ? (prior?.tiers ?? INITIAL_TIERS) : tiers,
+      mcps,
+      automations,
+      spawnedAgents,
+      settings
+    });
+  }, [tasks, facts, projectRules, providers, tiers, mcps, automations, agents, settings, connStatus]);
 
   const resolveLiveProjectTarget = (idOrRepo: string): StudioProjectSummary | undefined =>
     liveProjects.find((p) => p.id === idOrRepo) ??
@@ -1402,21 +1391,26 @@ export default function App() {
     const oldAppKey = makeAppearanceKey(agent.repo, agent.name);
     const newShort = clean.slice(0, 18);
     const newAppKey = makeAppearanceKey(agent.repo, newShort);
+    const preserved = customAppearancesRef.current[agent.id] ?? customAppearancesRef.current[oldAppKey];
     if (connStatus === "connected" && transportRef.current.renameThread) {
+      // Pre-populate ref BEFORE RPC resolves so the synchronous shell_snapshot retains the custom avatar
+      const prevMap = customAppearancesRef.current;
+      if (preserved && oldAppKey !== newAppKey) {
+        customAppearancesRef.current = { ...prevMap, [newAppKey]: preserved, [agent.id]: preserved };
+      }
       const ok = await transportRef.current.renameThread(agent.id, clean);
-      if (ok && oldAppKey !== newAppKey && customAppearancesRef.current[oldAppKey]) {
-        const preserved = customAppearancesRef.current[oldAppKey];
-        setSettings((prev) => {
-          const nextMap = { ...(prev.customAppearances ?? {}) };
-          nextMap[newAppKey] = preserved;
-          nextMap[agent.id] = preserved;
-          return { ...prev, customAppearances: nextMap };
-        });
+      if (ok && preserved && oldAppKey !== newAppKey) {
+        setSettings((prev) => ({
+          ...prev,
+          customAppearances: { ...(prev.customAppearances ?? {}), [newAppKey]: preserved, [agent.id]: preserved }
+        }));
+      } else if (!ok) {
+        customAppearancesRef.current = prevMap;
       }
       return ok;
     }
-    if (oldAppKey !== newAppKey && customAppearancesRef.current[oldAppKey]) {
-      const preserved = customAppearancesRef.current[oldAppKey];
+    if (preserved && oldAppKey !== newAppKey) {
+      customAppearancesRef.current = { ...customAppearancesRef.current, [newAppKey]: preserved, [agent.id]: preserved };
       setSettings((prev) => ({
         ...prev,
         customAppearances: { ...(prev.customAppearances ?? {}), [newAppKey]: preserved, [agent.id]: preserved }
@@ -1585,6 +1579,9 @@ export default function App() {
     [activeRepo, repoSuites]
   );
 
+  // Human repo title for repo-scoped views (Tasks Kanban, Hive Memory) so raw projectId UUIDs never leak
+  const activeRepoTitle = activeRepo === "all" ? "all" : (activeSuiteSummary?.repo ?? activeRepo);
+
   const enterRepoSuite = (suiteKeyOrRepo: string, targetAgentId?: string) => {
     setActiveRepo(suiteKeyOrRepo);
     if (targetAgentId) {
@@ -1661,7 +1658,7 @@ export default function App() {
           icon: isSel ? "close" : "arrow-right",
           onSelect: () => {
             if (isSel) setSelectedId(null);
-            else enterRepoSuite(agent.repo, agent.id);
+            else enterRepoSuite(agent.projectId ?? agent.repo, agent.id);
           }
         },
         {
@@ -1826,7 +1823,7 @@ export default function App() {
             setRenameFloorReq({
               repoKey: repo,
               floorLabel: label,
-              defaultName: repo,
+              defaultName: suite?.repo ?? repo,
               currentName: displayName,
               accent: suite?.theme.inkVar
             })
@@ -1879,9 +1876,13 @@ export default function App() {
   };
 
   const openWorkspaceContextMenu = (e: React.MouseEvent, onCanvas = false) => {
+    const activeSuite =
+      activeRepo !== "all"
+        ? repoSuites.find((s) => s.suiteKey === activeRepo || s.projectId === activeRepo || s.repo === activeRepo)
+        : undefined;
     const activeDisplay =
-      activeRepo !== "all" ? resolveFloorDisplayName(activeRepo, settings.floorDisplayNames) : "";
-    const activeSuite = activeRepo !== "all" ? repoSuites.find((s) => s.repo === activeRepo) : undefined;
+      activeSuite?.displayName ??
+      (activeRepo !== "all" ? resolveFloorDisplayName(activeRepo, settings.floorDisplayNames) : "");
     setCtxMenu({
       x: e.clientX,
       y: e.clientY,
@@ -1903,9 +1904,9 @@ export default function App() {
                 label: "Rename Floor...",
                 onSelect: () =>
                   setRenameFloorReq({
-                    repoKey: activeRepo,
+                    repoKey: activeSuite?.suiteKey ?? activeRepo,
                     floorLabel: activeSuite?.theme.floorLabel ?? "F2",
-                    defaultName: activeRepo,
+                    defaultName: activeSuite?.repo ?? activeRepo,
                     currentName: activeDisplay,
                     accent: activeSuite?.theme.inkVar
                   })
@@ -2104,6 +2105,8 @@ export default function App() {
                   style={{ margin: "3px 0 6px", padding: "5px 7px", fontSize: 11 }}
                   value={searchRoster}
                   onChange={(e) => {
+                    serverSearchSeqRef.current += 1;
+                    setSearchingServer(false);
                     setSearchRoster(e.target.value);
                     if (e.target.value.trim().length < 2) setServerSearchHits([]);
                   }}
@@ -2363,7 +2366,7 @@ export default function App() {
                     <StudioFloorCanvas
                       ref={floorRef}
                       agents={floorAgents}
-                      pendingGates={gates}
+                      pendingGates={visibleGates}
                       selectedId={selectedId}
                       activeRepo={activeRepo}
                       suiteTheme={activeSuiteSummary?.theme}
@@ -2755,8 +2758,14 @@ export default function App() {
                 <TasksKanbanView
                   tasks={tasks}
                   agents={visibleAgents}
-                  activeRepo={activeRepo}
-                  onSelectRepoScope={(repo) => setActiveRepo(repo)}
+                  activeRepo={activeRepoTitle}
+                  onSelectRepoScope={(repo) => {
+                    if (repo === "all") setActiveRepo("all");
+                    else {
+                      const match = repoSuites.find((s) => s.suiteKey === repo || s.repo === repo);
+                      setActiveRepo(match?.suiteKey ?? repo);
+                    }
+                  }}
                   onAddTask={(title, priority, repo) => {
                     const id = `tsk-${tasks.length + 1}-${Date.now().toString().slice(-3)}`;
                     setTasks((prev) => [
@@ -2933,7 +2942,7 @@ export default function App() {
                   facts={facts}
                   agents={visibleAgents}
                   tasks={tasks}
-                  activeRepo={activeRepo}
+                  activeRepo={activeRepoTitle}
                   handoffs={hiveHandoffs}
                   projectRules={projectRules}
                   hiveOnline={hiveOnline}
@@ -3231,7 +3240,7 @@ export default function App() {
               <div className="agent-strip">
                 {prioritizedAgents.slice(0, 24).map((a) => {
                   const lit = Math.max(1, Math.round(a.ctxPct / 10));
-                  const aSuite = repoSuites.find((s) => s.repo === a.repo);
+                  const aSuite = repoSuites.find((s) => (a.projectId ? s.projectId === a.projectId : s.repo === a.repo));
                   const aTheme = aSuite?.theme ?? getRepoSuiteTheme(a.repo, Math.max(0, repos.indexOf(a.repo)));
                   const aFloorName = aSuite?.displayName ?? resolveFloorDisplayName(a.repo, settings.floorDisplayNames);
                   const isExplicit = a.id === selectedId;
@@ -3302,11 +3311,11 @@ export default function App() {
             </div>
 
             {(() => {
-              const selSuite = repoSuites.find((s) => s.repo === selectedAgent.repo);
+              const selSuite = repoSuites.find((s) => (selectedAgent.projectId ? s.projectId === selectedAgent.projectId : s.repo === selectedAgent.repo));
               const selTheme = selSuite?.theme ?? getRepoSuiteTheme(selectedAgent.repo, Math.max(0, repos.indexOf(selectedAgent.repo)));
               const selFloorName = selSuite?.displayName ?? resolveFloorDisplayName(selectedAgent.repo, settings.floorDisplayNames);
               const targetOptions = prioritizedAgents.slice(0, 60).map((a) => {
-                const st = repoSuites.find((s) => s.repo === a.repo);
+                const st = repoSuites.find((s) => (a.projectId ? s.projectId === a.projectId : s.repo === a.repo));
                 const fl = st?.theme.floorLabel ?? "F2";
                 const fn = st?.displayName ?? resolveFloorDisplayName(a.repo, settings.floorDisplayNames);
                 return {
@@ -3326,8 +3335,11 @@ export default function App() {
                         type="button"
                         className="rfs-badge"
                         style={{ borderColor: selTheme.inkVar, cursor: "pointer", padding: "0 6px", fontSize: 10 }}
-                        title={`Jump to ${selTheme.floorLabel} · ${selFloorName}`}
-                        onClick={() => enterRepoSuite(selectedAgent.repo, selectedAgent.id)}
+                        title={selSuite ? `Jump to ${selTheme.floorLabel} · ${selFloorName}` : `${hqDisplayName}`}
+                        onClick={() => {
+                          if (selSuite) enterRepoSuite(selSuite.suiteKey, selectedAgent.id);
+                          else setActiveRepo("all");
+                        }}
                       >
                         <span className="k" style={{ color: selTheme.inkVar }}>[{selTheme.floorLabel}]</span> {selFloorName}
                       </button>
@@ -3470,7 +3482,7 @@ export default function App() {
                 })()}
                 {splitTab === "inbox" && (
                   <div style={{ display: "grid", gap: 8, whiteSpace: "normal" }}>
-                    {questions
+                    {visibleQuestions
                       .filter((q) => q.status === "pending")
                       .map((q) => (
                         <InteractiveQuestionCard
@@ -3481,8 +3493,8 @@ export default function App() {
                           onDismiss={(reqId) => handleDismissQuestion(reqId)}
                         />
                       ))}
-                    {gates.map((g) => {
-                      const gateAgent = agents.find((a) => a.id === g.agentId);
+                    {visibleGates.map((g) => {
+                      const gateAgent = visibleAgents.find((a) => a.id === g.agentId);
                       const gateRepo = gateAgent?.repo;
                       const gateTheme = gateRepo ? getRepoSuiteTheme(gateRepo, Math.max(0, repos.indexOf(gateRepo))) : null;
                       return (
@@ -3787,19 +3799,19 @@ export default function App() {
                 <span className="t-steel">{repoSuites.length} suites</span>
               </button>
               {repoSuites.map((suite) => (
-                <div key={suite.repo} style={{ marginTop: 4 }}>
+                <div key={suite.suiteKey} style={{ marginTop: 4 }}>
                   <button
                     type="button"
-                    className={`repo-suite-btn ${activeRepo === suite.repo ? "is-active" : ""}`}
-                    style={activeRepo === suite.repo ? { borderColor: suite.theme.accent } : undefined}
+                    className={`repo-suite-btn ${activeRepo === suite.suiteKey || activeRepo === suite.repo ? "is-active" : ""}`}
+                    style={activeRepo === suite.suiteKey || activeRepo === suite.repo ? { borderColor: suite.theme.accent } : undefined}
                     onClick={() => {
-                      enterRepoSuite(suite.repo);
+                      enterRepoSuite(suite.suiteKey);
                       setMobileDrawerOpen(false);
                     }}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
-                      openSuiteContextMenu(e, suite.repo, false);
+                      openSuiteContextMenu(e, suite.suiteKey, false);
                     }}
                   >
                     <span>{suite.theme.floorLabel} · {suite.displayName} ({suite.crewCount})</span>
@@ -3824,6 +3836,11 @@ export default function App() {
                         onClick={() => {
                           enterRepoSuite(suite.suiteKey, a.id);
                           setMobileDrawerOpen(false);
+                        }}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          openAgentContextMenu(e, a);
                         }}
                         {...lp}
                       >
@@ -3909,6 +3926,16 @@ export default function App() {
         providers={providers}
         modelCatalog={modelCatalog}
         repos={connStatus === "connected" ? [...new Set(liveProjects.filter((p) => !p.archivedAt).map((p) => p.title).filter(Boolean))] : repos}
+        repoChoices={
+          connStatus === "connected"
+            ? repoSuites.map((s) => ({
+                value: s.suiteKey,
+                repo: s.repo,
+                label: `[${s.theme.floorLabel}] ${s.displayName}`,
+                hint: s.workspaceRoot || (s.displayName !== s.repo ? s.repo : undefined)
+              }))
+            : undefined
+        }
         floorDisplayNames={settings.floorDisplayNames}
         isLiveConnected={connStatus === "connected"}
         defaultRepo={activeRepo}

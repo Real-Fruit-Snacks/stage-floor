@@ -280,7 +280,7 @@ export function TerminalDeck({
 
   const scopedAgents = useMemo(() => {
     if (activeRepo === "all") return terminalAgents;
-    const inRepo = terminalAgents.filter((a) => a.repo === activeRepo);
+    const inRepo = terminalAgents.filter((a) => a.projectId === activeRepo || a.repo === activeRepo);
     return inRepo.length > 0 ? inRepo : terminalAgents;
   }, [terminalAgents, activeRepo]);
 

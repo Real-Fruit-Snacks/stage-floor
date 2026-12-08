@@ -67,14 +67,11 @@ export function RfsContextMenu({
     ref.current?.focus();
 
     const onPointerDown = (e: PointerEvent) => {
+      // On mobile bottom sheets, let .rfs-ctx-backdrop's onClick handle dismissal post-touchend
+      // so the backdrop stays mounted through finger-up and never leaks tap-through clicks.
+      if (isMobileSheet) return;
       const target = e.target as Node | null;
       if (target && ref.current?.contains(target)) return;
-      // Ignore ghost touch/pointer lift right after long-press opens the mobile sheet
-      if (isMobileSheet && Date.now() - openedAtRef.current < 320) return;
-      if (isMobileSheet) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
       onClose();
     };
     const onScroll = (e: Event) => {
@@ -83,7 +80,9 @@ export function RfsContextMenu({
       if (target && ref.current?.contains(target)) return;
       onClose();
     };
-    const onResize = () => onClose();
+    const onResize = () => {
+      if (!isMobileSheet) onClose();
+    };
     const onBlur = () => onClose();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
