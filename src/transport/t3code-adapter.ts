@@ -3022,7 +3022,7 @@ export class T3CodeTransport implements StageTransport {
 
   unsubscribeThread(expectedThreadId?: string): void {
     // Never clobber a newer active thread stream when a stale React useEffect cleanup runs
-    if (expectedThreadId && this.activeThreadId !== expectedThreadId) {
+    if (expectedThreadId && (this.activeThreadId ?? this.desiredThreadId) !== expectedThreadId) {
       return;
     }
     this.desiredThreadId = null;

@@ -2,6 +2,14 @@
 
 All notable changes to `stage-floor` are documented in this file.
 
+## 0.2.1 (2026-12-07)
+
+### Reliability, State Consistency & Mobile Hardening
+- **Project-ID Floor Targeting & Zero-Thread Suites:** Keyed live T3 Code suites and floor Pin/Archive/Restore/Delete actions by `projectId` (`suiteKey`) so duplicate project basenames never collide or target the wrong project, preserved unarchived/restored floors with zero active shell threads under `omitOlderSettled: true`, preserved POSIX path case sensitivity, and expanded the Delete Floor confirmation dialog to display workspace path and total thread count.
+- **Classic Split & Inbox Parity:** Brought Classic Split HQ and floor headers to full Pin/Archive/Restore/Delete + Archived shelf parity, unified archived-floor filtering (`filterVisibleStudioInbox`) across Studio, Split Inbox, Footer telemetry, Terminal Deck, Tasks Kanban, Hive Memory, and `+ Spawn` (`repoChoices`), and re-indexed floor labels (`F2`, `F3`, ...) cleanly after archiving.
+- **T3 Code Protocol & Thread Lifecycle Fixes:** Fixed `setThreadSettled`/`unsettle` clearing `activityRunStatus` and `snoozedUntil`, retained opened archived search hits across snapshot rebuilds/tab switches while releasing cleanly on navigation (`releaseSearchedThread`) and scoping `unsubscribeThread(expectedThreadId)` against React effect races, ensured `subscribeThread` re-hydrates cached mirrors, made `Steer` without an active run ID fall back honestly to `queue_after_active` without `deliveryIntent: "steer"`, rolled back pending questions/diffs on server-side `Interrupt` failures, aligned checkpoint turn diffs to `appRunOrdinal`, and cleared `pendingTags` + server state cleanly on timeouts and `disconnect()`.
+- **Touch Action Sheets, QR Scanner & Folder Browser:** Replaced per-render touch closures with ref-backed `useLongPressController` (cancels cleanly across re-renders and suppresses ghost clicks), fixed mobile bottom-sheet scrolling inside `RfsContextMenu` and backdrop dismissal tap-through, eliminated async `getUserMedia` camera stream/interval leaks in `ConnectModal`, preserved `https://` and reverse-proxy subpaths in pairing links while rejecting token-less URLs/QRs, fixed remote `filesystem.browse` `Up` reaching POSIX `/`, sanitized persisted `archivedFloors`/`pinnedFloors`, moved background turn notifications out of React state updaters, and hardened `scripts/prepare-android.mjs` manifest patching.
+
 ## 0.2.0 (2026-12-07)
 
 ### T3 Code Native Workflow Suite

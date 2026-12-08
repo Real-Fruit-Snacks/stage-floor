@@ -2927,7 +2927,7 @@ export default function App() {
                               { type: "separator" as const },
                               { id: "kt-thread", label: `Open ${owner.name} Thread`, icon: "arrow-right" as const, onSelect: () => { setSelectedId(owner.id); setPage("thread"); } },
                               { id: "kt-diff", label: `Inspect ${owner.name} Diffs`, onSelect: () => { setSelectedId(owner.id); setPage("diffs"); } },
-                              { id: "kt-floor", label: `Jump to ${owner.name} on Floor`, onSelect: () => enterRepoSuite(owner.projectId ?? owner.repo, owner.id) }
+                              { id: "kt-floor", label: `Jump to ${owner.name} on Floor`, onSelect: () => { setPage("floor"); enterRepoSuite(owner.projectId ?? owner.repo, owner.id); } }
                             ]
                           : []),
                         { type: "separator" as const },

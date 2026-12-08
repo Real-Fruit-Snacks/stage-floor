@@ -4292,6 +4292,7 @@ test("T3 Code lifecycle edge cases: settle clears running activityRunStatus, arc
   let dropNextBrowse = false;
   let dropNextSearchEntries = false;
   let lastDroppedReqId = "";
+  const r2Interrupts: string[] = [];
   let wsRef: { onmessage?: ((ev: { data: string }) => void) | null } | null = null;
 
   class R2Ws {
@@ -4306,7 +4307,11 @@ test("T3 Code lifecycle edge cases: settle clears running activityRunStatus, arc
       queueMicrotask(() => this.onopen?.());
     }
     send(raw: string) {
-      const frame = JSON.parse(raw) as { _tag?: string; id?: string; tag?: string; payload?: Record<string, unknown> };
+      const frame = JSON.parse(raw) as { _tag?: string; id?: string; requestId?: string; tag?: string; payload?: Record<string, unknown> };
+      if (frame._tag === "Interrupt" && frame.requestId) {
+        r2Interrupts.push(frame.requestId);
+        return;
+      }
       if (frame._tag !== "Request" || !frame.id) return;
       const emitMsg = (obj: unknown) => queueMicrotask(() => this.onmessage?.({ data: JSON.stringify(obj) }));
       if (frame.tag === "orchestration.subscribeShell") {
@@ -4419,11 +4424,13 @@ test("T3 Code lifecycle edge cases: settle clears running activityRunStatus, arc
     assert.equal(upsertsAfter, upsertsBefore + 1, "openSearchedThread emits agent_upserted for in-session archived floor");
 
     // (d) Opening archived hit while viewing th-running + stale React useEffect cleanup unsubscribeThread("th-running")
-    //     MUST NOT unpin or evict th-in-arch-proj!
+    //     MUST NOT send Interrupt on th-in-arch-proj's stream or evict th-in-arch-proj!
     await tr.searchThreads("old history");
     assert.equal(tr.openSearchedThread("th-in-arch-proj"), true);
     const snapsBeforeCleanup = events.filter((e) => e.type === "shell_snapshot").length;
+    const interruptsBeforeCleanup = r2Interrupts.length;
     tr.unsubscribeThread("th-running");
+    assert.equal(r2Interrupts.length, interruptsBeforeCleanup, "stale unsubscribeThread(prevId) MUST NOT interrupt newer active thread stream");
     const snapsAfterCleanup = events.filter((e) => e.type === "shell_snapshot").length;
     assert.equal(snapsAfterCleanup, snapsBeforeCleanup, "stale unsubscribeThread(prevId) MUST NOT evict newly opened search hit");
 
@@ -4438,7 +4445,13 @@ test("T3 Code lifecycle edge cases: settle clears running activityRunStatus, arc
 
     // (e) Switching to Diffs/PTY (unsubscribeThread("th-in-arch-proj")) keeps thread visible;
     //     explicit releaseSearchedThread("th-in-arch-proj") on navigation away removes it cleanly
+    const snapsBeforeTabSwitch = events.filter((e) => e.type === "shell_snapshot").length;
     tr.unsubscribeThread("th-in-arch-proj");
+    assert.equal(
+      events.filter((e) => e.type === "shell_snapshot").length,
+      snapsBeforeTabSwitch,
+      "unsubscribeThread on tab switch MUST NOT evict pinned archived search hit"
+    );
     tr.releaseSearchedThread("th-in-arch-proj");
     const snapAfterRelease = [...events].reverse().find((e) => e.type === "shell_snapshot");
     assert.ok(snapAfterRelease && snapAfterRelease.type === "shell_snapshot");
