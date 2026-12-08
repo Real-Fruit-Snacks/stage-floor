@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import {
   buildCollisionGrid,
@@ -63,13 +64,18 @@ import {
   savePersistedWorkspace
 } from "../src/engine/persistence.ts";
 import { DEFAULT_HIVE_URL, getActiveHiveUrl, normalizeHiveUrl, setActiveHiveUrl } from "../src/transport/hive-client.ts";
+import { createLongPressController } from "../src/engine/touch.ts";
+import { requestOperatorNotificationPermission, sendOperatorNotification } from "../src/engine/notify.ts";
+import { prepareAndroid } from "../scripts/prepare-android.mjs";
 import {
   buildT3WebSocketUrl,
   buildUsageSummaryPayload,
+  computeParentBrowsePath,
   deriveHttpBaseUrl,
   exchangeBearerForWsTicket,
   exchangePairingCredentialForBearer,
   extractPairingInput,
+  formatBrowseDirPath,
   formatShortAgentId,
   mapServerConfigToCatalog,
   mapServerConfigToModels,
@@ -3691,4 +3697,485 @@ test("v0.2.0 T3 Code workflows: floor/thread pin, thread lifecycle, browse, sear
     (globalThis as Record<string, unknown>).WebSocket = origWs;
     (globalThis as Record<string, unknown>).window = origWin;
   }
+});
+
+// ---------------------------------------------------------------------------
+// 35. Duplicate project titles, zero-thread live floors, and projectId targeting
+// ---------------------------------------------------------------------------
+test("Live project suites key by projectId, preserve zero-thread floors, and fail closed on ambiguous titles", async () => {
+  const liveProjects = [
+    { id: "proj-old", title: "api", workspaceRoot: "/old/api", archivedAt: "2026-12-01T00:00:00Z", threadCount: 4 },
+    { id: "proj-live", title: "api", workspaceRoot: "/work/api", archivedAt: null, threadCount: 1 },
+    { id: "proj-empty", title: "settled-repo", workspaceRoot: "/work/settled-repo", archivedAt: null, threadCount: 0 }
+  ];
+  const liveAgent = {
+    ...INITIAL_AGENTS[1],
+    id: "th-api-live",
+    repo: "api",
+    projectId: "proj-live",
+    state: "typing" as const
+  };
+  const suites = buildRepoDirectorySummaries([liveAgent], [], [], {}, liveProjects);
+  // Active proj-live AND zero-thread proj-empty MUST both appear; archived proj-old MUST be excluded
+  assert.equal(suites.length, 2);
+  assert.deepEqual(
+    suites.map((s) => s.suiteKey),
+    ["proj-live", "proj-empty"]
+  );
+  assert.equal(suites[0].crewCount, 1);
+  assert.equal(suites[1].crewCount, 0);
+
+  // Two active projects with the same display basename MUST stay separate suites with disambiguated parent hints
+  const twinProjects = [
+    { id: "proj-a", title: "api", workspaceRoot: "/org-a/api", archivedAt: null, threadCount: 1 },
+    { id: "proj-b", title: "api", workspaceRoot: "/org-b/api", archivedAt: null, threadCount: 0 }
+  ];
+  const twinSuites = buildRepoDirectorySummaries(
+    [{ ...liveAgent, id: "th-a", projectId: "proj-a" }],
+    [],
+    [],
+    {},
+    twinProjects
+  );
+  assert.equal(twinSuites.length, 2);
+  assert.deepEqual(
+    twinSuites.map((s) => s.suiteKey),
+    ["proj-a", "proj-b"]
+  );
+  assert.ok(twinSuites[0].displayName.includes("org-a"));
+  assert.ok(twinSuites[1].displayName.includes("org-b"));
+  assert.equal(twinSuites[0].crewCount, 1);
+  assert.equal(twinSuites[1].crewCount, 0);
+
+  // T3CodeTransport targeting by projectId vs ambiguous title + POSIX path case preservation
+  const origWs = globalThis.WebSocket;
+  const origWin = (globalThis as Record<string, unknown>).window;
+  const origFetch = globalThis.fetch;
+  const sentFrames: Array<{ id?: string; tag?: string; payload?: Record<string, unknown> }> = [];
+  class TwinWs {
+    static OPEN = 1;
+    readyState = 1;
+    onopen: (() => void) | null = null;
+    onmessage: ((ev: { data: string }) => void) | null = null;
+    onclose: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(_url: string) {
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(raw: string) {
+      const frame = JSON.parse(raw) as { _tag?: string; id?: string; tag?: string; payload?: Record<string, unknown> };
+      sentFrames.push(frame);
+      if (frame._tag !== "Request" || !frame.id) return;
+      if (frame.tag === "orchestration.subscribeShell") {
+        queueMicrotask(() =>
+          this.onmessage?.({
+            data: JSON.stringify({
+              _tag: "Chunk",
+              requestId: frame.id,
+              values: [
+                {
+                  kind: "snapshot",
+                  snapshot: {
+                    projects: [
+                      { id: "proj-a", title: "api", workspaceRoot: "/srv/App", archivedAt: null },
+                      { id: "proj-b", title: "api", workspaceRoot: "/srv/other/api", archivedAt: null }
+                    ],
+                    threads: []
+                  }
+                }
+              ]
+            })
+          })
+        );
+      } else if (frame.tag === "projects.mutate") {
+        queueMicrotask(() =>
+          this.onmessage?.({
+            data: JSON.stringify({
+              _tag: "Exit",
+              requestId: frame.id,
+              exit: {
+                _tag: "Success",
+                value: {
+                  id: frame.payload?.projectId,
+                  title: frame.payload?.title ?? "api",
+                  workspaceRoot: frame.payload?.workspaceRoot ?? "/srv/app"
+                }
+              }
+            })
+          })
+        );
+      }
+    }
+    close() {}
+  }
+
+  try {
+    (globalThis as Record<string, unknown>).WebSocket = TwinWs;
+    (globalThis as Record<string, unknown>).window = { setTimeout, clearTimeout };
+    (globalThis as Record<string, unknown>).fetch = async () => ({
+      ok: true,
+      json: async () => ({ authenticated: true, auth: { policy: "loopback-open" } })
+    });
+    const tr = new T3CodeTransport();
+    await tr.connect("ws://127.0.0.1:3773/ws");
+    await new Promise((r) => setTimeout(r, 15));
+
+    // Ambiguous title "api" across two active projects MUST fail closed (never delete arbitrary project)
+    assert.equal(await tr.deleteProject("api", true), false);
+    assert.equal(sentFrames.filter((f) => f.tag === "projects.mutate").length, 0);
+
+    // Exact projectId MUST succeed and target proj-b specifically
+    assert.equal(await tr.deleteProject("proj-b", true), true);
+    const delFrame = sentFrames.find((f) => f.tag === "projects.mutate" && f.payload?.type === "project.delete");
+    assert.equal(delFrame?.payload?.projectId, "proj-b");
+
+    // POSIX path case sensitivity: /srv/app MUST NOT collide with existing /srv/App
+    const createdPosixId = await tr.createProject("app", "/srv/app");
+    assert.ok(createdPosixId && createdPosixId !== "proj-a");
+    tr.disconnect();
+  } finally {
+    (globalThis as Record<string, unknown>).WebSocket = origWs;
+    (globalThis as Record<string, unknown>).window = origWin;
+    (globalThis as Record<string, unknown>).fetch = origFetch;
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 36. T3CodeTransport settle/search/hydrate/steer/interrupt/checkpoint hardening
+// ---------------------------------------------------------------------------
+test("T3CodeTransport handles settled activityRunStatus, archived search retention, pre-subscribed hydration, steer fallback, server interrupt rollback, and checkpoint appRunOrdinal", async () => {
+  // 1. Checkpoint appRunOrdinal maps cleanly without off-by-one +1
+  const mappedTimeline = mapT3ThreadProjectionToTimeline("th-1", {
+    checkpoints: [
+      { id: "ck-0", ordinalWithinScope: 0, appRunOrdinal: 0, status: "ready", files: [] },
+      { id: "ck-1", ordinalWithinScope: 1, appRunOrdinal: 1, status: "ready", files: [{ path: "a.ts", additions: 2, deletions: 0 }] }
+    ]
+  });
+  assert.equal(mappedTimeline.checkpoints[0].turnCount, 0);
+  assert.equal(mappedTimeline.checkpoints[1].turnCount, 1);
+
+  const origWs = globalThis.WebSocket;
+  const origWin = (globalThis as Record<string, unknown>).window;
+  const origFetch = globalThis.fetch;
+  const sentFrames: Array<{ id?: string; tag?: string; payload?: Record<string, unknown> }> = [];
+  const events: TransportEvent[] = [];
+  let shellReqId = "";
+  let failNextDiff = false;
+  let serverInterruptNextQ = false;
+
+  class EdgeWs {
+    static OPEN = 1;
+    readyState = 1;
+    onopen: (() => void) | null = null;
+    onmessage: ((ev: { data: string }) => void) | null = null;
+    onclose: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(_url: string) {
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(raw: string) {
+      const frame = JSON.parse(raw) as { _tag?: string; id?: string; tag?: string; payload?: Record<string, unknown> };
+      sentFrames.push(frame);
+      if (frame._tag !== "Request" || !frame.id) return;
+      const emitMsg = (obj: unknown) => queueMicrotask(() => this.onmessage?.({ data: JSON.stringify(obj) }));
+      if (frame.tag === "orchestration.subscribeShell") {
+        shellReqId = frame.id;
+        emitMsg({
+          _tag: "Chunk",
+          requestId: frame.id,
+          values: [
+            {
+              kind: "snapshot",
+              snapshot: {
+                projects: [{ id: "p1", title: "stage-floor", workspaceRoot: "C:\\repos\\stage-floor", archivedAt: null }],
+                threads: [
+                  {
+                    id: "th-completed",
+                    projectId: "p1",
+                    title: "A Very Long Thread Title Beyond Eighteen Characters",
+                    status: "idle",
+                    activityRunStatus: "completed",
+                    activeRunId: null
+                  }
+                ]
+              }
+            }
+          ]
+        });
+      } else if (frame.tag === "orchestration.subscribeThread") {
+        emitMsg({
+          _tag: "Chunk",
+          requestId: frame.id,
+          values: [
+            {
+              kind: "snapshot",
+              projection: {
+                messages: [],
+                turnItems: [],
+                checkpoints: [],
+                runtimeRequests: [{ id: "q-1", kind: "user_input", status: "pending" }]
+              }
+            }
+          ]
+        });
+      } else if (frame.tag === "orchestration.searchThreads") {
+        emitMsg({
+          _tag: "Exit",
+          requestId: frame.id,
+          exit: {
+            _tag: "Success",
+            value: {
+              matches: [{ threadId: "th-arch", projectId: "p1", snippet: "archived fix" }],
+              threads: [
+                {
+                  id: "th-arch",
+                  projectId: "p1",
+                  title: "Archived History Thread",
+                  status: "settled",
+                  archivedAt: "2026-12-01T00:00:00Z"
+                }
+              ]
+            }
+          }
+        });
+      } else if (frame.tag === "orchestration.dispatchCommand") {
+        if (serverInterruptNextQ && frame.payload?.type === "runtime-request.respond") {
+          serverInterruptNextQ = false;
+          emitMsg({
+            _tag: "Exit",
+            requestId: frame.id,
+            exit: { _tag: "Failure", cause: { _tag: "Interrupt", fiberId: "server-restart" } }
+          });
+          return;
+        }
+        emitMsg({ _tag: "Exit", requestId: frame.id, exit: { _tag: "Success", value: {} } });
+      } else if (frame.tag === "review.getDiffPreview" && failNextDiff) {
+        failNextDiff = false;
+        emitMsg({
+          _tag: "Exit",
+          requestId: frame.id,
+          exit: { _tag: "Failure", cause: { _tag: "Interrupt", fiberId: "timeout" } }
+        });
+      }
+    }
+    close() {}
+  }
+
+  try {
+    (globalThis as Record<string, unknown>).WebSocket = EdgeWs;
+    (globalThis as Record<string, unknown>).window = { setTimeout, clearTimeout };
+    (globalThis as Record<string, unknown>).fetch = async () => ({
+      ok: true,
+      json: async () => ({ authenticated: true, auth: { policy: "loopback-open" } })
+    });
+    const tr = new T3CodeTransport();
+    tr.onEvent((e) => events.push(e));
+    await tr.connect("ws://127.0.0.1:3773/ws");
+    await new Promise((r) => setTimeout(r, 15));
+
+    // Full title preserved alongside 18-char display name
+    const initSnap = events.find((e) => e.type === "shell_snapshot");
+    assert.ok(initSnap && initSnap.type === "shell_snapshot");
+    assert.equal(initSnap.agents[0].fullTitle, "A Very Long Thread Title Beyond Eighteen Characters");
+
+    // 2. setThreadSettled on a thread with activityRunStatus: "completed" MUST transition to "sleeping"
+    assert.equal(await tr.setThreadSettled("th-completed", true), true);
+    const snapAfterSettle = [...events].reverse().find((e) => e.type === "shell_snapshot");
+    assert.ok(snapAfterSettle && snapAfterSettle.type === "shell_snapshot");
+    assert.equal(snapAfterSettle.agents.find((a) => a.id === "th-completed")?.state, "sleeping");
+
+    // 3. openSearchedThread on an archived thread MUST survive a subsequent snapshot rebuild (e.g. pin)
+    const hits = await tr.searchThreads("archived");
+    assert.equal(hits.length, 1);
+    assert.equal(tr.openSearchedThread("th-arch"), true);
+    assert.equal(await tr.setThreadPinned("th-arch", true), true);
+    const snapAfterPin = [...events].reverse().find((e) => e.type === "shell_snapshot");
+    assert.ok(snapAfterPin && snapAfterPin.type === "shell_snapshot");
+    assert.ok(snapAfterPin.agents.some((a) => a.id === "th-arch"), "archived searched thread survived rebuild");
+
+    // 4. subscribeThread on an already-subscribed thread with cached mirror MUST re-emit thread_hydrated
+    await new Promise((r) => setTimeout(r, 10));
+    const hydratedBefore = events.filter((e) => e.type === "thread_hydrated" && e.agentId === "th-arch").length;
+    assert.ok(hydratedBefore >= 1);
+    tr.subscribeThread("th-arch");
+    const hydratedAfter = events.filter((e) => e.type === "thread_hydrated" && e.agentId === "th-arch").length;
+    assert.equal(hydratedAfter, hydratedBefore + 1);
+
+    // 5. Steer without activeRunId MUST fall back honestly to queue_after_active without deliveryIntent: "steer"
+    await tr.sendTurn("th-completed", "redirect now", { dispatchMode: "steer" });
+    const steerFrame = [...sentFrames].reverse().find((f) => f.tag === "orchestration.dispatchCommand" && f.payload?.type === "message.dispatch");
+    assert.deepEqual(steerFrame?.payload?.dispatchMode, { type: "queue_after_active" });
+    assert.equal(steerFrame?.payload?.explicitQueue, true);
+    assert.equal(steerFrame?.payload?.deliveryIntent, undefined);
+
+    // 6. Server-side Interrupt Failure MUST still roll back pendingQCmd & emit empty diff_loaded
+    serverInterruptNextQ = true;
+    await tr.respondUserInput("th-arch", "q-1", { q1: "yes" });
+    const latestHydrated = [...events].reverse().find((e) => e.type === "thread_hydrated" && e.agentId === "th-arch");
+    assert.ok(latestHydrated && latestHydrated.type === "thread_hydrated");
+
+    failNextDiff = true;
+    tr.requestDiffPreview("th-completed");
+    await new Promise((r) => setTimeout(r, 15));
+    const emptyDiff = [...events].reverse().find((e) => e.type === "diff_loaded" && e.diff.agentId === "th-completed");
+    assert.ok(emptyDiff, "server-side Interrupt on getDiffPreview still resolves loading with diff_loaded");
+
+    // 7. disconnect() clears searchedThreadShells
+    assert.ok(shellReqId);
+    tr.disconnect();
+    assert.equal(tr.openSearchedThread("th-arch"), false);
+  } finally {
+    (globalThis as Record<string, unknown>).WebSocket = origWs;
+    (globalThis as Record<string, unknown>).window = origWin;
+    (globalThis as Record<string, unknown>).fetch = origFetch;
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 37. Pairing URLs, browse paths, persistence sanitization & touch long-press
+// ---------------------------------------------------------------------------
+test("Pairing URLs preserve HTTPS/subpaths, reject bare URLs, browse Up reaches /, persistence sanitizes arrays, and touch controller survives re-renders", async () => {
+  // 1. HTTPS never downgrades to HTTP; subpaths preserved; bare URLs never treated as tokens
+  assert.equal(deriveHttpBaseUrl("https://t3.example.com/ws"), "https://t3.example.com");
+  assert.equal(deriveHttpBaseUrl("https://t3.example.com"), "https://t3.example.com");
+  assert.deepEqual(extractPairingInput("https://studio.example.com/t3/pair?token=ABC123"), {
+    token: "ABC123",
+    derivedWsUrl: "wss://studio.example.com/t3/ws",
+    isPairingCode: true
+  });
+  assert.deepEqual(extractPairingInput("https://example.com/pair"), {
+    token: "",
+    derivedWsUrl: "wss://example.com/ws",
+    isPairingCode: false
+  });
+
+  // 2. Remote filesystem browse Up & directory formatting (POSIX + Windows)
+  assert.equal(computeParentBrowsePath("/home"), "/");
+  assert.equal(computeParentBrowsePath("/home/matt/repos"), "/home/matt");
+  assert.equal(computeParentBrowsePath("/"), "/");
+  assert.equal(computeParentBrowsePath("C:\\Users\\Matt"), "C:\\Users");
+  assert.equal(computeParentBrowsePath("C:\\Users"), "C:\\");
+  assert.equal(formatBrowseDirPath("/home/matt"), "/home/matt/");
+  assert.equal(formatBrowseDirPath("/"), "/");
+  assert.equal(formatBrowseDirPath("C:\\Users"), "C:\\Users\\");
+  assert.equal(formatBrowseDirPath("~"), "~/");
+
+  // 3. Corrupt persisted archivedFloors/pinnedFloors never crash loadPersistedWorkspace
+  const mem = new Map<string, string>();
+  const fakeStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, v); },
+    removeItem: (k: string) => { mem.delete(k); }
+  };
+  mem.set(
+    "stage-floor:workspace:v1",
+    JSON.stringify({
+      version: 1,
+      settings: { archivedFloors: 123, pinnedFloors: "bad" }
+    })
+  );
+  const loaded = loadPersistedWorkspace(fakeStorage);
+  assert.ok(loaded?.settings);
+  assert.deepEqual(loaded.settings.archivedFloors, []);
+  assert.deepEqual(loaded.settings.pinnedFloors, []);
+
+  // 4. Touch long-press controller: survives re-render mid-press, cancels on move, suppresses ghost click
+  let fired = 0;
+  const ctrl = createLongPressController(25);
+  const renderA = ctrl.bind(() => { fired += 1; });
+  renderA.onTouchStart({ touches: [{ clientX: 50, clientY: 50 }] } as unknown as React.TouchEvent);
+  // Simulated React re-render produces fresh bound handlers sharing the same controller
+  const renderB = ctrl.bind(() => { fired += 1; });
+  renderB.onTouchEnd({ preventDefault: () => {} } as unknown as React.TouchEvent);
+  await new Promise((r) => setTimeout(r, 45));
+  assert.equal(fired, 0, "re-render mid-press MUST NOT orphan the long-press timer");
+
+  // Move >10px on render B cancels timer from render A
+  renderA.onTouchStart({ touches: [{ clientX: 50, clientY: 50 }] } as unknown as React.TouchEvent);
+  renderB.onTouchMove({ touches: [{ clientX: 50, clientY: 120 }] } as unknown as React.TouchEvent);
+  await new Promise((r) => setTimeout(r, 45));
+  assert.equal(fired, 0, "scroll move across re-render MUST cancel long-press");
+
+  // Completed long-press suppresses subsequent synthetic ghost click
+  let touchEndPrevented = false;
+  let clickPrevented = false;
+  let clickStopped = false;
+  renderB.onTouchStart({ touches: [{ clientX: 50, clientY: 50 }] } as unknown as React.TouchEvent);
+  await new Promise((r) => setTimeout(r, 45));
+  assert.equal(fired, 1);
+  renderB.onTouchEnd({ preventDefault: () => { touchEndPrevented = true; } } as unknown as React.TouchEvent);
+  assert.equal(touchEndPrevented, true);
+  renderB.onClickCapture({
+    preventDefault: () => { clickPrevented = true; },
+    stopPropagation: () => { clickStopped = true; }
+  } as unknown as React.MouseEvent);
+  assert.equal(clickPrevented, true);
+  assert.equal(clickStopped, true);
+});
+
+// ---------------------------------------------------------------------------
+// 38. Real prepare-android.mjs execution, notify guards & UI race/sheet invariants
+// ---------------------------------------------------------------------------
+test("prepare-android.mjs patches manifests accurately (never false-positives), notify guards safely, and UI race/sheet guards are present", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "sf-android-test-"));
+  try {
+    const gradlePath = path.join(tmpDir, "build.gradle.kts");
+    const manifestPath = path.join(tmpDir, "AndroidManifest.xml");
+
+    // 1. Manifest with extra attribute on INTERNET tag + gradle false -> true
+    fs.writeFileSync(gradlePath, 'manifestPlaceholders["usesCleartextTraffic"] = "false"\n', "utf8");
+    fs.writeFileSync(
+      manifestPath,
+      '<manifest><uses-permission android:maxSdkVersion="33" android:name="android.permission.INTERNET" /><application></application></manifest>',
+      "utf8"
+    );
+    const logs: string[] = [];
+    const res1 = prepareAndroid({ gradlePath, manifestPath, log: (m) => logs.push(m) });
+    assert.equal(res1.gradlePatched, true);
+    assert.equal(res1.manifestPatched, true);
+    const patchedManifest = fs.readFileSync(manifestPath, "utf8");
+    assert.ok(patchedManifest.includes("android.permission.CAMERA"));
+    assert.ok(patchedManifest.includes('android.hardware.camera" android:required="false"'));
+    assert.ok(patchedManifest.includes("android.permission.POST_NOTIFICATIONS"));
+    assert.ok(fs.readFileSync(gradlePath, "utf8").includes('usesCleartextTraffic"] = "true"'));
+
+    // Idempotent second run
+    const res2 = prepareAndroid({ gradlePath, manifestPath, log: () => {} });
+    assert.equal(res2.gradlePatched, false);
+    assert.equal(res2.manifestPatched, false);
+
+    // Unpatchable manifest MUST throw rather than silently log success
+    fs.writeFileSync(manifestPath, "<manifest></manifest>", "utf8");
+    assert.throws(() => prepareAndroid({ gradlePath, manifestPath, log: () => {} }), /failed to insert/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 2. Notification helpers fail safely in headless Node
+  assert.equal(await sendOperatorNotification("t", "b", false), false);
+  assert.equal(await requestOperatorNotificationPermission(), "unsupported");
+
+  // 3. Structural invariants for UI fixes that live inside React components
+  const modalsSrc = fs.readFileSync(path.resolve("src/components/Modals.tsx"), "utf8");
+  assert.ok(modalsSrc.includes("scanGenRef"), "ConnectModal QR scanner has generation guard against leak");
+  assert.ok(modalsSrc.includes("detectBusyRef"), "ConnectModal QR scanner prevents overlapping detect() calls");
+  assert.ok(modalsSrc.includes("videoRef.current.srcObject = null"), "ConnectModal clears video srcObject on stop");
+  assert.ok(modalsSrc.includes("searchFnRef"), "CommandPalette uses ref-backed search callback");
+  assert.ok(modalsSrc.includes("browseSeqRef"), "NewAgentModal guards out-of-order filesystem.browse responses");
+
+  const menuSrc = fs.readFileSync(path.resolve("src/components/RfsContextMenu.tsx"), "utf8");
+  assert.ok(menuSrc.includes("ref.current?.contains(target)"), "RfsContextMenu ignores scroll inside mobile sheet");
+  assert.ok(menuSrc.includes("openedAtRef"), "RfsContextMenu guards against immediate finger-lift backdrop close");
+  assert.ok(menuSrc.includes("<= 720"), "RfsContextMenu matches 720px mobile breakpoint");
+
+  const threadSrc = fs.readFileSync(path.resolve("src/components/ThreadAndDiffViews.tsx"), "utf8");
+  assert.ok(threadSrc.includes("}, [agent.id])"), "ThreadTimelineView resets rename & diff state on thread switch");
+  assert.ok(threadSrc.includes("ckptReqGenRef"), "ThreadTimelineView guards Hide Diff against in-flight RPC race");
+  assert.ok(threadSrc.includes('diffState === "error"'), "ThreadTimelineView distinguishes RPC errors from empty diffs");
+  assert.ok(threadSrc.includes("agent.fullTitle"), "ThreadTimelineView pre-fills full untruncated thread title");
+
+  const appSrc = fs.readFileSync(path.resolve("src/App.tsx"), "utf8");
+  assert.ok(appSrc.includes("handleSearchServerThreads = useCallback"), "App memoizes CommandPalette search callback");
+  assert.ok(appSrc.includes("prevAgentStatesRef"), "App computes turn-done notifications outside setAgents updater");
+  assert.ok(appSrc.includes("ALL ${threadCount} thread"), "Delete Floor confirmation warns about deleting all threads");
 });

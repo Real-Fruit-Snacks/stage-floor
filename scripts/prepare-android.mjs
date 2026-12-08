@@ -4,46 +4,82 @@
  * Runs before `tauri android build` to ensure:
  * 1. `usesCleartextTraffic = "true"` in build.gradle.kts so Android release APKs can pair
  *    and connect to local/LAN/WireGuard/NetBird/Tailscale `http://` & `ws://` T3 Code servers.
- * 2. `CAMERA` and `POST_NOTIFICATIONS` permissions are declared in AndroidManifest.xml
- *    for QR pairing code scanning and local gate/turn notifications.
+ * 2. `CAMERA` (+ optional camera hardware feature) and `POST_NOTIFICATIONS` permissions are
+ *    declared in AndroidManifest.xml for QR pairing code scanning and local notifications.
  */
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
-const root = process.cwd();
-const gradlePath = path.join(root, "src-tauri", "gen", "android", "app", "build.gradle.kts");
-const manifestPath = path.join(root, "src-tauri", "gen", "android", "app", "src", "main", "AndroidManifest.xml");
+export function prepareAndroid({
+  root = process.cwd(),
+  gradlePath = path.join(root, "src-tauri", "gen", "android", "app", "build.gradle.kts"),
+  manifestPath = path.join(root, "src-tauri", "gen", "android", "app", "src", "main", "AndroidManifest.xml"),
+  log = console.log
+} = {}) {
+  const result = {
+    gradleExists: fs.existsSync(gradlePath),
+    gradlePatched: false,
+    manifestExists: fs.existsSync(manifestPath),
+    manifestPatched: false,
+    addedEntries: []
+  };
 
-if (fs.existsSync(gradlePath)) {
-  const src = fs.readFileSync(gradlePath, "utf8");
-  const patched = src.replace(
-    /manifestPlaceholders\["usesCleartextTraffic"\]\s*=\s*"false"/g,
-    'manifestPlaceholders["usesCleartextTraffic"] = "true"'
-  );
-  if (patched !== src) {
-    fs.writeFileSync(gradlePath, patched, "utf8");
-    console.log("[prepare-android] enabled usesCleartextTraffic=true in build.gradle.kts");
+  if (result.gradleExists) {
+    const src = fs.readFileSync(gradlePath, "utf8");
+    const patched = src.replace(
+      /manifestPlaceholders\["usesCleartextTraffic"\]\s*=\s*"false"/g,
+      'manifestPlaceholders["usesCleartextTraffic"] = "true"'
+    );
+    if (patched !== src) {
+      fs.writeFileSync(gradlePath, patched, "utf8");
+      result.gradlePatched = true;
+      log("[prepare-android] enabled usesCleartextTraffic=true in build.gradle.kts");
+    }
+  } else {
+    log(`[prepare-android] warning: ${gradlePath} not found (run \`tauri android init\` first)`);
   }
+
+  if (result.manifestExists) {
+    const orig = fs.readFileSync(manifestPath, "utf8");
+    let src = orig;
+    const entries = [
+      { key: "android.permission.CAMERA", xml: '<uses-permission android:name="android.permission.CAMERA" />' },
+      { key: "android.hardware.camera", xml: '<uses-feature android:name="android.hardware.camera" android:required="false" />' },
+      { key: "android.permission.POST_NOTIFICATIONS", xml: '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />' }
+    ];
+
+    const internetRegex = /<uses-permission\b[^>]*android:name="android\.permission\.INTERNET"[^>]*\/>/;
+    const appTagRegex = /<application\b/;
+
+    for (const entry of entries) {
+      if (src.includes(entry.key)) continue;
+      let next = src;
+      if (internetRegex.test(src)) {
+        next = src.replace(internetRegex, (match) => `${match}\n    ${entry.xml}`);
+      } else if (appTagRegex.test(src)) {
+        next = src.replace(appTagRegex, (match) => `    ${entry.xml}\n    ${match}`);
+      }
+      if (next !== src && next.includes(entry.key)) {
+        src = next;
+        result.addedEntries.push(entry.key);
+      } else {
+        throw new Error(`[prepare-android] failed to insert ${entry.key} into ${manifestPath}`);
+      }
+    }
+
+    if (src !== orig) {
+      fs.writeFileSync(manifestPath, src, "utf8");
+      result.manifestPatched = true;
+      log(`[prepare-android] ensured ${result.addedEntries.join(", ")} in AndroidManifest.xml`);
+    }
+  } else {
+    log(`[prepare-android] warning: ${manifestPath} not found (run \`tauri android init\` first)`);
+  }
+
+  return result;
 }
 
-if (fs.existsSync(manifestPath)) {
-  let src = fs.readFileSync(manifestPath, "utf8");
-  const perms = [
-    "android.permission.CAMERA",
-    "android.permission.POST_NOTIFICATIONS"
-  ];
-  let changed = false;
-  for (const perm of perms) {
-    if (!src.includes(perm)) {
-      src = src.replace(
-        /<uses-permission android:name="android\.permission\.INTERNET"\s*\/>/,
-        `$&\n    <uses-permission android:name="${perm}" />`
-      );
-      changed = true;
-    }
-  }
-  if (changed) {
-    fs.writeFileSync(manifestPath, src, "utf8");
-    console.log("[prepare-android] ensured CAMERA + POST_NOTIFICATIONS permissions in AndroidManifest.xml");
-  }
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  prepareAndroid();
 }

@@ -22,7 +22,9 @@ import type {
   ThreadSearchHit
 } from "../transport/types";
 import {
+  computeParentBrowsePath,
   extractPairingInput,
+  formatBrowseDirPath,
   probeT3Server,
   resolveLiveProviderId,
   type T3ServerProbeResult
@@ -230,6 +232,9 @@ export function CommandPalette({
 }) {
   const ref = useRef<HTMLDialogElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const searchFnRef = useRef(onSearchServerThreads);
+  searchFnRef.current = onSearchServerThreads;
+  const hasServerSearch = Boolean(onSearchServerThreads);
   const [q, setQ] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
   const [serverHits, setServerHits] = useState<ThreadSearchHit[]>([]);
@@ -254,7 +259,7 @@ export function CommandPalette({
   }, [open]);
 
   useEffect(() => {
-    if (!open || !onSearchServerThreads) {
+    if (!open || !hasServerSearch) {
       setServerHits([]);
       setSearchingServer(false);
       return;
@@ -268,7 +273,12 @@ export function CommandPalette({
     let cancelled = false;
     setSearchingServer(true);
     const timer = window.setTimeout(() => {
-      void onSearchServerThreads(clean).then((hits) => {
+      const fn = searchFnRef.current;
+      if (!fn) {
+        if (!cancelled) setSearchingServer(false);
+        return;
+      }
+      void fn(clean).then((hits) => {
         if (cancelled) return;
         setServerHits(hits);
         setSearchingServer(false);
@@ -278,7 +288,7 @@ export function CommandPalette({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, q, onSearchServerThreads]);
+  }, [open, q, hasServerSearch]);
 
   const filtered = actions.filter(
     (a) => !q.trim() || a.label.toLowerCase().includes(q.toLowerCase()) || a.tag.toLowerCase().includes(q.toLowerCase())
@@ -537,6 +547,7 @@ export function NewAgentModal({
   const [browseOpen, setBrowseOpen] = useState(false);
   const [browseLoading, setBrowseLoading] = useState(false);
   const [browseRes, setBrowseRes] = useState<FilesystemBrowseResult | null>(null);
+  const browseSeqRef = useRef(0);
   const [useWorktree, setUseWorktree] = useState(defaultWorktreeIsolated);
   const [baseRef, setBaseRef] = useState("HEAD");
   const [providerId, setProviderId] = useState(() =>
@@ -615,7 +626,9 @@ export function NewAgentModal({
       setRepo(targetRepo);
       setWorkspaceRoot("");
       setAddingProject(isLiveConnected && repos.length === 0);
+      browseSeqRef.current += 1;
       setBrowseOpen(false);
+      setBrowseLoading(false);
       setBrowseRes(null);
       setUseWorktree(defaultWorktreeIsolated);
       setBaseRef("HEAD");
@@ -629,7 +642,11 @@ export function NewAgentModal({
       dlg.showModal();
       if (scrollRef.current) scrollRef.current.scrollTop = 0;
     }
-    if (!open && dlg.open) dlg.close();
+    if (!open && dlg.open) {
+      browseSeqRef.current += 1;
+      setBrowseLoading(false);
+      dlg.close();
+    }
   }, [open]);
 
   const repoOptions = repos.map((r, idx) => {
@@ -1007,9 +1024,16 @@ export function NewAgentModal({
                             const nextOpen = !browseOpen;
                             setBrowseOpen(nextOpen);
                             if (nextOpen) {
+                              const seq = ++browseSeqRef.current;
                               setBrowseLoading(true);
-                              const res = await onBrowseFilesystem(workspaceRoot.trim() || "~");
+                              const seed = workspaceRoot.trim();
+                              const query = seed ? formatBrowseDirPath(seed) : "~/";
+                              const res = await onBrowseFilesystem(query);
+                              if (browseSeqRef.current !== seq) return;
                               setBrowseRes(res);
+                              setBrowseLoading(false);
+                            } else {
+                              browseSeqRef.current += 1;
                               setBrowseLoading(false);
                             }
                           }}
@@ -1040,9 +1064,11 @@ export function NewAgentModal({
                                 className="rfs-btn rfs-btn-outline"
                                 style={{ height: 22, padding: "0 7px", fontSize: 10 }}
                                 onClick={async () => {
-                                  const up = browseRes.parentPath.replace(/[\\/]+$/, "").replace(/[\\/][^\\/]+$/, "") || browseRes.parentPath;
+                                  const seq = ++browseSeqRef.current;
+                                  const up = computeParentBrowsePath(browseRes.parentPath);
                                   setBrowseLoading(true);
-                                  const res = await onBrowseFilesystem(up.endsWith(":") ? `${up}\\` : up);
+                                  const res = await onBrowseFilesystem(formatBrowseDirPath(up));
+                                  if (browseSeqRef.current !== seq) return;
                                   setBrowseRes(res);
                                   setBrowseLoading(false);
                                 }}
@@ -1087,9 +1113,11 @@ export function NewAgentModal({
                                     whiteSpace: "nowrap"
                                   }}
                                   onClick={async () => {
+                                    const seq = ++browseSeqRef.current;
                                     setWorkspaceRoot(ent.fullPath);
                                     setBrowseLoading(true);
-                                    const res = await onBrowseFilesystem(`${ent.fullPath}${ent.fullPath.includes("\\") ? "\\" : "/"}`);
+                                    const res = await onBrowseFilesystem(formatBrowseDirPath(ent.fullPath));
+                                    if (browseSeqRef.current !== seq) return;
                                     setBrowseRes(res);
                                     setBrowseLoading(false);
                                   }}
@@ -1336,14 +1364,23 @@ export function ConnectModal({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const scanTimerRef = useRef<number | null>(null);
+  const openRef = useRef(open);
+  openRef.current = open;
+  const scanGenRef = useRef(0);
+  const detectBusyRef = useRef(false);
+  const probeSeqRef = useRef(0);
   const [url, setUrl] = useState(defaultUrl);
   const [token, setToken] = useState("");
   const [probe, setProbe] = useState<T3ServerProbeResult | null>(null);
   const [probing, setProbing] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
+  const [qrStarting, setQrStarting] = useState(false);
   const [qrStatus, setQrStatus] = useState<string | null>(null);
 
   const stopQrScanner = () => {
+    scanGenRef.current += 1;
+    detectBusyRef.current = false;
+    setQrStarting(false);
     if (scanTimerRef.current !== null) {
       window.clearInterval(scanTimerRef.current);
       scanTimerRef.current = null;
@@ -1352,21 +1389,41 @@ export function ConnectModal({
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
     setQrOpen(false);
   };
 
-  const applyPastedOrScanned = (val: string) => {
+  const applyPastedOrScanned = (val: string, source: "paste" | "qr"): boolean => {
     const clean = val.trim();
-    if (!clean) return;
-    setToken(clean);
+    if (!clean) return false;
     const parsed = extractPairingInput(clean);
+    // Reject bare URLs with no token/code when scanning a QR code (e.g. random website QR)
+    if (!parsed.token) {
+      setQrStatus(
+        source === "qr"
+          ? "[!] Scanned QR does not contain a T3 Code pairing token."
+          : "[!] Pasted URL has no pairing token — paste the full /pair?token=... link or code."
+      );
+      if (parsed.derivedWsUrl) setUrl(parsed.derivedWsUrl);
+      return false;
+    }
+    if (source === "qr" && !parsed.derivedWsUrl && !parsed.isPairingCode) {
+      setQrStatus("[!] Scanned QR is not a T3 Code pairing link or code.");
+      return false;
+    }
+    setToken(clean);
     if (parsed.derivedWsUrl) {
       setUrl(parsed.derivedWsUrl);
       void runProbe(parsed.derivedWsUrl);
     }
+    return true;
   };
 
   const startQrScanner = async () => {
+    if (qrStarting) return;
+    stopQrScanner();
     setQrStatus(null);
     const BarcodeDet = (window as unknown as { BarcodeDetector?: new (opts?: { formats?: string[] }) => { detect: (src: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>> } }).BarcodeDetector;
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -1377,41 +1434,65 @@ export function ConnectModal({
       setQrStatus("Native QR BarcodeDetector is unavailable here — copy the pairing link and tap Paste.");
       return;
     }
+    const gen = ++scanGenRef.current;
+    setQrStarting(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      // Guard against modal closing or another scan starting while camera permission prompt was open
+      if (!openRef.current || scanGenRef.current !== gen) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
+      setQrStarting(false);
       setQrOpen(true);
       setQrStatus("Point camera at T3 Code's Remote Access pairing QR code...");
       const detector = new BarcodeDet({ formats: ["qr_code"] });
       window.requestAnimationFrame(() => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          void videoRef.current.play().catch(() => {});
-        }
+        if (scanGenRef.current !== gen || !videoRef.current) return;
+        videoRef.current.srcObject = stream;
+        void videoRef.current.play().catch(() => {});
       });
       scanTimerRef.current = window.setInterval(async () => {
+        if (detectBusyRef.current || scanGenRef.current !== gen) return;
         if (!videoRef.current || videoRef.current.readyState < 2) return;
+        detectBusyRef.current = true;
         try {
           const codes = await detector.detect(videoRef.current);
+          if (scanGenRef.current !== gen) return;
           const hit = codes.find((c) => typeof c.rawValue === "string" && c.rawValue.trim());
           if (hit?.rawValue) {
-            applyPastedOrScanned(hit.rawValue);
-            stopQrScanner();
-            setQrStatus("[ok] QR pairing link captured — tap Connect Live.");
+            const ok = applyPastedOrScanned(hit.rawValue, "qr");
+            if (ok) {
+              stopQrScanner();
+              setQrStatus("[ok] QR pairing link captured — tap Connect Live.");
+            }
           }
         } catch {
           /* ignore single-frame decode errors */
+        } finally {
+          detectBusyRef.current = false;
         }
       }, 280);
-    } catch {
+    } catch (err) {
+      if (scanGenRef.current !== gen) return;
       stopQrScanner();
-      setQrStatus("Camera permission denied — grant camera access or tap Paste.");
+      const name = err instanceof Error ? err.name : "";
+      if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+        setQrStatus("No camera found on this device — use Paste Link instead.");
+      } else if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+        setQrStatus("Camera permission denied — grant camera access or tap Paste Link.");
+      } else {
+        setQrStatus(`Could not start QR camera (${name || "unsupported"}) — use Paste Link instead.`);
+      }
     }
   };
 
   const runProbe = async (target: string) => {
+    const seq = ++probeSeqRef.current;
     setProbing(true);
     const res = await probeT3Server(target);
+    if (probeSeqRef.current !== seq || !openRef.current) return;
     setProbe(res);
     setProbing(false);
   };
@@ -1538,8 +1619,9 @@ export function ConnectModal({
                   try {
                     const clip = await navigator.clipboard.readText();
                     if (clip.trim()) {
-                      applyPastedOrScanned(clip);
-                      setQrStatus("[ok] pasted pairing link from clipboard");
+                      if (applyPastedOrScanned(clip, "paste")) {
+                        setQrStatus("[ok] pasted pairing link from clipboard");
+                      }
                     } else {
                       setQrStatus("Clipboard is empty.");
                     }
@@ -1553,10 +1635,11 @@ export function ConnectModal({
               <button
                 type="button"
                 className="rfs-btn rfs-btn-outline"
+                disabled={qrStarting}
                 style={{ height: 24, padding: "0 8px", fontSize: 10 }}
                 onClick={() => (qrOpen ? stopQrScanner() : void startQrScanner())}
               >
-                {qrOpen ? "Stop Camera" : "Scan QR"}
+                {qrStarting ? "Starting..." : qrOpen ? "Stop Camera" : "Scan QR"}
               </button>
             </div>
           </div>

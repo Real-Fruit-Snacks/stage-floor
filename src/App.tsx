@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AgentDiffSnapshot,
   AutomationItem,
@@ -78,7 +78,7 @@ import {
 } from "./transport/hive-client";
 import { playStudioTone } from "./engine/audio";
 import { sendOperatorNotification } from "./engine/notify";
-import { createLongPressProps } from "./engine/touch";
+import { useLongPressController } from "./engine/touch";
 import {
   ensureDesktopBackends,
   getDesktopBackendStatus,
@@ -249,6 +249,21 @@ export default function App() {
   selectedIdRef.current = selectedId;
   const notifiedGateIdsRef = useRef(new Set<string>());
   const notifiedQuestionIdsRef = useRef(new Set<string>());
+  const prevAgentStatesRef = useRef(new Map<string, FloorAgent["state"]>());
+  const serverSearchSeqRef = useRef(0);
+  const mobileDrawerLongPress = useLongPressController();
+
+  const rememberNotifiedId = (set: Set<string>, id: string) => {
+    set.add(id);
+    if (set.size > 500) {
+      const oldest = set.values().next().value;
+      if (oldest !== undefined) set.delete(oldest);
+    }
+  };
+
+  const handleSearchServerThreads = useCallback((query: string): Promise<ThreadSearchHit[]> => {
+    return transportRef.current.searchThreads ? transportRef.current.searchThreads(query, 20) : Promise.resolve([]);
+  }, []);
 
   const pushTicker = (text: string) => {
     setTicker({ time: new Date().toTimeString().slice(0, 5), text });
@@ -318,7 +333,19 @@ export default function App() {
           return [syncedDir, ...ev.agents.map(applyAppearanceOverride)];
         });
         setGates(ev.gates);
+        // Seed pre-existing gates/questions & agent states so initial connect does not spam late OS alerts
+        for (const g of ev.gates) {
+          if (g.status === "pending") rememberNotifiedId(notifiedGateIdsRef.current, g.id);
+        }
+        for (const q of ev.questions ?? []) {
+          if (q.status === "pending") rememberNotifiedId(notifiedQuestionIdsRef.current, q.id);
+        }
+        prevAgentStatesRef.current.clear();
+        for (const a of ev.agents) {
+          prevAgentStatesRef.current.set(a.id, a.state);
+        }
         const liveIds = new Set(ev.agents.map((a) => a.id));
+        const liveProjIds = new Set((ev.projects ?? []).filter((p) => !p.archivedAt).map((p) => p.id));
         const demoTurnIds = new Set(INITIAL_TURNS.map((t) => t.id));
         setQuestions((prev) => mergeQuestionsOnShellSnapshot(prev, liveIds, ev.questions ?? []));
         setTurns((prev) =>
@@ -331,29 +358,33 @@ export default function App() {
         setTasks((prev) => (prev.length > 0 && prev.every((t) => demoTaskIds.has(t.id)) ? [] : prev));
         setFacts((prev) => (prev.length > 0 && prev.every((f) => demoFactIds.has(f.id)) ? [] : prev));
         setSelectedId((prev) => (prev && merged.some((a) => a.id === prev) ? prev : null));
-        setActiveRepo((prev) => (prev === "all" || liveRepos.includes(prev) ? prev : "all"));
+        setActiveRepo((prev) => (prev === "all" || liveRepos.includes(prev) || liveProjIds.has(prev) ? prev : "all"));
         pushTicker(
-          `[t3code] hydrated ${ev.agents.length} live thread${ev.agents.length === 1 ? "" : "s"} across ${liveRepos.length} repo${liveRepos.length === 1 ? "" : "s"}`
+          `[t3code] hydrated ${ev.agents.length} live thread${ev.agents.length === 1 ? "" : "s"} across ${Math.max(liveRepos.length, liveProjIds.size)} repo${Math.max(liveRepos.length, liveProjIds.size) === 1 ? "" : "s"}`
         );
       } else if (ev.type === "agent_upserted") {
         const map = customAppearancesRef.current;
         const customApp = map[ev.agent.id] ?? map[makeAppearanceKey(ev.agent.repo, ev.agent.name)];
         const nextAgent = customApp ? { ...ev.agent, appearance: customApp } : ev.agent;
+        const prevState = prevAgentStatesRef.current.get(nextAgent.id);
+        prevAgentStatesRef.current.set(nextAgent.id, nextAgent.state);
+        // Keep side effects outside React state updaters (StrictMode-safe) and notify only when tab is hidden
+        if (
+          prevState === "typing" &&
+          nextAgent.state === "idle" &&
+          desktopGateNotificationsRef.current &&
+          typeof document !== "undefined" &&
+          document.hidden
+        ) {
+          void sendOperatorNotification(
+            `Stage-Floor Done: ${nextAgent.name}`,
+            `${nextAgent.repo} · ${nextAgent.bubble || "turn finished"}`,
+            true
+          );
+        }
         setAgents((prev) => {
           const existing = prev.find((a) => a.id === nextAgent.id);
           if (existing) {
-            if (
-              existing.state === "typing" &&
-              nextAgent.state === "idle" &&
-              desktopGateNotificationsRef.current &&
-              (document.hidden || pageRef.current !== "thread" || selectedIdRef.current !== nextAgent.id)
-            ) {
-              void sendOperatorNotification(
-                `Stage-Floor Done: ${nextAgent.name}`,
-                `${nextAgent.repo} · ${nextAgent.bubble || "turn finished"}`,
-                true
-              );
-            }
             return prev.map((a) =>
               a.id === nextAgent.id
                 ? { ...nextAgent, ptyLog: existing.ptyLog.length > 0 ? existing.ptyLog : nextAgent.ptyLog, ptyTotal: existing.ptyTotal }
@@ -366,7 +397,7 @@ export default function App() {
           const gate = ev.gate;
           setGates((prev) => (prev.some((g) => g.id === gate.id) ? prev.map((g) => (g.id === gate.id ? gate : g)) : [gate, ...prev]));
           if (gate.status === "pending" && !notifiedGateIdsRef.current.has(gate.id)) {
-            notifiedGateIdsRef.current.add(gate.id);
+            rememberNotifiedId(notifiedGateIdsRef.current, gate.id);
             void sendOperatorNotification(
               `Stage-Floor Gate: ${gate.agentName}`,
               `${gate.title} — $ ${gate.command}`,
@@ -378,7 +409,7 @@ export default function App() {
         }
         if (ev.question || ev.clearQuestionForAgent) {
           if (ev.question && ev.question.status === "pending" && !notifiedQuestionIdsRef.current.has(ev.question.id)) {
-            notifiedQuestionIdsRef.current.add(ev.question.id);
+            rememberNotifiedId(notifiedQuestionIdsRef.current, ev.question.id);
             const firstPrompt = ev.question.questions[0]?.question || "Waiting for your answer";
             void sendOperatorNotification(
               `Stage-Floor Question: ${ev.question.agentName}`,
@@ -391,9 +422,11 @@ export default function App() {
           );
         }
       } else if (ev.type === "agent_removed") {
+        prevAgentStatesRef.current.delete(ev.agentId);
         setAgents((prev) => prev.filter((a) => a.id === "ORCH-01" || a.id !== ev.agentId));
         setGates((prev) => prev.filter((g) => g.agentId !== ev.agentId));
         setQuestions((prev) => prev.filter((q) => q.agentId !== ev.agentId));
+        setSelectedId((cur) => (cur === ev.agentId ? null : cur));
       } else if (ev.type === "usage_updated") {
         setProviders((prev) =>
           prev.map((pr) => {
@@ -788,11 +821,42 @@ export default function App() {
     setLoadingDiffAgentId(liveDiffTarget);
     transportRef.current.requestDiffPreview?.(liveDiffTarget);
   }, [liveDiffTarget]);
+  const archivedRepoSet = useMemo(() => {
+    if (connStatus === "connected") {
+      // Key by projectId in Live mode so duplicate project display titles never hide an active sibling
+      return new Set(liveProjects.filter((p) => Boolean(p.archivedAt)).map((p) => p.id));
+    }
+    return new Set(settings.archivedFloors ?? []);
+  }, [connStatus, liveProjects, settings.archivedFloors]);
+
+  const visibleAgents = useMemo(() => {
+    if (archivedRepoSet.size === 0) return agents;
+    if (connStatus === "connected") {
+      // Live adapter already filters archived projects except explicitly opened searched threads
+      return agents.filter(
+        (a) => a.id === "ORCH-01" || a.id === selectedId || !a.projectId || !archivedRepoSet.has(a.projectId)
+      );
+    }
+    return agents.filter((a) => a.id === "ORCH-01" || !archivedRepoSet.has(a.repo));
+  }, [agents, archivedRepoSet, connStatus, selectedId]);
+
+  const visibleAgentIds = useMemo(() => new Set(visibleAgents.map((a) => a.id)), [visibleAgents]);
+
+  const visibleGates = useMemo(
+    () => (archivedRepoSet.size === 0 ? gates : gates.filter((g) => visibleAgentIds.has(g.agentId))),
+    [gates, archivedRepoSet, visibleAgentIds]
+  );
+
+  const visibleQuestions = useMemo(
+    () => (archivedRepoSet.size === 0 ? questions : questions.filter((q) => visibleAgentIds.has(q.agentId))),
+    [questions, archivedRepoSet, visibleAgentIds]
+  );
+
   const pendingCount = useMemo(
     () =>
-      gates.filter((g) => g.status === "pending").length +
-      questions.filter((q) => q.status === "pending").length,
-    [gates, questions]
+      visibleGates.filter((g) => g.status === "pending").length +
+      visibleQuestions.filter((q) => q.status === "pending").length,
+    [visibleGates, visibleQuestions]
   );
 
   const activeSkills = useMemo(
@@ -1116,13 +1180,13 @@ export default function App() {
         e.preventDefault();
         setPaletteOpen((o) => !o);
       } else if (action.type === "approve-top-gate") {
-        const topGate = gates.find((g) => g.status === "pending");
+        const topGate = visibleGates.find((g) => g.status === "pending");
         if (topGate) {
           e.preventDefault();
           void handleResolveGate(topGate.id, "approved", false);
         }
       } else if (action.type === "focus-bay") {
-        const target = agents[action.index];
+        const target = visibleAgents[action.index];
         if (target) {
           setSelectedId(target.id);
           playStudioTone(soundOn, "click");
@@ -1131,9 +1195,14 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [agents, gates, soundOn, paletteOpen, newAgentOpen, connectOpen, mobileDrawerOpen, ctxMenu, destructive, renameFloorReq]);
+  }, [visibleAgents, visibleGates, soundOn, paletteOpen, newAgentOpen, connectOpen, mobileDrawerOpen, ctxMenu, destructive, renameFloorReq]);
 
-  const repos = useMemo(() => [...new Set(agents.map((a) => a.repo))], [agents]);
+  const repos = useMemo(() => {
+    if (connStatus === "connected" && liveProjects.length > 0) {
+      return [...new Set(liveProjects.filter((p) => !p.archivedAt).map((p) => p.title).filter(Boolean))];
+    }
+    return [...new Set(visibleAgents.filter((a) => a.id !== "ORCH-01" || !archivedRepoSet.has(a.repo)).map((a) => a.repo))];
+  }, [connStatus, liveProjects, visibleAgents, archivedRepoSet]);
 
   const prioritizedAgents = useMemo(() => {
     const rank = (a: FloorAgent) =>
@@ -1150,8 +1219,8 @@ export default function App() {
                 : a.state === "idle"
                   ? 5
                   : 6;
-    return [...agents].sort((a, b) => rank(a) - rank(b));
-  }, [agents, selectedId]);
+    return [...visibleAgents].sort((a, b) => rank(a) - rank(b));
+  }, [visibleAgents, selectedId]);
 
   const paletteActions: PaletteAction[] = useMemo(
     () => [
@@ -1218,21 +1287,6 @@ export default function App() {
     });
   }, [tasks, facts, projectRules, providers, tiers, mcps, automations, agents, settings, connStatus]);
 
-  const archivedRepoSet = useMemo(() => {
-    if (connStatus === "connected") {
-      return new Set(liveProjects.filter((p) => Boolean(p.archivedAt)).map((p) => p.title));
-    }
-    return new Set(settings.archivedFloors ?? []);
-  }, [connStatus, liveProjects, settings.archivedFloors]);
-
-  const visibleAgents = useMemo(
-    () =>
-      archivedRepoSet.size === 0
-        ? agents
-        : agents.filter((a) => a.id === "ORCH-01" || !archivedRepoSet.has(a.repo)),
-    [agents, archivedRepoSet]
-  );
-
   const hqDisplayName = useMemo(
     () => resolveFloorDisplayName(HQ_FLOOR_KEY, settings.floorDisplayNames),
     [settings.floorDisplayNames]
@@ -1240,42 +1294,57 @@ export default function App() {
 
   const pinnedRepoSet = useMemo(() => {
     if (connStatus === "connected") {
-      return new Set(liveProjects.filter((p) => !p.archivedAt && Boolean(p.pinnedAt)).map((p) => p.title));
+      return new Set(liveProjects.filter((p) => !p.archivedAt && Boolean(p.pinnedAt)).map((p) => p.id));
     }
     return new Set(settings.pinnedFloors ?? []);
   }, [connStatus, liveProjects, settings.pinnedFloors]);
 
   const pendingQuestionAgentIds = useMemo(
-    () => new Set(questions.filter((q) => q.status === "pending").map((q) => q.agentId)),
-    [questions]
+    () => new Set(visibleQuestions.filter((q) => q.status === "pending").map((q) => q.agentId)),
+    [visibleQuestions]
   );
 
   const repoSuites = useMemo(() => {
-    const activeTasks = archivedRepoSet.size === 0 ? tasks : tasks.filter((t) => !t.repo || !archivedRepoSet.has(t.repo));
-    const base = buildRepoDirectorySummaries(visibleAgents, gates, activeTasks, settings.floorDisplayNames).filter(
-      (s) => !archivedRepoSet.has(s.repo)
-    );
+    const activeTasks =
+      connStatus === "connected" || archivedRepoSet.size === 0
+        ? tasks
+        : tasks.filter((t) => !t.repo || !archivedRepoSet.has(t.repo));
+    const base = buildRepoDirectorySummaries(
+      visibleAgents,
+      visibleGates,
+      activeTasks,
+      settings.floorDisplayNames,
+      connStatus === "connected" ? liveProjects : undefined
+    ).filter((s) => (connStatus === "connected" ? !s.projectId || !archivedRepoSet.has(s.projectId) : !archivedRepoSet.has(s.repo)));
     if (pinnedRepoSet.size === 0) return base;
     return [...base]
-      .sort((a, b) => (pinnedRepoSet.has(a.repo) ? 0 : 1) - (pinnedRepoSet.has(b.repo) ? 0 : 1))
+      .sort(
+        (a, b) =>
+          (pinnedRepoSet.has(a.projectId ?? a.repo) ? 0 : 1) - (pinnedRepoSet.has(b.projectId ?? b.repo) ? 0 : 1)
+      )
       .map((s, idx) => ({ ...s, theme: getRepoSuiteTheme(s.repo, idx) }));
-  }, [visibleAgents, gates, tasks, settings.floorDisplayNames, archivedRepoSet, pinnedRepoSet]);
+  }, [connStatus, liveProjects, visibleAgents, visibleGates, tasks, settings.floorDisplayNames, archivedRepoSet, pinnedRepoSet]);
+
+  const resolveLiveProjectTarget = (idOrRepo: string): StudioProjectSummary | undefined =>
+    liveProjects.find((p) => p.id === idOrRepo) ??
+    liveProjects.find((p) => !p.archivedAt && p.title === idOrRepo) ??
+    liveProjects.find((p) => p.title === idOrRepo);
 
   const handleTogglePinFloor = async (idOrRepo: string) => {
-    const matchedProj = liveProjects.find((p) => p.id === idOrRepo || p.title === idOrRepo);
-    const repoKey = matchedProj?.title ?? idOrRepo;
-    const nextPinned = !pinnedRepoSet.has(repoKey);
+    const matchedProj = resolveLiveProjectTarget(idOrRepo);
+    const targetKey = connStatus === "connected" ? (matchedProj?.id ?? idOrRepo) : (matchedProj?.title ?? idOrRepo);
+    const nextPinned = !pinnedRepoSet.has(targetKey);
     if (connStatus === "connected" && transportRef.current.setProjectPinned) {
-      await transportRef.current.setProjectPinned(matchedProj?.id ?? idOrRepo, nextPinned);
+      await transportRef.current.setProjectPinned(targetKey, nextPinned);
       return;
     }
     setSettings((prev) => {
       const cur = new Set(prev.pinnedFloors ?? []);
-      if (nextPinned) cur.add(repoKey);
-      else cur.delete(repoKey);
+      if (nextPinned) cur.add(targetKey);
+      else cur.delete(targetKey);
       return { ...prev, pinnedFloors: [...cur] };
     });
-    const label = resolveFloorDisplayName(repoKey, settings.floorDisplayNames);
+    const label = resolveFloorDisplayName(targetKey, settings.floorDisplayNames);
     showToast(nextPinned ? `[ok] pinned floor "${label}" to top` : `[ok] unpinned floor "${label}"`);
   };
 
@@ -1308,23 +1377,54 @@ export default function App() {
   const handleArchiveThread = async (agent: FloorAgent) => {
     if (connStatus === "connected" && transportRef.current.setThreadArchived) {
       const ok = await transportRef.current.setThreadArchived(agent.id, true);
-      if (ok && selectedId === agent.id) setSelectedId(null);
+      if (ok) setSelectedId((cur) => (cur === agent.id ? null : cur));
       return;
     }
     setAgents((prev) => prev.filter((a) => a.id === "ORCH-01" || a.id !== agent.id));
-    if (selectedId === agent.id) setSelectedId(null);
+    setGates((prev) => prev.filter((g) => g.agentId !== agent.id));
+    setQuestions((prev) => prev.filter((q) => q.agentId !== agent.id));
+    setSelectedId((cur) => (cur === agent.id ? null : cur));
     showToast(`[ok] archived ${agent.name}`);
   };
 
-  const handleRenameThread = async (agent: FloorAgent, nextTitle: string) => {
-    const clean = nextTitle.trim();
-    if (!clean) return;
-    if (connStatus === "connected" && transportRef.current.renameThread) {
-      await transportRef.current.renameThread(agent.id, clean);
+  const handleUnarchiveThread = async (agent: FloorAgent) => {
+    if (connStatus === "connected" && transportRef.current.setThreadArchived) {
+      await transportRef.current.setThreadArchived(agent.id, false);
       return;
     }
-    setAgents((prev) => prev.map((a) => (a.id === agent.id ? { ...a, name: clean.slice(0, 18) } : a)));
+    setAgents((prev) => prev.map((a) => (a.id === agent.id ? { ...a, archivedAt: null } : a)));
+    showToast(`[ok] restored ${agent.name}`);
+  };
+
+  const handleRenameThread = async (agent: FloorAgent, nextTitle: string): Promise<boolean> => {
+    const clean = nextTitle.trim();
+    if (!clean) return false;
+    const oldAppKey = makeAppearanceKey(agent.repo, agent.name);
+    const newShort = clean.slice(0, 18);
+    const newAppKey = makeAppearanceKey(agent.repo, newShort);
+    if (connStatus === "connected" && transportRef.current.renameThread) {
+      const ok = await transportRef.current.renameThread(agent.id, clean);
+      if (ok && oldAppKey !== newAppKey && customAppearancesRef.current[oldAppKey]) {
+        const preserved = customAppearancesRef.current[oldAppKey];
+        setSettings((prev) => {
+          const nextMap = { ...(prev.customAppearances ?? {}) };
+          nextMap[newAppKey] = preserved;
+          nextMap[agent.id] = preserved;
+          return { ...prev, customAppearances: nextMap };
+        });
+      }
+      return ok;
+    }
+    if (oldAppKey !== newAppKey && customAppearancesRef.current[oldAppKey]) {
+      const preserved = customAppearancesRef.current[oldAppKey];
+      setSettings((prev) => ({
+        ...prev,
+        customAppearances: { ...(prev.customAppearances ?? {}), [newAppKey]: preserved, [agent.id]: preserved }
+      }));
+    }
+    setAgents((prev) => prev.map((a) => (a.id === agent.id ? { ...a, name: newShort, fullTitle: clean } : a)));
     showToast(`[ok] renamed thread -> "${clean}"`);
+    return true;
   };
 
   const handleRequestDeleteThread = (agent: FloorAgent) => {
@@ -1332,18 +1432,20 @@ export default function App() {
       title: `DELETE THREAD "${agent.name.toUpperCase()}"?`,
       body:
         connStatus === "connected"
-          ? `Deletes "${agent.name}" (${formatShortAgentId(agent.id)}) from T3 Code. Your repository files on disk are not deleted.`
+          ? `Permanently deletes "${agent.fullTitle || agent.name}" (${formatShortAgentId(agent.id)}) and its conversation history from T3 Code. Your repository files on disk are not deleted.`
           : `Removes sandbox bay "${agent.name}" from this session.`,
       confirmLabel: "Delete Thread",
       onConfirm: () => {
         if (connStatus === "connected" && transportRef.current.deleteThread) {
           void transportRef.current.deleteThread(agent.id).then((ok) => {
-            if (ok && selectedId === agent.id) setSelectedId(null);
+            if (ok) setSelectedId((cur) => (cur === agent.id ? null : cur));
           });
           return;
         }
         setAgents((prev) => prev.filter((a) => a.id === "ORCH-01" || a.id !== agent.id));
-        if (selectedId === agent.id) setSelectedId(null);
+        setGates((prev) => prev.filter((g) => g.agentId !== agent.id));
+        setQuestions((prev) => prev.filter((q) => q.agentId !== agent.id));
+        setSelectedId((cur) => (cur === agent.id ? null : cur));
         showToast(`[ok] deleted ${agent.name}`);
       }
     });
@@ -1368,7 +1470,9 @@ export default function App() {
         .map((p) => ({
           id: p.id,
           repo: p.title,
-          displayName: resolveFloorDisplayName(p.title, settings.floorDisplayNames),
+          displayName: resolveFloorDisplayName(p.id, settings.floorDisplayNames) !== p.id
+            ? resolveFloorDisplayName(p.id, settings.floorDisplayNames)
+            : resolveFloorDisplayName(p.title, settings.floorDisplayNames),
           workspaceRoot: p.workspaceRoot,
           archivedAt: p.archivedAt,
           threadCount: p.threadCount ?? 0
@@ -1384,54 +1488,70 @@ export default function App() {
   }, [connStatus, liveProjects, settings.archivedFloors, settings.floorDisplayNames, agents]);
 
   const handleArchiveFloor = async (idOrRepo: string, archived: boolean) => {
-    const matchedProj = liveProjects.find((p) => p.id === idOrRepo || p.title === idOrRepo);
-    const repoKey = matchedProj?.title ?? idOrRepo;
+    const matchedProj = resolveLiveProjectTarget(idOrRepo);
+    const targetKey = connStatus === "connected" ? (matchedProj?.id ?? idOrRepo) : (matchedProj?.title ?? idOrRepo);
+    const repoTitle = matchedProj?.title ?? idOrRepo;
     if (connStatus === "connected" && transportRef.current.setProjectArchived) {
-      const ok = await transportRef.current.setProjectArchived(matchedProj?.id ?? idOrRepo, archived);
-      if (ok && archived && activeRepo === repoKey) {
-        setActiveRepo("all");
+      const ok = await transportRef.current.setProjectArchived(targetKey, archived);
+      if (ok && archived) {
+        setActiveRepo((cur) => (cur === targetKey || cur === repoTitle ? "all" : cur));
       }
       return;
     }
     setSettings((prev) => {
       const cur = new Set(prev.archivedFloors ?? []);
-      if (archived) cur.add(repoKey);
-      else cur.delete(repoKey);
+      if (archived) cur.add(targetKey);
+      else cur.delete(targetKey);
       return { ...prev, archivedFloors: [...cur] };
     });
-    if (archived && activeRepo === repoKey) {
-      setActiveRepo("all");
+    if (archived) {
+      setActiveRepo((cur) => (cur === targetKey || cur === repoTitle ? "all" : cur));
+      setSelectedId((cur) => {
+        if (!cur || cur === "ORCH-01") return cur;
+        const hit = agents.find((a) => a.id === cur);
+        return hit && hit.repo === repoTitle ? null : cur;
+      });
     }
-    const label = resolveFloorDisplayName(repoKey, settings.floorDisplayNames);
+    const label = resolveFloorDisplayName(repoTitle, settings.floorDisplayNames);
     showToast(archived ? `[ok] archived floor "${label}" (threads kept)` : `[ok] restored floor "${label}"`);
   };
 
   const handleRequestDeleteFloor = (idOrRepo: string, displayName: string) => {
-    const matchedProj = liveProjects.find((p) => p.id === idOrRepo || p.title === idOrRepo);
-    const repoKey = matchedProj?.title ?? idOrRepo;
+    const matchedProj = resolveLiveProjectTarget(idOrRepo);
+    const targetKey = connStatus === "connected" ? (matchedProj?.id ?? idOrRepo) : (matchedProj?.title ?? idOrRepo);
+    const repoTitle = matchedProj?.title ?? idOrRepo;
     const isLive = connStatus === "connected";
+    const threadCount = isLive
+      ? (matchedProj?.threadCount ?? agents.filter((a) => a.projectId === matchedProj?.id).length)
+      : agents.filter((a) => a.id !== "ORCH-01" && a.repo === repoTitle).length;
+    const pathNote = matchedProj?.workspaceRoot ? ` (${matchedProj.workspaceRoot})` : "";
     setDestructive({
       title: `DELETE FLOOR "${displayName.toUpperCase()}"?`,
       body: isLive
-        ? `Removes "${displayName}" from your T3 Code server. Your local repository and files on disk are NOT deleted — you can re-add the folder later via + Spawn.`
-        : `Removes demo floor "${displayName}" and its local sandbox bays from this session.`,
+        ? `Permanently deletes "${displayName}"${pathNote} and ALL ${threadCount} thread${threadCount === 1 ? "" : "s"} & conversation history in this project from your T3 Code server. Your local repository files on disk are NOT deleted — you can re-add the folder later via + Spawn.`
+        : `Removes demo floor "${displayName}" and its ${threadCount} local sandbox bay${threadCount === 1 ? "" : "s"} from this session.`,
       confirmLabel: "Delete Floor",
       onConfirm: () => {
         if (isLive && transportRef.current.deleteProject) {
-          void transportRef.current.deleteProject(matchedProj?.id ?? idOrRepo, true).then((ok) => {
-            if (ok && activeRepo === repoKey) {
-              setActiveRepo("all");
+          void transportRef.current.deleteProject(targetKey, true).then((ok) => {
+            if (ok) {
+              setActiveRepo((cur) => (cur === targetKey || cur === repoTitle ? "all" : cur));
             }
           });
           return;
         }
-        setAgents((prev) => prev.filter((a) => a.id === "ORCH-01" || a.repo !== repoKey));
-        setTasks((prev) => prev.filter((t) => t.repo !== repoKey));
+        const removedIds = new Set(agents.filter((a) => a.id !== "ORCH-01" && a.repo === repoTitle).map((a) => a.id));
+        setAgents((prev) => prev.filter((a) => a.id === "ORCH-01" || a.repo !== repoTitle));
+        setGates((prev) => prev.filter((g) => !removedIds.has(g.agentId)));
+        setQuestions((prev) => prev.filter((q) => !removedIds.has(q.agentId)));
+        setTasks((prev) => prev.filter((t) => t.repo !== repoTitle));
+        setSelectedId((cur) => (cur && removedIds.has(cur) ? null : cur));
         setSettings((prev) => ({
           ...prev,
-          archivedFloors: (prev.archivedFloors ?? []).filter((r) => r !== repoKey)
+          archivedFloors: (prev.archivedFloors ?? []).filter((r) => r !== repoTitle),
+          pinnedFloors: (prev.pinnedFloors ?? []).filter((r) => r !== repoTitle)
         }));
-        if (activeRepo === repoKey) setActiveRepo("all");
+        setActiveRepo((cur) => (cur === targetKey || cur === repoTitle ? "all" : cur));
         showToast(`[ok] deleted floor "${displayName}"`);
       }
     });
@@ -1458,17 +1578,20 @@ export default function App() {
   };
 
   const activeSuiteSummary = useMemo(
-    () => (activeRepo === "all" ? undefined : repoSuites.find((s) => s.repo === activeRepo)),
+    () =>
+      activeRepo === "all"
+        ? undefined
+        : repoSuites.find((s) => s.suiteKey === activeRepo || s.projectId === activeRepo || s.repo === activeRepo),
     [activeRepo, repoSuites]
   );
 
-  const enterRepoSuite = (repo: string, targetAgentId?: string) => {
-    setActiveRepo(repo);
+  const enterRepoSuite = (suiteKeyOrRepo: string, targetAgentId?: string) => {
+    setActiveRepo(suiteKeyOrRepo);
     if (targetAgentId) {
       setSelectedId(targetAgentId);
     } else if (selectedId && selectedId !== "ORCH-01") {
-      const cur = agents.find((a) => a.id === selectedId);
-      if (!cur || cur.repo !== repo) {
+      const cur = visibleAgents.find((a) => a.id === selectedId);
+      if (!cur || (cur.projectId !== suiteKeyOrRepo && cur.repo !== suiteKeyOrRepo)) {
         setSelectedId(null);
       }
     }
@@ -1478,15 +1601,19 @@ export default function App() {
   };
 
   const floorAgents = useMemo(() => {
-    if (activeRepo === "all") return agents;
-    return agents.filter((a) => a.repo === activeRepo || a.id === "ORCH-01");
-  }, [agents, activeRepo]);
+    if (activeRepo === "all") return visibleAgents;
+    const matchSuite = repoSuites.find((s) => s.suiteKey === activeRepo || s.projectId === activeRepo || s.repo === activeRepo);
+    if (matchSuite?.projectId) {
+      return visibleAgents.filter((a) => a.projectId === matchSuite.projectId || a.id === "ORCH-01");
+    }
+    return visibleAgents.filter((a) => a.repo === activeRepo || a.id === "ORCH-01");
+  }, [visibleAgents, activeRepo, repoSuites]);
 
   const otherRepoGateCount = useMemo(() => {
     if (activeRepo === "all") return 0;
     const visibleIds = new Set(floorAgents.map((a) => a.id));
-    return gates.filter((g) => g.status === "pending" && !visibleIds.has(g.agentId)).length;
-  }, [activeRepo, floorAgents, gates]);
+    return visibleGates.filter((g) => g.status === "pending" && !visibleIds.has(g.agentId)).length;
+  }, [activeRepo, floorAgents, visibleGates]);
 
   const handleSelectProfile = (prof: ServerProfile) => {
     setActiveProfile(prof.id);
@@ -1663,13 +1790,14 @@ export default function App() {
     });
   };
 
-  const openSuiteContextMenu = (e: { clientX: number; clientY: number }, repo: string, showCollapseToggle = false) => {
-    const suite = repoSuites.find((s) => s.repo === repo);
+  const openSuiteContextMenu = (e: { clientX: number; clientY: number }, suiteKeyOrRepo: string, showCollapseToggle = false) => {
+    const suite = repoSuites.find((s) => s.suiteKey === suiteKeyOrRepo || s.projectId === suiteKeyOrRepo || s.repo === suiteKeyOrRepo);
+    const repo = suite?.suiteKey ?? suiteKeyOrRepo;
     const label = suite?.theme.floorLabel ?? "Suite";
     const displayName = suite?.displayName ?? resolveFloorDisplayName(repo, settings.floorDisplayNames);
     const isCustom = Boolean(settings.floorDisplayNames?.[repo]?.trim());
     const isCollapsed = Boolean(collapsedFloors[repo]);
-    const isPinned = pinnedRepoSet.has(repo);
+    const isPinned = pinnedRepoSet.has(suite?.projectId ?? repo);
     setCtxMenu({
       x: e.clientX,
       y: e.clientY,
@@ -1986,13 +2114,17 @@ export default function App() {
                     <button
                       type="button"
                       className="rfs-btn rfs-btn-outline"
+                      disabled={searchingServer}
                       style={{ width: "100%", justifyContent: "center", fontSize: 10, height: 26 }}
                       onClick={async () => {
+                        const qStr = searchRoster.trim();
+                        const seq = ++serverSearchSeqRef.current;
                         setSearchingServer(true);
-                        const hits = (await transportRef.current.searchThreads?.(searchRoster.trim(), 20)) ?? [];
+                        const hits = (await transportRef.current.searchThreads?.(qStr, 20)) ?? [];
+                        if (serverSearchSeqRef.current !== seq) return;
                         setServerSearchHits(hits);
                         setSearchingServer(false);
-                        if (hits.length === 0) showToast(`[ok] 0 older server threads matched "${searchRoster.trim()}"`);
+                        if (hits.length === 0) showToast(`[ok] 0 older server threads matched "${qStr}"`);
                       }}
                     >
                       {searchingServer ? "Searching server history..." : `Search All Server History ("${searchRoster.trim().slice(0, 14)}")`}
@@ -2046,19 +2178,18 @@ export default function App() {
                     <span className="t-steel">{repoSuites.length} suites</span>
                   </button>
                   {repoSuites.map((suite) => {
-                    const repo = suite.repo;
+                    const suiteKey = suite.suiteKey;
                     const q = searchRoster.trim().toLowerCase();
-                    const list = visibleAgents.filter(
+                    const list = suite.agents.filter(
                       (a) =>
-                        a.repo === repo &&
-                        (!q || a.name.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || a.worktree.toLowerCase().includes(q))
+                        !q || a.name.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || a.worktree.toLowerCase().includes(q)
                     );
-                    if (!list.length) return null;
+                    if (!list.length && q) return null;
                     const repoGates = suite.pendingGates.length;
-                    const isSuiteActive = activeRepo === repo;
-                    const isCollapsed = Boolean(collapsedFloors[repo]) && !q;
+                    const isSuiteActive = activeRepo === suiteKey || activeRepo === suite.repo;
+                    const isCollapsed = Boolean(collapsedFloors[suiteKey]) && !q;
                     return (
-                      <div key={repo}>
+                      <div key={suiteKey}>
                         <button
                           type="button"
                           className={`repo-suite-btn ${isSuiteActive ? "is-active" : ""}`}
@@ -2066,19 +2197,19 @@ export default function App() {
                           aria-expanded={!isCollapsed}
                           title={
                             isCollapsed
-                              ? `Expand ${suite.theme.floorLabel} · ${suite.displayName} (right-click to rename)`
-                              : `Collapse ${suite.theme.floorLabel} · ${suite.displayName} (right-click to rename)`
+                              ? `Expand ${suite.theme.floorLabel} · ${suite.displayName} (right-click to manage)`
+                              : `Collapse ${suite.theme.floorLabel} · ${suite.displayName} (right-click to manage)`
                           }
                           onClick={() =>
                             setCollapsedFloors((prev) => ({
                               ...prev,
-                              [repo]: !prev[repo]
+                              [suiteKey]: !prev[suiteKey]
                             }))
                           }
                           onContextMenu={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
-                            openSuiteContextMenu(e, repo, true);
+                            openSuiteContextMenu(e, suiteKey, true);
                           }}
                         >
                           <span style={{ display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0 }}>
@@ -2121,7 +2252,7 @@ export default function App() {
                         {!isCollapsed &&
                           (() => {
                             const defaultLimit = q ? 25 : 10;
-                            const visibleLimit = expandedSuiteLimits[repo] ?? defaultLimit;
+                            const visibleLimit = expandedSuiteLimits[suiteKey] ?? defaultLimit;
                             let visibleList = list.slice(0, visibleLimit);
                             if (selectedId && !visibleList.some((a) => a.id === selectedId)) {
                               const sel = list.find((a) => a.id === selectedId);
@@ -2141,8 +2272,8 @@ export default function App() {
                                         return;
                                       }
                                       setSelectedId(a.id);
-                                      if (activeRepo !== "all" && activeRepo !== a.repo) {
-                                        setActiveRepo(a.repo);
+                                      if (activeRepo !== "all" && activeRepo !== suiteKey && activeRepo !== a.repo) {
+                                        setActiveRepo(suiteKey);
                                       }
                                     }}
                                     onContextMenu={(e) => {
@@ -2154,7 +2285,10 @@ export default function App() {
                                     <AgentPortrait appearance={a.appearance} size={28} isLight={isLight} />
                                     <div style={{ minWidth: 0 }}>
                                       <div className="row" style={{ justifyContent: "space-between", gap: 4 }}>
-                                        <strong style={{ fontSize: 12 }}>{a.name}</strong>
+                                        <strong style={{ fontSize: 12 }}>
+                                          {a.pinnedAt ? "[pin] " : ""}
+                                          {a.name}
+                                        </strong>
                                         <span
                                           className={`rfs-badge ${a.state === "alert" ? "b-warn" : a.state === "typing" ? "b-beacon" : "b-steel"}`}
                                           style={{ padding: "0 4px", fontSize: 10 }}
@@ -2181,7 +2315,7 @@ export default function App() {
                                     onClick={() =>
                                       setExpandedSuiteLimits((prev) => ({
                                         ...prev,
-                                        [repo]: (prev[repo] ?? defaultLimit) + 25
+                                        [suiteKey]: (prev[suiteKey] ?? defaultLimit) + 25
                                       }))
                                     }
                                   >
@@ -2243,12 +2377,12 @@ export default function App() {
                       soundOn={soundOn}
                       onSelectAgent={setSelectedId}
                       onSwitchToHq={() => setActiveRepo("all")}
-                      suitePinned={pinnedRepoSet.has(activeRepo)}
-                      onTogglePinSuite={() => void handleTogglePinFloor(activeRepo)}
-                      onArchiveSuite={() => void handleArchiveFloor(activeRepo, true)}
+                      suitePinned={pinnedRepoSet.has(activeSuiteSummary?.projectId ?? activeRepo)}
+                      onTogglePinSuite={() => void handleTogglePinFloor(activeSuiteSummary?.projectId ?? activeRepo)}
+                      onArchiveSuite={() => void handleArchiveFloor(activeSuiteSummary?.projectId ?? activeRepo, true)}
                       onDeleteSuite={() =>
                         handleRequestDeleteFloor(
-                          activeRepo,
+                          activeSuiteSummary?.projectId ?? activeRepo,
                           activeSuiteSummary?.displayName ?? resolveFloorDisplayName(activeRepo, settings.floorDisplayNames)
                         )
                       }
@@ -2295,7 +2429,8 @@ export default function App() {
                           const ok = await sendAgentTurn(selectedAgent.id, v || `Attached ${composerAtts.length} file(s)`, {
                             permissionMode: selectedAgent.permissionMode,
                             worktree: composerWt,
-                            attachments: composerAtts
+                            attachments: composerAtts,
+                            ...(connStatus === "connected" && selectedAgent.state === "typing" ? { dispatchMode: "queue" } : {})
                           });
                           if (!ok) return;
                           setComposerText("");
@@ -2461,12 +2596,16 @@ export default function App() {
                   onTogglePinThread={() => handleTogglePinThread(selectedAgent)}
                   onToggleSettleThread={() => handleToggleSettleThread(selectedAgent)}
                   onArchiveThread={() => handleArchiveThread(selectedAgent)}
+                  onUnarchiveThread={() => handleUnarchiveThread(selectedAgent)}
                   onRenameThread={(nextTitle) => handleRenameThread(selectedAgent, nextTitle)}
                   onDeleteThread={() => handleRequestDeleteThread(selectedAgent)}
-                  onPreviewCheckpointDiff={(ckpt) =>
-                    transportRef.current.getTurnDiff
-                      ? transportRef.current.getTurnDiff(selectedAgent.id, Math.max(0, ckpt.num - 1), ckpt.num)
-                      : Promise.resolve(null)
+                  onPreviewCheckpointDiff={
+                    connStatus === "connected" && transportRef.current.getTurnDiff
+                      ? (ckpt) => {
+                          const toTurn = ckpt.turnCount ?? ckpt.num;
+                          return transportRef.current.getTurnDiff!(selectedAgent.id, Math.max(0, toTurn - 1), toTurn);
+                        }
+                      : undefined
                   }
                   onRequestRollback={(ckpt) =>
                     setDestructive({
@@ -2483,7 +2622,7 @@ export default function App() {
 
               {page === "pty" && (
                 <TerminalDeck
-                  agents={agents}
+                  agents={visibleAgents}
                   selectedId={selectedAgent.id}
                   activeRepo={activeRepo}
                   isLight={isLight}
@@ -2543,9 +2682,9 @@ export default function App() {
 
               {page === "inbox" && (
                 <ApprovalInboxView
-                  gates={gates}
-                  questions={questions}
-                  agents={agents}
+                  gates={visibleGates}
+                  questions={visibleQuestions}
+                  agents={visibleAgents}
                   onResolve={(id, d, always) => void handleResolveGate(id, d, always)}
                   onRespondQuestion={(reqId, ans) => handleRespondQuestion(reqId, ans)}
                   onDismissQuestion={(reqId) => handleDismissQuestion(reqId)}
@@ -2559,7 +2698,7 @@ export default function App() {
 
               {page === "routing" && (
                 <DirectorRoutingView
-                  agents={agents}
+                  agents={visibleAgents}
                   providers={providers}
                   tiers={tiers}
                   modelCatalog={modelCatalog}
@@ -2615,7 +2754,7 @@ export default function App() {
               {page === "tasks" && (
                 <TasksKanbanView
                   tasks={tasks}
-                  agents={agents}
+                  agents={visibleAgents}
                   activeRepo={activeRepo}
                   onSelectRepoScope={(repo) => setActiveRepo(repo)}
                   onAddTask={(title, priority, repo) => {
@@ -2792,7 +2931,7 @@ export default function App() {
               {page === "memory" && (
                 <HiveMemoryView
                   facts={facts}
-                  agents={agents}
+                  agents={visibleAgents}
                   tasks={tasks}
                   activeRepo={activeRepo}
                   handoffs={hiveHandoffs}
@@ -3029,9 +3168,12 @@ export default function App() {
               {activeRepo === "all" ? (
                 <BuildingDirectoryView
                   suites={repoSuites}
-                  agents={agents}
+                  archivedFloors={archivedFloorItems}
+                  pinnedRepos={pinnedRepoSet}
+                  agents={visibleAgents}
                   selectedId={selectedId}
                   pendingGateCount={pendingCount}
+                  pendingQuestionAgentIds={pendingQuestionAgentIds}
                   worldId={worldId}
                   isLight={isLight}
                   hqDisplayName={hqDisplayName}
@@ -3041,6 +3183,10 @@ export default function App() {
                     setLayout("studio");
                     setPage("inbox");
                   }}
+                  onTogglePinFloor={(idOrRepo) => void handleTogglePinFloor(idOrRepo)}
+                  onArchiveFloor={(idOrRepo) => void handleArchiveFloor(idOrRepo, true)}
+                  onRestoreFloor={(idOrRepo) => void handleArchiveFloor(idOrRepo, false)}
+                  onDeleteFloor={handleRequestDeleteFloor}
                   onContextSuite={(e, repo) => openSuiteContextMenu(e, repo, false)}
                   onContextAgent={openAgentContextMenu}
                 />
@@ -3048,7 +3194,7 @@ export default function App() {
                 <StudioFloorCanvas
                   ref={floorRef}
                   agents={floorAgents}
-                  pendingGates={gates}
+                  pendingGates={visibleGates}
                   selectedId={selectedId}
                   activeRepo={activeRepo}
                   suiteTheme={activeSuiteSummary?.theme}
@@ -3062,6 +3208,15 @@ export default function App() {
                   soundOn={soundOn}
                   onSelectAgent={setSelectedId}
                   onSwitchToHq={() => setActiveRepo("all")}
+                  suitePinned={pinnedRepoSet.has(activeSuiteSummary?.projectId ?? activeRepo)}
+                  onTogglePinSuite={() => void handleTogglePinFloor(activeSuiteSummary?.projectId ?? activeRepo)}
+                  onArchiveSuite={() => void handleArchiveFloor(activeSuiteSummary?.projectId ?? activeRepo, true)}
+                  onDeleteSuite={() =>
+                    handleRequestDeleteFloor(
+                      activeSuiteSummary?.projectId ?? activeRepo,
+                      activeSuiteSummary?.displayName ?? resolveFloorDisplayName(activeRepo, settings.floorDisplayNames)
+                    )
+                  }
                   onResolveGate={(id, d, always) => handleResolveGate(id, d, always)}
                   onOpenInbox={() => {
                     setLayout("studio");
@@ -3381,7 +3536,8 @@ export default function App() {
                   if (!v && composerAtts.length === 0) return;
                   const ok = await sendAgentTurn(selectedAgent.id, v || `Attached ${composerAtts.length} file(s)`, {
                     stayOnPage: true,
-                    attachments: composerAtts
+                    attachments: composerAtts,
+                    ...(connStatus === "connected" && selectedAgent.state === "typing" ? { dispatchMode: "queue" } : {})
                   });
                   if (!ok) return;
                   setComposerText("");
@@ -3500,7 +3656,7 @@ export default function App() {
               );
             })}
           </div>
-          <span>{agents.length} bays · {repos.length} repos</span>
+          <span>{visibleAgents.length} bays · {repoSuites.length} repos</span>
           {pendingCount > 0 ? (
             <button
               type="button"
@@ -3659,14 +3815,14 @@ export default function App() {
                     )}
                   </button>
                   {suite.agents.slice(0, 12).map((a) => {
-                    const lp = createLongPressProps((pos) => openAgentContextMenu(pos, a));
+                    const lp = mobileDrawerLongPress.bind((pos) => openAgentContextMenu(pos, a));
                     return (
                       <button
                         key={a.id}
                         type="button"
                         className={`roster-row ${a.id === selectedId ? "is-active" : ""}`}
                         onClick={() => {
-                          enterRepoSuite(suite.repo, a.id);
+                          enterRepoSuite(suite.suiteKey, a.id);
                           setMobileDrawerOpen(false);
                         }}
                         {...lp}
@@ -3741,19 +3897,15 @@ export default function App() {
       <CommandPalette
         open={paletteOpen}
         actions={paletteActions}
-        onSearchServerThreads={
-          connStatus === "connected" && transportRef.current.searchThreads
-            ? (q) => transportRef.current.searchThreads!(q, 20)
-            : undefined
-        }
+        onSearchServerThreads={connStatus === "connected" ? handleSearchServerThreads : undefined}
         onOpenSearchedThread={handleOpenSearchedThread}
         onClose={() => setPaletteOpen(false)}
       />
       <NewAgentModal
         open={newAgentOpen}
         isLight={isLight}
-        nextNum={agents.length + 1}
-        existingAgents={agents}
+        nextNum={visibleAgents.length + 1}
+        existingAgents={visibleAgents}
         providers={providers}
         modelCatalog={modelCatalog}
         repos={connStatus === "connected" ? [...new Set(liveProjects.filter((p) => !p.archivedAt).map((p) => p.title).filter(Boolean))] : repos}

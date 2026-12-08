@@ -1,4 +1,4 @@
-import type { ApprovalGate, FloorAgent, KanbanTask } from "../transport/types";
+import type { ApprovalGate, FloorAgent, KanbanTask, StudioProjectSummary } from "../transport/types";
 import { DESKS, FLOOR_WING_CAPACITY, WAR_ROOM_SEATS } from "./collision.ts";
 
 export interface SuiteVisualTheme {
@@ -28,7 +28,10 @@ export function resolveFloorDisplayName(
 }
 
 export interface RepoSuiteSummary {
+  suiteKey: string;
   repo: string;
+  projectId?: string;
+  workspaceRoot?: string;
   displayName: string;
   theme: SuiteVisualTheme;
   agents: FloorAgent[];
@@ -139,13 +142,106 @@ export function getRepoSuiteTheme(repo: string, repoIndex: number): SuiteVisualT
   };
 }
 
-/** Group live agents, approval gates, and Kanban tasks into ordered Building Directory repo suites. */
+/** Group live agents, approval gates, Kanban tasks, and active live projects into ordered Building Directory suites. */
 export function buildRepoDirectorySummaries(
   agents: FloorAgent[],
   gates: ApprovalGate[],
   tasks: KanbanTask[],
-  floorDisplayNames?: Record<string, string>
+  floorDisplayNames?: Record<string, string>,
+  liveProjects?: StudioProjectSummary[]
 ): RepoSuiteSummary[] {
+  const sortAgentsPinnedFirst = (list: FloorAgent[]): FloorAgent[] =>
+    [...list].sort((a, b) => (a.pinnedAt ? 0 : 1) - (b.pinnedAt ? 0 : 1));
+
+  // Live T3 Code mode: key suites by projectId so duplicate project titles never collide
+  // and unarchived projects with 0 active shell threads (e.g. omitOlderSettled: true) still render!
+  if (liveProjects && liveProjects.length > 0) {
+    const activeProjects = liveProjects.filter((p) => !p.archivedAt);
+    const titleCounts = new Map<string, number>();
+    for (const p of activeProjects) {
+      titleCounts.set(p.title, (titleCounts.get(p.title) ?? 0) + 1);
+    }
+    const projectIds = new Set(activeProjects.map((p) => p.id));
+    const suites: RepoSuiteSummary[] = activeProjects.map((proj, idx) => {
+      const repoAgents = sortAgentsPinnedFirst(
+        agents.filter((a) => (a.projectId ? a.projectId === proj.id : a.repo === proj.title && (titleCounts.get(proj.title) ?? 0) === 1))
+      );
+      const agentIds = new Set(repoAgents.map((a) => a.id));
+      const pendingGates = gates.filter((g) => g.status === "pending" && agentIds.has(g.agentId));
+      const repoTasks = tasks.filter((t) => !t.archived && t.repo === proj.title);
+      const openTasks = repoTasks.filter((t) => t.col < 2).length;
+      const doneTasks = repoTasks.filter((t) => t.col === 2).length;
+      const runningCount = repoAgents.filter((a) => a.state === "typing").length;
+      const gatedCount = repoAgents.filter((a) => a.state === "alert").length;
+      const primaryWorktreeAgent =
+        repoAgents.find((a) => a.worktree && !a.worktree.includes("(ro)")) ?? repoAgents[0];
+      const baseDisplay = resolveFloorDisplayName(proj.id, floorDisplayNames) !== proj.id
+        ? resolveFloorDisplayName(proj.id, floorDisplayNames)
+        : resolveFloorDisplayName(proj.title, floorDisplayNames);
+      const parentHint =
+        (titleCounts.get(proj.title) ?? 0) > 1 && proj.workspaceRoot
+          ? proj.workspaceRoot.replace(/[\\/]+$/, "").split(/[\\/]/).slice(-2, -1)[0]
+          : "";
+      const displayName = parentHint ? `${baseDisplay} (${parentHint})` : baseDisplay;
+
+      return {
+        suiteKey: proj.id,
+        repo: proj.title,
+        projectId: proj.id,
+        workspaceRoot: proj.workspaceRoot,
+        displayName,
+        theme: getRepoSuiteTheme(proj.title, idx),
+        agents: repoAgents,
+        crewCount: repoAgents.length,
+        activeCount: runningCount,
+        runningCount,
+        gatedCount,
+        pendingGates,
+        openTasks,
+        doneTasks,
+        primaryBranch: primaryWorktreeAgent?.worktree ?? "main"
+      };
+    });
+
+    // Include any orphan agents whose projectId isn't in activeProjects (e.g. an opened archived search hit)
+    const orphanRepos = new Set<string>();
+    for (const a of agents) {
+      if (a.id === "ORCH-01") continue;
+      if (a.projectId && projectIds.has(a.projectId)) continue;
+      if (!a.projectId && activeProjects.some((p) => p.title === a.repo)) continue;
+      orphanRepos.add(a.projectId ?? a.repo);
+    }
+    for (const orphanKey of orphanRepos) {
+      const repoAgents = sortAgentsPinnedFirst(
+        agents.filter((a) => a.id !== "ORCH-01" && (a.projectId === orphanKey || (!a.projectId && a.repo === orphanKey)))
+      );
+      if (repoAgents.length === 0) continue;
+      const rep = repoAgents[0].repo;
+      const agentIds = new Set(repoAgents.map((a) => a.id));
+      const pendingGates = gates.filter((g) => g.status === "pending" && agentIds.has(g.agentId));
+      const runningCount = repoAgents.filter((a) => a.state === "typing").length;
+      const gatedCount = repoAgents.filter((a) => a.state === "alert").length;
+      const idx = suites.length;
+      suites.push({
+        suiteKey: orphanKey,
+        repo: rep,
+        projectId: repoAgents[0].projectId,
+        displayName: resolveFloorDisplayName(rep, floorDisplayNames),
+        theme: getRepoSuiteTheme(rep, idx),
+        agents: repoAgents,
+        crewCount: repoAgents.length,
+        activeCount: runningCount,
+        runningCount,
+        gatedCount,
+        pendingGates,
+        openTasks: 0,
+        doneTasks: 0,
+        primaryBranch: repoAgents[0].worktree ?? "main"
+      });
+    }
+    return suites;
+  }
+
   const repoOrder: string[] = [];
   agents.forEach((a) => {
     if (!repoOrder.includes(a.repo)) repoOrder.push(a.repo);
@@ -155,7 +251,7 @@ export function buildRepoDirectorySummaries(
   });
 
   return repoOrder.map((repo, idx) => {
-    const repoAgents = agents.filter((a) => a.repo === repo);
+    const repoAgents = sortAgentsPinnedFirst(agents.filter((a) => a.repo === repo));
     const agentIds = new Set(repoAgents.map((a) => a.id));
     const pendingGates = gates.filter((g) => g.status === "pending" && agentIds.has(g.agentId));
     const repoTasks = tasks.filter((t) => !t.archived && t.repo === repo);
@@ -168,6 +264,7 @@ export function buildRepoDirectorySummaries(
       repoAgents.find((a) => a.worktree && !a.worktree.includes("(ro)")) ?? repoAgents[0];
 
     return {
+      suiteKey: repo,
       repo,
       displayName: resolveFloorDisplayName(repo, floorDisplayNames),
       theme: getRepoSuiteTheme(repo, idx),

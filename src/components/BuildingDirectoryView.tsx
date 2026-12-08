@@ -5,7 +5,7 @@ import { VH, VW } from "../engine/collision";
 import { drawMiniSuiteCutaway, drawStaticRoomBase, getWorldPalette, type SuiteRenderOptions } from "../engine/worlds";
 import { AgentPortrait } from "./AgentPortrait";
 import { UiIcon } from "./NavIcon";
-import { createLongPressProps } from "../engine/touch";
+import { useLongPressController } from "../engine/touch";
 
 interface MiniCanvasProps {
   summary: RepoSuiteSummary;
@@ -136,6 +136,7 @@ export function BuildingDirectoryView({
 }: Props) {
   const [showArchived, setShowArchived] = useState(false);
   const [activeOnly, setActiveOnly] = useState(false);
+  const longPressCtrl = useLongPressController();
   const hqStaff = agents.filter((a) => a.id === "ORCH-01" || a.id === "FRONT-01");
   const totalOpenTasks = suites.reduce((sum, s) => sum + s.openTasks, 0);
   const isSuiteActiveNow = (s: RepoSuiteSummary) =>
@@ -255,24 +256,25 @@ export function BuildingDirectoryView({
       ) : (
       <div className="hq-dir-grid">
         {displayedSuites.map((suite) => {
+          const suiteTarget = suite.projectId ?? suite.repo;
           const crewPreview = suite.agents.slice(0, 5);
           const overflow = Math.max(0, suite.agents.length - crewPreview.length);
           const hasGates = suite.pendingGates.length > 0;
-          const isPinned = Boolean(pinnedRepos?.has(suite.repo));
+          const isPinned = Boolean(pinnedRepos?.has(suiteTarget) || pinnedRepos?.has(suite.repo));
           const longPress = onContextSuite
-            ? createLongPressProps((pos) => onContextSuite(pos, suite.repo))
+            ? longPressCtrl.bind((pos) => onContextSuite(pos, suiteTarget))
             : {};
           return (
             <article
-              key={suite.repo}
+              key={suite.suiteKey}
               className={`hq-suite-card ${hasGates ? "has-gate" : ""}`}
               style={{ ["--suite-accent" as string]: suite.theme.inkVar }}
-              onClick={() => onEnterSuite(suite.repo)}
+              onClick={() => onEnterSuite(suiteTarget)}
               onContextMenu={(e) => {
                 if (!onContextSuite) return;
                 e.preventDefault();
                 e.stopPropagation();
-                onContextSuite({ clientX: e.clientX, clientY: e.clientY }, suite.repo);
+                onContextSuite({ clientX: e.clientX, clientY: e.clientY }, suiteTarget);
               }}
               {...longPress}
             >
@@ -315,7 +317,7 @@ export function BuildingDirectoryView({
                         aria-label={`Jump to ${a.name} in ${suite.repo}`}
                         onClick={(e) => {
                           e.stopPropagation();
-                          onEnterSuite(suite.repo, a.id);
+                          onEnterSuite(suiteTarget, a.id);
                         }}
                         onContextMenu={(e) => {
                           if (!onContextAgent) return;
@@ -346,7 +348,7 @@ export function BuildingDirectoryView({
                       aria-label={isPinned ? `Unpin floor ${suite.displayName}` : `Pin floor ${suite.displayName}`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onTogglePinFloor(suite.repo);
+                        onTogglePinFloor(suiteTarget);
                       }}
                     >
                       {isPinned ? "Pinned" : "Pin"}
@@ -360,7 +362,7 @@ export function BuildingDirectoryView({
                       aria-label={`Archive floor ${suite.displayName}`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onArchiveFloor(suite.repo);
+                        onArchiveFloor(suiteTarget);
                       }}
                     >
                       Archive
@@ -374,7 +376,7 @@ export function BuildingDirectoryView({
                       aria-label={`Delete floor ${suite.displayName}`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onDeleteFloor(suite.repo, suite.displayName);
+                        onDeleteFloor(suiteTarget, suite.displayName);
                       }}
                     >
                       Delete
@@ -386,7 +388,7 @@ export function BuildingDirectoryView({
                     style={{ gap: 4 }}
                     onClick={(e) => {
                       e.stopPropagation();
-                      onEnterSuite(suite.repo);
+                      onEnterSuite(suiteTarget);
                     }}
                   >
                     <span>Enter Suite</span>

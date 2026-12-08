@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   AgentDiffSnapshot,
   ApprovalGate,
@@ -55,6 +55,7 @@ interface ThreadProps {
   onTogglePinThread?: () => Promise<boolean | void> | boolean | void;
   onToggleSettleThread?: () => Promise<boolean | void> | boolean | void;
   onArchiveThread?: () => Promise<boolean | void> | boolean | void;
+  onUnarchiveThread?: () => Promise<boolean | void> | boolean | void;
   onRenameThread?: (nextTitle: string) => Promise<boolean | void> | boolean | void;
   onDeleteThread?: () => void;
   onPreviewCheckpointDiff?: (ckpt: Checkpoint) => Promise<TurnDiffPreview | null>;
@@ -88,6 +89,7 @@ export function ThreadTimelineView({
   onTogglePinThread,
   onToggleSettleThread,
   onArchiveThread,
+  onUnarchiveThread,
   onRenameThread,
   onDeleteThread,
   onPreviewCheckpointDiff,
@@ -102,8 +104,17 @@ export function ThreadTimelineView({
   const [dragOver, setDragOver] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState("");
-  const [ckptDiffs, setCkptDiffs] = useState<Record<string, TurnDiffPreview | "loading" | "empty">>({});
+  const [ckptDiffs, setCkptDiffs] = useState<Record<string, TurnDiffPreview | "loading" | "empty" | "error">>({});
+  const ckptReqGenRef = useRef<Record<string, number>>({});
   const replyInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Reset per-thread inline edit & checkpoint diff caches whenever switching threads
+  useEffect(() => {
+    setRenaming(false);
+    setRenameDraft("");
+    setCkptDiffs({});
+    ckptReqGenRef.current = {};
+  }, [agent.id]);
   const isSyntheticStaff = agent.id === "ORCH-01" || agent.id === "FRONT-01";
   const isAgentRunning = agent.state === "typing";
   const agentTurns = turns.filter((t) => t.agentId === agent.id);
@@ -211,7 +222,7 @@ export function ThreadTimelineView({
                     className="rfs-btn rfs-btn-outline"
                     type="button"
                     onClick={() => {
-                      setRenameDraft(agent.name);
+                      setRenameDraft(agent.fullTitle || agent.name);
                       setRenaming((v) => !v);
                     }}
                   >
@@ -227,7 +238,16 @@ export function ThreadTimelineView({
                     {agent.state === "sleeping" ? "Unsettle" : "Settle"}
                   </button>
                 )}
-                {!isSyntheticStaff && onArchiveThread && (
+                {!isSyntheticStaff && agent.archivedAt && onUnarchiveThread ? (
+                  <button
+                    className="rfs-btn rfs-btn-outline"
+                    type="button"
+                    style={{ borderColor: "var(--rfs-steel-ink)", color: "var(--rfs-steel-ink)" }}
+                    onClick={() => void onUnarchiveThread()}
+                  >
+                    Restore Thread
+                  </button>
+                ) : !isSyntheticStaff && onArchiveThread && (
                   <button
                     className="rfs-btn rfs-btn-outline"
                     type="button"
@@ -256,8 +276,10 @@ export function ThreadTimelineView({
                   e.preventDefault();
                   const next = renameDraft.trim();
                   if (!next) return;
-                  await onRenameThread(next);
-                  setRenaming(false);
+                  const res = await onRenameThread(next);
+                  if (res !== false) {
+                    setRenaming(false);
+                  }
                 }}
               >
                 <input
@@ -664,13 +686,14 @@ export function ThreadTimelineView({
                   <div className="row" style={{ justifyContent: "space-between", gap: 6, flexWrap: "wrap" }}>
                     <strong className="mono">#{c.num} · {c.time}</strong>
                     <div className="row" style={{ gap: 5 }}>
-                      {onPreviewCheckpointDiff && (
+                      {onPreviewCheckpointDiff && (c.turnCount ?? c.num) >= 1 && (
                         <button
                           className="rfs-btn rfs-btn-outline"
                           type="button"
                           style={{ padding: "2px 7px", fontSize: 11 }}
                           onClick={async () => {
                             if (isShowingDiff) {
+                              ckptReqGenRef.current[c.id] = (ckptReqGenRef.current[c.id] ?? 0) + 1;
                               setCkptDiffs((prev) => {
                                 const next = { ...prev };
                                 delete next[c.id];
@@ -678,11 +701,14 @@ export function ThreadTimelineView({
                               });
                               return;
                             }
+                            const reqGen = (ckptReqGenRef.current[c.id] ?? 0) + 1;
+                            ckptReqGenRef.current[c.id] = reqGen;
                             setCkptDiffs((prev) => ({ ...prev, [c.id]: "loading" }));
                             const res = await onPreviewCheckpointDiff(c);
+                            if (ckptReqGenRef.current[c.id] !== reqGen) return;
                             setCkptDiffs((prev) => ({
                               ...prev,
-                              [c.id]: res && res.rawDiff.trim() ? res : "empty"
+                              [c.id]: res === null ? "error" : res.rawDiff.trim() ? res : "empty"
                             }));
                           }}
                         >
@@ -708,7 +734,10 @@ export function ThreadTimelineView({
                   {diffState === "empty" && (
                     <div className="mono mute" style={{ fontSize: 11 }}>[clean] No file diff recorded for checkpoint #{c.num}.</div>
                   )}
-                  {diffState && diffState !== "loading" && diffState !== "empty" && (
+                  {diffState === "error" && (
+                    <div className="mono t-warn" style={{ fontSize: 11 }}>[!] Could not load checkpoint diff (server unavailable or timed out).</div>
+                  )}
+                  {diffState && diffState !== "loading" && diffState !== "empty" && diffState !== "error" && (
                     <div style={{ display: "grid", gap: 4, marginTop: 4 }}>
                       <div className="mono t-steel" style={{ fontSize: 10 }}>
                         {diffState.files.length} file{diffState.files.length === 1 ? "" : "s"} changed (turn {diffState.fromTurnCount} -&gt; {diffState.toTurnCount})

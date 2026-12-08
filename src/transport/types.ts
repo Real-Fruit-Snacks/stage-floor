@@ -39,6 +39,9 @@ export interface FloorAgent {
   title: string;
   tier: "[orch]" | "[tier-1]" | "[tier-2]" | "[tier-3]" | "[intake]";
   repo: string;
+  projectId?: string;
+  fullTitle?: string;
+  archivedAt?: string | null;
   providerId: string;
   providerInstanceId?: string;
   cli: string;
@@ -171,6 +174,7 @@ export interface ThreadTurn {
 export interface Checkpoint {
   id: string;
   num: number;
+  turnCount?: number;
   agentId: string;
   scopeId?: string;
   time: string;

@@ -240,6 +240,12 @@ export function loadPersistedWorkspace(storage?: StorageLike | null): PersistedW
               ...sanitizeStringRecord(rawSettings.repoDefaultProviders)
             },
             floorDisplayNames: sanitizeStringRecord(rawSettings.floorDisplayNames),
+            archivedFloors: Array.isArray(rawSettings.archivedFloors)
+              ? rawSettings.archivedFloors.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+              : [],
+            pinnedFloors: Array.isArray(rawSettings.pinnedFloors)
+              ? rawSettings.pinnedFloors.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+              : [],
             customAppearances: sanitizeAppearanceRecord(rawSettings.customAppearances),
             serverProfiles: validProfiles.length > 0 ? validProfiles : DEFAULT_SERVER_PROFILES
           }

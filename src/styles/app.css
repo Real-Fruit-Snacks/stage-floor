@@ -643,8 +643,15 @@
   padding-bottom: 6px;
 }
 .rfs-ctx-menu.is-mobile-sheet .rfs-ctx-item {
-  min-height: 40px;
+  min-height: 44px;
   font-size: 13px;
+}
+@media (max-width: 720px) {
+  .hq-suite-act-btn {
+    min-height: 36px;
+    padding: 4px 10px;
+    font-size: 11px;
+  }
 }
 .hq-avatar-row {
   display: inline-flex;

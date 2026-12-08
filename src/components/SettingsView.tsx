@@ -10,6 +10,7 @@ import type { DesktopBackendStatus } from "../engine/desktop-bridge";
 import { getRepoSuiteTheme } from "../engine/suites";
 import { extractPairingInput, probeT3Server, resolveLiveProviderId } from "../transport/t3code-adapter";
 import { PERMISSION_MODE_OPTIONS, RfsSelect } from "./RfsSelect";
+import { requestOperatorNotificationPermission } from "../engine/notify";
 import { UiIcon } from "./NavIcon";
 
 interface Props {
@@ -417,7 +418,11 @@ export function SettingsView({
                 className="rfs-switch"
                 aria-label="Pending approval alerts"
                 checked={settings.desktopGateNotifications}
-                onChange={(e) => onUpdateSettings({ ...settings, desktopGateNotifications: e.target.checked })}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  onUpdateSettings({ ...settings, desktopGateNotifications: next });
+                  if (next) void requestOperatorNotificationPermission();
+                }}
               />
             </div>
           </div>
