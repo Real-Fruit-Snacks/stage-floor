@@ -409,7 +409,8 @@ export interface StageTransport {
   sendTerminalInput(agentId: string, data: string): Promise<boolean>;
   attachTerminal?(agentId: string): void;
   subscribeThread?(agentId: string): void;
-  unsubscribeThread?(): void;
+  unsubscribeThread?(expectedThreadId?: string): void;
+  releaseSearchedThread?(threadId: string): void;
   requestDiffPreview?(agentId: string): void;
   runGitAction?(agentId: string, action: "commit_push" | "commit_push_pr" | "create_pr"): Promise<boolean>;
   removeWorktree?(agentId: string): Promise<boolean>;

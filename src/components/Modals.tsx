@@ -1173,7 +1173,8 @@ export function NewAgentModal({
                     options={repoOptions}
                     onChange={(nextRepo) => {
                       setRepo(nextRepo);
-                      const mappedProv = repoDefaultProviders[nextRepo];
+                      const choice = repoChoices?.find((c) => c.value === nextRepo);
+                      const mappedProv = repoDefaultProviders[choice?.repo ?? nextRepo];
                       if (mappedProv) syncProviderSelection(mappedProv);
                     }}
                   />

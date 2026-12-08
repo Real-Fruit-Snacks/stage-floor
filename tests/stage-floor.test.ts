@@ -4126,6 +4126,21 @@ test("Pairing URLs preserve HTTPS/subpaths, reject bare URLs, browse Up reaches 
   } as unknown as React.MouseEvent);
   assert.equal(clickPrevented, true);
   assert.equal(clickStopped, true);
+
+  // Starting a fresh tap on another card right after long-press clears suppressClickUntil
+  renderB.onTouchStart({ touches: [{ clientX: 50, clientY: 50 }] } as unknown as React.TouchEvent);
+  await new Promise((r) => setTimeout(r, 45));
+  renderB.onTouchEnd({ preventDefault: () => {} } as unknown as React.TouchEvent);
+  // Tap Card B immediately (<500ms) -> onTouchStart clears suppressClickUntil so Card B's click goes through
+  const cardB = ctrl.bind(() => {});
+  cardB.onTouchStart({ touches: [{ clientX: 200, clientY: 200 }] } as unknown as React.TouchEvent);
+  cardB.onTouchEnd({ preventDefault: () => {} } as unknown as React.TouchEvent);
+  let cardBPrevented = false;
+  cardB.onClickCapture({
+    preventDefault: () => { cardBPrevented = true; },
+    stopPropagation: () => {}
+  } as unknown as React.MouseEvent);
+  assert.equal(cardBPrevented, false, "new onTouchStart MUST clear stale suppressClickUntil");
 });
 
 // ---------------------------------------------------------------------------
@@ -4166,9 +4181,41 @@ test("prepare-android.mjs patches manifests accurately (never false-positives), 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
-  // 2. Notification helpers fail safely in headless Node
+  // 2. Notification helpers fail safely in headless Node & never hang when new Notification throws with no SW
   assert.equal(await sendOperatorNotification("t", "b", false), false);
   assert.equal(await requestOperatorNotificationPermission(), "unsupported");
+  const origWin = (globalThis as Record<string, unknown>).window;
+  const origNotif = (globalThis as Record<string, unknown>).Notification;
+  const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  try {
+    class ThrowingNotification {
+      static permission = "granted";
+      constructor() {
+        throw new TypeError("Illegal constructor on Android Chrome");
+      }
+    }
+    (globalThis as Record<string, unknown>).Notification = ThrowingNotification;
+    (globalThis as Record<string, unknown>).window = { Notification: ThrowingNotification };
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        serviceWorker: {
+          // Never resolves if code mistakenly awaits `.ready` when no SW is registered
+          ready: new Promise(() => {}),
+          getRegistration: async () => undefined
+        }
+      }
+    });
+    const notifResult = await Promise.race([
+      sendOperatorNotification("Gate", "Approve", true),
+      new Promise<string>((r) => setTimeout(() => r("HUNG"), 150))
+    ]);
+    assert.equal(notifResult, false, "sendOperatorNotification MUST use getRegistration() and never hang on .ready");
+  } finally {
+    (globalThis as Record<string, unknown>).window = origWin;
+    (globalThis as Record<string, unknown>).Notification = origNotif;
+    if (origNavDesc) Object.defineProperty(globalThis, "navigator", origNavDesc);
+  }
 
   // 3. Structural invariants for UI fixes that live inside React components
   const modalsSrc = fs.readFileSync(path.resolve("src/components/Modals.tsx"), "utf8");
@@ -4177,11 +4224,16 @@ test("prepare-android.mjs patches manifests accurately (never false-positives), 
   assert.ok(modalsSrc.includes("videoRef.current.srcObject = null"), "ConnectModal clears video srcObject on stop");
   assert.ok(modalsSrc.includes("searchFnRef"), "CommandPalette uses ref-backed search callback");
   assert.ok(modalsSrc.includes("browseSeqRef"), "NewAgentModal guards out-of-order filesystem.browse responses");
+  assert.ok(modalsSrc.includes("repoDefaultProviders[choice?.repo ?? nextRepo]"), "NewAgentModal onChange resolves repo title for default provider");
 
   const menuSrc = fs.readFileSync(path.resolve("src/components/RfsContextMenu.tsx"), "utf8");
   assert.ok(menuSrc.includes("ref.current?.contains(target)"), "RfsContextMenu ignores scroll inside mobile sheet");
   assert.ok(menuSrc.includes("openedAtRef"), "RfsContextMenu guards against immediate finger-lift backdrop close");
+  assert.ok(menuSrc.includes("if (isMobileSheet) return;"), "RfsContextMenu skips capture pointerdown when mobile sheet is active");
   assert.ok(menuSrc.includes("<= 720"), "RfsContextMenu matches 720px mobile breakpoint");
+
+  const termSrc = fs.readFileSync(path.resolve("src/components/TerminalDeck.tsx"), "utf8");
+  assert.ok(termSrc.includes("a.projectId === activeRepo || a.repo === activeRepo"), "TerminalDeck matches projectId or repo");
 
   const threadSrc = fs.readFileSync(path.resolve("src/components/ThreadAndDiffViews.tsx"), "utf8");
   assert.ok(threadSrc.includes("}, [agent.id])"), "ThreadTimelineView resets rename & diff state on thread switch");
@@ -4197,6 +4249,9 @@ test("prepare-android.mjs patches manifests accurately (never false-positives), 
   assert.ok(appSrc.includes("visibleQuestions\n                      .filter"), "Classic Split inbox uses visibleQuestions");
   assert.ok(appSrc.includes("{visibleGates.map"), "Classic Split inbox uses visibleGates");
   assert.ok(appSrc.includes("activeRepo={activeRepoTitle}"), "Tasks Kanban and Hive Memory receive resolved repo titles");
+  assert.ok(appSrc.includes("return ordered.map((s, idx) => ({ ...s, theme: getRepoSuiteTheme(s.repo, idx) }));"), "repoSuites unconditionally re-indexes floor themes");
+  assert.ok(appSrc.includes("transportRef.current.unsubscribeThread?.(liveThreadTarget)"), "App passes expectedThreadId to unsubscribeThread cleanup");
+  assert.ok(appSrc.includes("transportRef.current.releaseSearchedThread?.(prev)"), "App releases pinned archived searched thread on selection change");
 });
 
 // ---------------------------------------------------------------------------
@@ -4235,6 +4290,7 @@ test("T3 Code lifecycle edge cases: settle clears running activityRunStatus, arc
   const origFetch = globalThis.fetch;
   const events: TransportEvent[] = [];
   let dropNextBrowse = false;
+  let dropNextSearchEntries = false;
   let lastDroppedReqId = "";
   let wsRef: { onmessage?: ((ev: { data: string }) => void) | null } | null = null;
 
@@ -4273,6 +4329,13 @@ test("T3 Code lifecycle edge cases: settle clears running activityRunStatus, arc
                     status: "running",
                     activityRunStatus: "running",
                     activeRunId: "run-1"
+                  },
+                  {
+                    id: "th-settled-act",
+                    projectId: "p-live",
+                    title: "Settled Activity Thread",
+                    status: "settled",
+                    activityRunStatus: "settled"
                   }
                 ]
               }
@@ -4313,7 +4376,9 @@ test("T3 Code lifecycle edge cases: settle clears running activityRunStatus, arc
       } else if (frame.tag === "filesystem.browse" && dropNextBrowse) {
         dropNextBrowse = false;
         lastDroppedReqId = frame.id;
-        // Intentionally do not reply so timeout fires
+      } else if (frame.tag === "projects.searchEntries" && dropNextSearchEntries) {
+        dropNextSearchEntries = false;
+        lastDroppedReqId = frame.id;
       }
     }
     close() {}
@@ -4340,11 +4405,11 @@ test("T3 Code lifecycle edge cases: settle clears running activityRunStatus, arc
     assert.ok(snapSettled && snapSettled.type === "shell_snapshot");
     assert.equal(snapSettled.agents.find((a) => a.id === "th-running")?.state, "sleeping");
 
-    // (b) Unsettling returns state to "idle"
-    assert.equal(await tr.setThreadSettled("th-running", false), true);
+    // (b) Unsettling a thread whose activityRunStatus is "settled" MUST clear activityRunStatus so state becomes "idle"
+    assert.equal(await tr.setThreadSettled("th-settled-act", false), true);
     const snapUnsettled = [...events].reverse().find((e) => e.type === "shell_snapshot");
     assert.ok(snapUnsettled && snapUnsettled.type === "shell_snapshot");
-    assert.equal(snapUnsettled.agents.find((a) => a.id === "th-running")?.state, "idle");
+    assert.equal(snapUnsettled.agents.find((a) => a.id === "th-settled-act")?.state, "idle");
 
     // (c) Archive floor p-live in-session, then openSearchedThread("th-running") MUST still emit agent_upserted
     assert.equal(await tr.setProjectArchived("p-live", true), true);
@@ -4353,9 +4418,16 @@ test("T3 Code lifecycle edge cases: settle clears running activityRunStatus, arc
     const upsertsAfter = events.filter((e) => e.type === "agent_upserted" && e.agent.id === "th-running").length;
     assert.equal(upsertsAfter, upsertsBefore + 1, "openSearchedThread emits agent_upserted for in-session archived floor");
 
-    // (d) Restore Thread inside an archived project p-arch MUST NOT immediately drop the viewed thread
+    // (d) Opening archived hit while viewing th-running + stale React useEffect cleanup unsubscribeThread("th-running")
+    //     MUST NOT unpin or evict th-in-arch-proj!
     await tr.searchThreads("old history");
     assert.equal(tr.openSearchedThread("th-in-arch-proj"), true);
+    const snapsBeforeCleanup = events.filter((e) => e.type === "shell_snapshot").length;
+    tr.unsubscribeThread("th-running");
+    const snapsAfterCleanup = events.filter((e) => e.type === "shell_snapshot").length;
+    assert.equal(snapsAfterCleanup, snapsBeforeCleanup, "stale unsubscribeThread(prevId) MUST NOT evict newly opened search hit");
+
+    // Restore Thread inside an archived project p-arch MUST NOT immediately drop the viewed thread
     assert.equal(await tr.setThreadArchived("th-in-arch-proj", false), true);
     const snapAfterUnarch = [...events].reverse().find((e) => e.type === "shell_snapshot");
     assert.ok(snapAfterUnarch && snapAfterUnarch.type === "shell_snapshot");
@@ -4364,27 +4436,33 @@ test("T3 Code lifecycle edge cases: settle clears running activityRunStatus, arc
       "Restore Thread inside archived project keeps thread visible while open"
     );
 
-    // (e) Unsubscribing removes archived thread from pinnedOpenThreadIds on next snapshot
-    tr.unsubscribeThread();
-    const snapAfterUnsub = [...events].reverse().find((e) => e.type === "shell_snapshot");
-    assert.ok(snapAfterUnsub && snapAfterUnsub.type === "shell_snapshot");
-    assert.equal(snapAfterUnsub.agents.some((a) => a.id === "th-in-arch-proj"), false);
+    // (e) Switching to Diffs/PTY (unsubscribeThread("th-in-arch-proj")) keeps thread visible;
+    //     explicit releaseSearchedThread("th-in-arch-proj") on navigation away removes it cleanly
+    tr.unsubscribeThread("th-in-arch-proj");
+    tr.releaseSearchedThread("th-in-arch-proj");
+    const snapAfterRelease = [...events].reverse().find((e) => e.type === "shell_snapshot");
+    assert.ok(snapAfterRelease && snapAfterRelease.type === "shell_snapshot");
+    assert.equal(snapAfterRelease.agents.some((a) => a.id === "th-in-arch-proj"), false);
 
-    // (f) Timeout cleans pendingTags so a late server Failure emits 0 error toasts
+    // (f) Timeouts on BOTH browseFilesystem AND searchProjectEntries clean pendingTags so late Failures emit 0 toasts
     dropNextBrowse = true;
-    const browseRes = await tr.browseFilesystem("/tmp");
-    assert.equal(browseRes, null);
+    assert.equal(await tr.browseFilesystem("/tmp"), null);
     assert.ok(lastDroppedReqId);
-    const toastsBefore = events.filter((e) => e.type === "toast").length;
+    const toastsBefore1 = events.filter((e) => e.type === "toast").length;
     wsRef?.onmessage?.({
-      data: JSON.stringify({
-        _tag: "Exit",
-        requestId: lastDroppedReqId,
-        exit: { _tag: "Failure", cause: { message: "late failure" } }
-      })
+      data: JSON.stringify({ _tag: "Exit", requestId: lastDroppedReqId, exit: { _tag: "Failure", cause: { message: "late browse fail" } } })
     });
-    const toastsAfter = events.filter((e) => e.type === "toast").length;
-    assert.equal(toastsAfter, toastsBefore, "timed-out request MUST NOT toast on late Failure");
+    assert.equal(events.filter((e) => e.type === "toast").length, toastsBefore1, "timed-out browseFilesystem MUST NOT toast");
+
+    dropNextSearchEntries = true;
+    lastDroppedReqId = "";
+    assert.deepEqual(await tr.searchProjectEntries("live-app", "foo"), []);
+    assert.ok(lastDroppedReqId);
+    const toastsBefore2 = events.filter((e) => e.type === "toast").length;
+    wsRef?.onmessage?.({
+      data: JSON.stringify({ _tag: "Exit", requestId: lastDroppedReqId, exit: { _tag: "Failure", cause: { message: "late searchEntries fail" } } })
+    });
+    assert.equal(events.filter((e) => e.type === "toast").length, toastsBefore2, "timed-out searchProjectEntries MUST NOT toast");
 
     tr.disconnect();
   } finally {

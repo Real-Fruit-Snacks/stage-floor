@@ -3020,8 +3020,11 @@ export class T3CodeTransport implements StageTransport {
     }
   }
 
-  unsubscribeThread(): void {
-    const prevId = this.activeThreadId;
+  unsubscribeThread(expectedThreadId?: string): void {
+    // Never clobber a newer active thread stream when a stale React useEffect cleanup runs
+    if (expectedThreadId && this.activeThreadId !== expectedThreadId) {
+      return;
+    }
     this.desiredThreadId = null;
     this.threadMirror = null;
     if (this.activeThreadStreamId && this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -3030,7 +3033,11 @@ export class T3CodeTransport implements StageTransport {
     }
     this.activeThreadStreamId = null;
     this.activeThreadId = null;
-    if (prevId && this.pinnedOpenThreadIds.delete(prevId)) {
+  }
+
+  releaseSearchedThread(threadId: string): void {
+    if (!threadId) return;
+    if (this.pinnedOpenThreadIds.delete(threadId)) {
       this.rebuildAndEmitShellSnapshot();
     }
   }

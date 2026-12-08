@@ -790,6 +790,15 @@ export default function App() {
       ? selectedAgent.id
       : null;
 
+  const prevSelectedIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const prev = prevSelectedIdRef.current;
+    prevSelectedIdRef.current = selectedId;
+    if (prev && prev !== selectedId && connStatus === "connected") {
+      transportRef.current.releaseSearchedThread?.(prev);
+    }
+  }, [selectedId, connStatus]);
+
   useEffect(() => {
     if (!liveThreadTarget) {
       transportRef.current.unsubscribeThread?.();
@@ -799,7 +808,7 @@ export default function App() {
     setHydratingThreadId(liveThreadTarget);
     transportRef.current.subscribeThread?.(liveThreadTarget);
     return () => {
-      transportRef.current.unsubscribeThread?.();
+      transportRef.current.unsubscribeThread?.(liveThreadTarget);
     };
   }, [liveThreadTarget]);
 
@@ -1064,7 +1073,7 @@ export default function App() {
             title: eff.title,
             tag: eff.tag,
             agentId: eff.agentId,
-            repo: activeRepo === "all" ? "stage-floor" : activeRepo,
+            repo: activeRepoTitle === "all" ? "stage-floor" : activeRepoTitle,
             priority: "p1"
           };
           setTasks((prev) => [newTask, ...prev]);
@@ -1104,7 +1113,7 @@ export default function App() {
             void hivePinFact({
               author: newFact.author,
               text: newFact.text,
-              repo: activeRepo === "all" ? "stage-floor" : activeRepo
+              repo: activeRepoTitle === "all" ? "stage-floor" : activeRepoTitle
             });
           }
         } else if (eff.type === "toggle_mcp") {
@@ -1393,19 +1402,28 @@ export default function App() {
     const newAppKey = makeAppearanceKey(agent.repo, newShort);
     const preserved = customAppearancesRef.current[agent.id] ?? customAppearancesRef.current[oldAppKey];
     if (connStatus === "connected" && transportRef.current.renameThread) {
-      // Pre-populate ref BEFORE RPC resolves so the synchronous shell_snapshot retains the custom avatar
+      // Optimistically update both ref AND settings before RPC so mid-flight re-renders
+      // cannot overwrite customAppearancesRef before synchronous shell_snapshot runs.
       const prevMap = customAppearancesRef.current;
       if (preserved && oldAppKey !== newAppKey) {
-        customAppearancesRef.current = { ...prevMap, [newAppKey]: preserved, [agent.id]: preserved };
-      }
-      const ok = await transportRef.current.renameThread(agent.id, clean);
-      if (ok && preserved && oldAppKey !== newAppKey) {
+        const nextMap = { ...prevMap, [newAppKey]: preserved, [agent.id]: preserved };
+        customAppearancesRef.current = nextMap;
         setSettings((prev) => ({
           ...prev,
           customAppearances: { ...(prev.customAppearances ?? {}), [newAppKey]: preserved, [agent.id]: preserved }
         }));
-      } else if (!ok) {
+      }
+      const ok = await transportRef.current.renameThread(agent.id, clean);
+      if (!ok && preserved && oldAppKey !== newAppKey) {
         customAppearancesRef.current = prevMap;
+        setSettings((prev) => {
+          const rolled = { ...(prev.customAppearances ?? {}) };
+          if (prevMap[newAppKey]) rolled[newAppKey] = prevMap[newAppKey];
+          else delete rolled[newAppKey];
+          if (prevMap[agent.id]) rolled[agent.id] = prevMap[agent.id];
+          else delete rolled[agent.id];
+          return { ...prev, customAppearances: rolled };
+        });
       }
       return ok;
     }
@@ -1553,7 +1571,8 @@ export default function App() {
 
   const saveFloorDisplayName = (repoKey: string, nextName: string) => {
     const clean = nextName.trim();
-    const defaultName = repoKey === HQ_FLOOR_KEY ? "Building Directory HQ" : repoKey;
+    const matchedSuite = repoSuites.find((s) => s.suiteKey === repoKey || s.projectId === repoKey || s.repo === repoKey);
+    const defaultName = repoKey === HQ_FLOOR_KEY ? "Building Directory HQ" : (matchedSuite?.repo ?? repoKey);
     setSettings((prev) => {
       const nextMap = { ...(prev.floorDisplayNames ?? {}) };
       if (!clean || clean === defaultName) {
@@ -2908,7 +2927,7 @@ export default function App() {
                               { type: "separator" as const },
                               { id: "kt-thread", label: `Open ${owner.name} Thread`, icon: "arrow-right" as const, onSelect: () => { setSelectedId(owner.id); setPage("thread"); } },
                               { id: "kt-diff", label: `Inspect ${owner.name} Diffs`, onSelect: () => { setSelectedId(owner.id); setPage("diffs"); } },
-                              { id: "kt-floor", label: `Jump to ${owner.name} on Floor`, onSelect: () => enterRepoSuite(owner.repo, owner.id) }
+                              { id: "kt-floor", label: `Jump to ${owner.name} on Floor`, onSelect: () => enterRepoSuite(owner.projectId ?? owner.repo, owner.id) }
                             ]
                           : []),
                         { type: "separator" as const },
@@ -3496,14 +3515,18 @@ export default function App() {
                     {visibleGates.map((g) => {
                       const gateAgent = visibleAgents.find((a) => a.id === g.agentId);
                       const gateRepo = gateAgent?.repo;
-                      const gateTheme = gateRepo ? getRepoSuiteTheme(gateRepo, Math.max(0, repos.indexOf(gateRepo))) : null;
+                      const gateSuite = gateAgent
+                        ? repoSuites.find((s) => (gateAgent.projectId ? s.projectId === gateAgent.projectId : s.repo === gateAgent.repo))
+                        : undefined;
+                      const gateTheme = gateSuite?.theme ?? (gateRepo ? getRepoSuiteTheme(gateRepo, Math.max(0, repos.indexOf(gateRepo))) : null);
+                      const gateLabel = gateSuite?.displayName ?? gateRepo;
                       return (
                         <div key={g.id} style={{ padding: "8px 10px", background: "var(--rfs-surface)", border: "1px solid var(--rfs-line)", borderLeft: `3px solid ${g.status === "pending" ? "var(--rfs-warn)" : g.status === "approved" ? "var(--rfs-ok)" : "var(--rfs-fail)"}`, borderRadius: 4, display: "grid", gap: 6 }}>
                           <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 4 }}>
                             <div className="row" style={{ gap: 5, flexWrap: "wrap" }}>
-                              {gateTheme && gateRepo && (
+                              {gateTheme && gateLabel && (
                                 <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: gateTheme.inkVar }}>
-                                  <span className="k" style={{ color: gateTheme.inkVar }}>[{gateTheme.floorLabel}]</span> {gateRepo}
+                                  <span className="k" style={{ color: gateTheme.inkVar }}>[{gateTheme.floorLabel}]</span> {gateLabel}
                                 </span>
                               )}
                               <strong>{g.agentName}</strong>
