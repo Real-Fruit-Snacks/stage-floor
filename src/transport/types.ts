@@ -6,6 +6,7 @@ export type AgentState = "typing" | "walking" | "idle" | "alert" | "sleeping";
 export type FacingDir = "down" | "up" | "left" | "right";
 export type HairStyle = "part" | "bob" | "curly" | "pony" | "cap" | "messy";
 export type WorldId = "studio" | "bridge" | "bunker" | "loft";
+export type ThreadRelationship = "subagent" | "fork" | null;
 
 export interface ServerProfile {
   id: string;
@@ -52,6 +53,11 @@ export interface FloorAgent {
   hasIsolatedWorktree?: boolean;
   pinnedAt?: string | null;
   activeRunId?: string | null;
+  parentThreadId?: string | null;
+  rootThreadId?: string | null;
+  relationshipToParent?: ThreadRelationship;
+  sideChat?: boolean;
+  pendingSubagentCount?: number;
   permissionMode: PermissionMode;
   interactionMode?: InteractionMode;
   hasActionableProposedPlan?: boolean;
@@ -373,6 +379,43 @@ export interface TurnDiffPreview {
   rawDiff: string;
 }
 
+export interface ThreadFamilyNode {
+  id: string;
+  projectId: string;
+  repo: string;
+  title: string;
+  state: AgentState;
+  cli: string;
+  model: string;
+  worktree: string;
+  parentThreadId: string | null;
+  rootThreadId: string;
+  relationshipToParent: ThreadRelationship;
+  sideChat?: boolean;
+  archivedAt?: string | null;
+  pinnedAt?: string | null;
+  activeRunId?: string | null;
+  pendingSubagentCount: number;
+  updatedAt?: string;
+  createdAt?: string;
+  latestPreview?: string;
+  inLiveShell: boolean;
+}
+
+export interface ThreadFamilyTreeEntry {
+  node: ThreadFamilyNode;
+  depth: number;
+  children: ThreadFamilyTreeEntry[];
+}
+
+export interface ThreadFamilySnapshot {
+  requestedThreadId: string;
+  rootThreadId: string;
+  nodes: ThreadFamilyNode[];
+  roots: ThreadFamilyTreeEntry[];
+  fetchedAt: string;
+}
+
 export interface CreateThreadInput {
   title: string;
   repo: string;
@@ -444,6 +487,8 @@ export interface StageTransport {
   browseFilesystem?(partialPath: string, cwd?: string): Promise<FilesystemBrowseResult | null>;
   searchThreads?(query: string, limit?: number): Promise<ThreadSearchHit[]>;
   openSearchedThread?(threadId: string): boolean;
+  getThreadFamily?(threadId: string): Promise<ThreadFamilySnapshot | null>;
+  openFamilyThread?(threadId: string): boolean;
   getTurnDiff?(threadId: string, fromTurnCount: number, toTurnCount: number): Promise<TurnDiffPreview | null>;
   createThread?(input: CreateThreadInput): Promise<boolean>;
   onEvent(listener: (ev: TransportEvent) => void): () => void;

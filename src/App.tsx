@@ -21,6 +21,7 @@ import type {
   StudioProjectSummary,
   StudioSettings,
   ThinkingLevel,
+  ThreadFamilySnapshot,
   ThreadSearchHit,
   ThreadTurn,
   TurnAttachment,
@@ -116,6 +117,7 @@ import { NavIcon, UiIcon } from "./components/NavIcon";
 import { SettingsView } from "./components/SettingsView";
 import { TerminalDeck } from "./components/TerminalDeck";
 import { DiffViewer, ThreadTimelineView } from "./components/ThreadAndDiffViews";
+import { ThreadFamilyTree } from "./components/ThreadFamilyTree";
 import {
   ApprovalInboxView,
   DirectorRoutingView,
@@ -192,6 +194,8 @@ export default function App() {
   const [hydratingThreadId, setHydratingThreadId] = useState<string | null>(null);
   const [diffsByAgent, setDiffsByAgent] = useState<Record<string, AgentDiffSnapshot>>({});
   const [loadingDiffAgentId, setLoadingDiffAgentId] = useState<string | null>(null);
+  const [familyByThread, setFamilyByThread] = useState<Record<string, ThreadFamilySnapshot>>({});
+  const [loadingFamilyThreadId, setLoadingFamilyThreadId] = useState<string | null>(null);
   const [providers, setProviders] = useState<ProviderQuota[]>(() => initialSaved?.providers ?? INITIAL_PROVIDERS);
   const [modelCatalog, setModelCatalog] = useState<ModelOption[]>(DEFAULT_MODEL_CATALOG);
   const [tiers, setTiers] = useState<RoleTier[]>(() => initialSaved?.tiers ?? INITIAL_TIERS);
@@ -218,7 +222,7 @@ export default function App() {
   const [composerFocused, setComposerFocused] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [composerWt, setComposerWt] = useState(() => initialSaved?.settings?.defaultWorktreeIsolated ?? true);
-  const [splitTab, setSplitTab] = useState<"pty" | "turns" | "diff" | "inbox">("pty");
+  const [splitTab, setSplitTab] = useState<"pty" | "turns" | "family" | "diff" | "inbox">("pty");
   const [splitFontPx, setSplitFontPx] = useState(12);
 
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -252,6 +256,7 @@ export default function App() {
   const notifiedQuestionIdsRef = useRef(new Set<string>());
   const prevAgentStatesRef = useRef(new Map<string, FloorAgent["state"]>());
   const serverSearchSeqRef = useRef(0);
+  const familyReqGenRef = useRef(0);
   const mobileDrawerLongPress = useLongPressController();
 
   const rememberNotifiedId = (set: Set<string>, id: string) => {
@@ -297,6 +302,9 @@ export default function App() {
     transportUnsubRef.current = null;
     transportRef.current.disconnect();
     transportRef.current = t;
+    familyReqGenRef.current += 1;
+    setFamilyByThread({});
+    setLoadingFamilyThreadId(null);
     const unsub = t.onEvent((ev) => {
       if (ev.type === "status") {
         setConnStatus(ev.status);
@@ -831,6 +839,41 @@ export default function App() {
     setLoadingDiffAgentId(liveDiffTarget);
     transportRef.current.requestDiffPreview?.(liveDiffTarget);
   }, [liveDiffTarget]);
+
+  const fetchThreadFamily = useCallback(async (threadId: string) => {
+    if (!threadId || threadId === "ORCH-01" || threadId === "FRONT-01") return;
+    if (!transportRef.current.getThreadFamily) return;
+    const reqGen = ++familyReqGenRef.current;
+    setLoadingFamilyThreadId(threadId);
+    try {
+      const snap = await transportRef.current.getThreadFamily(threadId);
+      if (familyReqGenRef.current !== reqGen) return;
+      if (snap) {
+        setFamilyByThread((prev) => ({ ...prev, [threadId]: snap }));
+      }
+    } finally {
+      if (familyReqGenRef.current === reqGen) {
+        setLoadingFamilyThreadId(null);
+      }
+    }
+  }, []);
+
+  const inspectingFamily = page === "thread" || (layout === "split" && splitTab === "family");
+  const familyTarget =
+    inspectingFamily &&
+    selectedAgent &&
+    selectedAgent.id !== "ORCH-01" &&
+    selectedAgent.id !== "FRONT-01"
+      ? selectedAgent.id
+      : null;
+
+  useEffect(() => {
+    if (!familyTarget) {
+      setLoadingFamilyThreadId(null);
+      return;
+    }
+    void fetchThreadFamily(familyTarget);
+  }, [familyTarget, connStatus, fetchThreadFamily]);
   const archivedRepoSet = useMemo(() => {
     if (connStatus === "connected") {
       // Key by projectId in Live mode so duplicate project display titles never hide an active sibling
@@ -1472,6 +1515,32 @@ export default function App() {
     setSelectedId(hit.threadId);
     setLayout("studio");
     setPage("thread");
+    setMobileDrawerOpen(false);
+  };
+
+  const handleOpenFamilyThread = (threadId: string) => {
+    if (!threadId) return;
+    if (threadId === selectedAgent.id) return;
+    if (connStatus === "connected") {
+      const ok = transportRef.current.openFamilyThread?.(threadId) ?? transportRef.current.openSearchedThread?.(threadId);
+      if (!ok) {
+        showToast(`[!] could not hydrate family thread ${formatShortAgentId(threadId)}`);
+        return;
+      }
+    } else if (!agents.some((a) => a.id === threadId)) {
+      showToast(`[!] thread ${formatShortAgentId(threadId)} not found`);
+      return;
+    }
+    const targetNode =
+      familyByThread[selectedAgent.id]?.nodes.find((n) => n.id === threadId) ??
+      agents.find((a) => a.id === threadId);
+    if (targetNode && activeRepo !== "all") {
+      const targetSuiteKey = connStatus === "connected" ? (targetNode.projectId ?? targetNode.repo) : targetNode.repo;
+      if (targetSuiteKey && targetSuiteKey !== activeRepo && targetNode.repo !== activeRepo) {
+        setActiveRepo(targetSuiteKey);
+      }
+    }
+    setSelectedId(threadId);
     setMobileDrawerOpen(false);
   };
 
@@ -2309,6 +2378,11 @@ export default function App() {
                                       <div className="row" style={{ justifyContent: "space-between", gap: 4 }}>
                                         <strong style={{ fontSize: 12 }}>
                                           {a.pinnedAt ? "[pin] " : ""}
+                                          {a.relationshipToParent === "subagent"
+                                            ? "↳ "
+                                            : a.relationshipToParent === "fork"
+                                              ? "⑂ "
+                                              : ""}
                                           {a.name}
                                         </strong>
                                         <span
@@ -2629,6 +2703,10 @@ export default function App() {
                         }
                       : undefined
                   }
+                  family={familyByThread[selectedAgent.id] ?? null}
+                  familyLoading={loadingFamilyThreadId === selectedAgent.id}
+                  onRefreshFamily={() => void fetchThreadFamily(selectedAgent.id)}
+                  onSelectFamilyThread={handleOpenFamilyThread}
                   onRequestRollback={(ckpt) =>
                     setDestructive({
                       title: `ROLLBACK TO CHECKPOINT #${ckpt.num}?`,
@@ -3306,7 +3384,10 @@ export default function App() {
                       <div className="row" style={{ flexWrap: "nowrap" }}>
                         <AgentPortrait appearance={a.appearance} size={28} isLight={isLight} />
                         <div style={{ minWidth: 0, overflow: "hidden" }}>
-                          <strong style={{ fontSize: 12, display: "block", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{a.name}</strong>
+                          <strong style={{ fontSize: 12, display: "block", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                            {a.relationshipToParent === "subagent" ? "↳ " : a.relationshipToParent === "fork" ? "⑂ " : ""}
+                            {a.name}
+                          </strong>
                           <div className="mono mute" style={{ fontSize: 10, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{a.model} · {a.uptime}</div>
                         </div>
                       </div>
@@ -3398,9 +3479,13 @@ export default function App() {
                 </button>
               </div>
               <div className="cc-tabs" role="tablist" aria-label="Command Center tabs">
-                {(["pty", "turns", "diff", "inbox"] as const).map((t) => (
+                {(["pty", "turns", "family", "diff", "inbox"] as const).map((t) => (
                   <button key={t} className="cc-tab" role="tab" aria-selected={splitTab === t} type="button" onClick={() => setSplitTab(t)}>
-                    {t === "inbox" ? `inbox (${pendingCount})` : t}
+                    {t === "inbox"
+                      ? `inbox (${pendingCount})`
+                      : t === "family" && (familyByThread[selectedAgent.id]?.nodes.length ?? 0) > 1
+                        ? `family (${familyByThread[selectedAgent.id]!.nodes.length})`
+                        : t}
                   </button>
                 ))}
               </div>
@@ -3447,6 +3532,22 @@ export default function App() {
                     </div>
                   );
                 })()}
+                {splitTab === "family" && (
+                  selectedAgent.id === "ORCH-01" || selectedAgent.id === "FRONT-01" ? (
+                    <div className="mute" style={{ whiteSpace: "normal" }}>
+                      Select a repo thread bay to inspect its parent/subagent family tree.
+                    </div>
+                  ) : (
+                    <ThreadFamilyTree
+                      compact
+                      family={familyByThread[selectedAgent.id] ?? null}
+                      activeThreadId={selectedAgent.id}
+                      loading={loadingFamilyThreadId === selectedAgent.id}
+                      onRefresh={() => void fetchThreadFamily(selectedAgent.id)}
+                      onSelectThread={handleOpenFamilyThread}
+                    />
+                  )
+                )}
                 {splitTab === "diff" && (() => {
                   if (connStatus === "connected") {
                     const snap = diffsByAgent[selectedAgent.id];

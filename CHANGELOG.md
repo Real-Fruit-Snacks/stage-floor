@@ -2,6 +2,13 @@
 
 All notable changes to `stage-floor` are documented in this file.
 
+## 0.3.0 (2026-12-07)
+
+### Live Subagent Family Tree & Floor Delegation Links
+- **T3 Code Lineage & `orchestration.getThreadFamily`:** Added native `T3ThreadShell.lineage` (`parentThreadId`, `rootThreadId`, `relationshipToParent`, `sideChat`) and `pendingBackgroundTasks` parsing alongside `orchestration.getThreadFamily` RPC support (`T3CodeTransport.getThreadFamily` and `openFamilyThread`) with cycle-safe tree construction (`src/engine/family.ts`), deterministic sibling ordering, and on-demand hydration of omitted idle subagents with automatic ephemeral cleanup on navigation and disconnect.
+- **Thread Timeline & Classic Split Family Tree:** Added the reusable `ThreadFamilyTree` component in Thread Timeline's right rail (stacked cleanly above durable Git Checkpoints) and as a dedicated `family` tab in Classic Split's Command Center (`pty | turns | family | diff | inbox`), complete with `[root]` / `[subagent]` / `[fork]` / `[side]` badges, clickable `[subagent] parent` and `[family] N threads` header jump pills, and `↳` / `⑂` indicators in sidebar roster and agent strip cards.
+- **2D Studio Floor Delegation Signal Arcs:** Rendered live curved dashed signal arcs with animated pulse dots between parent and child desks on the same floor wing in `StudioFloorCanvas` (Steel Blue for subagents, Emerald for forks, Beacon Orange when selected or hovered) plus `[subagent]` / `[fork]` badges on agent hover cards.
+
 ## 0.2.1 (2026-12-07)
 
 ### Reliability, State Consistency & Mobile Hardening

@@ -35,6 +35,7 @@ import {
   type WarRoomOccupant
 } from "../engine/worlds";
 import { computeFloorWingLayout, isPointInElevator, type SuiteVisualTheme } from "../engine/suites";
+import { findVisibleFloorFamilyLinks } from "../engine/family";
 import { formatShortAgentId } from "../transport/t3code-adapter";
 import { UiIcon } from "./NavIcon";
 import { playStudioTone } from "../engine/audio";
@@ -1122,6 +1123,62 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
             dc.restore();
           }
 
+          // Live parent -> child delegation/fork signal arcs on the floor
+          const familyLinks = findVisibleFloorFamilyLinks(agentsRef.current);
+          if (familyLinks.length > 0) {
+            dc.save();
+            for (const link of familyLinks) {
+              const pSim = simMapRef.current.get(link.parentId);
+              const cSim = simMapRef.current.get(link.childId);
+              if (!pSim || !cSim) continue;
+              const px = pSim.x * sx;
+              const py = (pSim.y - 6) * sy;
+              const cx = cSim.x * sx;
+              const cy = (cSim.y - 6) * sy;
+              const mx = (px + cx) / 2;
+              const my = Math.min(py, cy) - Math.max(18, Math.min(44, Math.hypot(cx - px, cy - py) * 0.22));
+              const isFocused =
+                selectedId === link.parentId ||
+                selectedId === link.childId ||
+                hoveredIdRef.current === link.parentId ||
+                hoveredIdRef.current === link.childId;
+              const stroke = isFocused
+                ? "#F06E2B"
+                : link.relationship === "fork"
+                  ? isLight
+                    ? "#127247"
+                    : "#3DDC97"
+                  : isLight
+                    ? "#2E6A94"
+                    : "#74B8E8";
+              dc.beginPath();
+              dc.moveTo(px, py);
+              dc.quadraticCurveTo(mx, my, cx, cy);
+              dc.strokeStyle = stroke;
+              dc.globalAlpha = isFocused ? 0.92 : link.active ? 0.62 : 0.34;
+              dc.lineWidth = isFocused ? 2 : 1.4;
+              dc.setLineDash([4, 4]);
+              dc.lineDashOffset = link.active ? -(tSec * 22) : 0;
+              dc.stroke();
+
+              // Crisp travelling signal pulse dot when parent or child is active
+              if (link.active) {
+                const u = (tSec * 0.65) % 1;
+                const inv = 1 - u;
+                const qx = inv * inv * px + 2 * inv * u * mx + u * u * cx;
+                const qy = inv * inv * py + 2 * inv * u * my + u * u * cy;
+                dc.setLineDash([]);
+                dc.globalAlpha = 0.95;
+                dc.fillStyle = stroke;
+                dc.beginPath();
+                dc.arc(qx, qy, isFocused ? 3.2 : 2.4, 0, Math.PI * 2);
+                dc.fill();
+              }
+            }
+            dc.setLineDash([]);
+            dc.restore();
+          }
+
           agentsRef.current.forEach((meta) => {
             const sim = simMapRef.current.get(meta.id);
             if (!sim) return;
@@ -1568,7 +1625,13 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
                 BAY #{String(hoveredAgent.num).padStart(2, "0")} · EXT {hoveredAgent.ext}
               </strong>
               <span className="rfs-badge b-steel" style={{ padding: "0 5px", fontSize: 10 }}>
-                <span className="k">{hoveredAgent.tier}</span>
+                <span className="k">
+                  {hoveredAgent.relationshipToParent === "subagent"
+                    ? "[subagent]"
+                    : hoveredAgent.relationshipToParent === "fork"
+                      ? "[fork]"
+                      : hoveredAgent.tier}
+                </span>
               </span>
             </div>
             <div className="bball-hero">

@@ -432,6 +432,18 @@
 }
 .att-rm:hover { color: var(--rfs-fail); }
 
+.family-node-btn {
+  transition: border-color 140ms var(--rfs-ease), background 140ms var(--rfs-ease);
+}
+.family-node-btn:hover {
+  border-color: var(--rfs-steel-ink) !important;
+  background: var(--rfs-surface-2) !important;
+}
+.family-node-btn:focus-visible {
+  outline: 2px solid var(--rfs-beacon);
+  outline-offset: 1px;
+}
+
 .suite-bar {
   display: flex;
   align-items: center;
@@ -803,7 +815,7 @@
   padding: 8px 12px;
   border-bottom: 1px solid var(--rfs-line);
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
 }
 .cc-tab {
@@ -812,9 +824,12 @@
   background: var(--rfs-surface);
   color: var(--rfs-mute);
   font-family: var(--rfs-font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
-  padding: 5px 4px;
+  padding: 5px 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   border-radius: 4px;
   cursor: pointer;
 }

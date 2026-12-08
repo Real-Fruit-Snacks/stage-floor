@@ -1,3 +1,4 @@
+import { buildThreadFamilyTree } from "../engine/family.ts";
 import type {
   AutomationItem,
   BlackboardFact,
@@ -16,6 +17,8 @@ import type {
   RoleTier,
   StageTransport,
   ThinkingLevel,
+  ThreadFamilyNode,
+  ThreadFamilySnapshot,
   ThreadTurn,
   TransportEvent,
   TurnAttachment
@@ -107,6 +110,10 @@ export const INITIAL_AGENTS: FloorAgent[] = [
     model: "Opus 4.6",
     thinkingLevel: "high",
     worktree: "wt/auth-pkce",
+    parentThreadId: null,
+    rootThreadId: "CLAUDE-A",
+    relationshipToParent: null,
+    pendingSubagentCount: 2,
     permissionMode: "full-access",
     ctxPct: 36,
     uptime: "30m",
@@ -159,6 +166,9 @@ export const INITIAL_AGENTS: FloorAgent[] = [
     model: "GPT-5.4",
     thinkingLevel: "medium",
     worktree: "wt/test-suite",
+    parentThreadId: "CLAUDE-A",
+    rootThreadId: "CLAUDE-A",
+    relationshipToParent: "subagent",
     permissionMode: "full-access",
     ctxPct: 26,
     uptime: "27m",
@@ -210,6 +220,9 @@ export const INITIAL_AGENTS: FloorAgent[] = [
     model: "Gemini Pro",
     thinkingLevel: "medium",
     worktree: "wt/ui-tokens",
+    parentThreadId: "CLAUDE-A",
+    rootThreadId: "CLAUDE-A",
+    relationshipToParent: "fork",
     permissionMode: "full-access",
     ctxPct: 14,
     uptime: "26m",
@@ -764,5 +777,39 @@ export class MockTransport implements StageTransport {
       ...SANDBOX_PROJECT_FILES["t3-mcp-hive"]
     ];
     return pool.filter((e) => !q || e.path.toLowerCase().includes(q)).slice(0, limit);
+  }
+
+  async getThreadFamily(threadId: string): Promise<ThreadFamilySnapshot | null> {
+    const target = INITIAL_AGENTS.find((a) => a.id === threadId);
+    if (!target || target.id === "ORCH-01" || target.id === "FRONT-01") return null;
+    const rootId = target.rootThreadId ?? target.id;
+    const familyAgents = INITIAL_AGENTS.filter(
+      (a) => a.id !== "ORCH-01" && a.id !== "FRONT-01" && (a.rootThreadId === rootId || a.id === rootId)
+    );
+    const nodes: ThreadFamilyNode[] = familyAgents.map((a) => ({
+      id: a.id,
+      projectId: a.projectId ?? a.repo,
+      repo: a.repo,
+      title: a.name,
+      state: a.state,
+      cli: a.cli,
+      model: a.model,
+      worktree: a.worktree,
+      parentThreadId: a.parentThreadId ?? null,
+      rootThreadId: a.rootThreadId ?? a.id,
+      relationshipToParent: a.relationshipToParent ?? null,
+      sideChat: a.sideChat,
+      archivedAt: a.archivedAt ?? null,
+      pinnedAt: a.pinnedAt ?? null,
+      activeRunId: a.activeRunId ?? null,
+      pendingSubagentCount: a.pendingSubagentCount ?? 0,
+      latestPreview: a.bubble,
+      inLiveShell: true
+    }));
+    return buildThreadFamilyTree(threadId, nodes);
+  }
+
+  openFamilyThread(threadId: string): boolean {
+    return INITIAL_AGENTS.some((a) => a.id === threadId);
   }
 }

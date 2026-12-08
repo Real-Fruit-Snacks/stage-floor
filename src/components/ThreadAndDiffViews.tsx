@@ -12,6 +12,7 @@ import type {
   PermissionMode,
   ProjectEntryHit,
   ThinkingLevel,
+  ThreadFamilySnapshot,
   ThreadTurn,
   TurnAttachment,
   TurnDiffPreview
@@ -23,6 +24,7 @@ import { ComposerAssistPopover, useComposerAssist } from "./ComposerAssist";
 import { InteractiveQuestionCard, ProposedPlanCard, TodoListCard } from "./QuestionAndPlanCards";
 import { RfsCodeBlock } from "./RfsCodeBlock";
 import { PERMISSION_MODE_OPTIONS, RfsSelect } from "./RfsSelect";
+import { ThreadFamilyTree } from "./ThreadFamilyTree";
 import { UiIcon } from "./NavIcon";
 import { getRepoSuiteTheme } from "../engine/suites";
 import { readFilesAsAttachments } from "../engine/persistence";
@@ -60,6 +62,10 @@ interface ThreadProps {
   onDeleteThread?: () => void;
   onPreviewCheckpointDiff?: (ckpt: Checkpoint) => Promise<TurnDiffPreview | null>;
   onRequestRollback: (ckpt: Checkpoint) => void;
+  family?: ThreadFamilySnapshot | null;
+  familyLoading?: boolean;
+  onRefreshFamily?: () => void;
+  onSelectFamilyThread?: (threadId: string) => void;
   onOpenDiffs: () => void;
   onOpenTerminal?: () => void;
   onToast?: (msg: string) => void;
@@ -94,6 +100,10 @@ export function ThreadTimelineView({
   onDeleteThread,
   onPreviewCheckpointDiff,
   onRequestRollback,
+  family = null,
+  familyLoading = false,
+  onRefreshFamily,
+  onSelectFamilyThread,
   onOpenDiffs,
   onOpenTerminal,
   onToast
@@ -120,6 +130,12 @@ export function ThreadTimelineView({
   const agentTurns = turns.filter((t) => t.agentId === agent.id);
   const agentCkpts = checkpoints.filter((c) => c.agentId === agent.id);
   const hasCheckpoints = agentCkpts.length > 0;
+  const familyCount = family?.nodes.length ?? 0;
+  const hasFamilyPanel =
+    !isSyntheticStaff &&
+    Boolean(onSelectFamilyThread) &&
+    (familyCount > 1 || Boolean(agent.parentThreadId) || (agent.pendingSubagentCount ?? 0) > 0);
+  const hasRightRail = hasCheckpoints || hasFamilyPanel;
   const activeGate = pendingGates.find((g) => g.agentId === agent.id && g.status === "pending");
   const agentPendingQuestions = pendingQuestions.filter((q) => q.agentId === agent.id && q.status === "pending");
   const renderedQuestionIds = new Set(agentTurns.map((t) => t.userInputRequest?.id).filter(Boolean));
@@ -170,7 +186,7 @@ export function ThreadTimelineView({
 
   return (
     <div className="page-wrap">
-      <div className={hasCheckpoints ? "thread-split" : "thread-split is-single"}>
+      <div className={hasRightRail ? "thread-split" : "thread-split is-single"}>
         <div style={{ display: "grid", gap: 12 }}>
           <div className="rfs-card">
             <div className="rfs-card-head">
@@ -192,6 +208,28 @@ export function ThreadTimelineView({
                   <span className="rfs-badge b-beacon">
                     <span className="k">[pin]</span>
                   </span>
+                )}
+                {agent.relationshipToParent && agent.parentThreadId && onSelectFamilyThread && (
+                  <button
+                    type="button"
+                    className={`rfs-badge ${agent.relationshipToParent === "subagent" ? "b-beacon" : "b-steel"}`}
+                    style={{ cursor: "pointer" }}
+                    title={`Jump to parent thread (${formatShortAgentId(agent.parentThreadId)})`}
+                    onClick={() => onSelectFamilyThread(agent.parentThreadId!)}
+                  >
+                    <span className="k">[{agent.relationshipToParent}]</span> parent ↑
+                  </button>
+                )}
+                {familyCount > 1 && (
+                  <button
+                    type="button"
+                    className="rfs-badge b-steel"
+                    style={{ cursor: "pointer" }}
+                    title="Jump to Thread Family Tree"
+                    onClick={() => document.getElementById("rfs-thread-family")?.scrollIntoView({ behavior: "smooth", block: "nearest" })}
+                  >
+                    <span className="k">[family]</span> {familyCount} threads
+                  </button>
                 )}
                 {activeMode === "plan" && (
                   <span className="rfs-badge b-beacon">
@@ -658,8 +696,19 @@ export function ThreadTimelineView({
           </form>
         </div>
 
-        {/* Durable Checkpoints Rail — only shown when checkpoints exist for this thread */}
-        {hasCheckpoints && (
+        {/* Right Rail: Thread Family Tree & Durable Checkpoints */}
+        {hasRightRail && (
+          <div style={{ display: "grid", gap: 12, alignContent: "start" }}>
+            {hasFamilyPanel && onSelectFamilyThread && (
+              <ThreadFamilyTree
+                family={family}
+                activeThreadId={agent.id}
+                loading={familyLoading}
+                onRefresh={onRefreshFamily}
+                onSelectThread={onSelectFamilyThread}
+              />
+            )}
+            {hasCheckpoints && (
           <aside className="rfs-card">
             <div className="rfs-card-head">
               <h2 className="rfs-card-title">CHECKPOINTS</h2>
@@ -754,6 +803,8 @@ export function ThreadTimelineView({
               })}
             </div>
           </aside>
+            )}
+          </div>
         )}
       </div>
     </div>

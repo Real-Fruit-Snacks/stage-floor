@@ -31,6 +31,11 @@ import {
 } from "../src/engine/sim-helpers.ts";
 import { drawBullpenDeskHands, drawTallCrewPortrait, drawTallCrewSprite, PORTRAIT_CROP } from "../src/engine/sprites-tall.ts";
 import {
+  buildThreadFamilyTree,
+  findVisibleFloorFamilyLinks,
+  flattenThreadFamilyTree
+} from "../src/engine/family.ts";
+import {
   buildRepoDirectorySummaries,
   computeFloorWingLayout,
   filterVisibleStudioInbox,
@@ -82,6 +87,7 @@ import {
   mapServerConfigToModels,
   mapT3DiffPreviewToSnapshot,
   mapT3ThreadProjectionToTimeline,
+  mapT3ThreadToFamilyNode,
   mapT3ThreadToFloorAgent,
   mapUsageSummaryToQuotas,
   parseUnifiedDiffFiles,
@@ -4478,6 +4484,259 @@ test("T3 Code lifecycle edge cases: settle clears running activityRunStatus, arc
     assert.equal(events.filter((e) => e.type === "toast").length, toastsBefore2, "timed-out searchProjectEntries MUST NOT toast");
 
     tr.disconnect();
+  } finally {
+    (globalThis as Record<string, unknown>).WebSocket = origWs;
+    (globalThis as Record<string, unknown>).window = origWin;
+    (globalThis as Record<string, unknown>).fetch = origFetch;
+  }
+});
+
+test("buildThreadFamilyTree, flattenThreadFamilyTree, and findVisibleFloorFamilyLinks handle hierarchy, sorting, and cycles safely", () => {
+  const mkNode = (overrides: Partial<ReturnType<typeof mapT3ThreadToFamilyNode>> & { id: string }) => ({
+    projectId: "proj-1",
+    repo: "stage-floor",
+    title: overrides.id,
+    state: "idle" as const,
+    cli: "claude-code",
+    model: "Opus 4.6",
+    worktree: "main",
+    parentThreadId: null,
+    rootThreadId: "root-1",
+    relationshipToParent: null,
+    archivedAt: null,
+    pinnedAt: null,
+    activeRunId: null,
+    pendingSubagentCount: 0,
+    inLiveShell: true,
+    ...overrides
+  });
+
+  const snap = buildThreadFamilyTree("child-sub", [
+    mkNode({ id: "child-archived", parentThreadId: "root-1", relationshipToParent: "subagent", archivedAt: "2026-12-01T00:00:00Z" }),
+    mkNode({ id: "grandchild-1", parentThreadId: "child-sub", relationshipToParent: "subagent", state: "typing" }),
+    mkNode({ id: "child-fork", parentThreadId: "root-1", relationshipToParent: "fork", state: "idle", createdAt: "2026-12-07T10:00:00Z" }),
+    mkNode({ id: "child-sub", parentThreadId: "root-1", relationshipToParent: "subagent", state: "typing", createdAt: "2026-12-07T11:00:00Z" }),
+    mkNode({ id: "root-1", parentThreadId: null, relationshipToParent: null, state: "idle" })
+  ]);
+
+  assert.equal(snap.rootThreadId, "root-1");
+  assert.equal(snap.roots.length, 1);
+  assert.equal(snap.roots[0].node.id, "root-1");
+
+  const rows = flattenThreadFamilyTree(snap.roots);
+  assert.deepEqual(
+    rows.map((r) => [r.node.id, r.depth]),
+    [
+      ["root-1", 0],
+      ["child-sub", 1], // typing sorts ahead of idle & archived
+      ["grandchild-1", 2],
+      ["child-fork", 1],
+      ["child-archived", 1]
+    ]
+  );
+
+  // Cycle protection: pure A <-> B cycle + self-parenting never loops or drops nodes
+  const cyclic = buildThreadFamilyTree("cyc-a", [
+    mkNode({ id: "cyc-a", parentThreadId: "cyc-b", rootThreadId: "cyc-a", relationshipToParent: "subagent" }),
+    mkNode({ id: "cyc-b", parentThreadId: "cyc-a", rootThreadId: "cyc-a", relationshipToParent: "subagent" }),
+    mkNode({ id: "self-loop", parentThreadId: "self-loop", rootThreadId: "self-loop", relationshipToParent: "fork" })
+  ]);
+  const cyclicIds = flattenThreadFamilyTree(cyclic.roots).map((r) => r.node.id).sort();
+  assert.deepEqual(cyclicIds, ["cyc-a", "cyc-b", "self-loop"]);
+
+  // Floor family links only include parent-child pairs currently present on the visible wing
+  const links = findVisibleFloorFamilyLinks(INITIAL_AGENTS);
+  assert.deepEqual(
+    links.map((l) => [l.parentId, l.childId, l.relationship, l.active]),
+    [
+      ["CLAUDE-A", "CODEX-B", "subagent", true],
+      ["CLAUDE-A", "GEMINI-C", "fork", true]
+    ]
+  );
+  // When parent is absent from wing, link is omitted cleanly
+  const noParentLinks = findVisibleFloorFamilyLinks(INITIAL_AGENTS.filter((a) => a.id !== "CLAUDE-A"));
+  assert.equal(noParentLinks.length, 0);
+});
+
+test("T3CodeTransport getThreadFamily + openFamilyThread hydrates omitted idle subagents and cleans up on release/disconnect", async () => {
+  const origWs = (globalThis as Record<string, unknown>).WebSocket;
+  const origWin = (globalThis as Record<string, unknown>).window;
+  const origFetch = (globalThis as Record<string, unknown>).fetch;
+  const sentTags: Array<{ tag: string; payload: Record<string, unknown> }> = [];
+  let wsRef: FakeFamilyWs | null = null;
+  let holdNextFamily = false;
+
+  class FakeFamilyWs {
+    static OPEN = 1;
+    readyState = 1;
+    onopen: (() => void) | null = null;
+    onmessage: ((ev: { data: string }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    onclose: (() => void) | null = null;
+    constructor(_url: string) {
+      wsRef = this;
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(raw: string) {
+      const msg = JSON.parse(raw) as { _tag?: string; id?: string; tag?: string; payload?: Record<string, unknown> };
+      if (msg._tag !== "Request" || !msg.id || !msg.tag) return;
+      const reqId = msg.id;
+      const tag = msg.tag;
+      const payload = (msg.payload ?? {}) as Record<string, unknown>;
+      sentTags.push({ tag, payload });
+      if (tag === "orchestration.subscribeShell") {
+        queueMicrotask(() => {
+          this.onmessage?.({
+            data: JSON.stringify({
+              _tag: "Chunk",
+              requestId: reqId,
+              values: [
+                {
+                  kind: "snapshot",
+                  snapshot: {
+                    projects: [{ id: "p1", title: "stage-floor", workspaceRoot: "C:\\repo\\stage-floor", archivedAt: null }],
+                    threads: [
+                      {
+                        id: "th-root",
+                        projectId: "p1",
+                        title: "Lead Architecture",
+                        status: "running",
+                        activityRunStatus: "running",
+                        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: "th-root" },
+                        pendingBackgroundTasks: [{ taskId: "bg-1", kind: "subagent" }]
+                      }
+                    ]
+                  }
+                }
+              ]
+            })
+          });
+        });
+      } else if (tag === "orchestration.getThreadFamily") {
+        if (holdNextFamily) return;
+        queueMicrotask(() => {
+          this.onmessage?.({
+            data: JSON.stringify({
+              _tag: "Exit",
+              requestId: reqId,
+              exit: {
+                _tag: "Success",
+                value: {
+                  snapshotSequence: 42,
+                  threads: [
+                    {
+                      id: "th-root",
+                      projectId: "p1",
+                      title: "Lead Architecture",
+                      status: "running",
+                      activityRunStatus: "running",
+                      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: "th-root" },
+                      pendingBackgroundTasks: [{ taskId: "bg-1", kind: "subagent" }]
+                    },
+                    {
+                      id: "th-idle-sub",
+                      projectId: "p1",
+                      title: "Audit Subagent",
+                      status: "settled",
+                      lineage: { parentThreadId: "th-root", relationshipToParent: "subagent", rootThreadId: "th-root" },
+                      latestVisibleMessage: { role: "assistant", text: "Finished auditing tokens" }
+                    }
+                  ]
+                }
+              }
+            })
+          });
+        });
+      } else if (tag === "orchestration.subscribeThread") {
+        queueMicrotask(() => {
+          this.onmessage?.({
+            data: JSON.stringify({
+              _tag: "Chunk",
+              requestId: reqId,
+              values: [{ kind: "snapshot", projection: { messages: [], turnItems: [], checkpoints: [] } }]
+            })
+          });
+        });
+      } else {
+        queueMicrotask(() => {
+          this.onmessage?.({
+            data: JSON.stringify({ _tag: "Exit", requestId: reqId, exit: { _tag: "Success", value: {} } })
+          });
+        });
+      }
+    }
+    close() {
+      this.readyState = 3;
+    }
+  }
+
+  try {
+    (globalThis as Record<string, unknown>).WebSocket = FakeFamilyWs;
+    (globalThis as Record<string, unknown>).window = {
+      setTimeout: (fn: () => void, ms: number) => setTimeout(fn, Math.min(ms, 25)),
+      clearTimeout: (id: ReturnType<typeof setTimeout>) => clearTimeout(id)
+    };
+    (globalThis as Record<string, unknown>).fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+
+    const events: TransportEvent[] = [];
+    const tr = new T3CodeTransport();
+    tr.onEvent((e) => events.push(e));
+    await tr.connect("ws://127.0.0.1:3773/ws");
+    await new Promise((r) => setTimeout(r, 15));
+
+    // Root shell maps lineage & pendingBackgroundTasks
+    const initialSnap = [...events].reverse().find((e) => e.type === "shell_snapshot");
+    assert.ok(initialSnap && initialSnap.type === "shell_snapshot");
+    const rootAgent = initialSnap.agents.find((a) => a.id === "th-root");
+    assert.ok(rootAgent);
+    assert.equal(rootAgent.rootThreadId, "th-root");
+    assert.equal(rootAgent.pendingSubagentCount, 1);
+    assert.equal(initialSnap.agents.some((a) => a.id === "th-idle-sub"), false, "idle subagent omitted from initial shell");
+
+    // Fetch full family via orchestration.getThreadFamily
+    const fam = await tr.getThreadFamily("th-root");
+    assert.ok(fam);
+    assert.equal(fam.rootThreadId, "th-root");
+    assert.equal(fam.nodes.length, 2);
+    const subNode = fam.nodes.find((n) => n.id === "th-idle-sub");
+    assert.ok(subNode);
+    assert.equal(subNode.parentThreadId, "th-root");
+    assert.equal(subNode.relationshipToParent, "subagent");
+    assert.equal(subNode.inLiveShell, false);
+    assert.equal(subNode.latestPreview, "Finished auditing tokens");
+
+    // Open omitted idle subagent on-demand -> emits agent_upserted & subscribes to thread
+    assert.equal(tr.openFamilyThread("th-idle-sub"), true);
+    const upserted = [...events].reverse().find((e) => e.type === "agent_upserted" && e.agent.id === "th-idle-sub");
+    assert.ok(upserted && upserted.type === "agent_upserted");
+    assert.equal(upserted.agent.parentThreadId, "th-root");
+    assert.equal(upserted.agent.relationshipToParent, "subagent");
+    assert.ok(sentTags.some((s) => s.tag === "orchestration.subscribeThread" && s.payload.threadId === "th-idle-sub"));
+
+    // Releasing ephemeral idle subagent removes it cleanly from the active floor
+    tr.releaseSearchedThread("th-idle-sub");
+    const snapAfterRelease = [...events].reverse().find((e) => e.type === "shell_snapshot");
+    assert.ok(snapAfterRelease && snapAfterRelease.type === "shell_snapshot");
+    assert.equal(snapAfterRelease.agents.some((a) => a.id === "th-idle-sub"), false);
+
+    // Restoring (unarchiving) a previously ephemeral thread MUST clear ephemeral flag so releaseSearchedThread preserves it
+    assert.equal(tr.openFamilyThread("th-idle-sub"), true);
+    assert.equal(await tr.setThreadArchived("th-idle-sub", false), true);
+    tr.releaseSearchedThread("th-idle-sub");
+    const snapAfterRestoreAndRelease = [...events].reverse().find((e) => e.type === "shell_snapshot");
+    assert.ok(snapAfterRestoreAndRelease && snapAfterRestoreAndRelease.type === "shell_snapshot");
+    assert.equal(
+      snapAfterRestoreAndRelease.agents.some((a) => a.id === "th-idle-sub"),
+      true,
+      "unarchived thread MUST NOT be deleted as ephemeral when navigating away"
+    );
+
+    // Pending getThreadFamily resolves null cleanly on disconnect()
+    holdNextFamily = true;
+    const inflight = tr.getThreadFamily("th-root");
+    assert.ok(wsRef);
+    tr.disconnect();
+    assert.equal(await inflight, null);
   } finally {
     (globalThis as Record<string, unknown>).WebSocket = origWs;
     (globalThis as Record<string, unknown>).window = origWin;

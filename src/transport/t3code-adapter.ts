@@ -1,4 +1,5 @@
 import { DESKS, FLOOR_WING_CAPACITY, WAR_ROOM_SEATS } from "../engine/collision.ts";
+import { buildThreadFamilyTree } from "../engine/family.ts";
 import type {
   AgentAppearance,
   AgentDiffSnapshot,
@@ -21,6 +22,9 @@ import type {
   ProviderQuota,
   StageTransport,
   ThinkingLevel,
+  ThreadFamilyNode,
+  ThreadFamilySnapshot,
+  ThreadRelationship,
   ThreadSearchHit,
   ThreadTurn,
   TransportEvent,
@@ -85,6 +89,13 @@ export interface T3ThreadShell {
   } | null;
   archivedAt?: string | null;
   snoozedUntil?: string | null;
+  lineage?: {
+    parentThreadId?: string | null;
+    relationshipToParent?: "subagent" | "fork" | null;
+    rootThreadId?: string | null;
+    sideChat?: boolean;
+  } | null;
+  pendingBackgroundTasks?: Array<{ taskId?: string; kind?: string }>;
   updatedAt?: string;
   createdAt?: string;
 }
@@ -867,6 +878,20 @@ export function mapT3ThreadToFloorAgent(
     thread.worktreePath?.trim() &&
       (!project?.workspaceRoot?.trim() || thread.worktreePath.trim() !== project.workspaceRoot.trim())
   );
+  const relRaw = thread.lineage?.relationshipToParent;
+  const relationshipToParent: ThreadRelationship =
+    relRaw === "subagent" || relRaw === "fork" ? relRaw : null;
+  const parentThreadId =
+    typeof thread.lineage?.parentThreadId === "string" && thread.lineage.parentThreadId.trim()
+      ? thread.lineage.parentThreadId.trim()
+      : null;
+  const rootThreadId =
+    typeof thread.lineage?.rootThreadId === "string" && thread.lineage.rootThreadId.trim()
+      ? thread.lineage.rootThreadId.trim()
+      : thread.id;
+  const pendingSubagentCount = Array.isArray(thread.pendingBackgroundTasks)
+    ? thread.pendingBackgroundTasks.filter((t) => !t?.kind || t.kind === "subagent").length
+    : 0;
   const exactInstanceId = (thread.modelSelection?.instanceId ?? thread.providerInstanceId)?.trim() || undefined;
   const agent: FloorAgent = {
     id: thread.id,
@@ -889,6 +914,11 @@ export function mapT3ThreadToFloorAgent(
     hasIsolatedWorktree,
     pinnedAt: thread.pinnedAt ?? null,
     activeRunId: thread.activeRunId ?? null,
+    parentThreadId,
+    rootThreadId,
+    relationshipToParent,
+    sideChat: Boolean(thread.lineage?.sideChat),
+    pendingSubagentCount,
     permissionMode: perm,
     interactionMode,
     hasActionableProposedPlan: Boolean(thread.hasActionableProposedPlan),
@@ -977,6 +1007,38 @@ export function mapT3ThreadToFloorAgent(
   }
 
   return { agent, gate, question };
+}
+
+/** Map a `T3ThreadShell` returned by `orchestration.getThreadFamily` into a normalized `ThreadFamilyNode`. */
+export function mapT3ThreadToFamilyNode(
+  thread: T3ThreadShell,
+  project: T3ProjectShell | undefined,
+  inLiveShell: boolean
+): ThreadFamilyNode {
+  const { agent } = mapT3ThreadToFloorAgent(thread, project, 0);
+  const latestPreview = thread.latestVisibleMessage?.text?.replace(/\s+/g, " ").trim().slice(0, 120) || undefined;
+  return {
+    id: thread.id,
+    projectId: project?.id ?? thread.projectId,
+    repo: agent.repo,
+    title: agent.fullTitle || agent.name,
+    state: agent.state,
+    cli: agent.cli,
+    model: agent.model,
+    worktree: agent.worktree,
+    parentThreadId: agent.parentThreadId ?? null,
+    rootThreadId: agent.rootThreadId ?? thread.id,
+    relationshipToParent: agent.relationshipToParent ?? null,
+    sideChat: agent.sideChat,
+    archivedAt: agent.archivedAt ?? null,
+    pinnedAt: agent.pinnedAt ?? null,
+    activeRunId: agent.activeRunId ?? null,
+    pendingSubagentCount: agent.pendingSubagentCount ?? 0,
+    updatedAt: thread.updatedAt,
+    createdAt: thread.createdAt,
+    latestPreview,
+    inLiveShell
+  };
 }
 
 /** Build the required `{ sinceDay, untilDay, timeZone }` payload for T3 Code `server.getUsageSummary`. */
@@ -1790,8 +1852,14 @@ export class T3CodeTransport implements StageTransport {
     string,
     { resolve: (res: TurnDiffPreview | null) => void; threadId: string; fromTurnCount: number; toTurnCount: number }
   >();
+  private pendingThreadFamilyRequests = new Map<
+    string,
+    { resolve: (res: ThreadFamilySnapshot | null) => void; threadId: string }
+  >();
   private searchedThreadShells = new Map<string, T3ThreadShell>();
+  private familyThreadShells = new Map<string, T3ThreadShell>();
   private pinnedOpenThreadIds = new Set<string>();
+  private ephemeralOpenedThreadIds = new Set<string>();
   private pendingThreadCreates = new Map<string, { resolve: (ok: boolean) => void; title: string; repo: string }>();
   private pendingQuestionCommands = new Map<
     string,
@@ -1847,6 +1915,8 @@ export class T3CodeTransport implements StageTransport {
     this.pendingThreadSearchRequests.clear();
     for (const pending of this.pendingTurnDiffRequests.values()) pending.resolve(null);
     this.pendingTurnDiffRequests.clear();
+    for (const pending of this.pendingThreadFamilyRequests.values()) pending.resolve(null);
+    this.pendingThreadFamilyRequests.clear();
     for (const pending of this.pendingThreadCreates.values()) pending.resolve(false);
     this.pendingThreadCreates.clear();
     this.pendingQuestionCommands.clear();
@@ -1855,7 +1925,9 @@ export class T3CodeTransport implements StageTransport {
     this.attachedThreadIds.clear();
     this.interruptedRequestIds.clear();
     this.searchedThreadShells.clear();
+    this.familyThreadShells.clear();
     this.pinnedOpenThreadIds.clear();
+    this.ephemeralOpenedThreadIds.clear();
     this.pendingTags.clear();
     prev.onopen = null;
     prev.onmessage = null;
@@ -2102,7 +2174,9 @@ export class T3CodeTransport implements StageTransport {
     this.threadSlots.clear();
     this.gateToThread.clear();
     this.searchedThreadShells.clear();
+    this.familyThreadShells.clear();
     this.pinnedOpenThreadIds.clear();
+    this.ephemeralOpenedThreadIds.clear();
     this.checkpointScopes.clear();
     this.emit({ type: "status", status: "disconnected", detail: "Disconnected by operator" });
   }
@@ -2297,7 +2371,9 @@ export class T3CodeTransport implements StageTransport {
       this.projects.clear();
       this.threads.clear();
       this.pinnedOpenThreadIds.clear();
+      this.ephemeralOpenedThreadIds.clear();
       this.searchedThreadShells.clear();
+      this.familyThreadShells.clear();
       for (const proj of snap.projects ?? []) {
         if (proj?.id) this.projects.set(proj.id, proj);
       }
@@ -2352,6 +2428,10 @@ export class T3CodeTransport implements StageTransport {
         this.threadSlots.delete(th.id);
         this.emit({ type: "agent_removed", agentId: th.id });
         return;
+      }
+      if (item.location !== "archive" && !th.archivedAt) {
+        // Thread is now live in the server's active shell stream; no longer ephemeral
+        this.ephemeralOpenedThreadIds.delete(th.id);
       }
       this.threads.set(th.id, th);
       const proj = this.projects.get(th.projectId);
@@ -2667,6 +2747,8 @@ export class T3CodeTransport implements StageTransport {
       this.pendingThreadSearchRequests.delete(requestId);
       const turnDiffPending = this.pendingTurnDiffRequests.get(requestId);
       this.pendingTurnDiffRequests.delete(requestId);
+      const threadFamilyPending = this.pendingThreadFamilyRequests.get(requestId);
+      this.pendingThreadFamilyRequests.delete(requestId);
       const pendingThreadCreate = this.pendingThreadCreates.get(requestId);
       this.pendingThreadCreates.delete(requestId);
       const pendingQCmd = this.pendingQuestionCommands.get(requestId);
@@ -2727,7 +2809,15 @@ export class T3CodeTransport implements StageTransport {
               if (th.projectId === pendingProjMut.projectId) {
                 this.threads.delete(tid);
                 this.threadSlots.delete(tid);
+                this.pinnedOpenThreadIds.delete(tid);
+                this.ephemeralOpenedThreadIds.delete(tid);
               }
+            }
+            for (const [tid, th] of [...this.familyThreadShells.entries()]) {
+              if (th.projectId === pendingProjMut.projectId) this.familyThreadShells.delete(tid);
+            }
+            for (const [tid, th] of [...this.searchedThreadShells.entries()]) {
+              if (th.projectId === pendingProjMut.projectId) this.searchedThreadShells.delete(tid);
             }
             this.rebuildAndEmitShellSnapshot();
             this.emit({ type: "toast", message: `[ok] deleted floor "${pendingProjMut.title}" from T3 Code` });
@@ -2766,15 +2856,26 @@ export class T3CodeTransport implements StageTransport {
           }
           pendingProjMut.resolve(true);
         } else if (pendingThreadMut) {
-          const cur = this.threads.get(pendingThreadMut.threadId) ?? this.searchedThreadShells.get(pendingThreadMut.threadId);
+          const cur =
+            this.threads.get(pendingThreadMut.threadId) ??
+            this.searchedThreadShells.get(pendingThreadMut.threadId) ??
+            this.familyThreadShells.get(pendingThreadMut.threadId);
           if (pendingThreadMut.kind === "delete" || pendingThreadMut.kind === "archive") {
             this.pinnedOpenThreadIds.delete(pendingThreadMut.threadId);
+            this.ephemeralOpenedThreadIds.delete(pendingThreadMut.threadId);
             this.threads.delete(pendingThreadMut.threadId);
             this.threadSlots.delete(pendingThreadMut.threadId);
+            if (pendingThreadMut.kind === "delete") {
+              this.familyThreadShells.delete(pendingThreadMut.threadId);
+              this.searchedThreadShells.delete(pendingThreadMut.threadId);
+            }
             this.emit({ type: "agent_removed", agentId: pendingThreadMut.threadId });
           } else if (cur) {
-            if (pendingThreadMut.kind === "unarchive" && !this.projects.get(cur.projectId)?.archivedAt) {
-              this.pinnedOpenThreadIds.delete(cur.id);
+            if (pendingThreadMut.kind === "unarchive") {
+              this.ephemeralOpenedThreadIds.delete(cur.id);
+              if (!this.projects.get(cur.projectId)?.archivedAt) {
+                this.pinnedOpenThreadIds.delete(cur.id);
+              }
             }
             const next: T3ThreadShell = {
               ...cur,
@@ -2880,6 +2981,24 @@ export class T3CodeTransport implements StageTransport {
             files: combinedDiff ? parseUnifiedDiffFiles(combinedDiff, "commit") : [],
             rawDiff: combinedDiff
           });
+        } else if (rpcTag === "orchestration.getThreadFamily" && threadFamilyPending) {
+          const v = (value && typeof value === "object" ? value : {}) as {
+            threads?: T3ThreadShell[];
+          };
+          const rawThreads = Array.isArray(v.threads) ? v.threads : [];
+          const nodes: ThreadFamilyNode[] = [];
+          for (const th of rawThreads) {
+            if (!th?.id) continue;
+            if (this.familyThreadShells.has(th.id)) this.familyThreadShells.delete(th.id);
+            this.familyThreadShells.set(th.id, th);
+            if (this.familyThreadShells.size > 200) {
+              const oldest = this.familyThreadShells.keys().next().value;
+              if (oldest !== undefined) this.familyThreadShells.delete(oldest);
+            }
+            const proj = this.projects.get(th.projectId);
+            nodes.push(mapT3ThreadToFamilyNode(th, proj, this.threads.has(th.id)));
+          }
+          threadFamilyPending.resolve(buildThreadFamilyTree(threadFamilyPending.threadId, nodes));
         } else if (rpcTag === "projects.searchEntries" && searchResolve) {
           const entries = Array.isArray((value as { entries?: unknown[] })?.entries)
             ? ((value as { entries: Array<{ path?: string; kind?: string; ignored?: boolean }> }).entries)
@@ -2908,6 +3027,7 @@ export class T3CodeTransport implements StageTransport {
         if (browseResolve) browseResolve(null);
         if (threadSearchResolve) threadSearchResolve([]);
         if (turnDiffPending) turnDiffPending.resolve(null);
+        if (threadFamilyPending) threadFamilyPending.resolve(null);
         if (pendingThreadCreate) pendingThreadCreate.resolve(false);
         if (wasClientInterrupted) {
           return;
@@ -3037,7 +3157,13 @@ export class T3CodeTransport implements StageTransport {
 
   releaseSearchedThread(threadId: string): void {
     if (!threadId) return;
-    if (this.pinnedOpenThreadIds.delete(threadId)) {
+    const wasPinned = this.pinnedOpenThreadIds.delete(threadId);
+    const wasEphemeral = this.ephemeralOpenedThreadIds.delete(threadId);
+    if (wasEphemeral) {
+      this.threads.delete(threadId);
+      this.threadSlots.delete(threadId);
+    }
+    if (wasPinned || wasEphemeral) {
       this.rebuildAndEmitShellSnapshot();
     }
   }
@@ -3659,14 +3785,19 @@ export class T3CodeTransport implements StageTransport {
   }
 
   openSearchedThread(threadId: string): boolean {
-    const existing = this.threads.get(threadId) ?? this.searchedThreadShells.get(threadId);
+    const existing =
+      this.threads.get(threadId) ??
+      this.searchedThreadShells.get(threadId) ??
+      this.familyThreadShells.get(threadId);
     if (!existing) return false;
     const proj = this.projects.get(existing.projectId);
+    const wasMissingFromShell = !this.threads.has(threadId);
     const isArchivedOrInArchivedFloor = Boolean(existing.archivedAt || proj?.archivedAt);
-    if (isArchivedOrInArchivedFloor) {
+    if (isArchivedOrInArchivedFloor || wasMissingFromShell) {
       this.pinnedOpenThreadIds.add(threadId);
     }
-    if (!this.threads.has(threadId)) {
+    if (wasMissingFromShell) {
+      this.ephemeralOpenedThreadIds.add(threadId);
       this.threads.set(threadId, existing);
     }
     const repoKey = projectRepoName(proj);
@@ -3684,11 +3815,40 @@ export class T3CodeTransport implements StageTransport {
       while (usedSlots.has(slot)) slot += 1;
       this.threadSlots.set(threadId, slot);
     }
-    // Always upsert into UI agents (covers floors archived in-session where this.threads still holds the thread)
+    // Always upsert into UI agents (covers floors archived in-session or omitted idle subagents)
     const { agent, gate, question } = mapT3ThreadToFloorAgent(existing, proj, slot);
     this.emit({ type: "agent_upserted", agent, gate, question });
     this.subscribeThread(threadId);
     return true;
+  }
+
+  async getThreadFamily(threadId: string): Promise<ThreadFamilySnapshot | null> {
+    if (!threadId) return null;
+    return new Promise<ThreadFamilySnapshot | null>((resolve) => {
+      const reqId = this.sendRpc("orchestration.getThreadFamily", { threadId });
+      if (!reqId) {
+        resolve(null);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        if (this.pendingThreadFamilyRequests.has(reqId)) {
+          this.pendingThreadFamilyRequests.delete(reqId);
+          this.pendingTags.delete(reqId);
+          resolve(null);
+        }
+      }, 6000);
+      this.pendingThreadFamilyRequests.set(reqId, {
+        resolve: (res) => {
+          window.clearTimeout(timer);
+          resolve(res);
+        },
+        threadId
+      });
+    });
+  }
+
+  openFamilyThread(threadId: string): boolean {
+    return this.openSearchedThread(threadId);
   }
 
   async getTurnDiff(threadId: string, fromTurnCount: number, toTurnCount: number): Promise<TurnDiffPreview | null> {
