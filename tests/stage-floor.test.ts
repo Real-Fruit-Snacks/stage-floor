@@ -36,6 +36,11 @@ import {
   flattenThreadFamilyTree
 } from "../src/engine/family.ts";
 import {
+  parseInlineMarkdown,
+  parseMarkdownBlocks,
+  sanitizeMarkdownHref
+} from "../src/engine/markdown.ts";
+import {
   buildRepoDirectorySummaries,
   computeFloorWingLayout,
   filterVisibleStudioInbox,
@@ -4737,6 +4742,247 @@ test("T3CodeTransport getThreadFamily + openFamilyThread hydrates omitted idle s
     assert.ok(wsRef);
     tr.disconnect();
     assert.equal(await inflight, null);
+  } finally {
+    (globalThis as Record<string, unknown>).WebSocket = origWs;
+    (globalThis as Record<string, unknown>).window = origWin;
+    (globalThis as Record<string, unknown>).fetch = origFetch;
+  }
+});
+
+test("Markdown parser renders headings, lists, tables, unclosed streaming code fences, and blocks unsafe URLs", () => {
+  const md = [
+    "# Summary",
+    "Updated `pkce.rs` with **strict** bounds and [RFC 7636](https://datatracker.ietf.org/doc/html/rfc7636) plus [bad](javascript:alert(1)).",
+    "",
+    "| Check | Result |",
+    "| --- | --- |",
+    "| Typecheck | Pass |",
+    "",
+    "- First item",
+    "- Second item",
+    "",
+    "> Verified live",
+    "",
+    "```ts",
+    "const x = 42;"
+    // intentionally unclosed to verify mid-stream rendering
+  ].join("\n");
+
+  const blocks = parseMarkdownBlocks(md);
+  assert.deepEqual(
+    blocks.map((b) => b.type),
+    ["heading", "paragraph", "table", "list", "blockquote", "code"]
+  );
+  assert.equal(blocks[0].type === "heading" && blocks[0].level, 1);
+  assert.equal(blocks[2].type === "table" && blocks[2].rows[0][0], "Typecheck");
+  assert.equal(blocks[5].type === "code" && blocks[5].lang, "ts");
+  assert.equal(blocks[5].type === "code" && blocks[5].unclosed, true);
+
+  const inline = parseInlineMarkdown(blocks[1].type === "paragraph" ? blocks[1].text : "");
+  assert.ok(inline.some((t) => t.type === "code" && t.text === "pkce.rs"));
+  assert.ok(inline.some((t) => t.type === "strong" && t.text === "strict"));
+  assert.ok(inline.some((t) => t.type === "link" && t.href.startsWith("https://datatracker.ietf.org/")));
+  assert.equal(inline.some((t) => t.type === "link" && t.label === "bad"), false, "javascript: link MUST NOT emit anchor");
+  assert.equal(sanitizeMarkdownHref("javascript:alert(1)"), null);
+  assert.equal(sanitizeMarkdownHref("data:text/html,<h1>x</h1>"), null);
+  assert.equal(sanitizeMarkdownHref("https://example.com/ok"), "https://example.com/ok");
+});
+
+test("T3CodeTransport streams text-delta, dynamic_tool, subagent, live subscribeCommandOutput, and getTurnItem detail", async () => {
+  const origWs = (globalThis as Record<string, unknown>).WebSocket;
+  const origWin = (globalThis as Record<string, unknown>).window;
+  const origFetch = (globalThis as Record<string, unknown>).fetch;
+  const sentRequests: Array<{ id: string; tag: string; payload: Record<string, unknown> }> = [];
+  const interruptedIds: string[] = [];
+  let threadReqId = "";
+  let cmdOutReqId = "";
+  let wsRef: FakeLiveStreamWs | null = null;
+
+  class FakeLiveStreamWs {
+    static OPEN = 1;
+    readyState = 1;
+    onopen: (() => void) | null = null;
+    onmessage: ((ev: { data: string }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    onclose: (() => void) | null = null;
+    constructor(_url: string) {
+      wsRef = this;
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(raw: string) {
+      const msg = JSON.parse(raw) as { _tag?: string; id?: string; requestId?: string; tag?: string; payload?: Record<string, unknown> };
+      if (msg._tag === "Interrupt" && msg.requestId) {
+        interruptedIds.push(msg.requestId);
+        return;
+      }
+      if (msg._tag !== "Request" || !msg.id || !msg.tag) return;
+      const reqId = msg.id;
+      const tag = msg.tag;
+      const payload = (msg.payload ?? {}) as Record<string, unknown>;
+      sentRequests.push({ id: reqId, tag, payload });
+
+      if (tag === "orchestration.subscribeShell") {
+        queueMicrotask(() => {
+          this.onmessage?.({
+            data: JSON.stringify({
+              _tag: "Chunk",
+              requestId: reqId,
+              values: [
+                {
+                  kind: "snapshot",
+                  snapshot: {
+                    projects: [{ id: "p1", title: "stage-floor", workspaceRoot: "C:\\repo\\stage-floor", archivedAt: null }],
+                    threads: [{ id: "th-live", projectId: "p1", title: "Live Chat Thread", status: "running", activityRunStatus: "running" }]
+                  }
+                }
+              ]
+            })
+          });
+        });
+      } else if (tag === "orchestration.subscribeThread") {
+        threadReqId = reqId;
+        queueMicrotask(() => {
+          this.onmessage?.({
+            data: JSON.stringify({
+              _tag: "Chunk",
+              requestId: reqId,
+              values: [
+                {
+                  kind: "snapshot",
+                  projection: {
+                    messages: [{ id: "m-1", threadId: "th-live", runId: "r-1", role: "assistant", text: "Hello", streaming: true }],
+                    turnItems: [
+                      { id: "ti-msg", type: "assistant_message", runId: "r-1", messageId: "m-1", text: "Hello", streaming: true },
+                      { id: "ti-cmd", type: "command_execution", runId: "r-1", status: "running", input: "pnpm test", outputOmitted: true },
+                      { id: "ti-mcp", type: "dynamic_tool", runId: "r-1", status: "completed", toolName: "mcp:search_facts", input: { q: "pkce" }, outputOmitted: true },
+                      { id: "ti-sub", type: "subagent", runId: "r-1", status: "running", driver: "codex", title: "Audit helper", childThreadId: "th-child-1", prompt: "Audit tests", progress: "Scanning..." },
+                      { id: "ti-cmp", type: "compaction", runId: "r-1", status: "completed", beforeTokenCount: 90000, afterTokenCount: 24000 }
+                    ],
+                    checkpoints: []
+                  }
+                }
+              ]
+            })
+          });
+        });
+      } else if (tag === "orchestration.subscribeCommandOutput") {
+        cmdOutReqId = reqId;
+        queueMicrotask(() => {
+          this.onmessage?.({
+            data: JSON.stringify({
+              _tag: "Chunk",
+              requestId: reqId,
+              values: [
+                { kind: "replace", text: "running 42 tests...\n", truncated: false, running: true },
+                { kind: "append", text: "ok 42 passed\n", truncated: false, running: true }
+              ]
+            })
+          });
+        });
+      } else if (tag === "orchestration.getTurnItem") {
+        queueMicrotask(() => {
+          this.onmessage?.({
+            data: JSON.stringify({
+              _tag: "Exit",
+              requestId: reqId,
+              exit: {
+                _tag: "Success",
+                value: {
+                  item: {
+                    id: "ti-mcp",
+                    type: "dynamic_tool",
+                    runId: "r-1",
+                    status: "completed",
+                    toolName: "mcp:search_facts",
+                    input: { q: "pkce" },
+                    output: { hits: ["RFC 7636 verifier bounds"] }
+                  }
+                }
+              }
+            })
+          });
+        });
+      } else {
+        queueMicrotask(() => {
+          this.onmessage?.({
+            data: JSON.stringify({ _tag: "Exit", requestId: reqId, exit: { _tag: "Success", value: {} } })
+          });
+        });
+      }
+    }
+    close() {
+      this.readyState = 3;
+    }
+  }
+
+  try {
+    (globalThis as Record<string, unknown>).WebSocket = FakeLiveStreamWs;
+    (globalThis as Record<string, unknown>).window = {
+      setTimeout: (fn: () => void, ms: number) => setTimeout(fn, Math.min(ms, 25)),
+      clearTimeout: (id: ReturnType<typeof setTimeout>) => clearTimeout(id)
+    };
+    (globalThis as Record<string, unknown>).fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+
+    const events: TransportEvent[] = [];
+    const tr = new T3CodeTransport();
+    tr.onEvent((e) => events.push(e));
+    await tr.connect("ws://127.0.0.1:3773/ws");
+    tr.subscribeThread("th-live");
+    await new Promise((r) => setTimeout(r, 25));
+
+    // Verify subscribeThread opted into acceptTextDeltas & opened live subscribeCommandOutput
+    const subReq = sentRequests.find((r) => r.tag === "orchestration.subscribeThread");
+    assert.equal(subReq?.payload.acceptTextDeltas, true);
+    const cmdReq = sentRequests.find((r) => r.tag === "orchestration.subscribeCommandOutput");
+    assert.equal(cmdReq?.payload.itemId, "ti-cmd");
+
+    // Verify initial hydrated turn includes dynamic_tool, subagent, compaction, and live streamed bash stdout!
+    let latestHydrated = [...events].reverse().find((e) => e.type === "thread_hydrated");
+    assert.ok(latestHydrated && latestHydrated.type === "thread_hydrated");
+    let turn = latestHydrated.turns[0];
+    assert.ok(turn);
+    assert.equal(turn.text, "Hello");
+    assert.equal(turn.streaming, true);
+    const bashTool = turn.tools?.find((tl) => tl.id === "ti-cmd");
+    assert.ok(bashTool);
+    assert.ok(bashTool.body.includes("running 42 tests..."));
+    assert.ok(bashTool.body.includes("ok 42 passed"));
+    assert.equal(bashTool.liveOutput, true);
+    const mcpTool = turn.tools?.find((tl) => tl.id === "ti-mcp");
+    assert.equal(mcpTool?.kind, "tool");
+    assert.equal(mcpTool?.detailOmitted, true);
+    const subTool = turn.tools?.find((tl) => tl.id === "ti-sub");
+    assert.equal(subTool?.kind, "subagent");
+    assert.equal(subTool?.childThreadId, "th-child-1");
+    assert.ok(turn.tools?.some((tl) => tl.kind === "notice" && tl.label === "context compaction"));
+
+    // Send incremental text-delta frame -> appends cleanly at offset and clears streaming on done: true
+    wsRef?.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: threadReqId,
+        values: [
+          { kind: "text-delta", sequence: 10, target: "message", id: "m-1", mirrorItemId: "ti-msg", offset: 5, chunk: ", live world!", done: true }
+        ]
+      })
+    });
+    latestHydrated = [...events].reverse().find((e) => e.type === "thread_hydrated");
+    assert.ok(latestHydrated && latestHydrated.type === "thread_hydrated");
+    assert.equal(latestHydrated.turns[0].text, "Hello, live world!");
+
+    // Fetch full compacted detail via orchestration.getTurnItem
+    assert.equal(await tr.fetchTurnItemDetail("th-live", "ti-mcp"), true);
+    latestHydrated = [...events].reverse().find((e) => e.type === "thread_hydrated");
+    assert.ok(latestHydrated && latestHydrated.type === "thread_hydrated");
+    const expandedMcp = latestHydrated.turns[0].tools?.find((tl) => tl.id === "ti-mcp");
+    assert.ok(expandedMcp?.body.includes("RFC 7636 verifier bounds"));
+    assert.equal(expandedMcp?.detailOmitted, false);
+
+    // Unsubscribing cleanly interrupts active command output stream too
+    tr.unsubscribeThread("th-live");
+    assert.ok(interruptedIds.includes(cmdOutReqId), "unsubscribeThread MUST interrupt active subscribeCommandOutput stream");
+
+    tr.disconnect();
   } finally {
     (globalThis as Record<string, unknown>).WebSocket = origWs;
     (globalThis as Record<string, unknown>).window = origWin;

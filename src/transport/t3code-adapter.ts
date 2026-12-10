@@ -196,10 +196,29 @@ export interface T3TurnItem {
   oldStr?: string;
   newStr?: string;
   changes?: Array<{ operation?: string; path?: string; oldPath?: string }>;
-  input?: string;
-  output?: string;
+  input?: unknown;
+  output?: unknown;
   exitCode?: number;
   outputIndicatesFailure?: boolean;
+  outputOmitted?: boolean;
+  promptOmitted?: boolean;
+  resultOmitted?: boolean;
+  textOmitted?: boolean;
+  toolName?: string | null;
+  viewedImagePath?: string;
+  subagentId?: string;
+  origin?: string;
+  driver?: string;
+  childThreadId?: string | null;
+  prompt?: string;
+  progress?: string;
+  result?: string | null;
+  summary?: string;
+  detail?: string;
+  beforeTokenCount?: number;
+  afterTokenCount?: number;
+  strategy?: string;
+  toModel?: string;
   pattern?: string;
   patterns?: string[];
   results?: Array<{ fileName?: string; line?: number; preview?: string; title?: string; url?: string; snippet?: string }>;
@@ -1205,6 +1224,49 @@ function trimToolBody(raw: string, maxLen = 1400): string {
   return `${clean.slice(0, maxLen)}\n... (${clean.length - maxLen} chars truncated)`;
 }
 
+function applyTextDeltaAtOffset(prev: string | undefined, offset: number, chunk: string): string {
+  const base = typeof prev === "string" ? prev : "";
+  const safeOffset = Number.isFinite(offset) ? Math.max(0, Math.min(base.length, Math.floor(offset))) : base.length;
+  return `${base.slice(0, safeOffset)}${chunk}`;
+}
+
+function stringifyToolPayload(val: unknown): string {
+  if (val === undefined || val === null) return "";
+  if (typeof val === "string") return val;
+  try {
+    return JSON.stringify(val, null, 2);
+  } catch {
+    return String(val);
+  }
+}
+
+function normalizeToolStatus(
+  raw?: string
+): "pending" | "running" | "waiting" | "completed" | "failed" | "cancelled" {
+  const s = String(raw ?? "").toLowerCase();
+  if (s === "running" || s === "in_progress") return "running";
+  if (s === "pending" || s === "queued") return "pending";
+  if (s === "waiting") return "waiting";
+  if (s === "failed" || s === "error") return "failed";
+  if (s === "cancelled" || s === "interrupted") return "cancelled";
+  return "completed";
+}
+
+function classifyDynamicToolKind(toolName?: string | null): "read" | "edit" | "bash" | "tool" {
+  const t = String(toolName ?? "").toLowerCase();
+  if (t.startsWith("mcp:") || t.startsWith("mcp__")) return "tool";
+  if (/bash|shell|exec|terminal|command|run_/.test(t)) return "bash";
+  if (/edit|write|patch|replace|create_file|delete_file|multi_replace/.test(t)) return "edit";
+  if (/read|grep|glob|find|search|list|view|ls|cat|inspect/.test(t)) return "read";
+  return "tool";
+}
+
+function parseIsoMs(raw?: string | null): number | undefined {
+  if (!raw) return undefined;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
 /** Map a T3 Code Orchestration V2 thread projection (`MX`) into Stage-Floor timeline turns, git checkpoints & interactive questions. */
 export function mapT3ThreadProjectionToTimeline(
   threadId: string,
@@ -1317,6 +1379,7 @@ export function mapT3ThreadProjectionToTimeline(
       agentId: threadId,
       role: "agent",
       timestamp: formatClockTime(item.startedAt ?? item.completedAt ?? item.updatedAt),
+      startedAtMs: parseIsoMs(item.startedAt ?? item.updatedAt),
       text: "",
       tools: []
     };
@@ -1350,7 +1413,10 @@ export function mapT3ThreadProjectionToTimeline(
       if (!text && !item.streaming) continue;
       const target = ensureAgentTurn(item);
       target.text = target.text ? `${target.text}\n\n${text}` : text;
-      if (item.streaming) target.streaming = true;
+      if (item.streaming) {
+        target.streaming = true;
+        target.activeActivity = "Streaming reply...";
+      }
       continue;
     }
 
@@ -1359,40 +1425,54 @@ export function mapT3ThreadProjectionToTimeline(
       if (!thought && !item.streaming) continue;
       const target = ensureAgentTurn(item);
       target.thinking = target.thinking ? `${target.thinking}\n\n${thought}` : thought || "reasoning...";
-      if (item.streaming) target.streaming = true;
+      if (item.streaming) {
+        target.streaming = true;
+        target.activeActivity = "Reasoning...";
+      }
       continue;
     }
 
     if (item.type === "command_execution") {
-      const cmd = (item.input ?? item.title ?? "").trim();
+      const cmd = (typeof item.input === "string" ? item.input : item.title ?? stringifyToolPayload(item.input)).trim();
       if (!cmd) continue;
       const target = ensureAgentTurn(item);
+      const status = normalizeToolStatus(item.status);
+      const isLive = status === "running" || status === "pending" || status === "waiting";
       const summary =
         typeof item.exitCode === "number"
           ? `exit ${item.exitCode}`
           : item.outputIndicatesFailure
             ? "failed"
-            : item.status ?? "running";
-      const body = item.output?.trim() ? trimToolBody(item.output) : `$ ${cmd}`;
+            : status;
+      const outStr = typeof item.output === "string" ? item.output : stringifyToolPayload(item.output);
+      const body = outStr.trim() ? trimToolBody(outStr, 4000) : `$ ${cmd}`;
       target.tools = target.tools ?? [];
       target.tools.push({
+        id: item.id,
         kind: "bash",
         label: cmd.length > 68 ? `${cmd.slice(0, 68)}...` : cmd,
         summary,
         body,
-        runnable: cmd
+        status,
+        runnable: cmd,
+        detailOmitted: Boolean(item.outputOmitted && !outStr.trim()),
+        liveOutput: isLive && Boolean(outStr.trim())
       });
-      if (item.status === "running" || item.status === "pending") target.streaming = true;
+      if (isLive) {
+        target.streaming = true;
+        target.activeActivity = `Running ${cmd.slice(0, 42)}`;
+      }
       continue;
     }
 
     if (item.type === "file_change") {
       const fname = item.fileName || item.changes?.[0]?.path || item.title || "file";
       const target = ensureAgentTurn(item);
+      const status = normalizeToolStatus(item.status);
       const addDel =
         typeof item.additions === "number" || typeof item.deletions === "number"
           ? `+${item.additions ?? 0} -${item.deletions ?? 0}`
-          : item.status ?? "edited";
+          : status;
       const diffBody =
         item.diffStr?.trim() ||
         (item.changes && item.changes.length > 0
@@ -1400,16 +1480,80 @@ export function mapT3ThreadProjectionToTimeline(
           : item.newStr?.trim() || fname);
       target.tools = target.tools ?? [];
       target.tools.push({
+        id: item.id,
         kind: "edit",
         label: fname,
         summary: addDel,
-        body: trimToolBody(diffBody)
+        body: trimToolBody(diffBody, 4000),
+        status,
+        detailOmitted: Boolean(!item.diffStr?.trim() && !item.newStr?.trim())
       });
+      if (status === "running" || status === "pending") {
+        target.streaming = true;
+        target.activeActivity = `Editing ${fname.split(/[\\/]/).pop() ?? fname}`;
+      }
+      continue;
+    }
+
+    if (item.type === "dynamic_tool") {
+      const rawName = (item.toolName || item.title || "tool").trim();
+      const target = ensureAgentTurn(item);
+      const status = normalizeToolStatus(item.status);
+      const isLive = status === "running" || status === "pending" || status === "waiting";
+      const inputStr = stringifyToolPayload(item.input).trim();
+      const outputStr = stringifyToolPayload(item.output).trim();
+      const sections: string[] = [];
+      if (item.viewedImagePath) sections.push(`image: ${item.viewedImagePath}`);
+      if (inputStr && inputStr !== "{}") sections.push(`input:\n${trimToolBody(inputStr, 1400)}`);
+      if (outputStr) sections.push(`output:\n${trimToolBody(outputStr, 2200)}`);
+      const body = sections.length > 0 ? sections.join("\n\n") : rawName;
+      target.tools = target.tools ?? [];
+      target.tools.push({
+        id: item.id,
+        kind: classifyDynamicToolKind(rawName),
+        label: rawName.length > 68 ? `${rawName.slice(0, 68)}...` : rawName,
+        summary: status,
+        body,
+        status,
+        detailOmitted: Boolean(item.outputOmitted && !outputStr)
+      });
+      if (isLive) {
+        target.streaming = true;
+        target.activeActivity = `Calling ${rawName.slice(0, 38)}`;
+      }
+      continue;
+    }
+
+    if (item.type === "subagent") {
+      const target = ensureAgentTurn(item);
+      const status = normalizeToolStatus(item.status);
+      const isLive = status === "running" || status === "pending" || status === "waiting";
+      const label = (item.title || `${item.driver ?? "subagent"} helper`).trim();
+      const parts: string[] = [];
+      if (item.prompt?.trim()) parts.push(`prompt:\n${trimToolBody(item.prompt, 1200)}`);
+      if (item.progress?.trim()) parts.push(`progress:\n${trimToolBody(item.progress, 1200)}`);
+      if (item.result?.trim()) parts.push(`result:\n${trimToolBody(item.result, 1800)}`);
+      target.tools = target.tools ?? [];
+      target.tools.push({
+        id: item.id,
+        kind: "subagent",
+        label: label.length > 68 ? `${label.slice(0, 68)}...` : label,
+        summary: status,
+        body: parts.length > 0 ? parts.join("\n\n") : `Delegated ${item.driver ?? "subagent"} (${status})`,
+        status,
+        childThreadId: item.childThreadId ?? null,
+        detailOmitted: Boolean((item.promptOmitted && !item.prompt?.trim()) || (item.resultOmitted && !item.result?.trim()))
+      });
+      if (isLive) {
+        target.streaming = true;
+        target.activeActivity = `Subagent: ${label.slice(0, 38)}`;
+      }
       continue;
     }
 
     if (item.type === "file_search" || item.type === "web_search") {
       const target = ensureAgentTurn(item);
+      const status = normalizeToolStatus(item.status);
       const queryLabel =
         item.type === "file_search"
           ? `search ${item.pattern ?? item.title ?? ""}`.trim()
@@ -1428,11 +1572,17 @@ export function mapT3ThreadProjectionToTimeline(
           : queryLabel;
       target.tools = target.tools ?? [];
       target.tools.push({
+        id: item.id,
         kind: "read",
         label: queryLabel.slice(0, 68),
-        summary: `${hits.length} hit${hits.length === 1 ? "" : "s"}`,
-        body: trimToolBody(body)
+        summary: status === "running" || status === "pending" ? status : `${hits.length} hit${hits.length === 1 ? "" : "s"}`,
+        body: trimToolBody(body),
+        status
       });
+      if (status === "running" || status === "pending") {
+        target.streaming = true;
+        target.activeActivity = queryLabel.slice(0, 42);
+      }
       continue;
     }
 
@@ -1535,10 +1685,58 @@ export function mapT3ThreadProjectionToTimeline(
       const target = ensureAgentTurn(item);
       target.tools = target.tools ?? [];
       target.tools.push({
-        kind: "read",
+        id: item.id,
+        kind: "notice",
         label: "system_notice",
         summary: item.level ?? "info",
-        body: trimToolBody(item.message)
+        body: trimToolBody(item.message),
+        status: "completed"
+      });
+      continue;
+    }
+
+    if (item.type === "compaction") {
+      const target = ensureAgentTurn(item);
+      const tokens =
+        typeof item.beforeTokenCount === "number" && typeof item.afterTokenCount === "number"
+          ? `${item.beforeTokenCount.toLocaleString()} -> ${item.afterTokenCount.toLocaleString()} tok`
+          : "compacted";
+      target.tools = target.tools ?? [];
+      target.tools.push({
+        id: item.id,
+        kind: "notice",
+        label: "context compaction",
+        summary: tokens,
+        body: item.summary?.trim() || `Compacted thread context (${tokens})`,
+        status: normalizeToolStatus(item.status)
+      });
+      continue;
+    }
+
+    if (item.type === "handoff") {
+      const target = ensureAgentTurn(item);
+      target.tools = target.tools ?? [];
+      target.tools.push({
+        id: item.id,
+        kind: "notice",
+        label: `handoff${item.toModel ? ` -> ${item.toModel}` : ""}`,
+        summary: item.strategy ?? "context",
+        body: item.summary?.trim() || `Context handoff (${item.strategy ?? "summary"})`,
+        status: "completed"
+      });
+      continue;
+    }
+
+    if (item.type === "notification" && (item.title?.trim() || item.message?.trim() || item.detail?.trim())) {
+      const target = ensureAgentTurn(item);
+      target.tools = target.tools ?? [];
+      target.tools.push({
+        id: item.id,
+        kind: "notice",
+        label: (item.title || "notification").trim(),
+        summary: item.level ?? "notice",
+        body: trimToolBody((item.detail || item.message || item.title || "").trim()),
+        status: "completed"
       });
     }
   }
@@ -1873,6 +2071,11 @@ export class T3CodeTransport implements StageTransport {
   >();
   private gitActionStreams = new Map<string, string>(); // requestId -> agentId
   private terminalStreams = new Map<string, string>(); // requestId -> threadId
+  private commandOutputStreams = new Map<string, { threadId: string; itemId: string }>(); // requestId -> command item
+  private commandOutputByItem = new Map<string, string>(); // itemId -> requestId
+  private commandOutputBuffers = new Map<string, string>(); // itemId -> live stdout buffer
+  private pendingTurnItemRequests = new Map<string, { resolve: (ok: boolean) => void; threadId: string; itemId: string }>();
+  private threadMirrorEmitRaf: number | null = null;
   private attachedThreadIds = new Set<string>();
   private interruptedRequestIds = new Set<string>();
 
@@ -1917,11 +2120,20 @@ export class T3CodeTransport implements StageTransport {
     this.pendingTurnDiffRequests.clear();
     for (const pending of this.pendingThreadFamilyRequests.values()) pending.resolve(null);
     this.pendingThreadFamilyRequests.clear();
+    for (const pending of this.pendingTurnItemRequests.values()) pending.resolve(false);
+    this.pendingTurnItemRequests.clear();
     for (const pending of this.pendingThreadCreates.values()) pending.resolve(false);
     this.pendingThreadCreates.clear();
     this.pendingQuestionCommands.clear();
     this.gitActionStreams.clear();
     this.terminalStreams.clear();
+    this.commandOutputStreams.clear();
+    this.commandOutputByItem.clear();
+    this.commandOutputBuffers.clear();
+    if (this.threadMirrorEmitRaf !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(this.threadMirrorEmitRaf);
+    }
+    this.threadMirrorEmitRaf = null;
     this.attachedThreadIds.clear();
     this.interruptedRequestIds.clear();
     this.searchedThreadShells.clear();
@@ -2473,10 +2685,66 @@ export class T3CodeTransport implements StageTransport {
     }
   }
 
+  private closeCommandOutputStreams() {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      for (const reqId of this.commandOutputStreams.keys()) {
+        this.interruptedRequestIds.add(reqId);
+        this.sendRaw(encodeRpcInterrupt(reqId));
+      }
+    }
+    this.commandOutputStreams.clear();
+    this.commandOutputByItem.clear();
+    this.commandOutputBuffers.clear();
+  }
+
+  private ensureCommandOutputSubscription(threadId: string, item: T3TurnItem) {
+    if (item.type !== "command_execution" || !item.id) return;
+    const status = normalizeToolStatus(item.status);
+    const isRunning = status === "running" || status === "pending" || status === "waiting";
+    const existingReq = this.commandOutputByItem.get(item.id);
+    if (!isRunning) {
+      if (existingReq) {
+        this.commandOutputByItem.delete(item.id);
+        this.commandOutputStreams.delete(existingReq);
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          this.interruptedRequestIds.add(existingReq);
+          this.sendRaw(encodeRpcInterrupt(existingReq));
+        }
+      }
+      return;
+    }
+    if (existingReq || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    const reqId = this.sendRpc("orchestration.subscribeCommandOutput", {
+      threadId,
+      itemId: item.id
+    });
+    if (reqId) {
+      this.commandOutputStreams.set(reqId, { threadId, itemId: item.id });
+      this.commandOutputByItem.set(item.id, reqId);
+    }
+  }
+
+  private scheduleEmitHydratedThreadMirror() {
+    if (typeof requestAnimationFrame !== "function") {
+      this.emitHydratedThreadMirror();
+      return;
+    }
+    if (this.threadMirrorEmitRaf !== null) return;
+    this.threadMirrorEmitRaf = requestAnimationFrame(() => {
+      this.threadMirrorEmitRaf = null;
+      this.emitHydratedThreadMirror();
+    });
+  }
+
   private openThreadStream(threadId: string) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     if (this.threadMirror && this.threadMirror.threadId !== threadId) {
       this.threadMirror = null;
+    }
+    this.closeCommandOutputStreams();
+    if (this.threadMirrorEmitRaf !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(this.threadMirrorEmitRaf);
+      this.threadMirrorEmitRaf = null;
     }
     if (this.activeThreadStreamId) {
       this.interruptedRequestIds.add(this.activeThreadStreamId);
@@ -2484,7 +2752,10 @@ export class T3CodeTransport implements StageTransport {
       this.activeThreadStreamId = null;
       this.activeThreadId = null;
     }
-    const reqId = this.sendRpc("orchestration.subscribeThread", { threadId });
+    const reqId = this.sendRpc("orchestration.subscribeThread", {
+      threadId,
+      acceptTextDeltas: true
+    });
     if (reqId) {
       this.activeThreadStreamId = reqId;
       this.activeThreadId = threadId;
@@ -2492,6 +2763,10 @@ export class T3CodeTransport implements StageTransport {
   }
 
   private emitHydratedThreadMirror() {
+    if (this.threadMirrorEmitRaf !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(this.threadMirrorEmitRaf);
+      this.threadMirrorEmitRaf = null;
+    }
     const mirror = this.threadMirror;
     if (!mirror) return;
     const orderedItems: T3TurnItem[] = [];
@@ -2579,7 +2854,82 @@ export class T3CodeTransport implements StageTransport {
       }
 
       this.threadMirror = { threadId, messages, turnItems, itemOrder, checkpoints, runtimeRequests };
+      for (const it of turnItems.values()) {
+        this.ensureCommandOutputSubscription(threadId, it);
+      }
       this.emitHydratedThreadMirror();
+      return;
+    }
+
+    if (kind === "text-delta") {
+      if (!this.threadMirror || this.threadMirror.threadId !== threadId) {
+        return;
+      }
+      const target = String(item.target ?? "");
+      const id = typeof item.id === "string" ? item.id : "";
+      const mirrorItemId = typeof item.mirrorItemId === "string" ? item.mirrorItemId : "";
+      const offset = typeof item.offset === "number" ? item.offset : Number.MAX_SAFE_INTEGER;
+      const chunk = typeof item.chunk === "string" ? item.chunk : "";
+      const done = item.done === true;
+      if (!id) return;
+      let changed = false;
+
+      if (target === "message") {
+        const prevMsg = this.threadMirror.messages.get(id);
+        const nextText = applyTextDeltaAtOffset(prevMsg?.text, offset, chunk);
+        this.threadMirror.messages.set(id, {
+          ...(prevMsg ?? { id, threadId, role: "assistant" }),
+          text: nextText,
+          streaming: !done,
+          updatedAt: typeof item.updatedAt === "string" ? item.updatedAt : prevMsg?.updatedAt
+        });
+        changed = true;
+        if (mirrorItemId) {
+          const prevTi = this.threadMirror.turnItems.get(mirrorItemId);
+          if (prevTi) {
+            this.threadMirror.turnItems.set(mirrorItemId, {
+              ...prevTi,
+              text: applyTextDeltaAtOffset(prevTi.text, offset, chunk),
+              streaming: !done
+            });
+          } else {
+            this.threadMirror.itemOrder.push(mirrorItemId);
+            this.threadMirror.turnItems.set(mirrorItemId, {
+              id: mirrorItemId,
+              type: "assistant_message",
+              threadId,
+              messageId: id,
+              text: nextText,
+              streaming: !done
+            });
+          }
+        }
+      } else if (target === "turn-item") {
+        const prevTi = this.threadMirror.turnItems.get(id);
+        if (prevTi) {
+          this.threadMirror.turnItems.set(id, {
+            ...prevTi,
+            text: applyTextDeltaAtOffset(prevTi.text, offset, chunk),
+            streaming: !done
+          });
+          changed = true;
+        }
+      } else if (target === "plan") {
+        const tiId = mirrorItemId || id;
+        const prevTi = this.threadMirror.turnItems.get(tiId);
+        if (prevTi) {
+          this.threadMirror.turnItems.set(tiId, {
+            ...prevTi,
+            markdown: applyTextDeltaAtOffset(prevTi.markdown, offset, chunk),
+            streaming: true
+          });
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        this.scheduleEmitHydratedThreadMirror();
+      }
       return;
     }
 
@@ -2600,16 +2950,37 @@ export class T3CodeTransport implements StageTransport {
         const msg = ev.payload as T3ThreadMessage;
         if (msg.id) {
           this.threadMirror.messages.set(msg.id, msg);
-          this.emitHydratedThreadMirror();
+          this.scheduleEmitHydratedThreadMirror();
         }
       } else if (evType === "turn-item.updated" && ev.payload && typeof ev.payload === "object") {
-        const ti = ev.payload as T3TurnItem;
-        if (ti.id) {
+        const rawTi = ev.payload as T3TurnItem;
+        if (rawTi.id) {
+          const bufferedOut = this.commandOutputBuffers.get(rawTi.id);
+          const ti: T3TurnItem =
+            rawTi.type === "command_execution" && (!rawTi.output || !String(rawTi.output).trim()) && bufferedOut
+              ? { ...rawTi, output: bufferedOut }
+              : rawTi;
           if (!this.threadMirror.turnItems.has(ti.id)) {
             this.threadMirror.itemOrder.push(ti.id);
           }
           this.threadMirror.turnItems.set(ti.id, ti);
-          this.emitHydratedThreadMirror();
+          this.ensureCommandOutputSubscription(threadId, ti);
+          this.scheduleEmitHydratedThreadMirror();
+        }
+      } else if (evType === "plan.updated" && ev.payload && typeof ev.payload === "object") {
+        const pl = ev.payload as { id?: string; markdown?: string; status?: string };
+        if (pl.id) {
+          for (const [k, existing] of this.threadMirror.turnItems.entries()) {
+            if (existing.type === "proposed_plan" && (existing.planId === pl.id || existing.id === pl.id)) {
+              this.threadMirror.turnItems.set(k, {
+                ...existing,
+                ...(typeof pl.markdown === "string" ? { markdown: pl.markdown } : {}),
+                ...(typeof pl.status === "string" ? { status: pl.status } : {})
+              });
+              this.scheduleEmitHydratedThreadMirror();
+              break;
+            }
+          }
         }
       } else if (evType === "runtime-request.updated" && ev.payload && typeof ev.payload === "object") {
         const rr = ev.payload as { id?: string; requestId?: string; kind?: string; status?: string; answers?: Record<string, string | string[]> };
@@ -2624,6 +2995,36 @@ export class T3CodeTransport implements StageTransport {
           this.threadMirror.checkpoints.set(cp.id, cp);
           this.emitHydratedThreadMirror();
         }
+      }
+    }
+  }
+
+  private handleCommandOutputStreamItem(threadId: string, itemId: string, val: unknown) {
+    if (!val || typeof val !== "object") return;
+    const chunk = val as { kind?: string; text?: string; truncated?: boolean; running?: boolean };
+    const text = typeof chunk.text === "string" ? chunk.text : "";
+    const prev = this.commandOutputBuffers.get(itemId) ?? "";
+    let next = chunk.kind === "replace" ? text : `${prev}${text}`;
+    if (next.length > 48000) {
+      next = next.slice(-48000);
+    }
+    this.commandOutputBuffers.set(itemId, next);
+    if (this.threadMirror && this.threadMirror.threadId === threadId) {
+      const existing = this.threadMirror.turnItems.get(itemId);
+      if (existing) {
+        this.threadMirror.turnItems.set(itemId, {
+          ...existing,
+          output: next,
+          outputOmitted: false
+        });
+        this.scheduleEmitHydratedThreadMirror();
+      }
+    }
+    if (chunk.running === false) {
+      const reqId = this.commandOutputByItem.get(itemId);
+      if (reqId) {
+        this.commandOutputByItem.delete(itemId);
+        this.commandOutputStreams.delete(reqId);
       }
     }
   }
@@ -2719,6 +3120,11 @@ export class T3CodeTransport implements StageTransport {
             this.handleGitActionStreamItem(aid, val as Record<string, unknown>);
           }
         }
+      } else if (this.commandOutputStreams.has(requestId)) {
+        const meta = this.commandOutputStreams.get(requestId)!;
+        for (const val of values) {
+          this.handleCommandOutputStreamItem(meta.threadId, meta.itemId, val);
+        }
       } else if (this.terminalStreams.has(requestId)) {
         const tid = this.terminalStreams.get(requestId)!;
         for (const val of values) {
@@ -2749,6 +3155,15 @@ export class T3CodeTransport implements StageTransport {
       this.pendingTurnDiffRequests.delete(requestId);
       const threadFamilyPending = this.pendingThreadFamilyRequests.get(requestId);
       this.pendingThreadFamilyRequests.delete(requestId);
+      const turnItemPending = this.pendingTurnItemRequests.get(requestId);
+      this.pendingTurnItemRequests.delete(requestId);
+      const cmdStreamMeta = this.commandOutputStreams.get(requestId);
+      if (cmdStreamMeta) {
+        this.commandOutputStreams.delete(requestId);
+        if (this.commandOutputByItem.get(cmdStreamMeta.itemId) === requestId) {
+          this.commandOutputByItem.delete(cmdStreamMeta.itemId);
+        }
+      }
       const pendingThreadCreate = this.pendingThreadCreates.get(requestId);
       this.pendingThreadCreates.delete(requestId);
       const pendingQCmd = this.pendingQuestionCommands.get(requestId);
@@ -2999,6 +3414,19 @@ export class T3CodeTransport implements StageTransport {
             nodes.push(mapT3ThreadToFamilyNode(th, proj, this.threads.has(th.id)));
           }
           threadFamilyPending.resolve(buildThreadFamilyTree(threadFamilyPending.threadId, nodes));
+        } else if (rpcTag === "orchestration.getTurnItem" && turnItemPending) {
+          const v = (value && typeof value === "object" ? value : {}) as { item?: T3TurnItem | null };
+          const fullItem = v.item;
+          if (fullItem?.id && this.threadMirror && this.threadMirror.threadId === turnItemPending.threadId) {
+            if (!this.threadMirror.turnItems.has(fullItem.id)) {
+              this.threadMirror.itemOrder.push(fullItem.id);
+            }
+            this.threadMirror.turnItems.set(fullItem.id, fullItem);
+            this.emitHydratedThreadMirror();
+            turnItemPending.resolve(true);
+          } else {
+            turnItemPending.resolve(false);
+          }
         } else if (rpcTag === "projects.searchEntries" && searchResolve) {
           const entries = Array.isArray((value as { entries?: unknown[] })?.entries)
             ? ((value as { entries: Array<{ path?: string; kind?: string; ignored?: boolean }> }).entries)
@@ -3028,6 +3456,7 @@ export class T3CodeTransport implements StageTransport {
         if (threadSearchResolve) threadSearchResolve([]);
         if (turnDiffPending) turnDiffPending.resolve(null);
         if (threadFamilyPending) threadFamilyPending.resolve(null);
+        if (turnItemPending) turnItemPending.resolve(false);
         if (pendingThreadCreate) pendingThreadCreate.resolve(false);
         if (wasClientInterrupted) {
           return;
@@ -3147,6 +3576,11 @@ export class T3CodeTransport implements StageTransport {
     }
     this.desiredThreadId = null;
     this.threadMirror = null;
+    this.closeCommandOutputStreams();
+    if (this.threadMirrorEmitRaf !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(this.threadMirrorEmitRaf);
+      this.threadMirrorEmitRaf = null;
+    }
     if (this.activeThreadStreamId && this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.interruptedRequestIds.add(this.activeThreadStreamId);
       this.sendRaw(encodeRpcInterrupt(this.activeThreadStreamId));
@@ -3849,6 +4283,32 @@ export class T3CodeTransport implements StageTransport {
 
   openFamilyThread(threadId: string): boolean {
     return this.openSearchedThread(threadId);
+  }
+
+  async fetchTurnItemDetail(threadId: string, itemId: string): Promise<boolean> {
+    if (!threadId || !itemId) return false;
+    return new Promise<boolean>((resolve) => {
+      const reqId = this.sendRpc("orchestration.getTurnItem", { threadId, itemId });
+      if (!reqId) {
+        resolve(false);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        if (this.pendingTurnItemRequests.has(reqId)) {
+          this.pendingTurnItemRequests.delete(reqId);
+          this.pendingTags.delete(reqId);
+          resolve(false);
+        }
+      }, 6000);
+      this.pendingTurnItemRequests.set(reqId, {
+        resolve: (ok) => {
+          window.clearTimeout(timer);
+          resolve(ok);
+        },
+        threadId,
+        itemId
+      });
+    });
   }
 
   async getTurnDiff(threadId: string, fromTurnCount: number, toTurnCount: number): Promise<TurnDiffPreview | null> {

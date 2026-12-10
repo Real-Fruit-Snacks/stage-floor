@@ -21,7 +21,7 @@ import { formatShortAgentId } from "../transport/t3code-adapter";
 import { THINKING_LEVELS } from "../transport/mock-adapter";
 import { AttachButton, AttachmentTray, handleClipboardFiles } from "./AttachmentStrip";
 import { ComposerAssistPopover, useComposerAssist } from "./ComposerAssist";
-import { InteractiveQuestionCard, ProposedPlanCard, TodoListCard } from "./QuestionAndPlanCards";
+import { LiveTranscript } from "./LiveTranscript";
 import { RfsCodeBlock } from "./RfsCodeBlock";
 import { PERMISSION_MODE_OPTIONS, RfsSelect } from "./RfsSelect";
 import { ThreadFamilyTree } from "./ThreadFamilyTree";
@@ -62,6 +62,8 @@ interface ThreadProps {
   onDeleteThread?: () => void;
   onPreviewCheckpointDiff?: (ckpt: Checkpoint) => Promise<TurnDiffPreview | null>;
   onRequestRollback: (ckpt: Checkpoint) => void;
+  onFetchTurnItemDetail?: (itemId: string) => Promise<boolean>;
+  scrollParentRef?: React.RefObject<HTMLElement | null>;
   family?: ThreadFamilySnapshot | null;
   familyLoading?: boolean;
   onRefreshFamily?: () => void;
@@ -100,6 +102,8 @@ export function ThreadTimelineView({
   onDeleteThread,
   onPreviewCheckpointDiff,
   onRequestRollback,
+  onFetchTurnItemDetail,
+  scrollParentRef,
   family = null,
   familyLoading = false,
   onRefreshFamily,
@@ -127,7 +131,6 @@ export function ThreadTimelineView({
   }, [agent.id]);
   const isSyntheticStaff = agent.id === "ORCH-01" || agent.id === "FRONT-01";
   const isAgentRunning = agent.state === "typing";
-  const agentTurns = turns.filter((t) => t.agentId === agent.id);
   const agentCkpts = checkpoints.filter((c) => c.agentId === agent.id);
   const hasCheckpoints = agentCkpts.length > 0;
   const familyCount = family?.nodes.length ?? 0;
@@ -136,10 +139,6 @@ export function ThreadTimelineView({
     Boolean(onSelectFamilyThread) &&
     (familyCount > 1 || Boolean(agent.parentThreadId) || (agent.pendingSubagentCount ?? 0) > 0);
   const hasRightRail = hasCheckpoints || hasFamilyPanel;
-  const activeGate = pendingGates.find((g) => g.agentId === agent.id && g.status === "pending");
-  const agentPendingQuestions = pendingQuestions.filter((q) => q.agentId === agent.id && q.status === "pending");
-  const renderedQuestionIds = new Set(agentTurns.map((t) => t.userInputRequest?.id).filter(Boolean));
-  const standaloneQuestions = agentPendingQuestions.filter((q) => !renderedQuestionIds.has(q.id));
   const suiteTheme = getRepoSuiteTheme(agent.repo, repoIndex);
   const activeMode: InteractionMode = agent.interactionMode ?? "default";
   const exactModelOpt =
@@ -341,165 +340,27 @@ export function ThreadTimelineView({
             )}
           </div>
 
-          {agentTurns.length === 0 ? (
-            <div className="rfs-card">
-              <div className="rfs-card-body mono mute">
-                {isHydrating
-                  ? `[sync] Loading live thread history for ${agent.name}...`
-                  : `[empty] 0 turns recorded for ${agent.name} yet — send a turn below to start.`}
-              </div>
-            </div>
-          ) : (
-            agentTurns.map((t) => (
-              <article
-                key={t.id}
-                className="rfs-card"
-                style={{
-                  borderLeft: `3px solid ${t.role === "operator" ? "var(--rfs-steel-ink)" : "var(--rfs-beacon)"}`
-                }}
-              >
-                <div className="rfs-card-body" style={{ display: "grid", gap: 10 }}>
-                  <div className="row" style={{ justifyContent: "space-between" }}>
-                    <span className={`rfs-badge ${t.role === "operator" ? "b-steel" : "b-beacon"}`}>
-                      <span className="k">[{t.role}]</span> {t.timestamp}
-                    </span>
-                    {t.streaming && (
-                      <span className="rfs-badge b-beacon">
-                        <span className="k">[live]</span> streaming
-                      </span>
-                    )}
-                  </div>
-                  {t.text && <div style={{ whiteSpace: "pre-line" }}>{t.text}</div>}
-                  {t.attachments && t.attachments.length > 0 && (
-                    <AttachmentTray attachments={t.attachments} />
-                  )}
-
-                  {t.thinking && (
-                    <details style={{ background: "var(--rfs-code-bg)", border: "1px solid var(--rfs-line)", borderRadius: 5 }}>
-                      <summary style={{ padding: "6px 10px", cursor: "pointer", fontFamily: "var(--rfs-font-mono)", fontSize: 11 }}>
-                        <strong className="t-steel">[thinking]</strong> inspect reasoning trace
-                      </summary>
-                      <div className="mono mute" style={{ padding: "8px 10px", borderTop: "1px solid var(--rfs-line)", fontSize: 12 }}>
-                        {t.thinking}
-                      </div>
-                    </details>
-                  )}
-
-                  {t.tools?.map((tool, i) => (
-                    <details key={i} open style={{ background: "var(--rfs-code-bg)", border: "1px solid var(--rfs-line)", borderRadius: 5 }}>
-                      <summary
-                        style={{
-                          padding: "6px 10px",
-                          cursor: "pointer",
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          fontFamily: "var(--rfs-font-mono)",
-                          fontSize: 11
-                        }}
-                      >
-                        <span>
-                          <strong className={tool.kind === "edit" ? "t-beacon" : "t-steel"}>[{tool.kind}]</strong> {tool.label}
-                        </span>
-                        <span className="row">
-                          <span className="t-ok">{tool.summary}</span>
-                          {tool.runnable && (
-                            <button
-                              className="rfs-btn"
-                              type="button"
-                              style={{ padding: "2px 7px", fontSize: 11 }}
-                              onClick={(e) => {
-                                e.preventDefault();
-                                onRunInTerminal(tool.runnable!);
-                              }}
-                            >
-                              Run in Terminal
-                            </button>
-                          )}
-                        </span>
-                      </summary>
-                      <RfsCodeBlock
-                        code={tool.body}
-                        lang={tool.kind === "edit" ? "diff" : "shell"}
-                        style={{
-                          border: 0,
-                          borderTop: "1px solid var(--rfs-line)",
-                          borderLeft: 0,
-                          borderRadius: 0,
-                          fontSize: 12
-                        }}
-                      />
-                    </details>
-                  ))}
-                  {t.todoList && <TodoListCard todo={t.todoList} />}
-
-                  {t.proposedPlan && onImplementPlan && (
-                    <ProposedPlanCard
-                      key={t.proposedPlan.planId}
-                      plan={t.proposedPlan}
-                      onImplement={onImplementPlan}
-                      onRequestRevision={() => {
-                        setReply("Please revise the plan: ");
-                        setReplyCursor(24);
-                        replyInputRef.current?.focus();
-                      }}
-                    />
-                  )}
-
-                  {t.userInputRequest && onRespondQuestion && (() => {
-                    const liveQ = pendingQuestions.find((q) => q.id === t.userInputRequest!.id) ?? t.userInputRequest;
-                    return (
-                      <InteractiveQuestionCard
-                        key={liveQ.id}
-                        request={liveQ}
-                        onSubmit={onRespondQuestion}
-                        onDismiss={onDismissQuestion}
-                      />
-                    );
-                  })()}
-                </div>
-              </article>
-            ))
-          )}
-
-          {standaloneQuestions.map((q) =>
-            onRespondQuestion ? (
-              <InteractiveQuestionCard
-                key={q.id}
-                request={q}
-                onSubmit={onRespondQuestion}
-                onDismiss={onDismissQuestion}
-              />
-            ) : null
-          )}
-
-          {activeGate && (
-            <div className="rfs-card" style={{ borderLeft: "3px solid var(--rfs-warn)", background: "var(--rfs-warn-wash)" }}>
-              <div className="rfs-card-body" style={{ display: "grid", gap: 9 }}>
-                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-                  <span className="rfs-badge b-warn">
-                    <span className="k">[!]</span> approval required
-                  </span>
-                  <span className="rfs-badge b-steel">
-                    <span className="k">[scope]</span> {activeGate.scope}
-                  </span>
-                </div>
-                <strong>{activeGate.title}</strong>
-                <RfsCodeBlock code={activeGate.command} lang="shell" inline />
-                <div className="row">
-                  <button className="rfs-btn rfs-btn-steel" type="button" onClick={() => onResolveGate(activeGate.id, "approved", false)}>
-                    Approve Once
-                  </button>
-                  <button className="rfs-btn" type="button" onClick={() => onResolveGate(activeGate.id, "approved", true)}>
-                    Always Allow in Thread
-                  </button>
-                  <button className="rfs-btn rfs-btn-outline" type="button" onClick={() => onResolveGate(activeGate.id, "denied")}>
-                    Deny
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+          <LiveTranscript
+            agent={agent}
+            turns={turns}
+            pendingGates={pendingGates}
+            pendingQuestions={pendingQuestions}
+            isHydrating={isHydrating}
+            externalScrollRef={scrollParentRef}
+            onInterrupt={onInterrupt}
+            onRunInTerminal={onRunInTerminal}
+            onResolveGate={onResolveGate}
+            onRespondQuestion={onRespondQuestion}
+            onDismissQuestion={onDismissQuestion}
+            onImplementPlan={onImplementPlan}
+            onRequestPlanRevision={() => {
+              setReply("Please revise the plan: ");
+              setReplyCursor(24);
+              replyInputRef.current?.focus();
+            }}
+            onOpenSubagentThread={onSelectFamilyThread}
+            onFetchTurnItemDetail={onFetchTurnItemDetail}
+          />
 
           <form
             className={`rfs-card t3-assist-wrap ${dragOver ? "is-drop-active" : ""}`}

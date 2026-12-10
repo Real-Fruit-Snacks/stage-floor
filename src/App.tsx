@@ -117,6 +117,7 @@ import { NavIcon, UiIcon } from "./components/NavIcon";
 import { SettingsView } from "./components/SettingsView";
 import { TerminalDeck } from "./components/TerminalDeck";
 import { DiffViewer, ThreadTimelineView } from "./components/ThreadAndDiffViews";
+import { LiveTranscript } from "./components/LiveTranscript";
 import { ThreadFamilyTree } from "./components/ThreadFamilyTree";
 import {
   ApprovalInboxView,
@@ -222,8 +223,11 @@ export default function App() {
   const [composerFocused, setComposerFocused] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [composerWt, setComposerWt] = useState(() => initialSaved?.settings?.defaultWorktreeIsolated ?? true);
-  const [splitTab, setSplitTab] = useState<"pty" | "turns" | "family" | "diff" | "inbox">("pty");
+  const [floorChatOpen, setFloorChatOpen] = useState(false);
+  const [splitTab, setSplitTab] = useState<"chat" | "pty" | "family" | "diff" | "inbox">("chat");
   const [splitFontPx, setSplitFontPx] = useState(12);
+  const stageMainRef = useRef<HTMLElement | null>(null);
+  const splitBodyRef = useRef<HTMLDivElement | null>(null);
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [newAgentOpen, setNewAgentOpen] = useState(false);
@@ -787,8 +791,11 @@ export default function App() {
     [agents, selectedId]
   );
 
-  // Automatically subscribe to live t3code thread history & streaming events when viewing Thread Timeline or Split turns
-  const inspectingThread = page === "thread" || (layout === "split" && splitTab === "turns");
+  // Automatically subscribe to live t3code thread history & streaming events when viewing Thread Timeline, Split chat, or Floor Live Chat drawer
+  const inspectingThread =
+    page === "thread" ||
+    (layout === "split" && splitTab === "chat") ||
+    (layout === "studio" && page === "floor" && floorChatOpen);
   const liveThreadTarget =
     connStatus === "connected" &&
     inspectingThread &&
@@ -2429,9 +2436,11 @@ export default function App() {
             </aside>
 
             {/* STUDIO MAIN CONTENT REGION */}
-            <main className="stage-main rfs-scroll-region">
+            <main ref={stageMainRef} className="stage-main rfs-scroll-region">
               {page === "floor" && (
                 <>
+                  <div className={`floor-chat-layout ${floorChatOpen ? "is-chat-open" : ""}`}>
+                    <div className="floor-chat-stage">
                   {/* OPTION 2: F1 BUILDING DIRECTORY HQ -> CLICK ANY REPO SUITE TO ENTER FULL 480x272 FLOOR */}
                   {activeRepo === "all" ? (
                     <BuildingDirectoryView
@@ -2490,6 +2499,81 @@ export default function App() {
                       onContextFloor={(e) => openWorkspaceContextMenu(e, true)}
                     />
                   )}
+                    </div>
+                    {floorChatOpen && (
+                      <aside className="floor-chat-drawer" aria-label="Live Chat Transcript Drawer">
+                        <div className="rfs-card-head" style={{ gap: 8 }}>
+                          <div className="row" style={{ gap: 7, minWidth: 0, flexWrap: "nowrap" }}>
+                            <AgentPortrait appearance={selectedAgent.appearance} size={24} isLight={isLight} />
+                            <div style={{ minWidth: 0 }}>
+                              <div className="row" style={{ gap: 5, flexWrap: "nowrap" }}>
+                                <strong style={{ fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                  {selectedAgent.name}
+                                </strong>
+                                <span
+                                  className={`rfs-badge ${selectedAgent.state === "alert" ? "b-warn" : selectedAgent.state === "typing" ? "b-beacon" : "b-steel"}`}
+                                  style={{ padding: "0 4px", fontSize: 9.5 }}
+                                >
+                                  <span className="k">[{selectedAgent.state === "typing" ? "live" : selectedAgent.state}]</span>
+                                </span>
+                              </div>
+                              <div className="mono mute" style={{ fontSize: 10, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                {selectedAgent.model} · {selectedAgent.worktree}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="row" style={{ gap: 4, flexShrink: 0 }}>
+                            <button
+                              type="button"
+                              className="rfs-btn rfs-btn-outline"
+                              style={{ padding: "2px 7px", fontSize: 10.5 }}
+                              onClick={() => setPage("thread")}
+                            >
+                              Full Thread
+                            </button>
+                            <button
+                              type="button"
+                              className="rfs-btn rfs-btn-outline"
+                              style={{ padding: "2px 7px", fontSize: 11 }}
+                              aria-label="Close Live Chat drawer"
+                              onClick={() => setFloorChatOpen(false)}
+                            >
+                              ×
+                            </button>
+                          </div>
+                        </div>
+                        <LiveTranscript
+                          compact
+                          agent={selectedAgent}
+                          turns={turns}
+                          pendingGates={visibleGates}
+                          pendingQuestions={visibleQuestions}
+                          isHydrating={hydratingThreadId === selectedAgent.id}
+                          onInterrupt={() => void transportRef.current.interruptTurn(selectedAgent.id)}
+                          onRunInTerminal={(cmd) => {
+                            void transportRef.current.sendTerminalInput(selectedAgent.id, cmd).then((ok) => {
+                              if (ok) setPage("pty");
+                            });
+                          }}
+                          onResolveGate={(id, d, always) => void handleResolveGate(id, d, always)}
+                          onRespondQuestion={(reqId, ans) => handleRespondQuestion(reqId, ans)}
+                          onDismissQuestion={(reqId) => handleDismissQuestion(reqId)}
+                          onImplementPlan={(planId) => handleImplementPlan(selectedAgent.id, planId)}
+                          onRequestPlanRevision={() => {
+                            setComposerText("Please revise the plan: ");
+                            setComposerCursor(24);
+                            composerInputRef.current?.focus();
+                          }}
+                          onOpenSubagentThread={handleOpenFamilyThread}
+                          onFetchTurnItemDetail={
+                            connStatus === "connected" && transportRef.current.fetchTurnItemDetail
+                              ? (itemId) => transportRef.current.fetchTurnItemDetail!(selectedAgent.id, itemId)
+                              : undefined
+                          }
+                        />
+                      </aside>
+                    )}
+                  </div>
 
                   {/* FLOATING T3CODE COMPOSER (slims to 1 line when idle with no bay selected) */}
                   {(() => {
@@ -2498,7 +2582,7 @@ export default function App() {
                     );
                     return (
                       <form
-                        className={`composer-card t3-assist-wrap ${composerExpanded ? "" : "is-compact"} ${composerDrag ? "is-drop-active" : ""}`}
+                        className={`composer-card t3-assist-wrap ${composerExpanded ? "" : "is-compact"} ${composerDrag ? "is-drop-active" : ""} ${floorChatOpen ? "is-wide" : ""}`}
                         onFocus={() => setComposerFocused(true)}
                         onBlur={(e) => {
                           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
@@ -2649,6 +2733,16 @@ export default function App() {
                                   : `Message ${selectedAgent.name} (/skills, @files)...`
                             }
                           />
+                          <button
+                            className={`rfs-btn ${floorChatOpen ? "rfs-btn-steel" : "rfs-btn-outline"}`}
+                            type="button"
+                            aria-pressed={floorChatOpen}
+                            title="Toggle live chat transcript beside the 2D floor"
+                            style={{ flexShrink: 0 }}
+                            onClick={() => setFloorChatOpen((v) => !v)}
+                          >
+                            <span>Live Chat</span>
+                          </button>
                           <button className="rfs-btn rfs-btn-horizon" type="submit" style={{ flexShrink: 0 }}>
                             <span>Send</span>
                             <UiIcon name="arrow-right" size={12} />
@@ -2703,6 +2797,12 @@ export default function App() {
                         }
                       : undefined
                   }
+                  onFetchTurnItemDetail={
+                    connStatus === "connected" && transportRef.current.fetchTurnItemDetail
+                      ? (itemId) => transportRef.current.fetchTurnItemDetail!(selectedAgent.id, itemId)
+                      : undefined
+                  }
+                  scrollParentRef={stageMainRef}
                   family={familyByThread[selectedAgent.id] ?? null}
                   familyLoading={loadingFamilyThreadId === selectedAgent.id}
                   onRefreshFamily={() => void fetchThreadFamily(selectedAgent.id)}
@@ -3479,7 +3579,7 @@ export default function App() {
                 </button>
               </div>
               <div className="cc-tabs" role="tablist" aria-label="Command Center tabs">
-                {(["pty", "turns", "family", "diff", "inbox"] as const).map((t) => (
+                {(["chat", "pty", "family", "diff", "inbox"] as const).map((t) => (
                   <button key={t} className="cc-tab" role="tab" aria-selected={splitTab === t} type="button" onClick={() => setSplitTab(t)}>
                     {t === "inbox"
                       ? `inbox (${pendingCount})`
@@ -3501,37 +3601,40 @@ export default function App() {
                   </span>
                 </div>
               )}
-              <div className="cc-body" style={{ fontSize: splitFontPx }}>
+              <div ref={splitBodyRef} className="cc-body" style={{ fontSize: splitFontPx }}>
                 {splitTab === "pty" && selectedAgent.ptyLog.join("\n")}
-                {splitTab === "turns" && (() => {
-                  const agentTurns = turns.filter((t) => t.agentId === selectedAgent.id);
-                  return (
-                    <div style={{ display: "grid", gap: 8, whiteSpace: "normal" }}>
-                      {agentTurns.length === 0 ? (
-                        <div className="mute">
-                          {hydratingThreadId === selectedAgent.id
-                            ? `[sync] Loading live thread history for ${selectedAgent.name}...`
-                            : `No turns recorded yet for ${selectedAgent.name} (${selectedAgent.worktree}).`}
-                        </div>
-                      ) : (
-                        agentTurns.map((t) => (
-                          <div key={t.id} style={{ padding: "7px 9px", background: "var(--rfs-surface)", border: "1px solid var(--rfs-line)", borderRadius: 4 }}>
-                            <div className="row" style={{ justifyContent: "space-between", marginBottom: 4 }}>
-                              <span className={t.role === "operator" ? "t-steel" : "t-beacon"}>[{t.role}]</span>
-                              <span className="mute">{t.timestamp}</span>
-                            </div>
-                            <div style={{ whiteSpace: "pre-line" }}>{t.text}</div>
-                            {t.attachments && t.attachments.length > 0 && (
-                              <div style={{ marginTop: 6 }}>
-                                <AttachmentTray attachments={t.attachments} />
-                              </div>
-                            )}
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  );
-                })()}
+                {splitTab === "chat" && (
+                  <LiveTranscript
+                    compact
+                    agent={selectedAgent}
+                    turns={turns}
+                    pendingGates={visibleGates}
+                    pendingQuestions={visibleQuestions}
+                    isHydrating={hydratingThreadId === selectedAgent.id}
+                    externalScrollRef={splitBodyRef}
+                    onInterrupt={() => void transportRef.current.interruptTurn(selectedAgent.id)}
+                    onRunInTerminal={(cmd) => {
+                      void transportRef.current.sendTerminalInput(selectedAgent.id, cmd).then((ok) => {
+                        if (ok) setSplitTab("pty");
+                      });
+                    }}
+                    onResolveGate={(id, d, always) => void handleResolveGate(id, d, always)}
+                    onRespondQuestion={(reqId, ans) => handleRespondQuestion(reqId, ans)}
+                    onDismissQuestion={(reqId) => handleDismissQuestion(reqId)}
+                    onImplementPlan={(planId) => handleImplementPlan(selectedAgent.id, planId)}
+                    onRequestPlanRevision={() => {
+                      setComposerText("Please revise the plan: ");
+                      setComposerCursor(24);
+                      composerInputRef.current?.focus();
+                    }}
+                    onOpenSubagentThread={handleOpenFamilyThread}
+                    onFetchTurnItemDetail={
+                      connStatus === "connected" && transportRef.current.fetchTurnItemDetail
+                        ? (itemId) => transportRef.current.fetchTurnItemDetail!(selectedAgent.id, itemId)
+                        : undefined
+                    }
+                  />
+                )}
                 {splitTab === "family" && (
                   selectedAgent.id === "ORCH-01" || selectedAgent.id === "FRONT-01" ? (
                     <div className="mute" style={{ whiteSpace: "normal" }}>

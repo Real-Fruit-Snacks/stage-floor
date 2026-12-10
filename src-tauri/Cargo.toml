@@ -1,6 +1,6 @@
 [package]
 name = "stage-floor"
-version = "0.3.0"
+version = "0.4.0"
 description = "2D pixel-art studio floor and agent console for T3 Code"
 authors = ["Real-Fruit-Snacks"]
 license = "MIT"

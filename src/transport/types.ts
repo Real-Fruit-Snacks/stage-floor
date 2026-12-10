@@ -156,25 +156,34 @@ export interface ProjectEntryHit {
   ignored?: boolean;
 }
 
+export interface ThreadToolCall {
+  id?: string;
+  kind: "read" | "edit" | "bash" | "tool" | "subagent" | "notice";
+  label: string;
+  summary: string;
+  body: string;
+  status?: "pending" | "running" | "waiting" | "completed" | "failed" | "cancelled";
+  runnable?: string;
+  childThreadId?: string | null;
+  detailOmitted?: boolean;
+  liveOutput?: boolean;
+}
+
 export interface ThreadTurn {
   id: string;
   agentId: string;
   role: "operator" | "agent";
   timestamp: string;
+  startedAtMs?: number;
   text: string;
   streaming?: boolean;
+  activeActivity?: string;
   attachments?: TurnAttachment[];
   thinking?: string;
   proposedPlan?: ProposedPlanItem;
   todoList?: TodoListItem;
   userInputRequest?: PendingQuestionRequest;
-  tools?: Array<{
-    kind: "read" | "edit" | "bash";
-    label: string;
-    summary: string;
-    body: string;
-    runnable?: string;
-  }>;
+  tools?: ThreadToolCall[];
 }
 
 export interface Checkpoint {
@@ -489,6 +498,7 @@ export interface StageTransport {
   openSearchedThread?(threadId: string): boolean;
   getThreadFamily?(threadId: string): Promise<ThreadFamilySnapshot | null>;
   openFamilyThread?(threadId: string): boolean;
+  fetchTurnItemDetail?(threadId: string, itemId: string): Promise<boolean>;
   getTurnDiff?(threadId: string, fromTurnCount: number, toTurnCount: number): Promise<TurnDiffPreview | null>;
   createThread?(input: CreateThreadInput): Promise<boolean>;
   onEvent(listener: (ev: TransportEvent) => void): () => void;

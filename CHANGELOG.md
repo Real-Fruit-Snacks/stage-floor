@@ -2,6 +2,14 @@
 
 All notable changes to `stage-floor` are documented in this file.
 
+## 0.4.0 (2026-12-10)
+
+### Live Transcript Engine & Streaming Parity
+- **Incremental `text-delta` & Full Turn-Item Coverage:** Enabled `acceptTextDeltas: true` on `orchestration.subscribeThread` with rAF-coalesced `text-delta` patching across messages, turn items, and plans, and added full rendering for T3 Code `dynamic_tool` (MCP, read, edit, and bash tools), `subagent` (live status, prompt, progress, result, and 1-click jump to child thread), `compaction`, `handoff`, and `notification` turn items.
+- **Live Command Output & On-Demand Detail Expansion:** Automatically subscribes to `orchestration.subscribeCommandOutput` for running `command_execution` items so build and test stdout/stderr streams live inside expanded tool cards, and wires `orchestration.getTurnItem` (`Load Full Output`) for compacted tool payloads.
+- **Rich Markdown, Smart Auto-Collapse & Sticky Follow:** Added a zero-dependency, XSS-safe Cyclorama Dawn Markdown renderer (`src/engine/markdown.ts`, `src/components/RfsMarkdown.tsx`) supporting headings, lists, tables, blockquotes, inline code, safe `http(s)://` links, and syntax-highlighted fenced code blocks (including unclosed mid-stream fences) with 1-click Copy buttons. Added smart auto-collapsing tool cards (auto-expanded while running or failed, 1-line summary pills once completed), sticky auto-scroll with a floating `Jump to latest` / `Live output` pill, and a live running activity bar with elapsed timer and inline `Stop` control.
+- **Floor + Chat Always Together:** Upgraded Classic Split to default to the full rich `chat` tab (`chat | pty | family | diff | inbox`), added a collapsible **Live Chat** drawer directly beside the 2D Studio Floor on Desktop (and stacked cleanly on Tablet/Mobile), and wired automatic live thread subscriptions across Thread Timeline, Split Chat, and the Floor Live Chat drawer.
+
 ## 0.3.0 (2026-12-07)
 
 ### Live Subagent Family Tree & Floor Delegation Links
