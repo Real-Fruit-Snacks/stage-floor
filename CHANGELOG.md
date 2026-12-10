@@ -2,6 +2,14 @@
 
 All notable changes to `stage-floor` are documented in this file.
 
+## 0.5.0 (2026-12-10)
+
+### Full Git Control Panel, Chat QOL & Desktop Polish
+- **Full Git Control Panel (`vcs.*`):** Added live branch status (`vcs.refreshStatus` showing ahead/behind counts and clickable PR status badge), interactive branch switcher (`vcs.listRefs` + `vcs.switchRef`), inline `+ New Branch` creator (`vcs.createRef` with checkout), and `Pull` (`vcs.pull`) right inside the `Git & Diffs` header.
+- **Multiline Composer, Templates & Voice Dictation:** Upgraded Thread Timeline's composer to an auto-sizing multiline `<textarea>` (`Enter` sends, `Shift+Enter` newline), added persisted 1-tap **Quick Prompt Templates** (`src/components/QuickPromptBar.tsx`) across Floor, Split, and Thread composers, and added optional microphone **Voice Dictation** (`src/engine/voice.ts`) via the Web Speech API with automatic cleanup.
+- **Message Copy, In-Thread Search & Earlier History:** Added 1-click `Copy` buttons on transcript turn cards, a toggleable `Find` (`Ctrl+F`) transcript filter bar in Thread Timeline, and `Load earlier messages` (`orchestration.getThreadProjection`) when T3 Code signals `hasMoreHistory: true`.
+- **Desktop Link Opener, Window Geometry & Auth Prompt:** Added native `open_external_url` Tauri command so Markdown and PR `http(s)://` links open in the user's default system browser rather than a bare WebView popup, added monitor-validated `window-state.json` persistence for Desktop window size/position/maximized state, and added `auth_required` probe detection so unauthenticated `remote-reachable` T3 Code servers surface a clear pairing prompt instead of a generic unreachable error.
+
 ## 0.4.0 (2026-12-10)
 
 ### Live Transcript Engine & Streaming Parity

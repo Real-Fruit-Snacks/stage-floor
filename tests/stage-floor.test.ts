@@ -66,6 +66,7 @@ import {
 import { planDirectorTurn, resolveProviderForTier } from "../src/engine/director-brain.ts";
 import {
   clearPersistedWorkspace,
+  DEFAULT_PROMPT_TEMPLATES,
   DEFAULT_SERVER_PROFILES,
   DEFAULT_SETTINGS,
   formatBytes,
@@ -4981,6 +4982,256 @@ test("T3CodeTransport streams text-delta, dynamic_tool, subagent, live subscribe
     // Unsubscribing cleanly interrupts active command output stream too
     tr.unsubscribeThread("th-live");
     assert.ok(interruptedIds.includes(cmdOutReqId), "unsubscribeThread MUST interrupt active subscribeCommandOutput stream");
+
+    tr.disconnect();
+  } finally {
+    (globalThis as Record<string, unknown>).WebSocket = origWs;
+    (globalThis as Record<string, unknown>).window = origWin;
+    (globalThis as Record<string, unknown>).fetch = origFetch;
+  }
+});
+
+test("T3CodeTransport emits auth_required on remote-reachable servers without token, supports vcs.* Git RPCs, loadEarlierHistory, and persists promptTemplates", async () => {
+  const origWs = (globalThis as Record<string, unknown>).WebSocket;
+  const origWin = (globalThis as Record<string, unknown>).window;
+  const origFetch = (globalThis as Record<string, unknown>).fetch;
+
+  // 1. Persisted promptTemplates sanitization & defaults
+  const mem = new Map<string, string>();
+  const mockStore = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, v); },
+    removeItem: (k: string) => { mem.delete(k); }
+  };
+  savePersistedWorkspace(
+    {
+      settings: {
+        ...DEFAULT_SETTINGS,
+        promptTemplates: ["Review diff", "", "   ", 42 as unknown as string, "Run tests"]
+      }
+    },
+    mockStore
+  );
+  const reloaded = loadPersistedWorkspace(mockStore);
+  assert.deepEqual(reloaded?.settings?.promptTemplates, ["Review diff", "Run tests"]);
+  assert.ok(DEFAULT_PROMPT_TEMPLATES.length >= 3);
+
+  try {
+    // 2. Auth-required probe detection on rejected unauthenticated WS handshake (matches live T3 Code authPolicy: "remote-reachable")
+    class UnauthorizedWs {
+      static OPEN = 1;
+      readyState = 0;
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      constructor() {
+        queueMicrotask(() => {
+          this.onerror?.();
+        });
+      }
+      send() {}
+      close() {
+        this.readyState = 3;
+      }
+    }
+    (globalThis as Record<string, unknown>).WebSocket = UnauthorizedWs;
+    (globalThis as Record<string, unknown>).window = {
+      setTimeout: (fn: () => void, ms: number) => setTimeout(fn, Math.min(ms, 25)),
+      clearTimeout: (id: ReturnType<typeof setTimeout>) => clearTimeout(id)
+    };
+    (globalThis as Record<string, unknown>).fetch = async (url: string) => {
+      if (String(url).includes("/.well-known/t3/environment")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ label: "OMEN-HOST", serverVersion: "0.1.15-nightly", protocolVersion: 2 })
+        };
+      }
+      if (String(url).includes("/api/auth/session")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ authenticated: false, authPolicy: "remote-reachable" })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    const authEvents: TransportEvent[] = [];
+    const authTr = new T3CodeTransport();
+    authTr.onEvent((e) => authEvents.push(e));
+    await assert.rejects(() => authTr.connect("ws://127.0.0.1:3773/ws"), /Authentication required by OMEN-HOST/);
+    assert.ok(authEvents.some((e) => e.type === "auth_required" && e.label === "OMEN-HOST"));
+
+    // 3. Full vcs.* Git RPC suite + hasMoreHistory / loadEarlierHistory
+    const sent: Array<{ tag: string; payload: Record<string, unknown> }> = [];
+    class FakeGitWs {
+      static OPEN = 1;
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      constructor() {
+        queueMicrotask(() => this.onopen?.());
+      }
+      send(raw: string) {
+        const msg = JSON.parse(raw) as { _tag?: string; id?: string; tag?: string; payload?: Record<string, unknown> };
+        if (msg._tag !== "Request" || !msg.id || !msg.tag) return;
+        const reqId = msg.id;
+        const tag = msg.tag;
+        const payload = (msg.payload ?? {}) as Record<string, unknown>;
+        sent.push({ tag, payload });
+        if (tag === "orchestration.subscribeShell") {
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: JSON.stringify({
+                _tag: "Chunk",
+                requestId: reqId,
+                values: [
+                  {
+                    kind: "snapshot",
+                    snapshot: {
+                      projects: [{ id: "p1", title: "stage-floor", workspaceRoot: "C:\\repo\\stage-floor", archivedAt: null }],
+                      threads: [{ id: "th-git", projectId: "p1", title: "Git Thread", branch: "main", status: "idle" }]
+                    }
+                  }
+                ]
+              })
+            });
+          });
+        } else if (tag === "orchestration.subscribeThread") {
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: JSON.stringify({
+                _tag: "Chunk",
+                requestId: reqId,
+                values: [
+                  {
+                    kind: "snapshot",
+                    hasMoreHistory: true,
+                    projection: {
+                      messages: [{ id: "m-2", role: "assistant", text: "Latest reply" }],
+                      turnItems: [{ id: "ti-2", type: "assistant_message", messageId: "m-2", text: "Latest reply" }],
+                      checkpoints: []
+                    }
+                  }
+                ]
+              })
+            });
+          });
+        } else if (tag === "orchestration.getThreadProjection") {
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: JSON.stringify({
+                _tag: "Exit",
+                requestId: reqId,
+                exit: {
+                  _tag: "Success",
+                  value: {
+                    messages: [
+                      { id: "m-1", role: "user", text: "Earlier prompt" },
+                      { id: "m-2", role: "assistant", text: "Latest reply" }
+                    ],
+                    turnItems: [
+                      { id: "ti-1", type: "user_message", messageId: "m-1", text: "Earlier prompt" },
+                      { id: "ti-2", type: "assistant_message", messageId: "m-2", text: "Latest reply" }
+                    ],
+                    checkpoints: []
+                  }
+                }
+              })
+            });
+          });
+        } else if (tag === "vcs.refreshStatus") {
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: JSON.stringify({
+                _tag: "Exit",
+                requestId: reqId,
+                exit: {
+                  _tag: "Success",
+                  value: {
+                    branch: "feat/git-panel",
+                    ahead: 3,
+                    behind: 1,
+                    hasWorkingTreeChanges: true,
+                    pr: { number: 77, title: "Git panel", state: "open", url: "https://github.com/Real-Fruit-Snacks/stage-floor/pull/77" }
+                  }
+                }
+              })
+            });
+          });
+        } else if (tag === "vcs.listRefs") {
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: JSON.stringify({
+                _tag: "Exit",
+                requestId: reqId,
+                exit: {
+                  _tag: "Success",
+                  value: {
+                    refs: [
+                      { name: "main", isDefault: true, current: false },
+                      { name: "feat/git-panel", current: true }
+                    ]
+                  }
+                }
+              })
+            });
+          });
+        } else {
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: JSON.stringify({ _tag: "Exit", requestId: reqId, exit: { _tag: "Success", value: {} } })
+            });
+          });
+        }
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+
+    (globalThis as Record<string, unknown>).WebSocket = FakeGitWs;
+    (globalThis as Record<string, unknown>).fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+
+    const events: TransportEvent[] = [];
+    const tr = new T3CodeTransport();
+    tr.onEvent((e) => events.push(e));
+    await tr.connect("ws://127.0.0.1:3773/ws");
+    tr.subscribeThread("th-git");
+    await new Promise((r) => setTimeout(r, 20));
+
+    const firstHyd = [...events].reverse().find((e) => e.type === "thread_hydrated");
+    assert.ok(firstHyd && firstHyd.type === "thread_hydrated");
+    assert.equal(firstHyd.hasMoreHistory, true);
+    assert.equal(firstHyd.turns.length, 1);
+
+    assert.equal(await tr.loadEarlierHistory("th-git"), true);
+    const fullHyd = [...events].reverse().find((e) => e.type === "thread_hydrated");
+    assert.ok(fullHyd && fullHyd.type === "thread_hydrated");
+    assert.equal(fullHyd.hasMoreHistory, false);
+    assert.equal(fullHyd.turns.length, 2);
+
+    const status = await tr.getVcsStatus("th-git");
+    assert.equal(status?.branch, "feat/git-panel");
+    assert.equal(status?.ahead, 3);
+    assert.equal(status?.behind, 1);
+    assert.equal(status?.pr?.number, 77);
+
+    const refs = await tr.listVcsBranches("th-git");
+    assert.deepEqual(refs.map((r) => r.name), ["main", "feat/git-panel"]);
+
+    assert.equal(await tr.switchVcsBranch("th-git", "main"), true);
+    assert.ok(sent.some((s) => s.tag === "vcs.switchRef" && s.payload.refName === "main"));
+
+    assert.equal(await tr.createVcsBranch("th-git", "feat/new"), true);
+    assert.ok(sent.some((s) => s.tag === "vcs.createRef" && s.payload.refName === "feat/new" && s.payload.switchRef === true));
+
+    assert.equal(await tr.pullVcsBranch("th-git"), true);
+    assert.ok(sent.some((s) => s.tag === "vcs.pull" && s.payload.cwd === "C:\\repo\\stage-floor"));
 
     tr.disconnect();
   } finally {

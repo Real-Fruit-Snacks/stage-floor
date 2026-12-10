@@ -1,4 +1,5 @@
 import { Fragment, useMemo, useState } from "react";
+import { isTauriDesktop, openExternalUrl } from "../engine/desktop-bridge";
 import { parseInlineMarkdown, parseMarkdownBlocks } from "../engine/markdown";
 import type { SyntaxLang } from "../engine/syntax";
 import { RfsCodeBlock } from "./RfsCodeBlock";
@@ -49,6 +50,12 @@ function InlineRuns({ text }: { text: string }) {
               target="_blank"
               rel="noopener noreferrer"
               className="rfs-md-link"
+              onClick={(e) => {
+                if (isTauriDesktop()) {
+                  e.preventDefault();
+                  void openExternalUrl(tok.href);
+                }
+              }}
             >
               {tok.label}
             </a>

@@ -17,6 +17,8 @@ interface LiveTranscriptProps {
   pendingGates: ApprovalGate[];
   pendingQuestions?: PendingQuestionRequest[];
   isHydrating?: boolean;
+  hasMoreHistory?: boolean;
+  searchQuery?: string;
   compact?: boolean;
   /** External scroll container if the parent owns scrolling; omit to use an internal scroll region. */
   externalScrollRef?: React.RefObject<HTMLElement | null>;
@@ -29,6 +31,7 @@ interface LiveTranscriptProps {
   onRequestPlanRevision?: () => void;
   onOpenSubagentThread?: (threadId: string) => void;
   onFetchTurnItemDetail?: (itemId: string) => Promise<boolean>;
+  onLoadEarlierHistory?: () => Promise<boolean>;
 }
 
 function isToolActive(tool: ThreadToolCall): boolean {
@@ -68,6 +71,8 @@ export function LiveTranscript({
   pendingGates,
   pendingQuestions = [],
   isHydrating = false,
+  hasMoreHistory = false,
+  searchQuery = "",
   compact = false,
   externalScrollRef,
   onInterrupt,
@@ -78,7 +83,8 @@ export function LiveTranscript({
   onImplementPlan,
   onRequestPlanRevision,
   onOpenSubagentThread,
-  onFetchTurnItemDetail
+  onFetchTurnItemDetail,
+  onLoadEarlierHistory
 }: LiveTranscriptProps) {
   const internalScrollRef = useRef<HTMLDivElement | null>(null);
   const bottomSentinelRef = useRef<HTMLDivElement | null>(null);
@@ -89,6 +95,8 @@ export function LiveTranscript({
   // Track user's explicit expand/collapse overrides per tool item so streaming updates never fight clicks
   const [toolToggleOverrides, setToolToggleOverrides] = useState<Record<string, boolean>>({});
   const [loadingDetailIds, setLoadingDetailIds] = useState<Record<string, boolean>>({});
+  const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const runFallbackStartRef = useRef<{ agentId: string; startedAtMs: number } | null>(null);
 
@@ -101,7 +109,27 @@ export function LiveTranscript({
     runFallbackStartRef.current = null;
   }, [agent.id]);
 
-  const agentTurns = useMemo(() => turns.filter((t) => t.agentId === agent.id), [turns, agent.id]);
+  const allAgentTurns = useMemo(() => turns.filter((t) => t.agentId === agent.id), [turns, agent.id]);
+  const cleanSearch = searchQuery.trim().toLowerCase();
+  const agentTurns = useMemo(() => {
+    if (!cleanSearch) return allAgentTurns;
+    return allAgentTurns.filter((t) => {
+      if (t.text.toLowerCase().includes(cleanSearch)) return true;
+      if (t.thinking && t.thinking.toLowerCase().includes(cleanSearch)) return true;
+      if (t.proposedPlan?.markdown.toLowerCase().includes(cleanSearch)) return true;
+      if (
+        t.tools?.some(
+          (tl) =>
+            tl.label.toLowerCase().includes(cleanSearch) ||
+            tl.body.toLowerCase().includes(cleanSearch) ||
+            tl.summary.toLowerCase().includes(cleanSearch)
+        )
+      ) {
+        return true;
+      }
+      return false;
+    });
+  }, [allAgentTurns, cleanSearch]);
   const activeGate = useMemo(
     () => pendingGates.find((g) => g.agentId === agent.id && g.status === "pending"),
     [pendingGates, agent.id]
@@ -191,14 +219,53 @@ export function LiveTranscript({
     lastTurn?.activeActivity ||
     (agent.bubble && agent.bubble !== "idle" && agent.bubble !== "ready" ? agent.bubble : "Working...");
 
+  const copyTurnText = async (turn: ThreadTurn) => {
+    const content = turn.text || turn.proposedPlan?.markdown || turn.thinking || "";
+    if (!content) return;
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopiedTurnId(turn.id);
+      window.setTimeout(() => setCopiedTurnId((cur) => (cur === turn.id ? null : cur)), 1500);
+    } catch {
+      /* clipboard unavailable */
+    }
+  };
+
   const body = (
     <div className={`rfs-transcript-list ${compact ? "is-compact" : ""}`}>
+      {hasMoreHistory && onLoadEarlierHistory && (
+        <div className="row" style={{ justifyContent: "center" }}>
+          <button
+            type="button"
+            className="rfs-btn rfs-btn-outline"
+            disabled={loadingEarlier}
+            style={{ fontSize: 11, padding: "4px 12px" }}
+            onClick={async () => {
+              setLoadingEarlier(true);
+              try {
+                await onLoadEarlierHistory();
+              } finally {
+                setLoadingEarlier(false);
+              }
+            }}
+          >
+            {loadingEarlier ? "Loading earlier messages..." : "↑ Load earlier messages"}
+          </button>
+        </div>
+      )}
+      {cleanSearch && (
+        <div className="mono mute" style={{ fontSize: 11 }}>
+          [find] {agentTurns.length} of {allAgentTurns.length} turn{allAgentTurns.length === 1 ? "" : "s"} matching &ldquo;{searchQuery.trim()}&rdquo;
+        </div>
+      )}
       {agentTurns.length === 0 ? (
         <div className={compact ? "rfs-transcript-empty mono mute" : "rfs-card"}>
           <div className={compact ? "" : "rfs-card-body mono mute"}>
-            {isHydrating
-              ? `[sync] Loading live transcript for ${agent.name}...`
-              : `[empty] 0 turns recorded for ${agent.name} yet — send a turn below to start.`}
+            {cleanSearch
+              ? `[find] No turns match "${searchQuery.trim()}".`
+              : isHydrating
+                ? `[sync] Loading live transcript for ${agent.name}...`
+                : `[empty] 0 turns recorded for ${agent.name} yet — send a turn below to start.`}
           </div>
         </div>
       ) : (
@@ -221,12 +288,25 @@ export function LiveTranscript({
                   <span className={`rfs-badge ${t.role === "operator" ? "b-steel" : "b-beacon"}`}>
                     <span className="k">[{t.role}]</span> {t.timestamp}
                   </span>
-                  {t.streaming && (
-                    <span className="rfs-badge b-beacon">
-                      <span className="rfs-live-dot" aria-hidden="true" />
-                      <span className="k">[live]</span> streaming
-                    </span>
-                  )}
+                  <div className="row" style={{ gap: 5 }}>
+                    {t.streaming && (
+                      <span className="rfs-badge b-beacon">
+                        <span className="rfs-live-dot" aria-hidden="true" />
+                        <span className="k">[live]</span> streaming
+                      </span>
+                    )}
+                    {(t.text || t.proposedPlan?.markdown) && (
+                      <button
+                        type="button"
+                        className="rfs-btn rfs-btn-outline"
+                        style={{ padding: "1px 6px", fontSize: 10, height: 22 }}
+                        title="Copy full message"
+                        onClick={() => void copyTurnText(t)}
+                      >
+                        {copiedTurnId === t.id ? "Copied" : "Copy"}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {t.thinking && (

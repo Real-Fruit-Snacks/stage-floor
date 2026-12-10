@@ -284,6 +284,7 @@ export interface StudioSettings {
   floorDisplayNames?: Record<string, string>;
   archivedFloors?: string[];
   pinnedFloors?: string[];
+  promptTemplates?: string[];
   customAppearances?: Record<string, AgentAppearance>;
   serverProfiles: ServerProfile[];
 }
@@ -386,6 +387,26 @@ export interface TurnDiffPreview {
   toTurnCount: number;
   files: DiffFileEntry[];
   rawDiff: string;
+}
+
+export interface VcsBranchRef {
+  name: string;
+  current?: boolean;
+  isDefault?: boolean;
+  remote?: string;
+}
+
+export interface VcsStatusSummary {
+  branch: string | null;
+  ahead: number;
+  behind: number;
+  hasWorkingTreeChanges: boolean;
+  pr?: {
+    number?: number;
+    title?: string;
+    state?: string;
+    url?: string;
+  } | null;
 }
 
 export interface ThreadFamilyNode {
@@ -499,6 +520,12 @@ export interface StageTransport {
   getThreadFamily?(threadId: string): Promise<ThreadFamilySnapshot | null>;
   openFamilyThread?(threadId: string): boolean;
   fetchTurnItemDetail?(threadId: string, itemId: string): Promise<boolean>;
+  loadEarlierHistory?(threadId: string): Promise<boolean>;
+  getVcsStatus?(agentId: string): Promise<VcsStatusSummary | null>;
+  listVcsBranches?(agentId: string): Promise<VcsBranchRef[]>;
+  switchVcsBranch?(agentId: string, refName: string): Promise<boolean>;
+  createVcsBranch?(agentId: string, refName: string): Promise<boolean>;
+  pullVcsBranch?(agentId: string): Promise<boolean>;
   getTurnDiff?(threadId: string, fromTurnCount: number, toTurnCount: number): Promise<TurnDiffPreview | null>;
   createThread?(input: CreateThreadInput): Promise<boolean>;
   onEvent(listener: (ev: TransportEvent) => void): () => void;
@@ -521,6 +548,7 @@ export type TransportEvent =
   | { type: "tools_loaded"; tools: LiveToolInventory }
   | { type: "scheduled_tasks_updated"; tasks: AutomationItem[]; timeZone?: string }
   | { type: "token_issued"; url: string; accessToken: string }
+  | { type: "auth_required"; url: string; label?: string }
   | { type: "agent_bubble"; agentId: string; bubble: string; state?: AgentState }
   | { type: "pty_chunk"; agentId: string; chunk: string }
   | { type: "gate_added"; gate: ApprovalGate }
@@ -529,6 +557,6 @@ export type TransportEvent =
   | { type: "question_resolved"; requestId: string; status: "answered" | "dismissed"; answers?: Record<string, string | string[]> }
   | { type: "turn_added"; turn: ThreadTurn }
   | { type: "turn_upserted"; turn: ThreadTurn }
-  | { type: "thread_hydrated"; agentId: string; turns: ThreadTurn[]; checkpoints: Checkpoint[]; questions?: PendingQuestionRequest[] }
+  | { type: "thread_hydrated"; agentId: string; turns: ThreadTurn[]; checkpoints: Checkpoint[]; questions?: PendingQuestionRequest[]; hasMoreHistory?: boolean }
   | { type: "diff_loaded"; diff: AgentDiffSnapshot }
   | { type: "toast"; message: string };

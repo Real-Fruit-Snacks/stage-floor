@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[cfg(desktop)]
 use std::net::{SocketAddr, TcpStream};
@@ -517,6 +517,150 @@ fn stop_managed_backends() -> DesktopBackendStatus {
 }
 
 #[cfg(desktop)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SavedWindowGeometry {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    maximized: bool,
+}
+
+#[cfg(desktop)]
+fn window_state_path(app: &AppHandle) -> Option<PathBuf> {
+    let dir = app.path().app_data_dir().ok()?;
+    let _ = std::fs::create_dir_all(&dir);
+    Some(dir.join("window-state.json"))
+}
+
+#[cfg(desktop)]
+fn save_window_geometry(window: &tauri::WebviewWindow) {
+    let app = window.app_handle();
+    let Some(path) = window_state_path(app) else {
+        return;
+    };
+    let maximized = window.is_maximized().unwrap_or(false);
+    if window.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let Ok(pos) = window.outer_position() else {
+        return;
+    };
+    let Ok(size) = window.outer_size() else {
+        return;
+    };
+    if size.width < 480 || size.height < 360 || pos.x <= -16000 || pos.y <= -16000 {
+        return;
+    }
+    let geom = SavedWindowGeometry {
+        x: pos.x,
+        y: pos.y,
+        width: size.width,
+        height: size.height,
+        maximized,
+    };
+    if let Ok(json) = serde_json::to_string_pretty(&geom) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
+#[cfg(desktop)]
+fn restore_window_geometry(app: &AppHandle) {
+    let Some(path) = window_state_path(app) else {
+        return;
+    };
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return;
+    };
+    let Ok(geom) = serde_json::from_str::<SavedWindowGeometry>(&raw) else {
+        return;
+    };
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let width = geom.width.clamp(720, 7680);
+    let height = geom.height.clamp(520, 4320);
+
+    // Ensure saved coordinates overlap at least one currently attached monitor
+    let on_screen = win
+        .available_monitors()
+        .ok()
+        .map(|mons| {
+            mons.iter().any(|m| {
+                let mp = m.position();
+                let ms = m.size();
+                let cx = geom.x + (width as i32) / 2;
+                let cy = geom.y + 40;
+                cx >= mp.x
+                    && cx <= mp.x + (ms.width as i32)
+                    && cy >= mp.y
+                    && cy <= mp.y + (ms.height as i32)
+            })
+        })
+        .unwrap_or(false);
+
+    if on_screen {
+        let _ = win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(width, height)));
+        let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(geom.x, geom.y)));
+    }
+    if geom.maximized {
+        let _ = win.maximize();
+    }
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return Err("Invalid URL length".into());
+    }
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err("Only http:// and https:// URLs are permitted".into());
+    }
+    if trimmed.chars().any(|c| c.is_control() || c == '"') {
+        return Err("URL contains invalid characters".into());
+    }
+    #[cfg(all(desktop, target_os = "windows"))]
+    {
+        Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", trimmed])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Failed to launch browser: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(all(desktop, target_os = "macos"))]
+    {
+        Command::new("open")
+            .arg(trimmed)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Failed to launch browser: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(all(desktop, target_os = "linux"))]
+    {
+        Command::new("xdg-open")
+            .arg(trimmed)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Failed to launch browser: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(mobile)]
+    {
+        Err("Use browser navigation on mobile".into())
+    }
+}
+
+#[cfg(desktop)]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -536,10 +680,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_desktop_backend_status,
             ensure_headless_backends,
-            stop_managed_backends
+            stop_managed_backends,
+            open_external_url
         ])
         .setup(|app| {
             let handle = app.handle().clone();
+            restore_window_geometry(&handle);
 
             let summon_hotkey = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space);
             let _ = app.global_shortcut().register(summon_hotkey);
@@ -602,9 +748,20 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+            match event {
+                WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
+                    if let Some(wv) = window.app_handle().get_webview_window(window.label()) {
+                        save_window_geometry(&wv);
+                    }
+                }
+                WindowEvent::CloseRequested { api, .. } => {
+                    if let Some(wv) = window.app_handle().get_webview_window(window.label()) {
+                        save_window_geometry(&wv);
+                    }
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                _ => {}
             }
         })
         .build(tauri::generate_context!())
@@ -626,7 +783,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_desktop_backend_status,
             ensure_headless_backends,
-            stop_managed_backends
+            stop_managed_backends,
+            open_external_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running Stage-Floor mobile application");

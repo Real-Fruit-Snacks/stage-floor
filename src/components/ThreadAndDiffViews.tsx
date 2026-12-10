@@ -15,19 +15,24 @@ import type {
   ThreadFamilySnapshot,
   ThreadTurn,
   TurnAttachment,
-  TurnDiffPreview
+  TurnDiffPreview,
+  VcsBranchRef,
+  VcsStatusSummary
 } from "../transport/types";
 import { formatShortAgentId } from "../transport/t3code-adapter";
 import { THINKING_LEVELS } from "../transport/mock-adapter";
 import { AttachButton, AttachmentTray, handleClipboardFiles } from "./AttachmentStrip";
 import { ComposerAssistPopover, useComposerAssist } from "./ComposerAssist";
 import { LiveTranscript } from "./LiveTranscript";
+import { QuickPromptBar } from "./QuickPromptBar";
 import { RfsCodeBlock } from "./RfsCodeBlock";
 import { PERMISSION_MODE_OPTIONS, RfsSelect } from "./RfsSelect";
 import { ThreadFamilyTree } from "./ThreadFamilyTree";
 import { UiIcon } from "./NavIcon";
+import { openExternalUrl } from "../engine/desktop-bridge";
 import { getRepoSuiteTheme } from "../engine/suites";
 import { readFilesAsAttachments } from "../engine/persistence";
+import { useVoiceDictation } from "../engine/voice";
 
 interface ThreadProps {
   agent: FloorAgent;
@@ -63,6 +68,11 @@ interface ThreadProps {
   onPreviewCheckpointDiff?: (ckpt: Checkpoint) => Promise<TurnDiffPreview | null>;
   onRequestRollback: (ckpt: Checkpoint) => void;
   onFetchTurnItemDetail?: (itemId: string) => Promise<boolean>;
+  hasMoreHistory?: boolean;
+  onLoadEarlierHistory?: () => Promise<boolean>;
+  promptTemplates?: string[];
+  onAddPromptTemplate?: (text: string) => void;
+  onRemovePromptTemplate?: (index: number) => void;
   scrollParentRef?: React.RefObject<HTMLElement | null>;
   family?: ThreadFamilySnapshot | null;
   familyLoading?: boolean;
@@ -103,6 +113,11 @@ export function ThreadTimelineView({
   onPreviewCheckpointDiff,
   onRequestRollback,
   onFetchTurnItemDetail,
+  hasMoreHistory = false,
+  onLoadEarlierHistory,
+  promptTemplates = [],
+  onAddPromptTemplate,
+  onRemovePromptTemplate,
   scrollParentRef,
   family = null,
   familyLoading = false,
@@ -118,17 +133,47 @@ export function ThreadTimelineView({
   const [dragOver, setDragOver] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState("");
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
   const [ckptDiffs, setCkptDiffs] = useState<Record<string, TurnDiffPreview | "loading" | "empty" | "error">>({});
   const ckptReqGenRef = useRef<Record<string, number>>({});
-  const replyInputRef = useRef<HTMLInputElement | null>(null);
+  const replyInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const findInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Reset per-thread inline edit & checkpoint diff caches whenever switching threads
+  const voice = useVoiceDictation({
+    onTranscript: (spoken) => {
+      setReply((prev) => {
+        const next = prev.trim() ? `${prev.trimEnd()} ${spoken}` : spoken;
+        setReplyCursor(next.length);
+        return next;
+      });
+      replyInputRef.current?.focus();
+    },
+    onError: onToast
+  });
+
+  // Reset per-thread inline edit, find filter & checkpoint diff caches whenever switching threads
   useEffect(() => {
     setRenaming(false);
     setRenameDraft("");
+    setFindOpen(false);
+    setFindQuery("");
     setCkptDiffs({});
     ckptReqGenRef.current = {};
   }, [agent.id]);
+
+  // Support Ctrl+F inside Thread Timeline to open the inline transcript filter
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setFindOpen(true);
+        window.requestAnimationFrame(() => findInputRef.current?.focus());
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const isSyntheticStaff = agent.id === "ORCH-01" || agent.id === "FRONT-01";
   const isAgentRunning = agent.state === "typing";
   const agentCkpts = checkpoints.filter((c) => c.agentId === agent.id);
@@ -237,6 +282,22 @@ export function ThreadTimelineView({
                 )}
               </div>
               <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <button
+                  className={`rfs-btn ${findOpen ? "rfs-btn-steel" : "rfs-btn-outline"}`}
+                  type="button"
+                  aria-pressed={findOpen}
+                  title="Search inside this transcript (Ctrl+F)"
+                  onClick={() => {
+                    setFindOpen((v) => {
+                      const next = !v;
+                      if (!next) setFindQuery("");
+                      else window.requestAnimationFrame(() => findInputRef.current?.focus());
+                      return next;
+                    });
+                  }}
+                >
+                  Find
+                </button>
                 <button className="rfs-btn" type="button" onClick={onOpenDiffs}>
                   View Diffs
                 </button>
@@ -338,6 +399,48 @@ export function ThreadTimelineView({
                 </button>
               </form>
             )}
+            {findOpen && (
+              <div
+                className="row"
+                style={{ padding: "8px 12px", borderTop: "1px solid var(--rfs-line)", gap: 6, flexWrap: "nowrap" }}
+              >
+                <input
+                  ref={findInputRef}
+                  className="rfs-input"
+                  style={{ flex: 1, minWidth: 120 }}
+                  value={findQuery}
+                  onChange={(e) => setFindQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      setFindOpen(false);
+                      setFindQuery("");
+                    }
+                  }}
+                  placeholder="Find in transcript (messages, reasoning, tools, diffs)..."
+                />
+                {findQuery && (
+                  <button
+                    className="rfs-btn rfs-btn-outline"
+                    type="button"
+                    style={{ padding: "3px 8px", fontSize: 11 }}
+                    onClick={() => setFindQuery("")}
+                  >
+                    Clear
+                  </button>
+                )}
+                <button
+                  className="rfs-btn rfs-btn-outline"
+                  type="button"
+                  style={{ padding: "3px 8px", fontSize: 11 }}
+                  onClick={() => {
+                    setFindOpen(false);
+                    setFindQuery("");
+                  }}
+                >
+                  Close
+                </button>
+              </div>
+            )}
           </div>
 
           <LiveTranscript
@@ -346,6 +449,8 @@ export function ThreadTimelineView({
             pendingGates={pendingGates}
             pendingQuestions={pendingQuestions}
             isHydrating={isHydrating}
+            hasMoreHistory={hasMoreHistory}
+            searchQuery={findQuery}
             externalScrollRef={scrollParentRef}
             onInterrupt={onInterrupt}
             onRunInTerminal={onRunInTerminal}
@@ -360,6 +465,7 @@ export function ThreadTimelineView({
             }}
             onOpenSubagentThread={onSelectFamilyThread}
             onFetchTurnItemDetail={onFetchTurnItemDetail}
+            onLoadEarlierHistory={onLoadEarlierHistory}
           />
 
           <form
@@ -502,12 +608,26 @@ export function ThreadTimelineView({
                   </button>
                 </div>
               </div>
+              <QuickPromptBar
+                templates={promptTemplates}
+                onPick={(tpl) => {
+                  setReply((prev) => {
+                    const next = prev.trim() ? `${prev.trimEnd()}\n${tpl}` : tpl;
+                    setReplyCursor(next.length);
+                    return next;
+                  });
+                  replyInputRef.current?.focus();
+                }}
+                onAddTemplate={onAddPromptTemplate}
+                onRemoveTemplate={onRemovePromptTemplate}
+              />
               <AttachmentTray attachments={replyAtts} onRemove={(id) => setReplyAtts((prev) => prev.filter((a) => a.id !== id))} />
-              <div className="row">
-                <input
+              <div className="row" style={{ alignItems: "flex-end", gap: 6 }}>
+                <textarea
                   ref={replyInputRef}
-                  className="rfs-input"
-                  style={{ flex: 1, minWidth: 0 }}
+                  className="composer-input"
+                  rows={2}
+                  style={{ flex: 1, minWidth: 0, minHeight: 40, maxHeight: 150, resize: "vertical" }}
                   value={reply}
                   onChange={(e) => {
                     setReply(e.target.value);
@@ -516,11 +636,26 @@ export function ThreadTimelineView({
                   onClick={(e) => setReplyCursor(e.currentTarget.selectionStart ?? reply.length)}
                   onKeyUp={(e) => setReplyCursor(e.currentTarget.selectionStart ?? reply.length)}
                   onKeyDown={(e) => {
-                    assist.handleKeyDown(e);
+                    if (assist.handleKeyDown(e)) return;
+                    if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+                      e.preventDefault();
+                      e.currentTarget.form?.requestSubmit();
+                    }
                   }}
                   onPaste={(e) => void handleClipboardFiles(e, replyAtts.length, (items) => setReplyAtts((prev) => [...prev, ...items]), onToast)}
-                  placeholder={`Reply to ${agent.name} — type / for skills, @ for files...`}
+                  placeholder={`Reply to ${agent.name} — Enter to send, Shift+Enter for newline, / for skills, @ for files...`}
                 />
+                {voice.supported && (
+                  <button
+                    type="button"
+                    className={`rfs-btn ${voice.listening ? "rfs-btn-fault" : "rfs-btn-outline"}`}
+                    aria-pressed={voice.listening}
+                    title={voice.listening ? "Stop voice dictation" : "Dictate prompt with microphone"}
+                    onClick={voice.toggle}
+                  >
+                    {voice.listening ? "[rec] Stop" : "Mic"}
+                  </button>
+                )}
                 <AttachButton currentCount={replyAtts.length} onAdd={(items) => setReplyAtts((prev) => [...prev, ...items])} onToast={onToast} />
                 {isAgentRunning && !isSyntheticStaff ? (
                   <>
@@ -678,7 +813,12 @@ interface DiffProps {
   liveDiff?: AgentDiffSnapshot;
   isLiveConnected?: boolean;
   isLoading?: boolean;
+  vcsStatus?: VcsStatusSummary | null;
+  vcsBranches?: VcsBranchRef[];
   onRefresh?: () => void;
+  onSwitchBranch?: (refName: string) => Promise<boolean> | void;
+  onCreateBranch?: (refName: string) => Promise<boolean> | void;
+  onPullBranch?: () => Promise<boolean> | void;
   onCommitPush?: () => void;
   onOpenPr?: () => void;
   onToast: (msg: string) => void;
@@ -738,7 +878,12 @@ export function DiffViewer({
   liveDiff,
   isLiveConnected = false,
   isLoading = false,
+  vcsStatus = null,
+  vcsBranches = [],
   onRefresh,
+  onSwitchBranch,
+  onCreateBranch,
+  onPullBranch,
   onCommitPush,
   onOpenPr,
   onToast,
@@ -746,6 +891,15 @@ export function DiffViewer({
 }: DiffProps) {
   const [selectedPath, setSelectedPath] = useState<string>("");
   const [split, setSplit] = useState(false);
+  const [creatingBranch, setCreatingBranch] = useState(false);
+  const [newBranchDraft, setNewBranchDraft] = useState("");
+  const [gitBusy, setGitBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCreatingBranch(false);
+    setNewBranchDraft("");
+    setGitBusy(null);
+  }, [agent.id]);
 
   const files: DiffFileEntry[] = isLiveConnected
     ? liveDiff?.files ?? []
@@ -792,9 +946,26 @@ export function DiffViewer({
             )}
           </div>
           <div className="row">
-            {isLiveConnected && onRefresh && (
+            {onRefresh && (
               <button className="rfs-btn" type="button" onClick={onRefresh}>
                 Refresh
+              </button>
+            )}
+            {onPullBranch && (
+              <button
+                className="rfs-btn rfs-btn-outline"
+                type="button"
+                disabled={gitBusy !== null}
+                onClick={async () => {
+                  setGitBusy("pull");
+                  try {
+                    await onPullBranch();
+                  } finally {
+                    setGitBusy(null);
+                  }
+                }}
+              >
+                {gitBusy === "pull" ? "Pulling..." : "Pull"}
               </button>
             )}
             {hasDiffs && (
@@ -830,6 +1001,128 @@ export function DiffViewer({
             )}
           </div>
         </div>
+        {(vcsBranches.length > 0 || vcsStatus || onCreateBranch) && (
+          <div
+            className="row"
+            style={{
+              padding: "8px 14px",
+              borderTop: "1px solid var(--rfs-line)",
+              background: "var(--rfs-code-bg)",
+              justifyContent: "space-between",
+              gap: 8,
+              flexWrap: "wrap"
+            }}
+          >
+            <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+              {vcsBranches.length > 0 && onSwitchBranch && (
+                <RfsSelect
+                  compact
+                  ariaLabel="Switch Git branch"
+                  value={vcsStatus?.branch || vcsBranches.find((b) => b.current)?.name || vcsBranches[0].name}
+                  options={vcsBranches.map((b) => ({
+                    value: b.name,
+                    label: b.current ? `* ${b.name}` : b.name,
+                    hint: b.isDefault ? "default" : b.remote || undefined
+                  }))}
+                  onChange={async (nextRef) => {
+                    setGitBusy("switch");
+                    try {
+                      await onSwitchBranch(nextRef);
+                    } finally {
+                      setGitBusy(null);
+                    }
+                  }}
+                />
+              )}
+              {onCreateBranch && !creatingBranch && (
+                <button
+                  type="button"
+                  className="rfs-btn rfs-btn-outline"
+                  style={{ padding: "2px 8px", fontSize: 11 }}
+                  disabled={gitBusy !== null}
+                  onClick={() => setCreatingBranch(true)}
+                >
+                  + New Branch
+                </button>
+              )}
+              {creatingBranch && onCreateBranch && (
+                <form
+                  className="row"
+                  style={{ gap: 5 }}
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const clean = newBranchDraft.trim();
+                    if (!clean) return;
+                    setGitBusy("create");
+                    try {
+                      const ok = await onCreateBranch(clean);
+                      if (ok !== false) {
+                        setNewBranchDraft("");
+                        setCreatingBranch(false);
+                      }
+                    } finally {
+                      setGitBusy(null);
+                    }
+                  }}
+                >
+                  <input
+                    className="rfs-input"
+                    style={{ width: 170, height: 26, fontSize: 11 }}
+                    placeholder="feat/branch-name"
+                    value={newBranchDraft}
+                    onChange={(e) => setNewBranchDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        setCreatingBranch(false);
+                        setNewBranchDraft("");
+                      }
+                    }}
+                    autoFocus
+                  />
+                  <button
+                    type="submit"
+                    className="rfs-btn rfs-btn-horizon"
+                    style={{ padding: "2px 8px", fontSize: 11, height: 26 }}
+                    disabled={gitBusy !== null}
+                  >
+                    {gitBusy === "create" ? "Creating..." : "Create"}
+                  </button>
+                  <button
+                    type="button"
+                    className="rfs-btn rfs-btn-outline"
+                    style={{ padding: "2px 7px", fontSize: 11, height: 26 }}
+                    onClick={() => {
+                      setCreatingBranch(false);
+                      setNewBranchDraft("");
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </form>
+              )}
+            </div>
+            <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+              {vcsStatus && (vcsStatus.ahead > 0 || vcsStatus.behind > 0) && (
+                <span className="rfs-badge b-steel">
+                  <span className="k">[sync]</span> ↑{vcsStatus.ahead} ↓{vcsStatus.behind}
+                </span>
+              )}
+              {vcsStatus?.pr?.number && (
+                <button
+                  type="button"
+                  className={`rfs-badge ${vcsStatus.pr.state === "merged" ? "b-ok" : "b-beacon"}`}
+                  style={{ cursor: vcsStatus.pr.url ? "pointer" : "default" }}
+                  title={vcsStatus.pr.title || `Pull Request #${vcsStatus.pr.number}`}
+                  onClick={() => {
+                    if (vcsStatus.pr?.url) void openExternalUrl(vcsStatus.pr.url);
+                  }}
+                >
+                  <span className="k">[PR #{vcsStatus.pr.number}]</span> {vcsStatus.pr.state || "open"}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {isLoading && !hasDiffs ? (

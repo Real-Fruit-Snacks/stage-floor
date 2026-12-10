@@ -1890,3 +1890,57 @@ dialog.char-builder-dialog[open] {
     animation: none;
   }
 }
+
+/* Quick Prompt Template Chips */
+.rfs-prompt-bar {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.rfs-prompt-chips {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+}
+.rfs-prompt-chip-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.rfs-prompt-chip {
+  appearance: none;
+  border: 1px solid var(--rfs-line);
+  background: var(--rfs-code-bg);
+  color: var(--rfs-text);
+  font-family: var(--rfs-font-mono);
+  font-size: 10.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: border-color 140ms var(--rfs-ease), background 140ms var(--rfs-ease);
+}
+.rfs-prompt-chip:hover {
+  border-color: var(--rfs-steel-ink);
+  background: var(--rfs-surface-2);
+}
+.rfs-prompt-chip.is-meta {
+  color: var(--rfs-mute);
+  border-style: dashed;
+}
+.rfs-prompt-chip-del {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--rfs-fail);
+  font-family: var(--rfs-font-mono);
+  font-size: 12px;
+  padding: 0 4px;
+  cursor: pointer;
+}

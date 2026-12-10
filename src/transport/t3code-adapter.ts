@@ -30,7 +30,9 @@ import type {
   TransportEvent,
   TurnAttachment,
   TurnDiffPreview,
-  UserInputQuestion
+  UserInputQuestion,
+  VcsBranchRef,
+  VcsStatusSummary
 } from "./types";
 
 /* --------------------------------------------------------------------------
@@ -2023,6 +2025,7 @@ export class T3CodeTransport implements StageTransport {
     itemOrder: string[];
     checkpoints: Map<string, T3CheckpointItem>;
     runtimeRequests: Map<string, { id?: string; kind?: string; status?: string; answers?: Record<string, string | string[]> }>;
+    hasMoreHistory?: boolean;
   } | null = null;
   private checkpointScopes = new Map<string, string>(); // checkpointId -> scopeId
   private pendingDiffRequests = new Map<string, string>(); // requestId -> agentId
@@ -2075,6 +2078,10 @@ export class T3CodeTransport implements StageTransport {
   private commandOutputByItem = new Map<string, string>(); // itemId -> requestId
   private commandOutputBuffers = new Map<string, string>(); // itemId -> live stdout buffer
   private pendingTurnItemRequests = new Map<string, { resolve: (ok: boolean) => void; threadId: string; itemId: string }>();
+  private pendingHistoryLoadRequests = new Map<string, { resolve: (ok: boolean) => void; threadId: string }>();
+  private pendingVcsStatusRequests = new Map<string, (res: VcsStatusSummary | null) => void>();
+  private pendingVcsRefsRequests = new Map<string, (refs: VcsBranchRef[]) => void>();
+  private pendingVcsActionRequests = new Map<string, { resolve: (ok: boolean) => void; label: string; agentId: string }>();
   private threadMirrorEmitRaf: number | null = null;
   private attachedThreadIds = new Set<string>();
   private interruptedRequestIds = new Set<string>();
@@ -2122,6 +2129,14 @@ export class T3CodeTransport implements StageTransport {
     this.pendingThreadFamilyRequests.clear();
     for (const pending of this.pendingTurnItemRequests.values()) pending.resolve(false);
     this.pendingTurnItemRequests.clear();
+    for (const pending of this.pendingHistoryLoadRequests.values()) pending.resolve(false);
+    this.pendingHistoryLoadRequests.clear();
+    for (const resolve of this.pendingVcsStatusRequests.values()) resolve(null);
+    this.pendingVcsStatusRequests.clear();
+    for (const resolve of this.pendingVcsRefsRequests.values()) resolve([]);
+    this.pendingVcsRefsRequests.clear();
+    for (const pending of this.pendingVcsActionRequests.values()) pending.resolve(false);
+    this.pendingVcsActionRequests.clear();
     for (const pending of this.pendingThreadCreates.values()) pending.resolve(false);
     this.pendingThreadCreates.clear();
     this.pendingQuestionCommands.clear();
@@ -2226,6 +2241,8 @@ export class T3CodeTransport implements StageTransport {
 
     return new Promise((resolve, reject) => {
       let settled = false;
+      let opened = false;
+      let authRequiredDetected = false;
       const doneResolve = () => {
         if (settled) return;
         settled = true;
@@ -2270,6 +2287,7 @@ export class T3CodeTransport implements StageTransport {
             return;
           }
           window.clearTimeout(timeout);
+          opened = true;
           this.emit({ type: "status", status: "connected", detail: url });
 
           // Subscribe to Orchestration V2 live shell stream (matching T3 Code's official client filters)
@@ -2298,6 +2316,25 @@ export class T3CodeTransport implements StageTransport {
         socket.onerror = () => {
           if (this.ws !== socket) return;
           window.clearTimeout(timeout);
+          if (!opened && !suppliedToken) {
+            void probeT3Server(url).then((probe) => {
+              if (this.manualClose || this.connectGen !== myGen) return;
+              if (probe.reachable && probe.requiresAuth && !probe.authenticated) {
+                authRequiredDetected = true;
+                this.clearReconnect();
+                const who = probe.label || url;
+                const msg = `Authentication required by ${who} — paste a T3 Code pairing link or token`;
+                this.emit({ type: "status", status: "disconnected", detail: msg });
+                this.emit({ type: "auth_required", url, label: probe.label });
+                this.emit({ type: "toast", message: `[auth] ${who} requires pairing — paste a T3 Code pairing link` });
+                doneReject(new Error(msg));
+                return;
+              }
+              this.emit({ type: "status", status: "disconnected", detail: `Unable to reach ${url}` });
+              doneReject(new Error(`Unable to reach ${url}`));
+            });
+            return;
+          }
           this.emit({
             type: "status",
             status: "disconnected",
@@ -2330,15 +2367,34 @@ export class T3CodeTransport implements StageTransport {
           this.pendingThreadSearchRequests.clear();
           for (const pending of this.pendingTurnDiffRequests.values()) pending.resolve(null);
           this.pendingTurnDiffRequests.clear();
+          for (const pending of this.pendingThreadFamilyRequests.values()) pending.resolve(null);
+          this.pendingThreadFamilyRequests.clear();
+          for (const pending of this.pendingTurnItemRequests.values()) pending.resolve(false);
+          this.pendingTurnItemRequests.clear();
+          for (const pending of this.pendingHistoryLoadRequests.values()) pending.resolve(false);
+          this.pendingHistoryLoadRequests.clear();
+          for (const resolve of this.pendingVcsStatusRequests.values()) resolve(null);
+          this.pendingVcsStatusRequests.clear();
+          for (const resolve of this.pendingVcsRefsRequests.values()) resolve([]);
+          this.pendingVcsRefsRequests.clear();
+          for (const pending of this.pendingVcsActionRequests.values()) pending.resolve(false);
+          this.pendingVcsActionRequests.clear();
           for (const pending of this.pendingThreadCreates.values()) pending.resolve(false);
           this.pendingThreadCreates.clear();
           this.pendingQuestionCommands.clear();
           this.gitActionStreams.clear();
           this.terminalStreams.clear();
+          this.commandOutputStreams.clear();
+          this.commandOutputByItem.clear();
+          this.commandOutputBuffers.clear();
+          if (this.threadMirrorEmitRaf !== null && typeof cancelAnimationFrame === "function") {
+            cancelAnimationFrame(this.threadMirrorEmitRaf);
+          }
+          this.threadMirrorEmitRaf = null;
           this.attachedThreadIds.clear();
           this.interruptedRequestIds.clear();
           this.pendingTags.clear();
-          if (!this.manualClose) {
+          if (!this.manualClose && !authRequiredDetected) {
             this.emit({
               type: "status",
               status: "disconnected",
@@ -2796,7 +2852,8 @@ export class T3CodeTransport implements StageTransport {
       agentId: mirror.threadId,
       turns,
       checkpoints,
-      questions
+      questions,
+      hasMoreHistory: Boolean(mirror.hasMoreHistory)
     });
     for (const q of questions) {
       if (q.status === "pending") {
@@ -2853,7 +2910,15 @@ export class T3CodeTransport implements StageTransport {
         }
       }
 
-      this.threadMirror = { threadId, messages, turnItems, itemOrder, checkpoints, runtimeRequests };
+      this.threadMirror = {
+        threadId,
+        messages,
+        turnItems,
+        itemOrder,
+        checkpoints,
+        runtimeRequests,
+        hasMoreHistory: item.hasMoreHistory === true
+      };
       for (const it of turnItems.values()) {
         this.ensureCommandOutputSubscription(threadId, it);
       }
@@ -3157,6 +3222,14 @@ export class T3CodeTransport implements StageTransport {
       this.pendingThreadFamilyRequests.delete(requestId);
       const turnItemPending = this.pendingTurnItemRequests.get(requestId);
       this.pendingTurnItemRequests.delete(requestId);
+      const historyPending = this.pendingHistoryLoadRequests.get(requestId);
+      this.pendingHistoryLoadRequests.delete(requestId);
+      const vcsStatusResolve = this.pendingVcsStatusRequests.get(requestId);
+      this.pendingVcsStatusRequests.delete(requestId);
+      const vcsRefsResolve = this.pendingVcsRefsRequests.get(requestId);
+      this.pendingVcsRefsRequests.delete(requestId);
+      const vcsActionPending = this.pendingVcsActionRequests.get(requestId);
+      this.pendingVcsActionRequests.delete(requestId);
       const cmdStreamMeta = this.commandOutputStreams.get(requestId);
       if (cmdStreamMeta) {
         this.commandOutputStreams.delete(requestId);
@@ -3427,6 +3500,62 @@ export class T3CodeTransport implements StageTransport {
           } else {
             turnItemPending.resolve(false);
           }
+        } else if (rpcTag === "orchestration.getThreadProjection" && historyPending) {
+          if (value && typeof value === "object") {
+            const proj = value as T3ThreadProjection;
+            this.handleThreadStreamItem(historyPending.threadId, {
+              kind: "snapshot",
+              projection: proj,
+              hasMoreHistory: false
+            });
+            historyPending.resolve(true);
+          } else {
+            historyPending.resolve(false);
+          }
+        } else if (rpcTag === "vcs.refreshStatus" && vcsStatusResolve) {
+          const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+          const prRaw = v.pr && typeof v.pr === "object" ? (v.pr as Record<string, unknown>) : null;
+          vcsStatusResolve({
+            branch:
+              typeof v.branch === "string"
+                ? v.branch
+                : typeof v.refName === "string"
+                  ? v.refName
+                  : null,
+            ahead: typeof v.ahead === "number" ? v.ahead : 0,
+            behind: typeof v.behind === "number" ? v.behind : 0,
+            hasWorkingTreeChanges: Boolean(v.hasWorkingTreeChanges ?? v.dirty),
+            pr: prRaw
+              ? {
+                  number: typeof prRaw.number === "number" ? prRaw.number : undefined,
+                  title: typeof prRaw.title === "string" ? prRaw.title : undefined,
+                  state: typeof prRaw.state === "string" ? prRaw.state : undefined,
+                  url: typeof prRaw.url === "string" ? prRaw.url : undefined
+                }
+              : null
+          });
+        } else if (rpcTag === "vcs.listRefs" && vcsRefsResolve) {
+          const v = (value && typeof value === "object" ? value : {}) as {
+            refs?: Array<{ name?: string; current?: boolean; isCurrent?: boolean; isDefault?: boolean; remote?: string }>;
+          };
+          const refs: VcsBranchRef[] = [];
+          const seen = new Set<string>();
+          for (const r of v.refs ?? []) {
+            const name = typeof r?.name === "string" ? r.name.trim() : "";
+            if (!name || seen.has(name)) continue;
+            seen.add(name);
+            refs.push({
+              name,
+              current: Boolean(r.current ?? r.isCurrent),
+              isDefault: Boolean(r.isDefault),
+              remote: typeof r.remote === "string" ? r.remote : undefined
+            });
+          }
+          vcsRefsResolve(refs);
+        } else if (vcsActionPending) {
+          this.emit({ type: "toast", message: `[ok] ${vcsActionPending.label}` });
+          this.requestDiffPreview(vcsActionPending.agentId);
+          vcsActionPending.resolve(true);
         } else if (rpcTag === "projects.searchEntries" && searchResolve) {
           const entries = Array.isArray((value as { entries?: unknown[] })?.entries)
             ? ((value as { entries: Array<{ path?: string; kind?: string; ignored?: boolean }> }).entries)
@@ -3457,6 +3586,10 @@ export class T3CodeTransport implements StageTransport {
         if (turnDiffPending) turnDiffPending.resolve(null);
         if (threadFamilyPending) threadFamilyPending.resolve(null);
         if (turnItemPending) turnItemPending.resolve(false);
+        if (historyPending) historyPending.resolve(false);
+        if (vcsStatusResolve) vcsStatusResolve(null);
+        if (vcsRefsResolve) vcsRefsResolve([]);
+        if (vcsActionPending) vcsActionPending.resolve(false);
         if (pendingThreadCreate) pendingThreadCreate.resolve(false);
         if (wasClientInterrupted) {
           return;
@@ -4307,6 +4440,168 @@ export class T3CodeTransport implements StageTransport {
         },
         threadId,
         itemId
+      });
+    });
+  }
+
+  async loadEarlierHistory(threadId: string): Promise<boolean> {
+    if (!threadId) return false;
+    return new Promise<boolean>((resolve) => {
+      const reqId = this.sendRpc("orchestration.getThreadProjection", { threadId });
+      if (!reqId) {
+        resolve(false);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        if (this.pendingHistoryLoadRequests.has(reqId)) {
+          this.pendingHistoryLoadRequests.delete(reqId);
+          this.pendingTags.delete(reqId);
+          resolve(false);
+        }
+      }, 8000);
+      this.pendingHistoryLoadRequests.set(reqId, {
+        resolve: (ok) => {
+          window.clearTimeout(timer);
+          resolve(ok);
+        },
+        threadId
+      });
+    });
+  }
+
+  async getVcsStatus(agentId: string): Promise<VcsStatusSummary | null> {
+    const { cwd } = this.resolveAgentCwd(agentId);
+    if (!cwd) return null;
+    return new Promise<VcsStatusSummary | null>((resolve) => {
+      const reqId = this.sendRpc("vcs.refreshStatus", { cwd, localOnly: false });
+      if (!reqId) {
+        resolve(null);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        if (this.pendingVcsStatusRequests.has(reqId)) {
+          this.pendingVcsStatusRequests.delete(reqId);
+          this.pendingTags.delete(reqId);
+          resolve(null);
+        }
+      }, 6000);
+      this.pendingVcsStatusRequests.set(reqId, (res) => {
+        window.clearTimeout(timer);
+        resolve(res);
+      });
+    });
+  }
+
+  async listVcsBranches(agentId: string): Promise<VcsBranchRef[]> {
+    const { cwd } = this.resolveAgentCwd(agentId);
+    if (!cwd) return [];
+    return new Promise<VcsBranchRef[]>((resolve) => {
+      const reqId = this.sendRpc("vcs.listRefs", {
+        cwd,
+        refKind: "local",
+        includeMatchingRemoteRefs: true,
+        limit: 100
+      });
+      if (!reqId) {
+        resolve([]);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        if (this.pendingVcsRefsRequests.has(reqId)) {
+          this.pendingVcsRefsRequests.delete(reqId);
+          this.pendingTags.delete(reqId);
+          resolve([]);
+        }
+      }, 6000);
+      this.pendingVcsRefsRequests.set(reqId, (refs) => {
+        window.clearTimeout(timer);
+        resolve(refs);
+      });
+    });
+  }
+
+  async switchVcsBranch(agentId: string, refName: string): Promise<boolean> {
+    const clean = refName.trim();
+    const { cwd } = this.resolveAgentCwd(agentId);
+    if (!cwd || !clean) return false;
+    return new Promise<boolean>((resolve) => {
+      const reqId = this.sendRpc("vcs.switchRef", { cwd, refName: clean });
+      if (!reqId) {
+        resolve(false);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        if (this.pendingVcsActionRequests.has(reqId)) {
+          this.pendingVcsActionRequests.delete(reqId);
+          this.pendingTags.delete(reqId);
+          this.emit({ type: "toast", message: `[!] branch switch timed out (${clean})` });
+          resolve(false);
+        }
+      }, 10000);
+      this.pendingVcsActionRequests.set(reqId, {
+        resolve: (ok) => {
+          window.clearTimeout(timer);
+          resolve(ok);
+        },
+        label: `switched branch -> ${clean}`,
+        agentId
+      });
+    });
+  }
+
+  async createVcsBranch(agentId: string, refName: string): Promise<boolean> {
+    const clean = refName.trim();
+    const { cwd } = this.resolveAgentCwd(agentId);
+    if (!cwd || !clean) return false;
+    return new Promise<boolean>((resolve) => {
+      const reqId = this.sendRpc("vcs.createRef", { cwd, refName: clean, switchRef: true });
+      if (!reqId) {
+        resolve(false);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        if (this.pendingVcsActionRequests.has(reqId)) {
+          this.pendingVcsActionRequests.delete(reqId);
+          this.pendingTags.delete(reqId);
+          this.emit({ type: "toast", message: `[!] create branch timed out (${clean})` });
+          resolve(false);
+        }
+      }, 10000);
+      this.pendingVcsActionRequests.set(reqId, {
+        resolve: (ok) => {
+          window.clearTimeout(timer);
+          resolve(ok);
+        },
+        label: `created & switched to ${clean}`,
+        agentId
+      });
+    });
+  }
+
+  async pullVcsBranch(agentId: string): Promise<boolean> {
+    const { cwd } = this.resolveAgentCwd(agentId);
+    if (!cwd) return false;
+    return new Promise<boolean>((resolve) => {
+      const reqId = this.sendRpc("vcs.pull", { cwd });
+      if (!reqId) {
+        resolve(false);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        if (this.pendingVcsActionRequests.has(reqId)) {
+          this.pendingVcsActionRequests.delete(reqId);
+          this.pendingTags.delete(reqId);
+          this.emit({ type: "toast", message: "[!] git pull timed out" });
+          resolve(false);
+        }
+      }, 15000);
+      this.pendingVcsActionRequests.set(reqId, {
+        resolve: (ok) => {
+          window.clearTimeout(timer);
+          resolve(ok);
+        },
+        label: "pulled latest changes from remote",
+        agentId
       });
     });
   }

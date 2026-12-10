@@ -25,6 +25,8 @@ import type {
   ThreadSearchHit,
   ThreadTurn,
   TurnAttachment,
+  VcsBranchRef,
+  VcsStatusSummary,
   WorldId
 } from "./transport/types";
 import {
@@ -90,12 +92,14 @@ import {
 import { planDirectorTurn, type StudioPageId } from "./engine/director-brain";
 import {
   clearPersistedWorkspace,
+  DEFAULT_PROMPT_TEMPLATES,
   DEFAULT_SETTINGS,
   loadPersistedWorkspace,
   makeAppearanceKey,
   readFilesAsAttachments,
   savePersistedWorkspace
 } from "./engine/persistence";
+import { useVoiceDictation } from "./engine/voice";
 import { resolveGlobalShortcut } from "./engine/shortcuts";
 import {
   buildRepoDirectorySummaries,
@@ -118,6 +122,7 @@ import { SettingsView } from "./components/SettingsView";
 import { TerminalDeck } from "./components/TerminalDeck";
 import { DiffViewer, ThreadTimelineView } from "./components/ThreadAndDiffViews";
 import { LiveTranscript } from "./components/LiveTranscript";
+import { QuickPromptBar } from "./components/QuickPromptBar";
 import { ThreadFamilyTree } from "./components/ThreadFamilyTree";
 import {
   ApprovalInboxView,
@@ -195,6 +200,9 @@ export default function App() {
   const [hydratingThreadId, setHydratingThreadId] = useState<string | null>(null);
   const [diffsByAgent, setDiffsByAgent] = useState<Record<string, AgentDiffSnapshot>>({});
   const [loadingDiffAgentId, setLoadingDiffAgentId] = useState<string | null>(null);
+  const [vcsStatusByAgent, setVcsStatusByAgent] = useState<Record<string, VcsStatusSummary>>({});
+  const [vcsBranchesByAgent, setVcsBranchesByAgent] = useState<Record<string, VcsBranchRef[]>>({});
+  const [hasMoreHistoryByThread, setHasMoreHistoryByThread] = useState<Record<string, boolean>>({});
   const [familyByThread, setFamilyByThread] = useState<Record<string, ThreadFamilySnapshot>>({});
   const [loadingFamilyThreadId, setLoadingFamilyThreadId] = useState<string | null>(null);
   const [providers, setProviders] = useState<ProviderQuota[]>(() => initialSaved?.providers ?? INITIAL_PROVIDERS);
@@ -261,6 +269,7 @@ export default function App() {
   const prevAgentStatesRef = useRef(new Map<string, FloorAgent["state"]>());
   const serverSearchSeqRef = useRef(0);
   const familyReqGenRef = useRef(0);
+  const vcsReqGenRef = useRef(0);
   const mobileDrawerLongPress = useLongPressController();
 
   const rememberNotifiedId = (set: Set<string>, id: string) => {
@@ -307,7 +316,11 @@ export default function App() {
     transportRef.current.disconnect();
     transportRef.current = t;
     familyReqGenRef.current += 1;
+    vcsReqGenRef.current += 1;
     setFamilyByThread({});
+    setVcsStatusByAgent({});
+    setVcsBranchesByAgent({});
+    setHasMoreHistoryByThread({});
     setLoadingFamilyThreadId(null);
     const unsub = t.onEvent((ev) => {
       if (ev.type === "status") {
@@ -524,6 +537,11 @@ export default function App() {
           };
         });
         showToast("[ok] paired with T3 Code — session bearer token saved");
+      } else if (ev.type === "auth_required") {
+        setLastServerUrl(ev.url);
+        if (userSwitchedTransportRef.current) {
+          setConnectOpen(true);
+        }
       } else if (ev.type === "agent_bubble") {
         setAgents((prev) =>
           prev.map((a) => (a.id === ev.agentId ? { ...a, bubble: ev.bubble, state: ev.state ?? a.state } : a))
@@ -556,6 +574,9 @@ export default function App() {
         setCheckpoints((prev) => [...prev.filter((c) => c.agentId !== ev.agentId), ...ev.checkpoints]);
         if (ev.questions) {
           setQuestions((prev) => mergeQuestionsOnThreadHydrated(prev, ev.agentId, ev.questions!));
+        }
+        if (typeof ev.hasMoreHistory === "boolean") {
+          setHasMoreHistoryByThread((prev) => ({ ...prev, [ev.agentId]: Boolean(ev.hasMoreHistory) }));
         }
         setHydratingThreadId((cur) => (cur === ev.agentId ? null : cur));
       } else if (ev.type === "diff_loaded") {
@@ -846,6 +867,66 @@ export default function App() {
     setLoadingDiffAgentId(liveDiffTarget);
     transportRef.current.requestDiffPreview?.(liveDiffTarget);
   }, [liveDiffTarget]);
+
+  const fetchVcsForAgent = useCallback(async (agentId: string) => {
+    if (!agentId || agentId === "ORCH-01" || agentId === "FRONT-01") return;
+    const reqGen = ++vcsReqGenRef.current;
+    const [status, branches] = await Promise.all([
+      transportRef.current.getVcsStatus?.(agentId) ?? Promise.resolve(null),
+      transportRef.current.listVcsBranches?.(agentId) ?? Promise.resolve([])
+    ]);
+    if (vcsReqGenRef.current !== reqGen) return;
+    if (status) {
+      setVcsStatusByAgent((prev) => ({ ...prev, [agentId]: status }));
+    }
+    if (branches && branches.length > 0) {
+      setVcsBranchesByAgent((prev) => ({ ...prev, [agentId]: branches }));
+    }
+  }, []);
+
+  const vcsTarget =
+    page === "diffs" &&
+    selectedAgent &&
+    selectedAgent.id !== "ORCH-01" &&
+    selectedAgent.id !== "FRONT-01"
+      ? selectedAgent.id
+      : null;
+
+  useEffect(() => {
+    if (!vcsTarget) return;
+    void fetchVcsForAgent(vcsTarget);
+  }, [vcsTarget, connStatus, fetchVcsForAgent]);
+
+  const promptTemplates = settings.promptTemplates ?? DEFAULT_PROMPT_TEMPLATES;
+  const handleAddPromptTemplate = useCallback((text: string) => {
+    const clean = text.trim().slice(0, 180);
+    if (!clean) return;
+    setSettings((prev) => {
+      const cur = prev.promptTemplates ?? DEFAULT_PROMPT_TEMPLATES;
+      if (cur.includes(clean)) return prev;
+      return { ...prev, promptTemplates: [...cur, clean].slice(0, 16) };
+    });
+    showToast("[ok] saved quick prompt template");
+  }, []);
+
+  const handleRemovePromptTemplate = useCallback((index: number) => {
+    setSettings((prev) => {
+      const cur = prev.promptTemplates ?? DEFAULT_PROMPT_TEMPLATES;
+      return { ...prev, promptTemplates: cur.filter((_, i) => i !== index) };
+    });
+  }, []);
+
+  const composerVoice = useVoiceDictation({
+    onTranscript: (spoken) => {
+      setComposerText((prev) => {
+        const next = prev.trim() ? `${prev.trimEnd()} ${spoken}` : spoken;
+        setComposerCursor(next.length);
+        return next;
+      });
+      composerInputRef.current?.focus();
+    },
+    onError: showToast
+  });
 
   const fetchThreadFamily = useCallback(async (threadId: string) => {
     if (!threadId || threadId === "ORCH-01" || threadId === "FRONT-01") return;
@@ -2570,6 +2651,12 @@ export default function App() {
                               ? (itemId) => transportRef.current.fetchTurnItemDetail!(selectedAgent.id, itemId)
                               : undefined
                           }
+                          hasMoreHistory={Boolean(hasMoreHistoryByThread[selectedAgent.id])}
+                          onLoadEarlierHistory={
+                            connStatus === "connected" && transportRef.current.loadEarlierHistory
+                              ? () => transportRef.current.loadEarlierHistory!(selectedAgent.id)
+                              : undefined
+                          }
                         />
                       </aside>
                     )}
@@ -2684,6 +2771,22 @@ export default function App() {
                             </button>
                           </div>
                         )}
+                        {composerExpanded && (
+                          <QuickPromptBar
+                            compact
+                            templates={promptTemplates}
+                            onPick={(tpl) => {
+                              setComposerText((prev) => {
+                                const next = prev.trim() ? `${prev.trimEnd()}\n${tpl}` : tpl;
+                                setComposerCursor(next.length);
+                                return next;
+                              });
+                              composerInputRef.current?.focus();
+                            }}
+                            onAddTemplate={handleAddPromptTemplate}
+                            onRemoveTemplate={handleRemovePromptTemplate}
+                          />
+                        )}
                         <AttachmentTray
                           attachments={composerAtts}
                           onRemove={(id) => setComposerAtts((prev) => prev.filter((a) => a.id !== id))}
@@ -2733,6 +2836,18 @@ export default function App() {
                                   : `Message ${selectedAgent.name} (/skills, @files)...`
                             }
                           />
+                          {composerVoice.supported && (
+                            <button
+                              className={`rfs-btn ${composerVoice.listening ? "rfs-btn-fault" : "rfs-btn-outline"}`}
+                              type="button"
+                              aria-pressed={composerVoice.listening}
+                              title={composerVoice.listening ? "Stop voice dictation" : "Dictate prompt with microphone"}
+                              style={{ flexShrink: 0 }}
+                              onClick={composerVoice.toggle}
+                            >
+                              {composerVoice.listening ? "[rec]" : "Mic"}
+                            </button>
+                          )}
                           <button
                             className={`rfs-btn ${floorChatOpen ? "rfs-btn-steel" : "rfs-btn-outline"}`}
                             type="button"
@@ -2802,6 +2917,15 @@ export default function App() {
                       ? (itemId) => transportRef.current.fetchTurnItemDetail!(selectedAgent.id, itemId)
                       : undefined
                   }
+                  hasMoreHistory={Boolean(hasMoreHistoryByThread[selectedAgent.id])}
+                  onLoadEarlierHistory={
+                    connStatus === "connected" && transportRef.current.loadEarlierHistory
+                      ? () => transportRef.current.loadEarlierHistory!(selectedAgent.id)
+                      : undefined
+                  }
+                  promptTemplates={promptTemplates}
+                  onAddPromptTemplate={handleAddPromptTemplate}
+                  onRemovePromptTemplate={handleRemovePromptTemplate}
                   scrollParentRef={stageMainRef}
                   family={familyByThread[selectedAgent.id] ?? null}
                   familyLoading={loadingFamilyThreadId === selectedAgent.id}
@@ -2846,12 +2970,50 @@ export default function App() {
                   liveDiff={diffsByAgent[selectedAgent.id]}
                   isLiveConnected={connStatus === "connected"}
                   isLoading={loadingDiffAgentId === selectedAgent.id}
+                  vcsStatus={vcsStatusByAgent[selectedAgent.id] ?? null}
+                  vcsBranches={vcsBranchesByAgent[selectedAgent.id] ?? []}
                   onRefresh={() => {
-                    if (connStatus === "connected" && selectedAgent.id !== "ORCH-01" && selectedAgent.id !== "FRONT-01") {
-                      setLoadingDiffAgentId(selectedAgent.id);
-                      transportRef.current.requestDiffPreview?.(selectedAgent.id);
+                    if (selectedAgent.id !== "ORCH-01" && selectedAgent.id !== "FRONT-01") {
+                      if (connStatus === "connected") {
+                        setLoadingDiffAgentId(selectedAgent.id);
+                        transportRef.current.requestDiffPreview?.(selectedAgent.id);
+                      }
+                      void fetchVcsForAgent(selectedAgent.id);
                     }
                   }}
+                  onSwitchBranch={
+                    selectedAgent.id !== "ORCH-01" && selectedAgent.id !== "FRONT-01" && transportRef.current.switchVcsBranch
+                      ? async (refName) => {
+                          const ok = await transportRef.current.switchVcsBranch!(selectedAgent.id, refName);
+                          if (ok) {
+                            setAgents((prev) => prev.map((a) => (a.id === selectedAgent.id ? { ...a, worktree: refName } : a)));
+                            void fetchVcsForAgent(selectedAgent.id);
+                          }
+                          return ok;
+                        }
+                      : undefined
+                  }
+                  onCreateBranch={
+                    selectedAgent.id !== "ORCH-01" && selectedAgent.id !== "FRONT-01" && transportRef.current.createVcsBranch
+                      ? async (refName) => {
+                          const ok = await transportRef.current.createVcsBranch!(selectedAgent.id, refName);
+                          if (ok) {
+                            setAgents((prev) => prev.map((a) => (a.id === selectedAgent.id ? { ...a, worktree: refName } : a)));
+                            void fetchVcsForAgent(selectedAgent.id);
+                          }
+                          return ok;
+                        }
+                      : undefined
+                  }
+                  onPullBranch={
+                    selectedAgent.id !== "ORCH-01" && selectedAgent.id !== "FRONT-01" && transportRef.current.pullVcsBranch
+                      ? async () => {
+                          const ok = await transportRef.current.pullVcsBranch!(selectedAgent.id);
+                          if (ok) void fetchVcsForAgent(selectedAgent.id);
+                          return ok;
+                        }
+                      : undefined
+                  }
                   onCommitPush={
                     connStatus === "connected"
                       ? () => void transportRef.current.runGitAction?.(selectedAgent.id, "commit_push")
@@ -3633,6 +3795,12 @@ export default function App() {
                         ? (itemId) => transportRef.current.fetchTurnItemDetail!(selectedAgent.id, itemId)
                         : undefined
                     }
+                    hasMoreHistory={Boolean(hasMoreHistoryByThread[selectedAgent.id])}
+                    onLoadEarlierHistory={
+                      connStatus === "connected" && transportRef.current.loadEarlierHistory
+                        ? () => transportRef.current.loadEarlierHistory!(selectedAgent.id)
+                        : undefined
+                    }
                   />
                 )}
                 {splitTab === "family" && (
@@ -3805,6 +3973,20 @@ export default function App() {
                   </div>
                   <span className="mono mute" style={{ fontSize: 10 }}>{selectedAgent.worktree}</span>
                 </div>
+                <QuickPromptBar
+                  compact
+                  templates={promptTemplates}
+                  onPick={(tpl) => {
+                    setComposerText((prev) => {
+                      const next = prev.trim() ? `${prev.trimEnd()}\n${tpl}` : tpl;
+                      setComposerCursor(next.length);
+                      return next;
+                    });
+                    composerInputRef.current?.focus();
+                  }}
+                  onAddTemplate={handleAddPromptTemplate}
+                  onRemoveTemplate={handleRemovePromptTemplate}
+                />
                 <AttachmentTray
                   attachments={composerAtts}
                   onRemove={(id) => setComposerAtts((prev) => prev.filter((a) => a.id !== id))}
@@ -3840,6 +4022,17 @@ export default function App() {
                 <div className="row" style={{ justifyContent: "space-between" }}>
                   <span className="mono mute" style={{ fontSize: 11 }}>ctx {selectedAgent.ctxPct}%</span>
                   <div className="row" style={{ gap: 6 }}>
+                    {composerVoice.supported && (
+                      <button
+                        className={`rfs-btn ${composerVoice.listening ? "rfs-btn-fault" : "rfs-btn-outline"}`}
+                        type="button"
+                        aria-pressed={composerVoice.listening}
+                        title={composerVoice.listening ? "Stop voice dictation" : "Dictate prompt with microphone"}
+                        onClick={composerVoice.toggle}
+                      >
+                        {composerVoice.listening ? "[rec]" : "Mic"}
+                      </button>
+                    )}
                     <AttachButton
                       currentCount={composerAtts.length}
                       onAdd={(items) => setComposerAtts((prev) => [...prev, ...items])}

@@ -20,6 +20,13 @@ export const DEFAULT_SERVER_PROFILES: ServerProfile[] = [
   { id: "local", label: "Local Host · 127.0.0.1:3773", url: "ws://127.0.0.1:3773/ws" }
 ];
 
+export const DEFAULT_PROMPT_TEMPLATES: string[] = [
+  "Review current diff for bugs & edge cases",
+  "Run tests and fix any failures",
+  "Explain what changed so far",
+  "Summarize status and next steps"
+];
+
 export const DEFAULT_SETTINGS: StudioSettings = {
   defaultPermissionMode: "full-access",
   supervisionDefaultV2: true,
@@ -29,6 +36,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   soundCuesEnabled: false,
   desktopGateNotifications: true,
   repoDefaultProviders: {},
+  promptTemplates: DEFAULT_PROMPT_TEMPLATES,
   serverProfiles: DEFAULT_SERVER_PROFILES
 };
 
@@ -246,6 +254,12 @@ export function loadPersistedWorkspace(storage?: StorageLike | null): PersistedW
             pinnedFloors: Array.isArray(rawSettings.pinnedFloors)
               ? rawSettings.pinnedFloors.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
               : [],
+            promptTemplates: Array.isArray(rawSettings.promptTemplates)
+              ? rawSettings.promptTemplates
+                  .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+                  .map((v) => v.trim().slice(0, 180))
+                  .slice(0, 16)
+              : DEFAULT_PROMPT_TEMPLATES,
             customAppearances: sanitizeAppearanceRecord(rawSettings.customAppearances),
             serverProfiles: validProfiles.length > 0 ? validProfiles : DEFAULT_SERVER_PROFILES
           }

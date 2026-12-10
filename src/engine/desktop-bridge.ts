@@ -75,3 +75,29 @@ export async function sendDesktopGateNotification(title: string, body: string): 
     return false;
   }
 }
+
+/** Open an `http(s)://` URL in the user's default system browser on Tauri desktop, or a new tab on Web. */
+export async function openExternalUrl(rawUrl: string): Promise<boolean> {
+  let safeUrl: string;
+  try {
+    const u = new URL(rawUrl.trim());
+    if (u.protocol !== "https:" && u.protocol !== "http:") return false;
+    safeUrl = u.toString();
+  } catch {
+    return false;
+  }
+  if (isTauriDesktop()) {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("open_external_url", { url: safeUrl });
+      return true;
+    } catch {
+      /* fall through to browser open */
+    }
+  }
+  if (typeof window !== "undefined") {
+    window.open(safeUrl, "_blank", "noopener,noreferrer");
+    return true;
+  }
+  return false;
+}

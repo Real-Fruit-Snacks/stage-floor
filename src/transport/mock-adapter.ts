@@ -21,7 +21,9 @@ import type {
   ThreadFamilySnapshot,
   ThreadTurn,
   TransportEvent,
-  TurnAttachment
+  TurnAttachment,
+  VcsBranchRef,
+  VcsStatusSummary
 } from "./types";
 
 export const THINKING_LEVELS: ReadonlyArray<{ value: ThinkingLevel; label: string; hint: string }> = [
@@ -811,5 +813,48 @@ export class MockTransport implements StageTransport {
 
   openFamilyThread(threadId: string): boolean {
     return INITIAL_AGENTS.some((a) => a.id === threadId);
+  }
+
+  async getVcsStatus(agentId: string): Promise<VcsStatusSummary | null> {
+    const a = INITIAL_AGENTS.find((x) => x.id === agentId);
+    return {
+      branch: a?.worktree || "main",
+      ahead: 2,
+      behind: 0,
+      hasWorkingTreeChanges: agentId === "CLAUDE-A" || agentId === "CODEX-B",
+      pr:
+        agentId === "CLAUDE-A"
+          ? { number: 42, title: "Enforce RFC 7636 PKCE verifier bounds", state: "open", url: "https://github.com/Real-Fruit-Snacks/stage-floor/pull/42" }
+          : null
+    };
+  }
+
+  async listVcsBranches(agentId: string): Promise<VcsBranchRef[]> {
+    const cur = INITIAL_AGENTS.find((x) => x.id === agentId)?.worktree || "main";
+    const base: VcsBranchRef[] = [
+      { name: "main", current: cur === "main", isDefault: true },
+      { name: "wt/auth-pkce", current: cur === "wt/auth-pkce" },
+      { name: "wt/test-suite", current: cur === "wt/test-suite" },
+      { name: "wt/ui-tokens", current: cur === "wt/ui-tokens" }
+    ];
+    if (!base.some((b) => b.name === cur)) {
+      base.unshift({ name: cur, current: true });
+    }
+    return base;
+  }
+
+  async switchVcsBranch(_agentId: string, refName: string): Promise<boolean> {
+    this.emit({ type: "toast", message: `[ok] switched branch -> ${refName} (sandbox)` });
+    return true;
+  }
+
+  async createVcsBranch(_agentId: string, refName: string): Promise<boolean> {
+    this.emit({ type: "toast", message: `[ok] created & switched to ${refName} (sandbox)` });
+    return true;
+  }
+
+  async pullVcsBranch(_agentId: string): Promise<boolean> {
+    this.emit({ type: "toast", message: "[ok] branch already up to date (sandbox)" });
+    return true;
   }
 }
