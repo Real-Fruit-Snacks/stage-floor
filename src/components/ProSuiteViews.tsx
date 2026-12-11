@@ -36,7 +36,8 @@ export function ApprovalInboxView({
   onResolve,
   onRespondQuestion,
   onDismissQuestion,
-  onJumpToFloor
+  onJumpToFloor,
+  onOpenThread
 }: {
   gates: ApprovalGate[];
   questions?: PendingQuestionRequest[];
@@ -45,6 +46,7 @@ export function ApprovalInboxView({
   onRespondQuestion?: (requestId: string, answers: Record<string, string | string[]>) => Promise<boolean> | boolean;
   onDismissQuestion?: (requestId: string) => Promise<boolean> | boolean;
   onJumpToFloor?: (repo: string, agentId: string) => void;
+  onOpenThread?: (agentId: string) => void;
 }) {
   const [filter, setFilter] = useState<"pending" | "resolved" | "all">("pending");
   const visible = gates.filter((g) =>
@@ -73,19 +75,29 @@ export function ApprovalInboxView({
         </span>
       </div>
 
-      <PocketTriageDeck
-        gates={gates}
-        questions={questions}
-        onResolveGate={(id, d, always) => onResolve(id, d, always)}
-        onJumpToQuestion={(agentId) => {
-          const ag = agents.find((a) => a.id === agentId);
-          if (ag && onJumpToFloor) onJumpToFloor(ag.repo, ag.id);
-        }}
-        onJumpToAgent={(agentId) => {
-          const ag = agents.find((a) => a.id === agentId);
-          if (ag && onJumpToFloor) onJumpToFloor(ag.repo, ag.id);
-        }}
-      />
+      {filter !== "resolved" && (
+        <PocketTriageDeck
+          gates={gates}
+          questions={questions}
+          onResolveGate={(id, d, always) => onResolve(id, d, always)}
+          onJumpToQuestion={(agentId) => {
+            if (onOpenThread) {
+              onOpenThread(agentId);
+              return;
+            }
+            const ag = agents.find((a) => a.id === agentId);
+            if (ag && onJumpToFloor) onJumpToFloor(ag.repo, ag.id);
+          }}
+          onJumpToAgent={(agentId) => {
+            if (onOpenThread) {
+              onOpenThread(agentId);
+              return;
+            }
+            const ag = agents.find((a) => a.id === agentId);
+            if (ag && onJumpToFloor) onJumpToFloor(ag.repo, ag.id);
+          }}
+        />
+      )}
 
       {visibleQuestions.map((q) =>
         onRespondQuestion ? (
@@ -256,9 +268,20 @@ export function DirectorRoutingView({
   const [autoFailover, setAutoFailover] = useState(true);
   const [swarmBrief, setSwarmBrief] = useState("");
   const [swarmAutoVerify, setSwarmAutoVerify] = useState(true);
-  const repos = [...new Set([activeRepo, ...agents.map((a) => a.repo)].filter(Boolean))];
-  const [swarmRepo, setSwarmRepo] = useState(activeRepo || repos[0] || "stage-floor");
+  const repos = [...new Set([activeRepo, ...agents.map((a) => a.repo)].filter((r): r is string => Boolean(r && r !== "all")))];
+  const reposKey = repos.join(",");
+  const [swarmRepo, setSwarmRepo] = useState(
+    (activeRepo && activeRepo !== "all" ? activeRepo : repos[0]) || "stage-floor"
+  );
   const [swarmHostId, setSwarmHostId] = useState<string>("");
+
+  useEffect(() => {
+    if (activeRepo && activeRepo !== "all") {
+      setSwarmRepo(activeRepo);
+    } else if (repos.length > 0 && !repos.includes(swarmRepo)) {
+      setSwarmRepo(repos[0]!);
+    }
+  }, [activeRepo, reposKey]);
 
   const previewPlan = swarmBrief.trim()
     ? decomposeSwarmBrief(swarmBrief, {
@@ -409,7 +432,7 @@ export function DirectorRoutingView({
                               ? "b-ok"
                               : run.status === "verifying"
                                 ? "b-warn"
-                                : run.status === "stopped"
+                                : run.status === "stopped" || run.status === "failed"
                                   ? "b-fail"
                                   : "b-beacon"
                           }`}
@@ -418,7 +441,7 @@ export function DirectorRoutingView({
                         </span>
                         <strong style={{ fontSize: 12 }}>{run.brief}</strong>
                       </div>
-                      {run.status !== "completed" && run.status !== "stopped" && onStopSwarm && (
+                      {run.status !== "completed" && run.status !== "stopped" && run.status !== "failed" && onStopSwarm && (
                         <button className="rfs-btn rfs-btn-sm" type="button" onClick={() => onStopSwarm(run.id)}>
                           Stop Swarm
                         </button>

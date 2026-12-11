@@ -1725,7 +1725,8 @@ export function ConnectModal({
               className="rfs-btn"
               type="button"
               onClick={() => {
-                const cleanUrl = url.trim();
+                const parsed = extractPairingInput(token);
+                const cleanUrl = parsed.derivedWsUrl || url.trim();
                 if (!cleanUrl) return;
                 const hostLabel =
                   probe?.label ||
@@ -1740,7 +1741,7 @@ export function ConnectModal({
                   id: `mesh-${hostLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${Date.now().toString(36).slice(-3)}`,
                   label: hostLabel,
                   url: cleanUrl,
-                  token: token.trim() || undefined
+                  token: parsed.token || undefined
                 });
                 onClose();
               }}

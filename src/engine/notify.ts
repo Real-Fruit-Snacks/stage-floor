@@ -8,7 +8,13 @@ export async function requestOperatorNotificationPermission(): Promise<"granted"
   if (typeof window === "undefined") return "unsupported";
   try {
     if (isTauriDesktop()) {
-      return "granted";
+      const notif = await import("@tauri-apps/plugin-notification");
+      let granted = await notif.isPermissionGranted();
+      if (!granted) {
+        const perm = await notif.requestPermission();
+        granted = perm === "granted";
+      }
+      return granted ? "granted" : "denied";
     }
     if (!("Notification" in window)) return "unsupported";
     if (Notification.permission === "granted" || Notification.permission === "denied") {

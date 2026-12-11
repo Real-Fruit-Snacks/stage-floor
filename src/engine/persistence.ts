@@ -3,6 +3,7 @@ import type {
   AutomationItem,
   BlackboardFact,
   FloorAgent,
+  FloorLayoutOverride,
   HairStyle,
   KanbanTask,
   McpServerItem,
@@ -12,6 +13,7 @@ import type {
   StudioSettings,
   TurnAttachment
 } from "../transport/types";
+import { validateDeskPosition } from "./floor-layout.ts";
 
 export const STORAGE_KEY = "stage-floor:workspace:v1";
 
@@ -83,6 +85,41 @@ export function makeAppearanceKey(repo: string, titleOrName: string): string {
   const cleanRepo = repo.trim().toLowerCase();
   const shortTitle = titleOrName.trim().slice(0, 18).trim().toLowerCase();
   return `${cleanRepo}::${shortTitle}`;
+}
+
+function sanitizeFloorLayouts(raw: unknown): Record<string, FloorLayoutOverride> | undefined {
+  if (!isPlainObj(raw)) return undefined;
+  const out: Record<string, FloorLayoutOverride> = Object.create(null);
+  let repoCount = 0;
+  for (const [repoKey, val] of Object.entries(raw)) {
+    if (repoCount >= 100) break;
+    if (!repoKey || FORBIDDEN_RECORD_KEYS.has(repoKey) || !isPlainObj(val)) continue;
+    const deskPositions: Record<string, { x: number; y: number }> = Object.create(null);
+    let deskCount = 0;
+    if (isPlainObj(val.deskPositions)) {
+      for (const [deskId, pos] of Object.entries(val.deskPositions)) {
+        if (deskCount >= 16) break;
+        if (!deskId || FORBIDDEN_RECORD_KEYS.has(deskId) || !isPlainObj(pos)) continue;
+        const x = Number(pos.x);
+        const y = Number(pos.y);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        deskPositions[deskId] = validateDeskPosition(x, y);
+        deskCount += 1;
+      }
+    }
+    const presetId =
+      typeof val.presetId === "string" && val.presetId.trim().length > 0
+        ? val.presetId.trim().slice(0, 40)
+        : undefined;
+    if (presetId || deskCount > 0) {
+      out[repoKey.slice(0, 120)] = {
+        ...(presetId ? { presetId } : {}),
+        deskPositions
+      };
+      repoCount += 1;
+    }
+  }
+  return repoCount > 0 ? out : undefined;
 }
 
 function isHexColor(v: unknown): v is string {
@@ -269,9 +306,7 @@ export function loadPersistedWorkspace(storage?: StorageLike | null): PersistedW
               rawSettings.skyMode === "loft"
                 ? rawSettings.skyMode
                 : undefined,
-            floorLayouts: isPlainObj(rawSettings.floorLayouts)
-              ? (rawSettings.floorLayouts as StudioSettings["floorLayouts"])
-              : undefined,
+            floorLayouts: sanitizeFloorLayouts(rawSettings.floorLayouts),
             serverProfiles: validProfiles.length > 0 ? validProfiles : DEFAULT_SERVER_PROFILES
           }
         : undefined

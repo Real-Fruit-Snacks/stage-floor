@@ -1,4 +1,4 @@
-import { DESKS } from "./collision.ts";
+import { DESKS, type DeskStation } from "./collision.ts";
 import type { FloorAgent, FloorLayoutOverride, SkyMode, WorldId } from "../transport/types";
 
 /**
@@ -18,10 +18,10 @@ export function resolveEffectiveWorldId(skyMode: SkyMode | undefined, fallback: 
 }
 
 export const BULLPEN_SAFE_BOUNDS = {
-  minX: 46,
-  maxX: 306,
-  minY: 150,
-  maxY: 236
+  minX: 52,
+  maxX: 252,
+  minY: 164,
+  maxY: 235
 } as const;
 
 /**
@@ -56,12 +56,12 @@ export const FLOOR_LAYOUT_PRESETS: FloorLayoutPreset[] = [
     label: "Paired Pods",
     hint: "Tightly paired engineering pods",
     deskPositions: {
-      [DESKS[0]?.id ?? "bay-arch"]: { x: 64, y: 162 },
-      [DESKS[1]?.id ?? "bay-ver"]: { x: 118, y: 162 },
-      [DESKS[2]?.id ?? "bay-des"]: { x: 224, y: 162 },
-      [DESKS[3]?.id ?? "bay-scr"]: { x: 278, y: 162 },
-      [DESKS[4]?.id ?? "bay-5"]: { x: 118, y: 214 },
-      [DESKS[5]?.id ?? "bay-6"]: { x: 224, y: 214 }
+      [DESKS[0]?.id ?? "bay-arch"]: { x: 64, y: 168 },
+      [DESKS[1]?.id ?? "bay-ver"]: { x: 126, y: 168 },
+      [DESKS[2]?.id ?? "bay-des"]: { x: 240, y: 168 },
+      [DESKS[3]?.id ?? "bay-vac1"]: { x: 64, y: 232 },
+      [DESKS[4]?.id ?? "bay-scr"]: { x: 126, y: 232 },
+      [DESKS[5]?.id ?? "bay-vac2"]: { x: 240, y: 232 }
     }
   },
   {
@@ -69,12 +69,12 @@ export const FLOOR_LAYOUT_PRESETS: FloorLayoutPreset[] = [
     label: "U-Formation",
     hint: "Open central collaboration aisle",
     deskPositions: {
-      [DESKS[0]?.id ?? "bay-arch"]: { x: 58, y: 158 },
-      [DESKS[1]?.id ?? "bay-ver"]: { x: 58, y: 212 },
-      [DESKS[2]?.id ?? "bay-des"]: { x: 174, y: 216 },
-      [DESKS[3]?.id ?? "bay-scr"]: { x: 292, y: 212 },
-      [DESKS[4]?.id ?? "bay-5"]: { x: 292, y: 158 },
-      [DESKS[5]?.id ?? "bay-6"]: { x: 174, y: 158 }
+      [DESKS[0]?.id ?? "bay-arch"]: { x: 58, y: 168 },
+      [DESKS[1]?.id ?? "bay-ver"]: { x: 152, y: 166 },
+      [DESKS[2]?.id ?? "bay-des"]: { x: 246, y: 168 },
+      [DESKS[3]?.id ?? "bay-vac1"]: { x: 58, y: 232 },
+      [DESKS[4]?.id ?? "bay-scr"]: { x: 152, y: 234 },
+      [DESKS[5]?.id ?? "bay-vac2"]: { x: 246, y: 232 }
     }
   },
   {
@@ -82,15 +82,39 @@ export const FLOOR_LAYOUT_PRESETS: FloorLayoutPreset[] = [
     label: "Wide Studio",
     hint: "Spread across bullpen width",
     deskPositions: {
-      [DESKS[0]?.id ?? "bay-arch"]: { x: 56, y: 168 },
-      [DESKS[1]?.id ?? "bay-ver"]: { x: 134, y: 168 },
-      [DESKS[2]?.id ?? "bay-des"]: { x: 214, y: 168 },
-      [DESKS[3]?.id ?? "bay-scr"]: { x: 294, y: 168 },
-      [DESKS[4]?.id ?? "bay-5"]: { x: 110, y: 216 },
-      [DESKS[5]?.id ?? "bay-6"]: { x: 240, y: 216 }
+      [DESKS[0]?.id ?? "bay-arch"]: { x: 56, y: 170 },
+      [DESKS[1]?.id ?? "bay-ver"]: { x: 150, y: 170 },
+      [DESKS[2]?.id ?? "bay-des"]: { x: 248, y: 170 },
+      [DESKS[3]?.id ?? "bay-vac1"]: { x: 80, y: 233 },
+      [DESKS[4]?.id ?? "bay-scr"]: { x: 174, y: 233 },
+      [DESKS[5]?.id ?? "bay-vac2"]: { x: 248, y: 233 }
     }
   }
 ];
+
+/**
+ * Produces a physical DeskStation[] array with validated user layout overrides applied
+ * so bullpen desks, monitors, chairs, seated agents, and the A* collision grid all stay aligned.
+ */
+export function buildCustomDesks(layout?: FloorLayoutOverride): DeskStation[] {
+  if (!layout?.deskPositions || Object.keys(layout.deskPositions).length === 0) {
+    return DESKS;
+  }
+  return DESKS.map((d) => {
+    const ov = layout.deskPositions?.[d.id];
+    if (!ov) return d;
+    const safe = validateDeskPosition(ov.x, ov.y);
+    return {
+      ...d,
+      x: safe.x,
+      y: safe.y - 11,
+      seatX: safe.x,
+      seatY: safe.y,
+      exitX: safe.x,
+      exitY: Math.min(248, safe.y + 16)
+    };
+  });
+}
 
 /**
  * Applies a persisted FloorLayoutOverride to bullpen agents (clamped safely for A* navigation).

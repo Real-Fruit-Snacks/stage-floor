@@ -23,11 +23,22 @@ export function PocketTriageDeck({
 
   const [dragX, setDragX] = useState(0);
   const [dragStartX, setDragStartX] = useState<number | null>(null);
+  const [dragGateId, setDragGateId] = useState<string | null>(null);
+  const [resolvingGateId, setResolvingGateId] = useState<string | null>(null);
 
   if (totalPending === 0) return null;
 
   const topGate = pendingGates[0] ?? null;
   const topQuestion = !topGate ? pendingQuestions[0] ?? null : null;
+
+  const triggerResolve = (gateId: string, decision: "approved" | "denied", always = false) => {
+    if (resolvingGateId === gateId) return;
+    setResolvingGateId(gateId);
+    onResolveGate(gateId, decision, always);
+    window.setTimeout(() => {
+      setResolvingGateId((cur) => (cur === gateId ? null : cur));
+    }, 600);
+  };
 
   const swipeIntent: "approve" | "deny" | "idle" =
     dragX >= SWIPE_THRESHOLD_PX ? "approve" : dragX <= -SWIPE_THRESHOLD_PX ? "deny" : "idle";
@@ -38,6 +49,7 @@ export function PocketTriageDeck({
     if ((e.target as HTMLElement).closest("button")) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     setDragStartX(e.clientX);
+    setDragGateId(topGate.id);
     setDragX(0);
   };
 
@@ -48,14 +60,22 @@ export function PocketTriageDeck({
 
   const handlePointerEnd = () => {
     if (dragStartX === null) return;
-    if (topGate) {
+    // Only commit if the exact gate grabbed at pointerdown is still at the top of the deck
+    if (topGate && dragGateId === topGate.id) {
       if (dragX >= SWIPE_THRESHOLD_PX) {
-        onResolveGate(topGate.id, "approved", false);
+        triggerResolve(topGate.id, "approved", false);
       } else if (dragX <= -SWIPE_THRESHOLD_PX) {
-        onResolveGate(topGate.id, "denied");
+        triggerResolve(topGate.id, "denied");
       }
     }
     setDragStartX(null);
+    setDragGateId(null);
+    setDragX(0);
+  };
+
+  const handlePointerCancel = () => {
+    setDragStartX(null);
+    setDragGateId(null);
     setDragX(0);
   };
 
@@ -85,7 +105,7 @@ export function PocketTriageDeck({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerEnd}
-          onPointerCancel={handlePointerEnd}
+          onPointerCancel={handlePointerCancel}
         >
           <div className="row" style={{ justifyContent: "space-between", gap: 8 }}>
             <div className="row" style={{ gap: 6 }}>
@@ -109,21 +129,24 @@ export function PocketTriageDeck({
               <button
                 type="button"
                 className="rfs-btn rfs-btn-primary"
-                onClick={() => onResolveGate(topGate.id, "approved", false)}
+                disabled={resolvingGateId === topGate.id}
+                onClick={() => triggerResolve(topGate.id, "approved", false)}
               >
                 Approve Once
               </button>
               <button
                 type="button"
                 className="rfs-btn"
-                onClick={() => onResolveGate(topGate.id, "approved", true)}
+                disabled={resolvingGateId === topGate.id}
+                onClick={() => triggerResolve(topGate.id, "approved", true)}
               >
                 Always (Session)
               </button>
               <button
                 type="button"
                 className="rfs-btn rfs-btn-outline"
-                onClick={() => onResolveGate(topGate.id, "denied")}
+                disabled={resolvingGateId === topGate.id}
+                onClick={() => triggerResolve(topGate.id, "denied")}
               >
                 Deny
               </button>

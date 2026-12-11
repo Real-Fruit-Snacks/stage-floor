@@ -298,24 +298,30 @@ export default function App() {
   const [fleetProjects, setFleetProjects] = useState<StudioProjectSummary[]>([]);
   const [fleetGates, setFleetGates] = useState<ApprovalGate[]>([]);
   const [fleetQuestions, setFleetQuestions] = useState<PendingQuestionRequest[]>([]);
-  // Moonshot #4: Time-Travel Session DVR state
-  const [dvrSessionId, setDvrSessionId] = useState<string>(() => createSessionId());
+  // Moonshot #4: Time-Travel Session DVR state (separate live recording session vs viewed historical session)
+  const [liveDvrSessionId] = useState<string>(() => createSessionId());
+  const [viewedDvrSessionId, setViewedDvrSessionId] = useState<string | null>(null);
   const [dvrSessions, setDvrSessions] = useState<DvrSessionSummary[]>([]);
   const [dvrEvents, setDvrEvents] = useState<DvrEvent[]>(() => {
     const saved = loadLocalDvrEvents();
     return saved.length > 0 ? saved : buildDemoDvrEvents("dvr-sandbox");
   });
+  const [viewedDvrEvents, setViewedDvrEvents] = useState<DvrEvent[]>([]);
   const [dvrRecording, setDvrRecording] = useState(true);
   const dvrRecordingRef = useRef(true);
   dvrRecordingRef.current = dvrRecording;
-  const dvrSessionIdRef = useRef(dvrSessionId);
-  dvrSessionIdRef.current = dvrSessionId;
+  const liveDvrSessionIdRef = useRef(liveDvrSessionId);
+  liveDvrSessionIdRef.current = liveDvrSessionId;
+  const hiveOnlineRef = useRef(hiveOnline);
+  hiveOnlineRef.current = hiveOnline;
   const [dvrOpen, setDvrOpen] = useState(false);
   const [dvrReplayMode, setDvrReplayMode] = useState(false);
   const [dvrCursorTs, setDvrCursorTs] = useState<number>(() => Date.now());
   const hiveDvrSupportedRef = useRef(false);
-  // Moonshot #5: Living Floor 2.0 real-time telemetry per agent
+  // Moonshot #5: Living Floor 2.0 real-time telemetry per agent + reactive wall-clock sky hour
   const [agentTelemetry, setAgentTelemetry] = useState<Record<string, AgentTelemetrySignal>>({});
+  const [skyHour, setSkyHour] = useState<number>(() => new Date().getHours());
+  const [swarmTick, setSwarmTick] = useState(0);
 
   const floorRef = useRef<StudioFloorHandle | null>(null);
   const transportRef = useRef<StageTransport>(new MockTransport());
@@ -361,20 +367,21 @@ export default function App() {
       if (!dvrRecordingRef.current) return;
       const ev: DvrEvent = {
         id: `ev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
-        sessionId: dvrSessionIdRef.current,
+        sessionId: liveDvrSessionIdRef.current,
         ts: partial.ts ?? Date.now(),
         ...partial
       };
       setDvrEvents((prev) => {
-        const next = [...prev.slice(-499), ev];
+        const curSessionOnly = prev.filter((e) => e.sessionId === liveDvrSessionIdRef.current);
+        const next = [...curSessionOnly.slice(-499), ev];
         saveLocalDvrEvents(next);
         return next;
       });
-      if (hiveOnline && hiveDvrSupportedRef.current) {
+      if (hiveOnlineRef.current && hiveDvrSupportedRef.current) {
         void hiveRecordDvrEvent(ev);
       }
     },
-    [hiveOnline]
+    []
   );
 
   const pulseAgentTelemetry = useCallback(
@@ -496,6 +503,12 @@ export default function App() {
         const demoFactIds = new Set(INITIAL_FACTS.map((f) => f.id));
         setTasks((prev) => (prev.length > 0 && prev.every((t) => demoTaskIds.has(t.id)) ? [] : prev));
         setFacts((prev) => (prev.length > 0 && prev.every((f) => demoFactIds.has(f.id)) ? [] : prev));
+        // Clear offline sandbox demo DVR events on Live T3 Code connect so fake events never pollute Live Firehose/Post-Mortem
+        setDvrEvents((prev) => {
+          const liveOnly = prev.filter((e) => e.sessionId !== "dvr-sandbox");
+          if (liveOnly.length !== prev.length) saveLocalDvrEvents(liveOnly);
+          return liveOnly;
+        });
         setSelectedId((prev) => (prev && merged.some((a) => a.id === prev) ? prev : null));
         setActiveRepo((prev) => (prev === "all" || liveRepos.includes(prev) || liveProjIds.has(prev) ? prev : "all"));
         pushTicker(
@@ -507,6 +520,18 @@ export default function App() {
         const nextAgent = customApp ? { ...ev.agent, appearance: customApp } : ev.agent;
         const prevState = prevAgentStatesRef.current.get(nextAgent.id);
         prevAgentStatesRef.current.set(nextAgent.id, nextAgent.state);
+        if (prevState && prevState !== nextAgent.state) {
+          recordDvr({
+            kind: "agent_state",
+            agentId: nextAgent.id,
+            agentName: nextAgent.name,
+            repo: nextAgent.repo,
+            state: nextAgent.state,
+            bubble: nextAgent.bubble || nextAgent.state,
+            summary: `${nextAgent.name} ${prevState} -> ${nextAgent.state}${nextAgent.bubble ? `: ${nextAgent.bubble}` : ""}`,
+            tone: nextAgent.state === "alert" ? "warn" : nextAgent.state === "idle" || nextAgent.state === "sleeping" ? "ok" : "neutral"
+          });
+        }
         // Keep side effects outside React state updaters (StrictMode-safe) and notify only when tab is hidden
         if (
           prevState === "typing" &&
@@ -713,12 +738,24 @@ export default function App() {
         setAgents((prev) =>
           prev.map((a) => (a.id === ev.gate.agentId ? { ...a, state: "alert", bubble: `$ ${ev.gate.command.slice(0, 18)} (!)` } : a))
         );
+        recordDvr({
+          kind: "gate",
+          agentId: ev.gate.agentId,
+          agentName: ev.gate.agentName,
+          repo: ev.gate.worktree || "stage-floor",
+          state: "alert",
+          bubble: `[!] ${ev.gate.command.slice(0, 20)}`,
+          summary: `Gate raised: ${ev.gate.command}`,
+          detail: `Scope: ${ev.gate.scope}`,
+          tone: "warn"
+        });
         if (desktopGateNotificationsRef.current && !notifiedGateIdsRef.current.has(ev.gate.id)) {
           rememberNotifiedId(notifiedGateIdsRef.current, ev.gate.id);
           void sendOperatorNotification(
             `Stage-Floor Gate: ${ev.gate.agentName}`,
             `${ev.gate.title} — $ ${ev.gate.command}`,
-            true
+            true,
+            { gateId: ev.gate.id, agentId: ev.gate.agentId }
           );
         }
       } else if (ev.type === "gate_resolved") {
@@ -733,7 +770,8 @@ export default function App() {
             void sendOperatorNotification(
               `Stage-Floor Question: ${ev.request.agentName}`,
               firstPrompt,
-              true
+              true,
+              { agentId: ev.request.agentId }
             );
           }
           setAgents((prev) =>
@@ -918,47 +956,122 @@ export default function App() {
     void getDesktopBackendStatus().then((st) => {
       if (st) setDesktopBackends(st);
     });
+    let disposed = false;
     void listenDesktopEvents({
       onBackendsUpdated: (st) => {
         setDesktopBackends(st);
         if (st.hiveRunning) void syncFromHive(true);
       }
     }).then((unlisten) => {
-      cleanup = unlisten;
+      if (disposed) {
+        unlisten();
+      } else {
+        cleanup = unlisten;
+      }
     });
     return () => {
+      disposed = true;
       cleanup?.();
     };
   }, []);
 
-  // Multi-Host Fleet Mesh subscription
+  // Multi-Host Fleet Mesh subscription (consumes full live stream events & cleans up sockets on unmount)
   useEffect(() => {
     const fm = fleetRef.current;
     if (!fm) return;
     const unsub = fm.onChange((snap) => {
       setFleetHosts(snap.hosts);
-      setFleetAgents(snap.agents);
+      setFleetAgents((prev) => {
+        const ptyById = new Map(prev.map((a) => [a.id, a.ptyLog]));
+        const appMap = customAppearancesRef.current;
+        return snap.agents.map((a) => {
+          const customApp = appMap[a.id] ?? appMap[makeAppearanceKey(a.repo, a.name)];
+          const existingLog = ptyById.get(a.id);
+          return {
+            ...a,
+            ...(customApp ? { appearance: customApp } : {}),
+            ...(existingLog && existingLog.length > a.ptyLog.length ? { ptyLog: existingLog } : {})
+          };
+        });
+      });
       setFleetProjects(snap.projects);
       setFleetGates(snap.gates);
       setFleetQuestions(snap.questions);
-      if (snap.event?.raw.type === "thread_hydrated") {
-        const hyd = snap.event.raw;
-        setTurns((prev) => [...prev.filter((t) => t.agentId !== hyd.agentId), ...hyd.turns]);
-      } else if (snap.event?.raw.type === "turn_added") {
-        const turn = snap.event.raw.turn;
+      const raw = snap.event?.raw;
+      if (!raw) return;
+      if (raw.type === "thread_hydrated") {
+        setTurns((prev) => [...prev.filter((t) => t.agentId !== raw.agentId), ...raw.turns]);
+        setCheckpoints((prev) => [...prev.filter((c) => c.agentId !== raw.agentId), ...raw.checkpoints]);
+        if (typeof raw.hasMoreHistory === "boolean") {
+          setHasMoreHistoryByThread((prev) => ({ ...prev, [raw.agentId]: Boolean(raw.hasMoreHistory) }));
+        }
+        setHydratingThreadId((cur) => (cur === raw.agentId ? null : cur));
+      } else if (raw.type === "turn_added") {
+        const turn = raw.turn;
         setTurns((prev) => (prev.some((t) => t.id === turn.id) ? prev : [...prev, turn]));
+      } else if (raw.type === "turn_upserted") {
+        const turn = raw.turn;
+        setTurns((prev) => {
+          const idx = prev.findIndex((t) => t.id === turn.id);
+          if (idx >= 0) return prev.map((t, i) => (i === idx ? turn : t));
+          return [...prev, turn];
+        });
+      } else if (raw.type === "pty_chunk") {
+        const lines = raw.chunk.split(/\r?\n/);
+        setFleetAgents((prev) =>
+          prev.map((a) =>
+            a.id === raw.agentId ? { ...a, ptyLog: [...a.ptyLog.slice(-140), ...lines] } : a
+          )
+        );
+      } else if (raw.type === "diff_loaded") {
+        setDiffsByAgent((prev) => ({ ...prev, [raw.diff.agentId]: raw.diff }));
+        setLoadingDiffAgentId((cur) => (cur === raw.diff.agentId ? null : cur));
+      } else if (raw.type === "question_updated") {
+        setTurns((prev) => syncTurnsForQuestionUpdate(prev, raw.request));
+        if (raw.request.status === "pending" && desktopGateNotificationsRef.current && !notifiedQuestionIdsRef.current.has(raw.request.id)) {
+          rememberNotifiedId(notifiedQuestionIdsRef.current, raw.request.id);
+          void sendOperatorNotification(
+            `Stage-Floor Question (${snap.event?.hostLabel ?? "Mesh"}): ${raw.request.agentName}`,
+            raw.request.questions[0]?.question || "Waiting for your answer",
+            true,
+            { agentId: raw.request.agentId }
+          );
+        }
+      } else if (raw.type === "gate_added") {
+        recordDvr({
+          kind: "gate",
+          agentId: raw.gate.agentId,
+          agentName: raw.gate.agentName,
+          repo: snap.agents.find((a) => a.id === raw.gate.agentId)?.repo ?? "stage-floor",
+          state: "alert",
+          bubble: `$ ${raw.gate.command.slice(0, 22)}`,
+          summary: `Gate raised (${snap.event?.hostLabel ?? "Mesh"}): ${raw.gate.command}`,
+          tone: "warn"
+        });
+        if (desktopGateNotificationsRef.current && !notifiedGateIdsRef.current.has(raw.gate.id)) {
+          rememberNotifiedId(notifiedGateIdsRef.current, raw.gate.id);
+          void sendOperatorNotification(
+            `Stage-Floor Gate (${snap.event?.hostLabel ?? "Mesh"}): ${raw.gate.agentName}`,
+            `${raw.gate.title} — $ ${raw.gate.command}`,
+            true,
+            { gateId: raw.gate.id, agentId: raw.gate.agentId }
+          );
+        }
+      } else if (raw.type === "toast") {
+        showToast(raw.message);
       }
     });
     return () => {
       unsub();
+      fm.disconnectAll();
     };
-  }, []);
+  }, [recordDvr]);
 
   // Register current DVR session on Hive when DVR capability is present (zero 404s on older Hive builds)
   useEffect(() => {
     if (!hiveOnline || !hiveDvrSupportedRef.current) return;
     void hiveCreateDvrSession({
-      id: dvrSessionIdRef.current,
+      id: liveDvrSessionIdRef.current,
       title: `Studio ${new Date().toISOString().slice(0, 16).replace("T", " ")}`,
       repo: "all"
     }).then(() => hiveListDvrSessions()).then((list) => {
@@ -966,9 +1079,28 @@ export default function App() {
     });
   }, [hiveOnline]);
 
+  // Reactive local wall-clock timer for Sky Clock Auto mode
+  useEffect(() => {
+    if (settings.skyMode !== "auto") return;
+    setSkyHour(new Date().getHours());
+    const id = window.setInterval(() => {
+      setSkyHour(new Date().getHours());
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, [settings.skyMode]);
+
+  // Periodic reconciliation pulse while any Director Swarm run is active so fast builders still trigger auto-Verifier
+  const hasActiveSwarmRun = swarmRuns.some((r) => r.status === "running" || r.status === "verifying");
+  useEffect(() => {
+    if (!hasActiveSwarmRun) return;
+    const id = window.setInterval(() => setSwarmTick((t) => t + 1), 2000);
+    return () => window.clearInterval(id);
+  }, [hasActiveSwarmRun]);
+
   // Actionable Android & Desktop OS notification handler (Approve / Deny straight from notification shade)
   const handleResolveGateRef = useRef<(gateId: string, decision: "approved" | "denied", always?: boolean) => Promise<boolean>>(async () => false);
   useEffect(() => {
+    let disposed = false;
     let cleanup: (() => void) | undefined;
     void registerGateNotificationActions((ev) => {
       if (!ev.gateId) {
@@ -986,20 +1118,17 @@ export default function App() {
         setPage("inbox");
       }
     }).then((unsub) => {
-      cleanup = unsub;
+      if (disposed) {
+        unsub();
+      } else {
+        cleanup = unsub;
+      }
     });
     return () => {
+      disposed = true;
       cleanup?.();
     };
   }, []);
-
-  // Automatically attach live t3code PTY stream when inspecting a thread in Terminal Deck or Classic Split
-  useEffect(() => {
-    if (connStatus !== "connected") return;
-    if ((page === "pty" || layout === "split") && selectedId && selectedId !== "ORCH-01" && selectedId !== "FRONT-01") {
-      transportRef.current.attachTerminal?.(selectedId);
-    }
-  }, [connStatus, page, layout, selectedId]);
 
   const allAgents = useMemo(() => {
     if (fleetAgents.length === 0) return agents;
@@ -1025,6 +1154,31 @@ export default function App() {
     return [...liveProjects, ...fleetProjects.filter((p) => !seen.has(p.id))];
   }, [liveProjects, fleetProjects]);
 
+  const isAgentLive = useCallback(
+    (agent: FloorAgent | undefined): boolean => {
+      if (!agent || agent.id === "ORCH-01" || agent.id === "FRONT-01") return false;
+      if (agent.hostId) {
+        return fleetHosts.some((h) => h.id === agent.hostId && h.status === "connected");
+      }
+      return connStatus === "connected";
+    },
+    [connStatus, fleetHosts]
+  );
+
+  const selectedAgent = useMemo(
+    () => (selectedId ? allAgents.find((a) => a.id === selectedId) : undefined) ?? allAgents[0],
+    [allAgents, selectedId]
+  );
+  const selectedAgentLive = isAgentLive(selectedAgent);
+
+  // Automatically attach live t3code PTY stream when inspecting a thread in Terminal Deck or Classic Split
+  useEffect(() => {
+    if (!selectedAgentLive || !selectedAgent) return;
+    if (page === "pty" || layout === "split") {
+      getTransportForAgent(selectedAgent.id).attachTerminal?.(selectedAgent.id);
+    }
+  }, [selectedAgentLive, page, layout, selectedAgent?.id, getTransportForAgent]);
+
   const connectedHosts: HostConnectionInfo[] = useMemo(() => {
     const primaryLabel =
       connStatus === "connected"
@@ -1044,33 +1198,21 @@ export default function App() {
     return [primaryHost, ...fleetHosts];
   }, [connStatus, connDetail, activeProfile, lastServerUrl, settings.serverProfiles, agents.length, liveProjects.length, fleetHosts]);
 
-  const selectedAgent = useMemo(
-    () => (selectedId ? allAgents.find((a) => a.id === selectedId) : undefined) ?? allAgents[0],
-    [allAgents, selectedId]
-  );
-
   // Automatically subscribe to live t3code thread history & streaming events when viewing Thread Timeline, Split chat, or Floor Live Chat drawer
   const inspectingThread =
     page === "thread" ||
     (layout === "split" && splitTab === "chat") ||
     (layout === "studio" && page === "floor" && floorChatOpen);
-  const liveThreadTarget =
-    connStatus === "connected" &&
-    inspectingThread &&
-    selectedAgent &&
-    selectedAgent.id !== "ORCH-01" &&
-    selectedAgent.id !== "FRONT-01"
-      ? selectedAgent.id
-      : null;
+  const liveThreadTarget = selectedAgentLive && inspectingThread && selectedAgent ? selectedAgent.id : null;
 
   const prevSelectedIdRef = useRef<string | null>(null);
   useEffect(() => {
     const prev = prevSelectedIdRef.current;
     prevSelectedIdRef.current = selectedId;
-    if (prev && prev !== selectedId && connStatus === "connected") {
-      transportRef.current.releaseSearchedThread?.(prev);
+    if (prev && prev !== selectedId) {
+      getTransportForAgent(prev).releaseSearchedThread?.(prev);
     }
-  }, [selectedId, connStatus]);
+  }, [selectedId, getTransportForAgent]);
 
   useEffect(() => {
     if (!liveThreadTarget) {
@@ -1078,23 +1220,17 @@ export default function App() {
       setHydratingThreadId(null);
       return;
     }
+    const tr = getTransportForAgent(liveThreadTarget);
     setHydratingThreadId(liveThreadTarget);
-    transportRef.current.subscribeThread?.(liveThreadTarget);
+    tr.subscribeThread?.(liveThreadTarget);
     return () => {
-      transportRef.current.unsubscribeThread?.(liveThreadTarget);
+      tr.unsubscribeThread?.(liveThreadTarget);
     };
-  }, [liveThreadTarget]);
+  }, [liveThreadTarget, getTransportForAgent]);
 
   // Automatically fetch live t3code git diff preview when inspecting Git & Diffs or Classic Split diff tab
   const inspectingDiff = page === "diffs" || (layout === "split" && splitTab === "diff");
-  const liveDiffTarget =
-    connStatus === "connected" &&
-    inspectingDiff &&
-    selectedAgent &&
-    selectedAgent.id !== "ORCH-01" &&
-    selectedAgent.id !== "FRONT-01"
-      ? selectedAgent.id
-      : null;
+  const liveDiffTarget = selectedAgentLive && inspectingDiff && selectedAgent ? selectedAgent.id : null;
 
   useEffect(() => {
     if (!liveDiffTarget) {
@@ -1102,15 +1238,16 @@ export default function App() {
       return;
     }
     setLoadingDiffAgentId(liveDiffTarget);
-    transportRef.current.requestDiffPreview?.(liveDiffTarget);
-  }, [liveDiffTarget]);
+    getTransportForAgent(liveDiffTarget).requestDiffPreview?.(liveDiffTarget);
+  }, [liveDiffTarget, getTransportForAgent]);
 
   const fetchVcsForAgent = useCallback(async (agentId: string) => {
     if (!agentId || agentId === "ORCH-01" || agentId === "FRONT-01") return;
     const reqGen = ++vcsReqGenRef.current;
+    const tr = getTransportForAgent(agentId);
     const [status, branches] = await Promise.all([
-      transportRef.current.getVcsStatus?.(agentId) ?? Promise.resolve(null),
-      transportRef.current.listVcsBranches?.(agentId) ?? Promise.resolve([])
+      tr.getVcsStatus?.(agentId) ?? Promise.resolve(null),
+      tr.listVcsBranches?.(agentId) ?? Promise.resolve([])
     ]);
     if (vcsReqGenRef.current !== reqGen) return;
     if (status) {
@@ -1119,7 +1256,7 @@ export default function App() {
     if (branches && branches.length > 0) {
       setVcsBranchesByAgent((prev) => ({ ...prev, [agentId]: branches }));
     }
-  }, []);
+  }, [getTransportForAgent]);
 
   const vcsTarget =
     page === "diffs" &&
@@ -1132,7 +1269,7 @@ export default function App() {
   useEffect(() => {
     if (!vcsTarget) return;
     void fetchVcsForAgent(vcsTarget);
-  }, [vcsTarget, connStatus, fetchVcsForAgent]);
+  }, [vcsTarget, selectedAgentLive, fetchVcsForAgent]);
 
   const promptTemplates = settings.promptTemplates ?? DEFAULT_PROMPT_TEMPLATES;
   const handleAddPromptTemplate = useCallback((text: string) => {
@@ -1167,11 +1304,12 @@ export default function App() {
 
   const fetchThreadFamily = useCallback(async (threadId: string) => {
     if (!threadId || threadId === "ORCH-01" || threadId === "FRONT-01") return;
-    if (!transportRef.current.getThreadFamily) return;
+    const tr = getTransportForAgent(threadId);
+    if (!tr.getThreadFamily) return;
     const reqGen = ++familyReqGenRef.current;
     setLoadingFamilyThreadId(threadId);
     try {
-      const snap = await transportRef.current.getThreadFamily(threadId);
+      const snap = await tr.getThreadFamily(threadId);
       if (familyReqGenRef.current !== reqGen) return;
       if (snap) {
         setFamilyByThread((prev) => ({ ...prev, [threadId]: snap }));
@@ -1181,7 +1319,7 @@ export default function App() {
         setLoadingFamilyThreadId(null);
       }
     }
-  }, []);
+  }, [getTransportForAgent]);
 
   const inspectingFamily = page === "thread" || (layout === "split" && splitTab === "family");
   const familyTarget =
@@ -1232,9 +1370,9 @@ export default function App() {
     requestId: string,
     answers: Record<string, string | string[]>
   ): Promise<boolean> => {
-    const req = questions.find((q) => q.id === requestId);
+    const req = allQuestions.find((q) => q.id === requestId);
     const targetAgentId = req?.agentId ?? selectedAgent.id;
-    const ok = await transportRef.current.respondUserInput?.(targetAgentId, requestId, answers);
+    const ok = await getTransportForAgent(targetAgentId).respondUserInput?.(targetAgentId, requestId, answers);
     if (!ok) return false;
     setAgents((prev) =>
       prev.map((a) => (a.id === targetAgentId ? { ...a, state: "typing", bubble: "continuing..." } : a))
@@ -1245,14 +1383,15 @@ export default function App() {
   };
 
   const handleDismissQuestion = async (requestId: string): Promise<boolean> => {
-    const req = questions.find((q) => q.id === requestId);
+    const req = allQuestions.find((q) => q.id === requestId);
     const targetAgentId = req?.agentId ?? selectedAgent.id;
-    return Boolean(await transportRef.current.dismissUserInput?.(targetAgentId, requestId));
+    return Boolean(await getTransportForAgent(targetAgentId).dismissUserInput?.(targetAgentId, requestId));
   };
 
   const handleSetInteractionMode = async (agentId: string, mode: InteractionMode): Promise<boolean> => {
-    if (agentId !== "ORCH-01" && agentId !== "FRONT-01" && transportRef.current.setInteractionMode) {
-      const ok = await transportRef.current.setInteractionMode(agentId, mode);
+    const tr = getTransportForAgent(agentId);
+    if (agentId !== "ORCH-01" && agentId !== "FRONT-01" && tr.setInteractionMode) {
+      const ok = await tr.setInteractionMode(agentId, mode);
       if (!ok) return false;
     } else {
       showToast(`[ok] switched mode -> ${mode === "plan" ? "Plan Mode" : "Build Mode"}`);
@@ -1262,8 +1401,9 @@ export default function App() {
   };
 
   const handleSetRuntimeMode = async (agentId: string, mode: PermissionMode): Promise<boolean> => {
-    if (agentId !== "ORCH-01" && agentId !== "FRONT-01" && transportRef.current.setRuntimeMode) {
-      const ok = await transportRef.current.setRuntimeMode(agentId, mode);
+    const tr = getTransportForAgent(agentId);
+    if (agentId !== "ORCH-01" && agentId !== "FRONT-01" && tr.setRuntimeMode) {
+      const ok = await tr.setRuntimeMode(agentId, mode);
       if (!ok) return false;
     }
     setAgents((prev) => prev.map((a) => (a.id === agentId ? { ...a, permissionMode: mode } : a)));
@@ -1276,7 +1416,7 @@ export default function App() {
     thinkingLevel: ThinkingLevel,
     modelOpt?: ModelOption
   ): Promise<boolean> => {
-    const provId = modelOpt?.providerId ?? agents.find((a) => a.id === agentId)?.providerId ?? "claude";
+    const provId = modelOpt?.providerId ?? allAgents.find((a) => a.id === agentId)?.providerId ?? "claude";
     const pLow = provId.toLowerCase();
     const cliForProv = pLow.includes("codex")
       ? "codex-cli"
@@ -1287,8 +1427,9 @@ export default function App() {
           : pLow.includes("claude")
             ? "claude-code"
             : provId;
-    if (agentId !== "ORCH-01" && agentId !== "FRONT-01" && transportRef.current.updateThreadModel) {
-      const ok = await transportRef.current.updateThreadModel(agentId, modelId, thinkingLevel, {
+    const tr = getTransportForAgent(agentId);
+    if (agentId !== "ORCH-01" && agentId !== "FRONT-01" && tr.updateThreadModel) {
+      const ok = await tr.updateThreadModel(agentId, modelId, thinkingLevel, {
         providerId: provId,
         instanceId: modelOpt?.instanceId,
         effortKey: modelOpt?.effortKey
@@ -1313,7 +1454,7 @@ export default function App() {
   };
 
   const handleImplementPlan = async (agentId: string, planId: string): Promise<boolean> => {
-    const ok = await transportRef.current.implementPlan?.(agentId, planId);
+    const ok = await getTransportForAgent(agentId).implementPlan?.(agentId, planId);
     if (!ok) return false;
     setAgents((prev) =>
       prev.map((a) =>
@@ -1321,13 +1462,13 @@ export default function App() {
       )
     );
     floorRef.current?.spawnFx(agentId, "gear");
-    const targetName = agents.find((a) => a.id === agentId)?.name ?? selectedAgent.name;
+    const targetName = allAgents.find((a) => a.id === agentId)?.name ?? selectedAgent.name;
     pushTicker(`${targetName} implementing plan ${planId}`);
     return true;
   };
 
   const handleSearchProjectEntries = async (agentIdOrRepo: string, query: string) => {
-    return (await transportRef.current.searchProjectEntries?.(agentIdOrRepo, query, 24)) ?? [];
+    return (await getTransportForAgent(agentIdOrRepo).searchProjectEntries?.(agentIdOrRepo, query, 24)) ?? [];
   };
 
   const floorAssist = useComposerAssist({
@@ -1354,6 +1495,7 @@ export default function App() {
 
   const handleResolveGate = async (gateId: string, decision: "approved" | "denied", always = false): Promise<boolean> => {
     const gate = allGates.find((g) => g.id === gateId);
+    if (gate && gate.status !== "pending") return false;
     const targetTransport = getTransportForGate(gateId);
     const ok = await targetTransport.resolveGate(gateId, decision, always);
     if (!ok) return false;
@@ -1412,12 +1554,17 @@ export default function App() {
         hostId && fleetRef.current?.getTransport(hostId)
           ? fleetRef.current.getTransport(hostId)!
           : transportRef.current;
-      const matchedProj = allProjects.find((p) => !p.archivedAt && (p.title === targetRepo || p.id === targetRepo));
+      const matchedProj = allProjects.find(
+        (p) =>
+          !p.archivedAt &&
+          (hostId ? p.hostId === hostId : !p.hostId) &&
+          (p.title === targetRepo || p.id === targetRepo)
+      );
 
       const initialWorkers = specs.map((s) => ({
         ...s,
         status: (s.deferred ? "pending" : "launching") as "pending" | "launching" | "running" | "settled" | "failed",
-        launchedAt: s.deferred ? undefined : Date.now()
+        launchedAt: undefined as number | undefined
       }));
 
       const newRun: SwarmRun = {
@@ -1466,6 +1613,7 @@ export default function App() {
           hostId
         });
         const ok = targetTransport.createThread ? await targetTransport.createThread(input) : false;
+        const doneTs = Date.now();
         setSwarmRuns((prev) =>
           prev.map((r) =>
             r.id !== runId
@@ -1473,7 +1621,9 @@ export default function App() {
               : {
                   ...r,
                   workers: r.workers.map((w) =>
-                    w.threadId === worker.threadId ? { ...w, status: ok ? "running" : "failed" } : w
+                    w.threadId === worker.threadId
+                      ? { ...w, status: ok ? "running" : "failed", ...(ok ? { launchedAt: doneTs } : {}) }
+                      : w
                   )
                 }
           )
@@ -1532,35 +1682,53 @@ export default function App() {
         run.hostId && fleetRef.current?.getTransport(run.hostId)
           ? fleetRef.current.getTransport(run.hostId)!
           : transportRef.current;
-      const matchedProj = allProjects.find((p) => !p.archivedAt && (p.title === run.repo || p.id === run.repo));
+      const matchedProj = allProjects.find(
+        (p) =>
+          !p.archivedAt &&
+          (run.hostId ? p.hostId === run.hostId : !p.hostId) &&
+          (p.title === run.repo || p.id === run.repo)
+      );
       const input = buildCreateThreadInputForWorker(worker, {
         repo: run.repo,
         workspaceRoot: matchedProj?.workspaceRoot,
         permissionMode: settings.defaultPermissionMode,
         hostId: run.hostId
       });
-      void targetTransport.createThread?.(input).then((ok) => {
+      if (targetTransport.createThread) {
+        void targetTransport.createThread(input).then((ok) => {
+          setSwarmRuns((prev) =>
+            prev.map((r) =>
+              r.id !== run.id
+                ? r
+                : {
+                    ...r,
+                    workers: r.workers.map((w) =>
+                      w.threadId === worker.threadId
+                        ? { ...w, status: ok ? "running" : "failed", ...(ok ? { launchedAt: Date.now() } : {}) }
+                        : w
+                    )
+                  }
+            )
+          );
+          if (ok) {
+            floorRef.current?.spawnTicker("ORCH-01", "[verify] spawned", "ok");
+            showToast(`[swarm] builders settled -> auto-spawned Verifier (${worker.branch})`);
+          }
+        });
+      } else {
         setSwarmRuns((prev) =>
           prev.map((r) =>
             r.id !== run.id
               ? r
               : {
                   ...r,
-                  workers: r.workers.map((w) =>
-                    w.threadId === worker.threadId
-                      ? { ...w, status: ok ? "running" : "failed", launchedAt: Date.now() }
-                      : w
-                  )
+                  workers: r.workers.map((w) => (w.threadId === worker.threadId ? { ...w, status: "failed" } : w))
                 }
           )
         );
-        if (ok) {
-          floorRef.current?.spawnTicker("ORCH-01", "[verify] spawned", "ok");
-          showToast(`[swarm] builders settled -> auto-spawned Verifier (${worker.branch})`);
-        }
-      });
+      }
     }
-  }, [allAgents, swarmRuns, allProjects, settings.defaultPermissionMode]);
+  }, [allAgents, swarmRuns, swarmTick, allProjects, settings.defaultPermissionMode]);
 
   /** Unified turn dispatcher: when targeting Director (ORCH-01), plans and executes concrete studio actions across Kanban, Routing, Memory, Approvals, Terminals, Diffs & MCP/Cron. */
   const sendAgentTurn = async (
@@ -1817,13 +1985,14 @@ export default function App() {
       connStatus === "connected" || archivedRepoSet.size === 0
         ? tasks
         : tasks.filter((t) => !t.repo || !archivedRepoSet.has(t.repo));
+    const hasLiveProjects = connStatus === "connected" || fleetProjects.length > 0;
     const base = buildRepoDirectorySummaries(
       visibleAgents,
       visibleGates,
       activeTasks,
       settings.floorDisplayNames,
-      connStatus === "connected" ? liveProjects : undefined
-    ).filter((s) => (connStatus === "connected" ? !s.projectId || !archivedRepoSet.has(s.projectId) : !archivedRepoSet.has(s.repo)));
+      hasLiveProjects ? allProjects : undefined
+    ).filter((s) => (hasLiveProjects ? !s.projectId || !archivedRepoSet.has(s.projectId) : !archivedRepoSet.has(s.repo)));
     const ordered =
       pinnedRepoSet.size === 0
         ? base
@@ -1833,7 +2002,7 @@ export default function App() {
           );
     // Always re-index floor themes (F2, F3, ...) after archive filtering and pin sorting
     return ordered.map((s, idx) => ({ ...s, theme: getRepoSuiteTheme(s.repo, idx) }));
-  }, [connStatus, liveProjects, visibleAgents, visibleGates, tasks, settings.floorDisplayNames, archivedRepoSet, pinnedRepoSet]);
+  }, [connStatus, allProjects, fleetProjects.length, visibleAgents, visibleGates, tasks, settings.floorDisplayNames, archivedRepoSet, pinnedRepoSet]);
 
   const paletteActions: PaletteAction[] = useMemo(
     () => [
@@ -1929,8 +2098,9 @@ export default function App() {
 
   const handleTogglePinThread = async (agent: FloorAgent) => {
     const nextPinned = !agent.pinnedAt;
-    if (connStatus === "connected" && transportRef.current.setThreadPinned) {
-      await transportRef.current.setThreadPinned(agent.id, nextPinned);
+    const tr = getTransportForAgent(agent.id);
+    if (isAgentLive(agent) && tr.setThreadPinned) {
+      await tr.setThreadPinned(agent.id, nextPinned);
       return;
     }
     setAgents((prev) =>
@@ -1941,8 +2111,9 @@ export default function App() {
 
   const handleToggleSettleThread = async (agent: FloorAgent) => {
     const nextSettled = agent.state !== "sleeping";
-    if (connStatus === "connected" && transportRef.current.setThreadSettled) {
-      await transportRef.current.setThreadSettled(agent.id, nextSettled);
+    const tr = getTransportForAgent(agent.id);
+    if (isAgentLive(agent) && tr.setThreadSettled) {
+      await tr.setThreadSettled(agent.id, nextSettled);
       return;
     }
     setAgents((prev) =>
@@ -1954,8 +2125,9 @@ export default function App() {
   };
 
   const handleArchiveThread = async (agent: FloorAgent) => {
-    if (connStatus === "connected" && transportRef.current.setThreadArchived) {
-      const ok = await transportRef.current.setThreadArchived(agent.id, true);
+    const tr = getTransportForAgent(agent.id);
+    if (isAgentLive(agent) && tr.setThreadArchived) {
+      const ok = await tr.setThreadArchived(agent.id, true);
       if (ok) setSelectedId((cur) => (cur === agent.id ? null : cur));
       return;
     }
@@ -1967,8 +2139,9 @@ export default function App() {
   };
 
   const handleUnarchiveThread = async (agent: FloorAgent) => {
-    if (connStatus === "connected" && transportRef.current.setThreadArchived) {
-      await transportRef.current.setThreadArchived(agent.id, false);
+    const tr = getTransportForAgent(agent.id);
+    if (isAgentLive(agent) && tr.setThreadArchived) {
+      await tr.setThreadArchived(agent.id, false);
       return;
     }
     setAgents((prev) => prev.map((a) => (a.id === agent.id ? { ...a, archivedAt: null } : a)));
@@ -1982,7 +2155,8 @@ export default function App() {
     const newShort = clean.slice(0, 18);
     const newAppKey = makeAppearanceKey(agent.repo, newShort);
     const preserved = customAppearancesRef.current[agent.id] ?? customAppearancesRef.current[oldAppKey];
-    if (connStatus === "connected" && transportRef.current.renameThread) {
+    const tr = getTransportForAgent(agent.id);
+    if (isAgentLive(agent) && tr.renameThread) {
       // Optimistically update both ref AND settings before RPC so mid-flight re-renders
       // cannot overwrite customAppearancesRef before synchronous shell_snapshot runs.
       const prevMap = customAppearancesRef.current;
@@ -1994,7 +2168,7 @@ export default function App() {
           customAppearances: { ...(prev.customAppearances ?? {}), [newAppKey]: preserved, [agent.id]: preserved }
         }));
       }
-      const ok = await transportRef.current.renameThread(agent.id, clean);
+      const ok = await tr.renameThread(agent.id, clean);
       if (!ok && preserved && oldAppKey !== newAppKey) {
         customAppearancesRef.current = prevMap;
         setSettings((prev) => {
@@ -2021,16 +2195,17 @@ export default function App() {
   };
 
   const handleRequestDeleteThread = (agent: FloorAgent) => {
+    const live = isAgentLive(agent);
     setDestructive({
       title: `DELETE THREAD "${agent.name.toUpperCase()}"?`,
-      body:
-        connStatus === "connected"
-          ? `Permanently deletes "${agent.fullTitle || agent.name}" (${formatShortAgentId(agent.id)}) and its conversation history from T3 Code. Your repository files on disk are not deleted.`
-          : `Removes sandbox bay "${agent.name}" from this session.`,
+      body: live
+        ? `Permanently deletes "${agent.fullTitle || agent.name}" (${formatShortAgentId(agent.id)}) and its conversation history from T3 Code. Your repository files on disk are not deleted.`
+        : `Removes sandbox bay "${agent.name}" from this session.`,
       confirmLabel: "Delete Thread",
       onConfirm: () => {
-        if (connStatus === "connected" && transportRef.current.deleteThread) {
-          void transportRef.current.deleteThread(agent.id).then((ok) => {
+        const tr = getTransportForAgent(agent.id);
+        if (live && tr.deleteThread) {
+          void tr.deleteThread(agent.id).then((ok) => {
             if (ok) setSelectedId((cur) => (cur === agent.id ? null : cur));
           });
           return;
@@ -2059,8 +2234,9 @@ export default function App() {
   const handleOpenFamilyThread = (threadId: string) => {
     if (!threadId) return;
     if (threadId === selectedAgent.id) return;
-    if (connStatus === "connected") {
-      const ok = transportRef.current.openFamilyThread?.(threadId) ?? transportRef.current.openSearchedThread?.(threadId);
+    const tr = getTransportForAgent(threadId);
+    if (connStatus === "connected" || Boolean(fleetRef.current?.resolveTransportForAgent(threadId))) {
+      const ok = tr.openFamilyThread?.(threadId) ?? tr.openSearchedThread?.(threadId);
       if (!ok) {
         showToast(`[!] could not hydrate family thread ${formatShortAgentId(threadId)}`);
         return;
@@ -2224,14 +2400,35 @@ export default function App() {
   };
 
   const effectiveWorldId = useMemo(
-    () => resolveEffectiveWorldId(settings.skyMode, worldId),
-    [settings.skyMode, worldId]
+    () => resolveEffectiveWorldId(settings.skyMode, worldId, skyHour),
+    [settings.skyMode, worldId, skyHour]
   );
 
+  const activeDvrSessionId = viewedDvrSessionId ?? liveDvrSessionId;
+  const activeDvrEvents = viewedDvrSessionId ? viewedDvrEvents : dvrEvents;
+
   const dvrReplayFrame = useMemo(
-    () => (dvrReplayMode ? reconstructFloorStateAt(dvrEvents, dvrCursorTs, visibleAgents) : null),
-    [dvrReplayMode, dvrEvents, dvrCursorTs, visibleAgents]
+    () => (dvrReplayMode ? reconstructFloorStateAt(activeDvrEvents, dvrCursorTs, visibleAgents) : null),
+    [dvrReplayMode, activeDvrEvents, dvrCursorTs, visibleAgents]
   );
+
+  const activeLayoutKey = activeRepoTitle === "all" ? (repos[0] || "stage-floor") : activeRepoTitle;
+  const activeFloorLayout = settings.floorLayouts?.[activeLayoutKey];
+
+  const handleWatchedAgentsChange = useCallback((ids: string[]) => {
+    const primaryIds: string[] = [];
+    const secondaryIds: string[] = [];
+    for (const id of ids) {
+      if (!id || id === "ORCH-01" || id === "FRONT-01") continue;
+      if (fleetRef.current?.resolveTransportForAgent(id)) {
+        secondaryIds.push(id);
+      } else {
+        primaryIds.push(id);
+      }
+    }
+    transportRef.current.setWatchedThreads?.(primaryIds);
+    fleetRef.current?.setWatchedThreads(secondaryIds);
+  }, []);
 
   const floorAgents = useMemo(() => {
     let base: FloorAgent[];
@@ -2243,14 +2440,13 @@ export default function App() {
         ? visibleAgents.filter((a) => a.projectId === matchSuite.projectId || a.id === "ORCH-01")
         : visibleAgents.filter((a) => a.repo === activeRepo || a.id === "ORCH-01");
     }
-    const layoutKey = activeRepoTitle === "all" ? "stage-floor" : activeRepoTitle;
-    const withLayout = applyFloorLayoutToAgents(base, settings.floorLayouts?.[layoutKey]);
+    const withLayout = applyFloorLayoutToAgents(base, activeFloorLayout);
     if (!dvrReplayFrame) return withLayout;
     return withLayout.map((ag) => {
       const ov = dvrReplayFrame.agentOverrides[ag.id];
       return ov ? { ...ag, state: ov.state, bubble: ov.bubble } : ag;
     });
-  }, [visibleAgents, activeRepo, activeRepoTitle, repoSuites, settings.floorLayouts, dvrReplayFrame]);
+  }, [visibleAgents, activeRepo, repoSuites, activeFloorLayout, dvrReplayFrame]);
 
   const otherRepoGateCount = useMemo(() => {
     if (activeRepo === "all") return 0;
@@ -2381,7 +2577,7 @@ export default function App() {
           label: "Stop / Interrupt Turn",
           danger: true,
           onSelect: () => {
-            void transportRef.current.interruptTurn(agent.id).then((ok) => {
+            void getTransportForAgent(agent.id).interruptTurn(agent.id).then((ok) => {
               if (!ok) return;
               setAgents((prev) => prev.map((a) => (a.id === agent.id ? { ...a, state: "idle", bubble: "stopped" } : a)));
               showToast(`[ok] interrupted ${agent.name}`);
@@ -2992,7 +3188,7 @@ export default function App() {
             <main ref={stageMainRef} className="stage-main rfs-scroll-region">
               {page === "floor" && (
                 <>
-                  <div className={`floor-chat-layout ${floorChatOpen ? "is-chat-open" : ""}`}>
+                  <div className={`floor-chat-layout ${floorChatOpen ? "is-chat-open" : ""} ${dvrOpen ? "has-dvr" : ""}`}>
                     <div className="floor-chat-stage">
                   {/* OPTION 2: F1 BUILDING DIRECTORY HQ -> CLICK ANY REPO SUITE TO ENTER FULL 480x272 FLOOR */}
                   {activeRepo === "all" ? (
@@ -3040,6 +3236,7 @@ export default function App() {
                       isLight={isLight}
                       soundOn={soundOn}
                       agentTelemetry={agentTelemetry}
+                      floorLayout={activeFloorLayout}
                       dvrOpen={dvrOpen}
                       dvrReplayMode={dvrReplayMode}
                       onToggleDvr={() => setDvrOpen((v) => !v)}
@@ -3113,9 +3310,9 @@ export default function App() {
                           pendingGates={visibleGates}
                           pendingQuestions={visibleQuestions}
                           isHydrating={hydratingThreadId === selectedAgent.id}
-                          onInterrupt={() => void transportRef.current.interruptTurn(selectedAgent.id)}
+                          onInterrupt={() => void getTransportForAgent(selectedAgent.id).interruptTurn(selectedAgent.id)}
                           onRunInTerminal={(cmd) => {
-                            void transportRef.current.sendTerminalInput(selectedAgent.id, cmd).then((ok) => {
+                            void getTransportForAgent(selectedAgent.id).sendTerminalInput(selectedAgent.id, cmd).then((ok) => {
                               if (ok) setPage("pty");
                             });
                           }}
@@ -3130,20 +3327,58 @@ export default function App() {
                           }}
                           onOpenSubagentThread={handleOpenFamilyThread}
                           onFetchTurnItemDetail={
-                            connStatus === "connected" && transportRef.current.fetchTurnItemDetail
-                              ? (itemId) => transportRef.current.fetchTurnItemDetail!(selectedAgent.id, itemId)
+                            selectedAgentLive && getTransportForAgent(selectedAgent.id).fetchTurnItemDetail
+                              ? (itemId) => getTransportForAgent(selectedAgent.id).fetchTurnItemDetail!(selectedAgent.id, itemId)
                               : undefined
                           }
                           hasMoreHistory={Boolean(hasMoreHistoryByThread[selectedAgent.id])}
                           onLoadEarlierHistory={
-                            connStatus === "connected" && transportRef.current.loadEarlierHistory
-                              ? () => transportRef.current.loadEarlierHistory!(selectedAgent.id)
+                            selectedAgentLive && getTransportForAgent(selectedAgent.id).loadEarlierHistory
+                              ? () => getTransportForAgent(selectedAgent.id).loadEarlierHistory!(selectedAgent.id)
                               : undefined
                           }
                         />
                       </aside>
                     )}
                   </div>
+
+                  {dvrOpen && (
+                    <SessionDvrBar
+                      sessions={[
+                        ...(dvrSessions.some((s) => s.id === liveDvrSessionId)
+                          ? []
+                          : [{ id: liveDvrSessionId, title: "Current Live Session", repo: activeRepoTitle, startedAt: dvrEvents[0]?.ts ?? Date.now(), endedAt: null, eventCount: dvrEvents.length }]),
+                        ...dvrSessions
+                      ]}
+                      activeSessionId={activeDvrSessionId}
+                      events={activeDvrEvents}
+                      recording={dvrRecording}
+                      replayMode={dvrReplayMode}
+                      cursorTs={dvrCursorTs}
+                      onToggleRecording={() => setDvrRecording((r) => !r)}
+                      onSelectSession={(sid) => {
+                        if (sid === liveDvrSessionId) {
+                          setViewedDvrSessionId(null);
+                          setDvrCursorTs(dvrEvents[dvrEvents.length - 1]?.ts ?? Date.now());
+                          return;
+                        }
+                        setViewedDvrSessionId(sid);
+                        setViewedDvrEvents([]);
+                        void hiveGetDvrEvents(sid).then((evs) => {
+                          const list = Array.isArray(evs) ? evs : [];
+                          setViewedDvrEvents(list);
+                          setDvrCursorTs(list[0]?.ts ?? Date.now());
+                        });
+                      }}
+                      onToggleReplayMode={(next) => {
+                        setDvrReplayMode(next);
+                        if (!next) setDvrCursorTs(Date.now());
+                      }}
+                      onSeekTs={setDvrCursorTs}
+                      onJumpToAgent={(aid) => setSelectedId(aid)}
+                      onToast={showToast}
+                    />
+                  )}
 
                   {/* FLOATING T3CODE COMPOSER (slims to 1 line when idle with no bay selected) */}
                   {(() => {
@@ -3349,41 +3584,6 @@ export default function App() {
                       </form>
                     );
                   })()}
-                  {dvrOpen && (
-                    <SessionDvrBar
-                      sessions={dvrSessions}
-                      activeSessionId={dvrSessionId}
-                      events={dvrEvents}
-                      recording={dvrRecording}
-                      replayMode={dvrReplayMode}
-                      cursorTs={dvrCursorTs}
-                      onToggleRecording={() => setDvrRecording((r) => !r)}
-                      onSelectSession={(sid) => {
-                        setDvrSessionId(sid);
-                        void hiveGetDvrEvents(sid).then((evs) => {
-                          if (evs && evs.length > 0) {
-                            setDvrEvents(evs);
-                            setDvrCursorTs(evs[0].ts);
-                          }
-                        });
-                      }}
-                      onToggleReplayMode={(next) => {
-                        setDvrReplayMode(next);
-                        if (!next) setDvrCursorTs(Date.now());
-                      }}
-                      onSeekTs={setDvrCursorTs}
-                      onJumpToAgent={(aid) => setSelectedId(aid)}
-                      onToast={showToast}
-                    />
-                  )}
-                  <PocketDirectorBar
-                    pendingGateCount={pendingCount}
-                    onSendToDirector={(cmd) => {
-                      setSelectedId("ORCH-01");
-                      void sendAgentTurn("ORCH-01", cmd, { stayOnPage: true });
-                    }}
-                    onOpenInbox={() => setPage("inbox")}
-                  />
                 </>
               )}
 
@@ -3393,14 +3593,12 @@ export default function App() {
                   turns={turns}
                   gates={visibleGates}
                   questions={visibleQuestions}
-                  dvrEvents={dvrEvents}
+                  dvrEvents={activeDvrEvents}
                   connectedHosts={connectedHosts}
                   isLight={isLight}
                   pinnedTileIds={wallPinnedIds}
                   onPinnedTileIdsChange={setWallPinnedIds}
-                  onWatchedAgentsChange={(ids) => {
-                    transportRef.current.setWatchedThreads?.(ids);
-                  }}
+                  onWatchedAgentsChange={handleWatchedAgentsChange}
                   onSendTurn={(aid, text, dispatchMode) =>
                     void sendAgentTurn(aid, text, { stayOnPage: true, dispatchMode })
                   }
@@ -3453,8 +3651,8 @@ export default function App() {
                   repoIndex={Math.max(0, repos.indexOf(selectedAgent.repo))}
                   turns={turns}
                   checkpoints={checkpoints}
-                  pendingGates={gates}
-                  pendingQuestions={questions}
+                  pendingGates={visibleGates}
+                  pendingQuestions={visibleQuestions}
                   modelCatalog={modelCatalog}
                   skills={activeSkills}
                   isHydrating={hydratingThreadId === selectedAgent.id}
@@ -3462,9 +3660,9 @@ export default function App() {
                     sendAgentTurn(selectedAgent.id, text, { stayOnPage: true, attachments, dispatchMode })
                   }
                   onToast={showToast}
-                  onInterrupt={() => void transportRef.current.interruptTurn(selectedAgent.id)}
+                  onInterrupt={() => void getTransportForAgent(selectedAgent.id).interruptTurn(selectedAgent.id)}
                   onRunInTerminal={(cmd) => {
-                    void transportRef.current.sendTerminalInput(selectedAgent.id, cmd).then((ok) => {
+                    void getTransportForAgent(selectedAgent.id).sendTerminalInput(selectedAgent.id, cmd).then((ok) => {
                       if (ok) setPage("pty");
                     });
                   }}
@@ -3483,22 +3681,22 @@ export default function App() {
                   onRenameThread={(nextTitle) => handleRenameThread(selectedAgent, nextTitle)}
                   onDeleteThread={() => handleRequestDeleteThread(selectedAgent)}
                   onPreviewCheckpointDiff={
-                    connStatus === "connected" && transportRef.current.getTurnDiff
+                    selectedAgentLive && getTransportForAgent(selectedAgent.id).getTurnDiff
                       ? (ckpt) => {
                           const toTurn = ckpt.turnCount ?? ckpt.num;
-                          return transportRef.current.getTurnDiff!(selectedAgent.id, Math.max(0, toTurn - 1), toTurn);
+                          return getTransportForAgent(selectedAgent.id).getTurnDiff!(selectedAgent.id, Math.max(0, toTurn - 1), toTurn);
                         }
                       : undefined
                   }
                   onFetchTurnItemDetail={
-                    connStatus === "connected" && transportRef.current.fetchTurnItemDetail
-                      ? (itemId) => transportRef.current.fetchTurnItemDetail!(selectedAgent.id, itemId)
+                    selectedAgentLive && getTransportForAgent(selectedAgent.id).fetchTurnItemDetail
+                      ? (itemId) => getTransportForAgent(selectedAgent.id).fetchTurnItemDetail!(selectedAgent.id, itemId)
                       : undefined
                   }
                   hasMoreHistory={Boolean(hasMoreHistoryByThread[selectedAgent.id])}
                   onLoadEarlierHistory={
-                    connStatus === "connected" && transportRef.current.loadEarlierHistory
-                      ? () => transportRef.current.loadEarlierHistory!(selectedAgent.id)
+                    selectedAgentLive && getTransportForAgent(selectedAgent.id).loadEarlierHistory
+                      ? () => getTransportForAgent(selectedAgent.id).loadEarlierHistory!(selectedAgent.id)
                       : undefined
                   }
                   promptTemplates={promptTemplates}
@@ -3514,7 +3712,7 @@ export default function App() {
                       title: `ROLLBACK TO CHECKPOINT #${ckpt.num}?`,
                       body: `Resets ${selectedAgent.worktree} to "${ckpt.summary}". Uncommitted edits after this checkpoint will be discarded.`,
                       confirmLabel: "Rollback Checkpoint",
-                      onConfirm: () => void transportRef.current.rollbackCheckpoint(selectedAgent.id, ckpt.id)
+                      onConfirm: () => void getTransportForAgent(selectedAgent.id).rollbackCheckpoint(selectedAgent.id, ckpt.id)
                     })
                   }
                   onOpenDiffs={() => setPage("diffs")}
@@ -3528,10 +3726,10 @@ export default function App() {
                   selectedId={selectedAgent.id}
                   activeRepo={activeRepo}
                   isLight={isLight}
-                  isLiveConnected={connStatus === "connected"}
-                  onAttachTerminal={(aid) => transportRef.current.attachTerminal?.(aid)}
+                  isLiveConnected={selectedAgentLive}
+                  onAttachTerminal={(aid) => getTransportForAgent(aid).attachTerminal?.(aid)}
                   onSelectAgent={setSelectedId}
-                  onSendCommand={(aid, cmd) => transportRef.current.sendTerminalInput(aid, cmd)}
+                  onSendCommand={(aid, cmd) => getTransportForAgent(aid).sendTerminalInput(aid, cmd)}
                   onFeedToThread={(aid, snippet) => {
                     setSelectedId(aid);
                     setComposerText(`Terminal output from ${aid}:\n${snippet}`);
@@ -3546,23 +3744,23 @@ export default function App() {
                   agent={selectedAgent}
                   repoIndex={Math.max(0, repos.indexOf(selectedAgent.repo))}
                   liveDiff={diffsByAgent[selectedAgent.id]}
-                  isLiveConnected={connStatus === "connected"}
+                  isLiveConnected={selectedAgentLive}
                   isLoading={loadingDiffAgentId === selectedAgent.id}
                   vcsStatus={vcsStatusByAgent[selectedAgent.id] ?? null}
                   vcsBranches={vcsBranchesByAgent[selectedAgent.id] ?? []}
                   onRefresh={() => {
                     if (selectedAgent.id !== "ORCH-01" && selectedAgent.id !== "FRONT-01") {
-                      if (connStatus === "connected") {
+                      if (selectedAgentLive) {
                         setLoadingDiffAgentId(selectedAgent.id);
-                        transportRef.current.requestDiffPreview?.(selectedAgent.id);
+                        getTransportForAgent(selectedAgent.id).requestDiffPreview?.(selectedAgent.id);
                       }
                       void fetchVcsForAgent(selectedAgent.id);
                     }
                   }}
                   onSwitchBranch={
-                    selectedAgent.id !== "ORCH-01" && selectedAgent.id !== "FRONT-01" && transportRef.current.switchVcsBranch
+                    selectedAgent.id !== "ORCH-01" && selectedAgent.id !== "FRONT-01" && getTransportForAgent(selectedAgent.id).switchVcsBranch
                       ? async (refName) => {
-                          const ok = await transportRef.current.switchVcsBranch!(selectedAgent.id, refName);
+                          const ok = await getTransportForAgent(selectedAgent.id).switchVcsBranch!(selectedAgent.id, refName);
                           if (ok) {
                             setAgents((prev) => prev.map((a) => (a.id === selectedAgent.id ? { ...a, worktree: refName } : a)));
                             void fetchVcsForAgent(selectedAgent.id);
@@ -3572,9 +3770,9 @@ export default function App() {
                       : undefined
                   }
                   onCreateBranch={
-                    selectedAgent.id !== "ORCH-01" && selectedAgent.id !== "FRONT-01" && transportRef.current.createVcsBranch
+                    selectedAgent.id !== "ORCH-01" && selectedAgent.id !== "FRONT-01" && getTransportForAgent(selectedAgent.id).createVcsBranch
                       ? async (refName) => {
-                          const ok = await transportRef.current.createVcsBranch!(selectedAgent.id, refName);
+                          const ok = await getTransportForAgent(selectedAgent.id).createVcsBranch!(selectedAgent.id, refName);
                           if (ok) {
                             setAgents((prev) => prev.map((a) => (a.id === selectedAgent.id ? { ...a, worktree: refName } : a)));
                             void fetchVcsForAgent(selectedAgent.id);
@@ -3584,22 +3782,22 @@ export default function App() {
                       : undefined
                   }
                   onPullBranch={
-                    selectedAgent.id !== "ORCH-01" && selectedAgent.id !== "FRONT-01" && transportRef.current.pullVcsBranch
+                    selectedAgent.id !== "ORCH-01" && selectedAgent.id !== "FRONT-01" && getTransportForAgent(selectedAgent.id).pullVcsBranch
                       ? async () => {
-                          const ok = await transportRef.current.pullVcsBranch!(selectedAgent.id);
+                          const ok = await getTransportForAgent(selectedAgent.id).pullVcsBranch!(selectedAgent.id);
                           if (ok) void fetchVcsForAgent(selectedAgent.id);
                           return ok;
                         }
                       : undefined
                   }
                   onCommitPush={
-                    connStatus === "connected"
-                      ? () => void transportRef.current.runGitAction?.(selectedAgent.id, "commit_push")
+                    selectedAgentLive
+                      ? () => void getTransportForAgent(selectedAgent.id).runGitAction?.(selectedAgent.id, "commit_push")
                       : undefined
                   }
                   onOpenPr={
-                    connStatus === "connected"
-                      ? () => void transportRef.current.runGitAction?.(selectedAgent.id, "commit_push_pr")
+                    selectedAgentLive
+                      ? () => void getTransportForAgent(selectedAgent.id).runGitAction?.(selectedAgent.id, "commit_push_pr")
                       : undefined
                   }
                   onToast={showToast}
@@ -3609,8 +3807,9 @@ export default function App() {
                       body: `Permanently removes the isolated worktree directory for ${selectedAgent.name}. This cannot be undone.`,
                       confirmLabel: "Drop Worktree",
                       onConfirm: () => {
-                        if (connStatus === "connected" && transportRef.current.removeWorktree) {
-                          void transportRef.current.removeWorktree(selectedAgent.id);
+                        const tr = getTransportForAgent(selectedAgent.id);
+                        if (selectedAgentLive && tr.removeWorktree) {
+                          void tr.removeWorktree(selectedAgent.id);
                         } else {
                           showToast(`[ok] dropped worktree ${selectedAgent.worktree}`);
                         }
@@ -3628,6 +3827,11 @@ export default function App() {
                   onResolve={(id, d, always) => void handleResolveGate(id, d, always)}
                   onRespondQuestion={(reqId, ans) => handleRespondQuestion(reqId, ans)}
                   onDismissQuestion={(reqId) => handleDismissQuestion(reqId)}
+                  onOpenThread={(agentId) => {
+                    setSelectedId(agentId);
+                    setLayout("studio");
+                    setPage("thread");
+                  }}
                   onJumpToFloor={(repo, agentId) => {
                     setLayout("studio");
                     setPage("floor");
@@ -4168,6 +4372,7 @@ export default function App() {
                   isLight={isLight}
                   soundOn={soundOn}
                   agentTelemetry={agentTelemetry}
+                  floorLayout={activeFloorLayout}
                   dvrOpen={dvrOpen}
                   dvrReplayMode={dvrReplayMode}
                   onToggleDvr={() => setDvrOpen((v) => !v)}
@@ -4326,7 +4531,7 @@ export default function App() {
                       body: `Sends SIGTERM to ${selectedAgent.name}'s active PTY in ${selectedAgent.worktree}. Uncommitted files remain on disk.`,
                       confirmLabel: "Terminate Bay",
                       onConfirm: () => {
-                        void transportRef.current.interruptTurn(selectedAgent.id).then((ok) => {
+                        void getTransportForAgent(selectedAgent.id).interruptTurn(selectedAgent.id).then((ok) => {
                           if (!ok) return;
                           setAgents((prev) => prev.map((a) => (a.id === selectedAgent.id ? { ...a, state: "idle", bubble: "stopped" } : a)));
                           showToast(`[ok] terminated ${selectedAgent.id}`);
@@ -4372,9 +4577,9 @@ export default function App() {
                     pendingQuestions={visibleQuestions}
                     isHydrating={hydratingThreadId === selectedAgent.id}
                     externalScrollRef={splitBodyRef}
-                    onInterrupt={() => void transportRef.current.interruptTurn(selectedAgent.id)}
+                    onInterrupt={() => void getTransportForAgent(selectedAgent.id).interruptTurn(selectedAgent.id)}
                     onRunInTerminal={(cmd) => {
-                      void transportRef.current.sendTerminalInput(selectedAgent.id, cmd).then((ok) => {
+                      void getTransportForAgent(selectedAgent.id).sendTerminalInput(selectedAgent.id, cmd).then((ok) => {
                         if (ok) setSplitTab("pty");
                       });
                     }}
@@ -4389,14 +4594,14 @@ export default function App() {
                     }}
                     onOpenSubagentThread={handleOpenFamilyThread}
                     onFetchTurnItemDetail={
-                      connStatus === "connected" && transportRef.current.fetchTurnItemDetail
-                        ? (itemId) => transportRef.current.fetchTurnItemDetail!(selectedAgent.id, itemId)
+                      selectedAgentLive && getTransportForAgent(selectedAgent.id).fetchTurnItemDetail
+                        ? (itemId) => getTransportForAgent(selectedAgent.id).fetchTurnItemDetail!(selectedAgent.id, itemId)
                         : undefined
                     }
                     hasMoreHistory={Boolean(hasMoreHistoryByThread[selectedAgent.id])}
                     onLoadEarlierHistory={
-                      connStatus === "connected" && transportRef.current.loadEarlierHistory
-                        ? () => transportRef.current.loadEarlierHistory!(selectedAgent.id)
+                      selectedAgentLive && getTransportForAgent(selectedAgent.id).loadEarlierHistory
+                        ? () => getTransportForAgent(selectedAgent.id).loadEarlierHistory!(selectedAgent.id)
                         : undefined
                     }
                   />
@@ -4418,7 +4623,7 @@ export default function App() {
                   )
                 )}
                 {splitTab === "diff" && (() => {
-                  if (connStatus === "connected") {
+                  if (selectedAgentLive) {
                     const snap = diffsByAgent[selectedAgent.id];
                     if (loadingDiffAgentId === selectedAgent.id && !snap) {
                       return <div className="mute">[sync] Fetching live git diff for {selectedAgent.worktree}...</div>;
@@ -4704,6 +4909,19 @@ export default function App() {
           )}
         </div>
       </footer>
+
+      {/* MOBILE POCKET DIRECTOR VOICE & QUICK-COMMAND BAR (docked directly above .mobile-nav on <= 720px) */}
+      <PocketDirectorBar
+        pendingGateCount={pendingCount}
+        onSendToDirector={(cmd) => {
+          setSelectedId("ORCH-01");
+          void sendAgentTurn("ORCH-01", cmd, { stayOnPage: true });
+        }}
+        onOpenInbox={() => {
+          setLayout("studio");
+          setPage("inbox");
+        }}
+      />
 
       {/* MOBILE BOTTOM NAVIGATION (<= 720px Android PWA over NetBird) */}
       <nav className="mobile-nav" aria-label="Mobile navigation">
@@ -5023,33 +5241,54 @@ export default function App() {
         open={designerOpen}
         isLight={isLight}
         agents={visibleAgents}
-        activeRepo={activeRepoTitle === "all" ? repos[0] || "stage-floor" : activeRepoTitle}
+        activeRepo={activeLayoutKey}
         initialAgentId={selectedId}
         skyMode={settings.skyMode ?? worldId}
-        currentLayout={settings.floorLayouts?.[activeRepoTitle === "all" ? repos[0] || "stage-floor" : activeRepoTitle]}
+        currentLayout={activeFloorLayout}
         onSaveAppearance={(aid: string, appearance: AgentAppearance) => {
-          customAppearancesRef.current = { ...customAppearancesRef.current, [aid]: appearance };
+          const ag = allAgents.find((a) => a.id === aid);
+          const nameKey = ag ? makeAppearanceKey(ag.repo, ag.name) : null;
+          const nextMap = {
+            ...customAppearancesRef.current,
+            [aid]: appearance,
+            ...(nameKey ? { [nameKey]: appearance } : {})
+          };
+          customAppearancesRef.current = nextMap;
           setSettings((prev) => ({
             ...prev,
-            customAppearances: { ...(prev.customAppearances ?? {}), [aid]: appearance }
+            customAppearances: {
+              ...(prev.customAppearances ?? {}),
+              [aid]: appearance,
+              ...(nameKey ? { [nameKey]: appearance } : {})
+            }
           }));
           setAgents((prev) => prev.map((a) => (a.id === aid ? { ...a, appearance } : a)));
+          setFleetAgents((prev) => prev.map((a) => (a.id === aid ? { ...a, appearance } : a)));
           showToast("[ok] saved custom crew wardrobe");
         }}
         onResetAppearance={(aid: string) => {
+          const ag = allAgents.find((a) => a.id === aid);
+          const nameKey = ag ? makeAppearanceKey(ag.repo, ag.name) : null;
           const nextMap = { ...customAppearancesRef.current };
           delete nextMap[aid];
+          if (nameKey) delete nextMap[nameKey];
           customAppearancesRef.current = nextMap;
           setSettings((prev) => {
             const copy = { ...(prev.customAppearances ?? {}) };
             delete copy[aid];
+            if (nameKey) delete copy[nameKey];
             return { ...prev, customAppearances: copy };
           });
-          const base = INITIAL_AGENTS.find((a) => a.id === aid);
+          const base =
+            INITIAL_AGENTS.find((a) => a.id === aid) ??
+            INITIAL_AGENTS[((ag?.num ?? 1) % Math.max(1, INITIAL_AGENTS.length - 1)) + 1] ??
+            INITIAL_AGENTS[0];
           if (base) {
             setAgents((prev) => prev.map((a) => (a.id === aid ? { ...a, appearance: base.appearance } : a)));
+            setFleetAgents((prev) => prev.map((a) => (a.id === aid ? { ...a, appearance: base.appearance } : a)));
           }
           showToast("[ok] reset crew wardrobe");
+          return base?.appearance;
         }}
         onSaveFloorLayout={(repoKey: string, nextLayout: FloorLayoutOverride | null) => {
           setSettings((prev) => {

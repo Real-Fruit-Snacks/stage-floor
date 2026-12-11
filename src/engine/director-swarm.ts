@@ -31,6 +31,7 @@ export interface SwarmWorkerSpec {
 export interface SwarmWorkerState extends SwarmWorkerSpec {
   status: "pending" | "launching" | "running" | "settled" | "failed";
   launchedAt?: number;
+  seenRunning?: boolean;
 }
 
 export interface SwarmRun {
@@ -42,7 +43,7 @@ export interface SwarmRun {
   createdAt: number;
   autoVerify: boolean;
   verifierSpawned: boolean;
-  status: "running" | "verifying" | "completed" | "stopped";
+  status: "running" | "verifying" | "completed" | "stopped" | "failed";
   workers: SwarmWorkerState[];
 }
 
@@ -99,7 +100,7 @@ export function decomposeSwarmBrief(
   const brief = rawBrief.trim() || "Implement requested feature end-to-end";
   const q = brief.toLowerCase();
   const slug = slugifyBrief(brief);
-  const stamp = Date.now().toString(36).slice(-4);
+  const stamp = `${Date.now().toString(36).slice(-4)}${Math.random().toString(36).slice(2, 4)}`;
   const autoVerify = opts.autoVerify !== false;
   const autoFailover = opts.autoFailover !== false;
 
@@ -118,7 +119,7 @@ export function decomposeSwarmBrief(
       threadId: `swarm-${stamp}-${role}`,
       role,
       title,
-      branch: `wt/${slug}-${branchSuffix}`,
+      branch: `wt/${slug}-${stamp}-${branchSuffix}`,
       tierId,
       providerId: resolved.prov.id,
       instanceId: picked.instanceId,
@@ -249,21 +250,21 @@ export function reconcileSwarmRunWithAgents(
   run: SwarmRun,
   agents: FloorAgent[]
 ): { nextRun: SwarmRun; shouldSpawnVerifier: SwarmWorkerState | null } {
-  if (run.status === "stopped" || run.status === "completed") {
+  if (run.status === "stopped" || run.status === "completed" || run.status === "failed") {
     return { nextRun: run, shouldSpawnVerifier: null };
   }
   const byId = new Map(agents.map((a) => [a.id, a]));
   const nextWorkers: SwarmWorkerState[] = run.workers.map((w) => {
-    if (w.status === "pending" || w.status === "failed") return w;
+    if (w.status === "pending" || w.status === "launching" || w.status === "failed") return w;
     const ag = byId.get(w.threadId);
     if (!ag) return w;
     if (ag.state === "typing" || ag.state === "walking" || ag.state === "alert") {
-      return { ...w, status: "running" };
+      return { ...w, status: "running", seenRunning: true };
     }
     if (ag.state === "idle" || ag.state === "sleeping") {
-      // Treat as settled once agent has been alive at least 2s and returned to idle/sleeping
-      const elapsed = w.launchedAt ? Date.now() - w.launchedAt : 5000;
-      if (elapsed >= 2000) {
+      // Settle immediately once observed running, or after 4.5s post-launch grace if a fast worker finished between polls
+      const elapsed = w.launchedAt ? Date.now() - w.launchedAt : 0;
+      if (w.seenRunning || elapsed >= 4500) {
         return { ...w, status: "settled" };
       }
     }
@@ -273,20 +274,25 @@ export function reconcileSwarmRunWithAgents(
   const nonVerifiers = nextWorkers.filter((w) => w.role !== "verifier");
   const allBuildersDone =
     nonVerifiers.length > 0 && nonVerifiers.every((w) => w.status === "settled" || w.status === "failed");
+  const anyBuilderSettled = nonVerifiers.some((w) => w.status === "settled");
+  const allBuildersFailed = nonVerifiers.length > 0 && nonVerifiers.every((w) => w.status === "failed");
   const deferredVerifier = nextWorkers.find((w) => w.role === "verifier" && w.status === "pending");
 
   let shouldSpawnVerifier: SwarmWorkerState | null = null;
   let nextStatus: SwarmRun["status"] = run.status;
   let verifierSpawned = run.verifierSpawned;
 
-  if (allBuildersDone && deferredVerifier && run.autoVerify && !run.verifierSpawned) {
+  if (allBuildersFailed) {
+    nextStatus = "failed";
+  } else if (allBuildersDone && anyBuilderSettled && deferredVerifier && run.autoVerify && !run.verifierSpawned) {
     shouldSpawnVerifier = deferredVerifier;
     verifierSpawned = true;
     nextStatus = "verifying";
   } else {
     const allDone = nextWorkers.every((w) => w.status === "settled" || w.status === "failed");
+    const anySettled = nextWorkers.some((w) => w.status === "settled");
     if (allDone && nextWorkers.length > 0) {
-      nextStatus = "completed";
+      nextStatus = anySettled ? "completed" : "failed";
     }
   }
 

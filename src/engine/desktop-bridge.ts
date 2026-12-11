@@ -73,8 +73,11 @@ export async function registerGateNotificationActions(
   onAction: (ev: GateNotificationActionEvent) => void
 ): Promise<() => void> {
   if (!isTauriDesktop()) return () => {};
+  let disposed = false;
+  let activeListener: { unregister: () => Promise<void> } | null = null;
   try {
     const notif = await import("@tauri-apps/plugin-notification");
+    if (disposed) return () => {};
     if (!gateNotificationActionsReady) {
       try {
         await notif.createChannel({
@@ -104,7 +107,9 @@ export async function registerGateNotificationActions(
       }
       gateNotificationActionsReady = true;
     }
+    if (disposed) return () => {};
     const listener = await notif.onAction((performed) => {
+      if (disposed) return;
       const extra = (performed.notification?.extra ?? {}) as Record<string, unknown>;
       onAction({
         actionId: performed.actionId,
@@ -112,11 +117,20 @@ export async function registerGateNotificationActions(
         agentId: typeof extra.agentId === "string" ? extra.agentId : undefined
       });
     });
-    return () => {
+    if (disposed) {
       void listener.unregister();
+      return () => {};
+    }
+    activeListener = listener;
+    return () => {
+      disposed = true;
+      void activeListener?.unregister();
+      activeListener = null;
     };
   } catch {
-    return () => {};
+    return () => {
+      disposed = true;
+    };
   }
 }
 

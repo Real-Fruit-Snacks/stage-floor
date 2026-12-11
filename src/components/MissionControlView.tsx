@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   ApprovalGate,
   DvrEvent,
@@ -83,10 +83,14 @@ export function MissionControlView({
     return ranked.slice(0, 4).map((a) => a.id);
   }, [agents, pinnedTileIds]);
 
+  const onWatchedRef = useRef(onWatchedAgentsChange);
+  onWatchedRef.current = onWatchedAgentsChange;
+  const watchedKey = effectiveTileIds.filter((id) => id !== "ORCH-01" && id !== "FRONT-01").join(",");
+
   useEffect(() => {
-    onWatchedAgentsChange(effectiveTileIds);
-    return () => onWatchedAgentsChange([]);
-  }, [effectiveTileIds.join(","), onWatchedAgentsChange]);
+    onWatchedRef.current(watchedKey ? watchedKey.split(",") : []);
+    return () => onWatchedRef.current([]);
+  }, [watchedKey]);
 
   const agentById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
 
@@ -291,7 +295,12 @@ export function MissionControlView({
                   <header className="mc-tile-head">
                     <div className="row" style={{ gap: 6, minWidth: 0, flex: 1 }}>
                       <AgentPortrait appearance={ag.appearance} size={24} isLight={isLight} />
-                      <span className={`dot ${ag.state}`} />
+                      <span
+                        className={`mono ${ag.state === "alert" ? "t-warn" : ag.state === "typing" ? "t-beacon" : "t-steel"}`}
+                        style={{ fontSize: 10, flexShrink: 0 }}
+                      >
+                        [{ag.state === "alert" ? "gate" : ag.state === "typing" ? "run" : ag.state === "sleeping" ? "zzz" : "idle"}]
+                      </span>
                       <RfsSelect
                         ariaLabel={`Tile ${idx + 1} agent`}
                         value={ag.id}
@@ -345,7 +354,7 @@ export function MissionControlView({
                     <LiveTranscript
                       agent={ag}
                       turns={tileTurns}
-                      pendingGates={gates.filter((g) => g.agentId === ag.id)}
+                      pendingGates={[]}
                       pendingQuestions={tileQuestions}
                       compact
                       onResolveGate={onResolveGate}

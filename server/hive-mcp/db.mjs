@@ -464,15 +464,27 @@ export function openHiveDb(dbPath = resolveDefaultDbPath()) {
 
     /* ---- 5. SESSION DVR RECORDINGS ---- */
     createDvrSession({ id, title = "Studio Session", repo = "all", startedAt = Date.now() } = {}) {
-      const sid = id ? String(id) : makeId("dvr");
+      const sid = (id ? String(id) : makeId("dvr")).trim().slice(0, 80) || makeId("dvr");
       const cleanTitle = String(title || "Studio Session").trim().slice(0, 120) || "Studio Session";
-      const ts = Number.isFinite(Number(startedAt)) ? Math.trunc(Number(startedAt)) : Date.now();
+      const cleanRepo = String(repo || "all").trim().slice(0, 80) || "all";
+      const ts = (() => {
+        const n = Number(startedAt);
+        return Number.isFinite(n) && n >= 0 && n <= 4_102_444_800_000 ? Math.trunc(n) : Date.now();
+      })();
       db.prepare(
         `INSERT INTO dvr_sessions(id, title, repo, started_at, ended_at)
          VALUES (?, ?, ?, ?, NULL)
          ON CONFLICT(id) DO UPDATE SET title = excluded.title, repo = excluded.repo`
-      ).run(sid, cleanTitle, String(repo || "all"), ts);
-      return { id: sid, title: cleanTitle, repo: String(repo || "all"), startedAt: ts, endedAt: null, eventCount: 0 };
+      ).run(sid, cleanTitle, cleanRepo, ts);
+      // Cap total stored DVR sessions to 50 oldest-first to bound disk growth
+      const oldSessions = db
+        .prepare("SELECT id FROM dvr_sessions ORDER BY started_at DESC LIMIT -1 OFFSET 50")
+        .all();
+      for (const old of oldSessions) {
+        db.prepare("DELETE FROM dvr_events WHERE session_id = ?").run(String(old.id));
+        db.prepare("DELETE FROM dvr_sessions WHERE id = ?").run(String(old.id));
+      }
+      return { id: sid, title: cleanTitle, repo: cleanRepo, startedAt: ts, endedAt: null, eventCount: 0 };
     },
 
     recordDvrEvent({
@@ -489,14 +501,29 @@ export function openHiveDb(dbPath = resolveDefaultDbPath()) {
       detail = null,
       tone = "neutral"
     }) {
-      const sid = String(sessionId || "dvr-default");
+      const VALID_KINDS = new Set(["agent_state", "turn", "tool", "gate", "question", "checkpoint", "diff", "handoff", "swarm"]);
+      const VALID_STATES = new Set(["typing", "walking", "idle", "alert", "sleeping"]);
+      const sid = String(sessionId || "dvr-default").trim().slice(0, 80) || "dvr-default";
+      const cleanRepo = String(repo || "all").trim().slice(0, 80) || "all";
+      const cleanKind = VALID_KINDS.has(String(kind)) ? String(kind) : "agent_state";
+      const cleanState = state && VALID_STATES.has(String(state)) ? String(state) : null;
+      const cleanAgentId = String(agentId || "ORCH-01").trim().slice(0, 80) || "ORCH-01";
+      const cleanAgentName = String(agentName || "Agent").trim().slice(0, 80) || "Agent";
       const existing = db.prepare("SELECT id FROM dvr_sessions WHERE id = ?").get(sid);
-      const stamp = Number.isFinite(Number(ts)) ? Math.trunc(Number(ts)) : Date.now();
+      const stamp = (() => {
+        const n = Number(ts);
+        return Number.isFinite(n) && n >= 0 && n <= 4_102_444_800_000 ? Math.trunc(n) : Date.now();
+      })();
       if (!existing) {
-        this.createDvrSession({ id: sid, title: `Session ${new Date(stamp).toISOString().slice(0, 16).replace("T", " ")}`, repo, startedAt: stamp });
+        this.createDvrSession({
+          id: sid,
+          title: `Session ${new Date(stamp).toISOString().slice(0, 16).replace("T", " ")}`,
+          repo: cleanRepo,
+          startedAt: stamp
+        });
       }
-      const evId = id ? String(id) : makeId("ev");
-      const cleanSummary = String(summary || kind).slice(0, 260);
+      const evId = (id ? String(id) : makeId("ev")).trim().slice(0, 80) || makeId("ev");
+      const cleanSummary = String(summary || cleanKind).slice(0, 260);
       const cleanDetail = detail != null ? String(detail).slice(0, 2000) : null;
       const validTone = ["neutral", "ok", "warn", "bad", "beacon"].includes(tone) ? tone : "neutral";
       db.prepare(
@@ -506,26 +533,32 @@ export function openHiveDb(dbPath = resolveDefaultDbPath()) {
         evId,
         sid,
         stamp,
-        String(kind || "agent_state"),
-        String(agentId || "ORCH-01"),
-        String(agentName || "Agent"),
-        String(repo || "all"),
-        state ? String(state) : null,
+        cleanKind,
+        cleanAgentId,
+        cleanAgentName,
+        cleanRepo,
+        cleanState,
         bubble ? String(bubble).slice(0, 80) : null,
         cleanSummary,
         cleanDetail,
         validTone
       );
+      // Cap events per session to 2000 newest events
+      db.prepare(
+        `DELETE FROM dvr_events WHERE session_id = ? AND rowid NOT IN (
+           SELECT rowid FROM dvr_events WHERE session_id = ? ORDER BY ts DESC, rowid DESC LIMIT 2000
+         )`
+      ).run(sid, sid);
       db.prepare("UPDATE dvr_sessions SET ended_at = MAX(COALESCE(ended_at, 0), ?) WHERE id = ?").run(stamp, sid);
       return {
         id: evId,
         sessionId: sid,
         ts: stamp,
-        kind: String(kind || "agent_state"),
-        agentId: String(agentId || "ORCH-01"),
-        agentName: String(agentName || "Agent"),
-        repo: String(repo || "all"),
-        state: state ? String(state) : undefined,
+        kind: cleanKind,
+        agentId: cleanAgentId,
+        agentName: cleanAgentName,
+        repo: cleanRepo,
+        state: cleanState ?? undefined,
         bubble: bubble ? String(bubble).slice(0, 80) : undefined,
         summary: cleanSummary,
         detail: cleanDetail ?? undefined,
@@ -558,7 +591,12 @@ export function openHiveDb(dbPath = resolveDefaultDbPath()) {
     getDvrEvents(sessionId, { limit = 500 } = {}) {
       const cap = Math.max(1, Math.min(2000, Number(limit) || 500));
       const rows = db
-        .prepare("SELECT * FROM dvr_events WHERE session_id = ? ORDER BY ts ASC, rowid ASC LIMIT ?")
+        .prepare(
+          `SELECT id, session_id, ts, kind, agent_id, agent_name, repo, state, bubble, summary, detail, tone FROM (
+             SELECT rowid AS _rid, id, session_id, ts, kind, agent_id, agent_name, repo, state, bubble, summary, detail, tone
+             FROM dvr_events WHERE session_id = ? ORDER BY ts DESC, rowid DESC LIMIT ?
+           ) ORDER BY ts ASC, _rid ASC`
+        )
         .all(String(sessionId), cap);
       return rows.map((r) => ({
         id: String(r.id),

@@ -72,7 +72,7 @@ export function StudioDesignerModal({
   skyMode: SkyMode;
   currentLayout?: FloorLayoutOverride;
   onSaveAppearance: (agentId: string, appearance: AgentAppearance) => void;
-  onResetAppearance: (agentId: string) => void;
+  onResetAppearance: (agentId: string) => AgentAppearance | void;
   onSaveFloorLayout: (repo: string, layout: FloorLayoutOverride | null) => void;
   onChangeSkyMode: (mode: SkyMode) => void;
   onClose: () => void;
@@ -286,7 +286,10 @@ export function StudioDesignerModal({
                 <button
                   type="button"
                   className="rfs-btn rfs-btn-outline"
-                  onClick={() => onResetAppearance(activeAgent.id)}
+                  onClick={() => {
+                    const restored = onResetAppearance(activeAgent.id);
+                    if (restored) setDraftApp({ ...restored });
+                  }}
                 >
                   Reset Look
                 </button>
@@ -359,6 +362,15 @@ export function StudioDesignerModal({
               onPointerLeave={handleMapPointerUp}
               aria-label="Interactive bullpen desk layout editor"
             >
+              <span className="mono mute floor-designer-landmark" style={{ top: 8, left: "50%", transform: "translateX(-50%)" }}>
+                DIRECTOR SUITE &amp; WAR ROOM (NORTH)
+              </span>
+              <span className="mono mute floor-designer-landmark" style={{ top: "68%", right: 8 }}>
+                PRINTER BAY
+              </span>
+              <span className="mono mute floor-designer-landmark" style={{ bottom: 6, left: "50%", transform: "translateX(-50%)" }}>
+                SOUTH CORRIDOR
+              </span>
               <div
                 className="floor-designer-safezone"
                 style={{
@@ -368,7 +380,7 @@ export function StudioDesignerModal({
                   height: `${((BULLPEN_SAFE_BOUNDS.maxY - BULLPEN_SAFE_BOUNDS.minY) / VH) * 100}%`
                 }}
               >
-                <span className="mono mute" style={{ fontSize: 9 }}>WALKABLE BULLPEN ZONE (DRAG BAYS)</span>
+                <span className="mono mute floor-designer-safezone-lbl">WALKABLE BULLPEN ZONE (DRAG BAYS)</span>
               </div>
               {DESKS.map((desk, i) => {
                 const pos = deskPositions[desk.id] ?? { x: desk.seatX, y: desk.seatY };

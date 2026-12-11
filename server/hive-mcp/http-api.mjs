@@ -420,6 +420,7 @@ export function createHiveHttpServer(
       if (method === "POST" && pathname === "/api/hive/dvr/events") {
         const body = await readJsonBody(req);
         const event = hive.recordDvrEvent(body);
+        broadcastUpdate("dvr");
         sendJson(res, 201, { event }, origin, allowedOrigins);
         return;
       }

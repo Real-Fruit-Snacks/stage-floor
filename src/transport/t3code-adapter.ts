@@ -2138,6 +2138,8 @@ export class T3CodeTransport implements StageTransport {
   private pendingVcsRefsRequests = new Map<string, (refs: VcsBranchRef[]) => void>();
   private pendingVcsActionRequests = new Map<string, { resolve: (ok: boolean) => void; label: string; agentId: string }>();
   private threadMirrorEmitRaf: number | null = null;
+  private watchedMirrorEmitRaf: number | null = null;
+  private dirtyWatchedThreadIds = new Set<string>();
   private attachedThreadIds = new Set<string>();
   private interruptedRequestIds = new Set<string>();
 
@@ -2212,6 +2214,11 @@ export class T3CodeTransport implements StageTransport {
       cancelAnimationFrame(this.threadMirrorEmitRaf);
     }
     this.threadMirrorEmitRaf = null;
+    if (this.watchedMirrorEmitRaf !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(this.watchedMirrorEmitRaf);
+    }
+    this.watchedMirrorEmitRaf = null;
+    this.dirtyWatchedThreadIds.clear();
     this.attachedThreadIds.clear();
     this.interruptedRequestIds.clear();
     this.searchedThreadShells.clear();
@@ -2871,6 +2878,25 @@ export class T3CodeTransport implements StageTransport {
     });
   }
 
+  private scheduleEmitWatchedMirror(threadId: string) {
+    if (typeof requestAnimationFrame !== "function") {
+      const entry = this.watchedStreams.get(threadId);
+      if (entry?.mirror) this.emitHydratedMirror(entry.mirror);
+      return;
+    }
+    this.dirtyWatchedThreadIds.add(threadId);
+    if (this.watchedMirrorEmitRaf !== null) return;
+    this.watchedMirrorEmitRaf = requestAnimationFrame(() => {
+      this.watchedMirrorEmitRaf = null;
+      const pending = [...this.dirtyWatchedThreadIds];
+      this.dirtyWatchedThreadIds.clear();
+      for (const tid of pending) {
+        const entry = this.watchedStreams.get(tid);
+        if (entry?.mirror) this.emitHydratedMirror(entry.mirror);
+      }
+    });
+  }
+
   private openThreadStream(threadId: string) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     if (this.threadMirror && this.threadMirror.threadId !== threadId) {
@@ -2895,6 +2921,8 @@ export class T3CodeTransport implements StageTransport {
       this.activeThreadStreamId = reqId;
       this.activeThreadId = threadId;
     }
+    // Interrupt any duplicate watched stream for the newly active thread and restore previously active watched streams
+    this.syncWatchedThreadStreams();
   }
 
   private emitHydratedMirror(mirror: ThreadStreamMirror | null) {
@@ -3020,12 +3048,23 @@ export class T3CodeTransport implements StageTransport {
             mirror.turnItems.set(mirrorItemId, { id: mirrorItemId, type: "assistant_message", threadId, messageId: id, text: nextText, streaming: !done });
           }
         }
-        this.emitHydratedMirror(mirror);
+        this.scheduleEmitWatchedMirror(threadId);
       } else if (target === "turn-item") {
         const prevTi = mirror.turnItems.get(id);
         if (prevTi) {
           mirror.turnItems.set(id, { ...prevTi, text: applyTextDeltaAtOffset(prevTi.text, offset, chunk), streaming: !done });
-          this.emitHydratedMirror(mirror);
+          this.scheduleEmitWatchedMirror(threadId);
+        }
+      } else if (target === "plan") {
+        const tiId = mirrorItemId || id;
+        const prevTi = mirror.turnItems.get(tiId);
+        if (prevTi) {
+          mirror.turnItems.set(tiId, {
+            ...prevTi,
+            markdown: applyTextDeltaAtOffset(prevTi.markdown, offset, chunk),
+            streaming: true
+          });
+          this.scheduleEmitWatchedMirror(threadId);
         }
       }
       return;
@@ -3037,16 +3076,38 @@ export class T3CodeTransport implements StageTransport {
         const m = ev.payload as T3ThreadMessage;
         if (m.id) {
           mirror.messages.set(m.id, m);
-          this.emitHydratedMirror(mirror);
+          this.scheduleEmitWatchedMirror(threadId);
         }
       } else if (evType === "turn-item.updated" && ev.payload && typeof ev.payload === "object") {
         const ti = ev.payload as T3TurnItem;
         if (ti.id) {
           if (!mirror.turnItems.has(ti.id)) mirror.itemOrder.push(ti.id);
           mirror.turnItems.set(ti.id, ti);
+          this.scheduleEmitWatchedMirror(threadId);
+        }
+      } else if (evType === "plan.updated" && ev.payload && typeof ev.payload === "object") {
+        const pl = ev.payload as { id?: string; markdown?: string; status?: string };
+        if (pl.id) {
+          for (const [k, existing] of mirror.turnItems.entries()) {
+            if (existing.type === "proposed_plan" && (existing.planId === pl.id || existing.id === pl.id)) {
+              mirror.turnItems.set(k, {
+                ...existing,
+                ...(typeof pl.markdown === "string" ? { markdown: pl.markdown } : {}),
+                ...(typeof pl.status === "string" ? { status: pl.status } : {})
+              });
+              this.scheduleEmitWatchedMirror(threadId);
+              break;
+            }
+          }
+        }
+      } else if (evType === "runtime-request.updated" && ev.payload && typeof ev.payload === "object") {
+        const rr = ev.payload as { id?: string; requestId?: string; kind?: string; status?: string; answers?: Record<string, string | string[]> };
+        const rrId = rr.id ?? rr.requestId;
+        if (rrId) {
+          mirror.runtimeRequests.set(rrId, { ...rr, id: rrId });
           this.emitHydratedMirror(mirror);
         }
-      } else if (evType === "checkpoint.updated" && ev.payload && typeof ev.payload === "object") {
+      } else if ((evType === "checkpoint.captured" || evType === "checkpoint.updated") && ev.payload && typeof ev.payload === "object") {
         const cp = ev.payload as T3CheckpointItem;
         if (cp.id) {
           mirror.checkpoints.set(cp.id, cp);
@@ -3467,9 +3528,13 @@ export class T3CodeTransport implements StageTransport {
         if (pendingThreadCreate) {
           this.emit({ type: "toast", message: `[ok] spawned "${pendingThreadCreate.title}" on ${pendingThreadCreate.repo}` });
           if (pendingThreadCreate.initialMessage?.trim()) {
-            void this.sendTurn(pendingThreadCreate.threadId, pendingThreadCreate.initialMessage.trim());
+            void this.sendTurn(pendingThreadCreate.threadId, pendingThreadCreate.initialMessage.trim()).then(
+              (ok) => pendingThreadCreate.resolve(ok),
+              () => pendingThreadCreate.resolve(false)
+            );
+          } else {
+            pendingThreadCreate.resolve(true);
           }
-          pendingThreadCreate.resolve(true);
         }
         if (rpcTag === "review.getDiffPreview" && diffAgentId && value && typeof value === "object") {
           const diff = mapT3DiffPreviewToSnapshot(diffAgentId, value as T3DiffPreviewResponse);
@@ -3949,6 +4014,8 @@ export class T3CodeTransport implements StageTransport {
     }
     this.activeThreadStreamId = null;
     this.activeThreadId = null;
+    // Restore watched stream if the unsubscribed thread is still pinned in Mission Control Wall
+    this.syncWatchedThreadStreams();
   }
 
   /**
@@ -3956,7 +4023,13 @@ export class T3CodeTransport implements StageTransport {
    * threads via `orchestration.subscribeThread` so tiled transcripts stream live in parallel.
    */
   setWatchedThreads(threadIds: string[]): void {
-    const clean = [...new Set(threadIds.map((id) => id.trim()).filter(Boolean))].slice(0, 4);
+    const clean = [
+      ...new Set(
+        threadIds
+          .map((id) => id.trim())
+          .filter((id) => Boolean(id) && id !== "ORCH-01" && id !== "FRONT-01")
+      )
+    ].slice(0, 4);
     this.desiredWatchedThreadIds = clean;
     this.syncWatchedThreadStreams();
   }
@@ -5120,7 +5193,7 @@ export class T3CodeTransport implements StageTransport {
           this.emit({ type: "toast", message: `[!] thread.create timed out on ${repoName}` });
           resolve(false);
         }
-      }, 8000);
+      }, input.useWorktree ? 25000 : 8000);
       this.pendingThreadCreates.set(reqId, {
         resolve: (ok) => {
           window.clearTimeout(timer);

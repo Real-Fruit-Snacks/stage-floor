@@ -1,5 +1,5 @@
 import type { ApprovalGate, FloorAgent, KanbanTask, StudioProjectSummary } from "../transport/types";
-import { DESKS, FLOOR_WING_CAPACITY, WAR_ROOM_SEATS } from "./collision.ts";
+import { DESKS, FLOOR_WING_CAPACITY, WAR_ROOM_SEATS, type DeskStation } from "./collision.ts";
 
 export interface SuiteVisualTheme {
   repo: string;
@@ -32,6 +32,8 @@ export interface RepoSuiteSummary {
   repo: string;
   projectId?: string;
   workspaceRoot?: string;
+  hostId?: string;
+  hostLabel?: string;
   displayName: string;
   theme: SuiteVisualTheme;
   agents: FloorAgent[];
@@ -189,6 +191,8 @@ export function buildRepoDirectorySummaries(
         repo: proj.title,
         projectId: proj.id,
         workspaceRoot: proj.workspaceRoot,
+        hostId: proj.hostId ?? repoAgents[0]?.hostId,
+        hostLabel: proj.hostLabel ?? repoAgents[0]?.hostLabel,
         displayName,
         theme: getRepoSuiteTheme(proj.title, idx),
         agents: repoAgents,
@@ -226,6 +230,8 @@ export function buildRepoDirectorySummaries(
         suiteKey: orphanKey,
         repo: rep,
         projectId: repoAgents[0].projectId,
+        hostId: repoAgents[0].hostId,
+        hostLabel: repoAgents[0].hostLabel,
         displayName: resolveFloorDisplayName(rep, floorDisplayNames),
         theme: getRepoSuiteTheme(rep, idx),
         agents: repoAgents,
@@ -350,8 +356,9 @@ function activePriorityRank(a: FloorAgent, gatedIds: Set<string>): number {
 export function computeFloorWingLayout(
   floorAgents: FloorAgent[],
   pendingGates: ApprovalGate[] = [],
-  opts: { hideSettled?: boolean; activeWing?: number } = {}
+  opts: { hideSettled?: boolean; activeWing?: number; desks?: DeskStation[] } = {}
 ): FloorWingLayout {
+  const activeDesks = opts.desks && opts.desks.length > 0 ? opts.desks : DESKS;
   const gatedIds = new Set(
     pendingGates.filter((g) => g.status === "pending").map((g) => g.agentId)
   );
@@ -399,16 +406,16 @@ export function computeFloorWingLayout(
     activeWing * FLOOR_WING_CAPACITY,
     (activeWing + 1) * FLOOR_WING_CAPACITY
   );
-  const bullpenSlice = currentSlice.slice(0, DESKS.length);
-  const warRoomSlice = currentSlice.slice(DESKS.length, FLOOR_WING_CAPACITY);
+  const bullpenSlice = currentSlice.slice(0, activeDesks.length);
+  const warRoomSlice = currentSlice.slice(activeDesks.length, FLOOR_WING_CAPACITY);
 
-  // Assign bullpen agents, preserving existing DESKS affinity first so nobody jumps seats needlessly
-  const assignedDeskByAgent = new Map<string, (typeof DESKS)[number]>();
+  // Assign bullpen agents, preserving existing desk affinity first so nobody jumps seats needlessly
+  const assignedDeskByAgent = new Map<string, DeskStation>();
   const claimedDeskIds = new Set<string>();
   const unseatedBullpen: FloorAgent[] = [];
 
   for (const a of bullpenSlice) {
-    const preferred = DESKS.find(
+    const preferred = activeDesks.find(
       (d) => (d.id === a.deskId || d.agentId === a.id) && !claimedDeskIds.has(d.id)
     );
     if (preferred) {
@@ -419,7 +426,7 @@ export function computeFloorWingLayout(
     }
   }
   for (const a of unseatedBullpen) {
-    const free = DESKS.find((d) => !claimedDeskIds.has(d.id));
+    const free = activeDesks.find((d) => !claimedDeskIds.has(d.id));
     if (free) {
       assignedDeskByAgent.set(a.id, free);
       claimedDeskIds.add(free.id);
@@ -427,7 +434,7 @@ export function computeFloorWingLayout(
   }
 
   const seatedBullpen: FloorAgent[] = bullpenSlice.map((a) => {
-    const desk = assignedDeskByAgent.get(a.id) ?? DESKS[0];
+    const desk = assignedDeskByAgent.get(a.id) ?? activeDesks[0];
     return {
       ...a,
       seatType: "bullpen",

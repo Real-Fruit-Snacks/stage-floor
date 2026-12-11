@@ -141,16 +141,23 @@ export function exportDvrPostMortemMarkdown(
     "| :--- | :--- | :--- | :--- |"
   ];
 
+  const escCell = (val: string) => val.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
   for (const ev of sorted) {
-    const safeSummary = ev.summary.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
-    lines.push(`| \`${fmtTime(ev.ts)}\` | **${ev.agentName}** (\`${ev.agentId}\`) | \`${ev.kind}\` | ${safeSummary} |`);
+    const safeSummary = escCell(ev.summary);
+    const safeName = escCell(ev.agentName);
+    const safeId = escCell(ev.agentId).replace(/`/g, "'");
+    const safeKind = escCell(ev.kind).replace(/`/g, "'");
+    lines.push(`| \`${fmtTime(ev.ts)}\` | **${safeName}** (\`${safeId}\`) | \`${safeKind}\` | ${safeSummary} |`);
   }
 
   const detailed = sorted.filter((e) => e.detail && e.detail.trim());
   if (detailed.length > 0) {
     lines.push("", "## Highlighted Details", "");
     for (const ev of detailed.slice(-25)) {
-      lines.push(`### ${fmtTime(ev.ts)} — ${ev.agentName} · ${ev.summary}`, "", "```text", ev.detail!.trim(), "```", "");
+      const body = ev.detail!.trim();
+      const maxTicks = Math.max(3, ...[...body.matchAll(/`+/g)].map((m) => m[0].length + 1));
+      const fence = "`".repeat(maxTicks);
+      lines.push(`### ${fmtTime(ev.ts)} — ${escCell(ev.agentName)} · ${escCell(ev.summary)}`, "", `${fence}text`, body, fence, "");
     }
   }
 

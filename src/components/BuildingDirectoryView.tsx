@@ -154,7 +154,11 @@ export function BuildingDirectoryView({
   const hostFilteredSuites =
     hostFilter === "all"
       ? suites
-      : suites.filter((s) => s.agents.some((a) => (a.hostId ?? "primary") === hostFilter));
+      : suites.filter(
+          (s) =>
+            (s.hostId ?? s.agents[0]?.hostId ?? "primary") === hostFilter ||
+            s.agents.some((a) => (a.hostId ?? "primary") === hostFilter)
+        );
   const displayedSuites = activeOnly ? hostFilteredSuites.filter(isSuiteActiveNow) : hostFilteredSuites;
   const archivedPanelOpen = archivedFloors.length > 0 && (showArchived || suites.length === 0);
 
@@ -239,7 +243,12 @@ export function BuildingDirectoryView({
                     onClick={() => setHostFilter(isSelected ? "all" : h.id)}
                     title={`${h.label} (${h.url})`}
                   >
-                    <span className={`dot ${h.status === "connected" ? "idle" : h.status === "connecting" ? "typing" : h.status === "demo" ? "idle" : "alert"}`} />
+                    <span
+                      className={`mono ${h.status === "connected" ? "t-ok" : h.status === "connecting" ? "t-beacon" : h.status === "demo" ? "t-steel" : "t-fail"}`}
+                      style={{ fontSize: 10 }}
+                    >
+                      [{h.status === "connected" ? "ok" : h.status === "connecting" ? ".." : h.status === "demo" ? "sim" : "!"}]
+                    </span>
                     <strong style={{ fontSize: 11 }}>{h.label}</strong>
                     <span className="mono mute" style={{ fontSize: 10 }}>
                       {h.status === "demo" ? "sandbox" : h.latencyMs != null ? `${h.latencyMs}ms` : h.status} · {h.agentCount}b

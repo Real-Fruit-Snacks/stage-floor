@@ -1976,8 +1976,12 @@ dialog.char-builder-dialog[open] {
 }
 .swarm-worker-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 6px;
+}
+.rfs-btn-primary:disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
 }
 .swarm-worker-pill {
   appearance: none;
@@ -1987,7 +1991,7 @@ dialog.char-builder-dialog[open] {
   padding: 6px 8px;
   border-radius: 5px;
   border: 1px solid var(--rfs-line);
-  background: var(--rfs-surface-1);
+  background: var(--rfs-surface);
   color: var(--rfs-text);
   cursor: pointer;
   font-size: 11px;
@@ -2014,7 +2018,7 @@ dialog.char-builder-dialog[open] {
   gap: 8px;
   padding: 8px 10px;
   border-radius: 6px;
-  background: var(--rfs-surface-1);
+  background: var(--rfs-surface);
   border: 1px solid var(--rfs-line);
 }
 .mc-body {
@@ -2040,7 +2044,7 @@ dialog.char-builder-dialog[open] {
   display: flex;
   flex-direction: column;
   border-radius: 6px;
-  background: var(--rfs-surface-1);
+  background: var(--rfs-surface);
   border: 1px solid var(--rfs-line);
   min-height: 300px;
   max-height: 480px;
@@ -2085,7 +2089,7 @@ dialog.char-builder-dialog[open] {
   display: flex;
   flex-direction: column;
   border-radius: 6px;
-  background: var(--rfs-surface-1);
+  background: var(--rfs-surface);
   border: 1px solid var(--rfs-line);
   overflow: hidden;
   max-height: 970px;
@@ -2139,10 +2143,10 @@ dialog.char-builder-dialog[open] {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 6px;
-  border-radius: 999px;
+  padding: 2px 7px;
+  border-radius: 4px;
   border: 1px solid var(--rfs-line-strong);
-  background: var(--rfs-surface-1);
+  background: var(--rfs-surface);
 }
 .fleet-host-pill.is-active {
   border-color: var(--rfs-beacon);
@@ -2170,14 +2174,19 @@ dialog.char-builder-dialog[open] {
 }
 
 /* 4. Time-Travel Session DVR Bar */
+.floor-chat-layout.has-dvr .floor-bezel {
+  width: min(1020px, 100%, calc((100dvh - 332px) * 480 / 272));
+}
 .dvr-bar {
-  margin-top: 8px;
-  padding: 8px 10px;
+  width: min(1020px, 100%, calc((100dvh - 332px) * 480 / 272));
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 6px 10px;
   border-radius: 6px;
-  background: var(--rfs-surface-1);
+  background: var(--rfs-surface);
   border: 1px solid var(--rfs-line);
   display: grid;
-  gap: 7px;
+  gap: 4px;
 }
 .dvr-bar.is-replaying {
   border-color: var(--rfs-beacon);
@@ -2272,15 +2281,26 @@ dialog.char-builder-dialog[open] {
   touch-action: none;
   user-select: none;
 }
+.floor-designer-landmark {
+  position: absolute;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  opacity: 0.62;
+  pointer-events: none;
+  white-space: nowrap;
+}
 .floor-designer-safezone {
   position: absolute;
   border: 1px dashed var(--rfs-steel-ink);
   background: rgba(116, 184, 232, 0.08);
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding-top: 4px;
   pointer-events: none;
+}
+.floor-designer-safezone-lbl {
+  position: absolute;
+  top: -22px;
+  left: 4px;
+  font-size: 9px;
+  white-space: nowrap;
 }
 .floor-designer-bay {
   position: absolute;
@@ -2289,7 +2309,7 @@ dialog.char-builder-dialog[open] {
   height: 24px;
   border-radius: 4px;
   border: 1.5px solid var(--rfs-beacon);
-  background: var(--rfs-surface-1);
+  background: var(--rfs-surface);
   color: var(--rfs-text);
   font-family: var(--rfs-font-mono);
   font-size: 10px;
@@ -2320,7 +2340,7 @@ dialog.char-builder-dialog[open] {
   gap: 8px;
   padding: 8px 10px;
   border-radius: 6px;
-  background: var(--rfs-surface-1);
+  background: var(--rfs-surface);
   border: 1px solid var(--rfs-line);
 }
 .preview-annotate-bar {
@@ -2349,7 +2369,7 @@ dialog.char-builder-dialog[open] {
   width: 100%;
   border-radius: 6px;
   border: 1px solid var(--rfs-line-strong);
-  background: var(--rfs-surface-1);
+  background: var(--rfs-surface);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2405,7 +2425,7 @@ dialog.char-builder-dialog[open] {
 .pocket-triage-deck {
   padding: 10px 12px;
   border-radius: 6px;
-  background: var(--rfs-surface-1);
+  background: var(--rfs-surface);
   border: 1px solid var(--rfs-warn);
   margin-bottom: 10px;
 }
@@ -2431,18 +2451,19 @@ dialog.char-builder-dialog[open] {
 .pocket-triage-cmd {
   padding: 8px 10px;
   border-radius: 5px;
-  background: var(--rfs-surface-1);
+  background: var(--rfs-surface);
   border: 1px solid var(--rfs-line);
   font-size: 12px;
   word-break: break-all;
 }
 .pocket-director-bar {
   display: none;
-  margin-top: 8px;
-  padding: 7px 8px;
-  border-radius: 6px;
-  background: var(--rfs-surface-1);
-  border: 1px solid var(--rfs-beacon);
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  background: var(--rfs-surface);
+  border-top: 1px solid var(--rfs-beacon);
+  box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.28);
+  z-index: 20;
 }
 
 /* Responsive rules for Tablet & Mobile */
@@ -2454,7 +2475,7 @@ dialog.char-builder-dialog[open] {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@media (max-width: 760px) {
+@media (max-width: 720px) {
   .pocket-director-bar {
     display: flex;
   }

@@ -1,13 +1,14 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, forwardRef } from "react";
-import type { AgentState, ApprovalGate, FacingDir, FloorAgent, WorldId } from "../transport/types";
+import type { AgentState, ApprovalGate, FacingDir, FloorAgent, FloorLayoutOverride, WorldId } from "../transport/types";
 import {
   buildCollisionGrid,
-  DESKS,
   findAStar,
   VH,
   VW,
+  type DeskStation,
   type Point2D
 } from "../engine/collision";
+import { buildCustomDesks } from "../engine/floor-layout";
 import {
   buildReturnToSeatPath,
   isGoHomePathBlocked
@@ -138,6 +139,7 @@ interface Props {
   worldId: WorldId;
   isLight: boolean;
   soundOn: boolean;
+  floorLayout?: FloorLayoutOverride;
   agentTelemetry?: Record<string, AgentTelemetrySignal>;
   dvrOpen?: boolean;
   dvrReplayMode?: boolean;
@@ -182,6 +184,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     worldId,
     isLight,
     soundOn,
+    floorLayout,
     agentTelemetry = {},
     dvrOpen = false,
     dvrReplayMode = false,
@@ -212,9 +215,13 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
   const [activeWing, setActiveWing] = useState(0);
   const [hideSettled, setHideSettled] = useState(false);
 
+  const activeDesks = useMemo(() => buildCustomDesks(floorLayout), [floorLayout]);
+  const activeDesksRef = useRef<DeskStation[]>(activeDesks);
+  activeDesksRef.current = activeDesks;
+
   const wingLayout = useMemo(
-    () => computeFloorWingLayout(agents, pendingGates, { hideSettled, activeWing }),
-    [agents, pendingGates, hideSettled, activeWing]
+    () => computeFloorWingLayout(agents, pendingGates, { hideSettled, activeWing, desks: activeDesks }),
+    [agents, pendingGates, hideSettled, activeWing, activeDesks]
   );
   const seatedAgents = wingLayout.visibleAgents;
 
@@ -257,7 +264,18 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
   const camRef = useRef<{ zoom: number; cx: number; cy: number }>({ zoom: 1, cx: VW / 2, cy: VH / 2 });
 
   const simMapRef = useRef<Map<string, AgentSim>>(new Map());
-  const gridRef = useRef<Uint8Array[]>(buildCollisionGrid());
+  const gridRef = useRef<Uint8Array[]>(buildCollisionGrid(activeDesks));
+  useEffect(() => {
+    gridRef.current = buildCollisionGrid(activeDesks);
+    // Keep seated agents snapped cleanly to relocated custom desk seats
+    for (const a of agentsRef.current) {
+      const sim = simMapRef.current.get(a.id);
+      if (sim && sim.seated && sim.jobs.length === 0) {
+        sim.x = a.seatX;
+        sim.y = a.seatY;
+      }
+    }
+  }, [activeDesks]);
   const fxRef = useRef<{
     ringing: Record<string, number>;
     onPhoneUntil: Record<string, number>;
@@ -993,8 +1011,8 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         });
       });
 
-      // Bullpen Desks (mapped 1:1 to current wing's bullpen agents via computeFloorWingLayout)
-      DESKS.forEach((d) => {
+      // Bullpen Desks (mapped 1:1 to current wing's bullpen agents via computeFloorWingLayout & custom floorLayout)
+      activeDesksRef.current.forEach((d) => {
         const occ = agentsRef.current.find((a) => a.seatType === "bullpen" && a.deskId === d.id);
         const sim = occ ? simMapRef.current.get(occ.id) : undefined;
         const seatedHere = Boolean(occ && sim && sim.seated);
@@ -1491,6 +1509,18 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     };
   };
 
+  const virtualToClient = (vx: number, vy: number, rect: DOMRect): { cx: number; cy: number } => {
+    const cam = camRef.current;
+    const viewW = VW / cam.zoom;
+    const viewH = VH / cam.zoom;
+    const viewX = Math.max(0, Math.min(VW - viewW, cam.cx - viewW / 2));
+    const viewY = Math.max(0, Math.min(VH - viewH, cam.cy - viewH / 2));
+    return {
+      cx: ((vx - viewX) / viewW) * rect.width,
+      cy: ((vy - viewY) / viewH) * rect.height
+    };
+  };
+
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
@@ -1504,10 +1534,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     if (hit && rect.height >= 280) {
       const sim = simMapRef.current.get(hit.id);
       if (sim) {
-        const sx = rect.width / VW;
-        const sy = rect.height / VH;
-        const ax = sim.x * sx;
-        const ay = sim.y * sy;
+        const { cx: ax, cy: ay } = virtualToClient(sim.x, sim.y, rect);
         const cw = 260;
         const ch = 264;
         let left = ax + 34;
@@ -1546,10 +1573,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       onSelectAgent(hit.id);
       if (gate) {
         const sim = simMapRef.current.get(hit.id);
-        const sx = rect.width / VW;
-        const sy = rect.height / VH;
-        const gx = (sim?.x ?? vx) * sx;
-        const gy = (sim?.y ?? vy) * sy;
+        const { cx: gx, cy: gy } = virtualToClient(sim?.x ?? vx, sim?.y ?? vy, rect);
         const pw = Math.min(312, rect.width - 16);
         const ph = 186;
         const left = Math.round(Math.max(8, Math.min(rect.width - pw - 8, gx - pw / 2)));
@@ -1780,9 +1804,8 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
           onContextMenu={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
             if (rect.width === 0 || rect.height === 0) return;
-            const vx = Math.round(((e.clientX - rect.left) / rect.width) * VW);
-            const vy = Math.round(((e.clientY - rect.top) / rect.height) * VH);
-            const hit = hitTestAgent(vx, vy);
+            const pt = clientToVirtual(e.clientX, e.clientY, rect);
+            const hit = hitTestAgent(Math.round(pt.vx), Math.round(pt.vy));
             e.preventDefault();
             e.stopPropagation();
             if (hit && onContextAgent) onContextAgent(e, hit);

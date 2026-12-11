@@ -95,11 +95,12 @@ export function SessionDvrBar({
         <div className="row" style={{ gap: 7, flexWrap: "wrap" }}>
           <button
             type="button"
-            className={`rfs-btn rfs-btn-sm ${recording ? "rfs-btn-primary" : ""}`}
+            className={`rfs-btn rfs-btn-sm ${replayMode ? "rfs-btn-steel" : recording ? "rfs-btn-primary" : ""}`}
             onClick={onToggleRecording}
-            title={recording ? "Pause DVR recording" : "Resume DVR recording"}
+            disabled={replayMode}
+            title={replayMode ? "Recording paused visually during Replay Mode" : recording ? "Pause DVR recording" : "Resume DVR recording"}
           >
-            {recording ? "[REC] Live" : "[PAUSED]"}
+            {replayMode ? "[REPLAY]" : recording ? "[REC] Live" : "[PAUSED]"}
           </button>
           <span className="mono" style={{ fontSize: 11, fontWeight: 600 }}>
             SESSION DVR · {sorted.length} events
@@ -177,6 +178,7 @@ export function SessionDvrBar({
                   <button
                     key={sp}
                     type="button"
+                    aria-pressed={speed === sp}
                     className={`rfs-seg-btn ${speed === sp ? "on" : ""}`}
                     onClick={() => setSpeed(sp)}
                   >

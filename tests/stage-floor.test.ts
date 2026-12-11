@@ -47,12 +47,14 @@ import {
 } from "../src/engine/dvr.ts";
 import {
   applyFloorLayoutToAgents,
+  buildCustomDesks,
   BULLPEN_SAFE_BOUNDS,
   FLOOR_LAYOUT_PRESETS,
   resolveEffectiveWorldId,
   validateDeskPosition
 } from "../src/engine/floor-layout.ts";
-import { FleetManager } from "../src/transport/fleet-manager.ts";
+import { FleetManager, makeFleetScopedId, parseFleetScopedId } from "../src/transport/fleet-manager.ts";
+import { sanitizePreviewUrl } from "../src/engine/preview-url.ts";
 import { mapT3PreviewSnapshot } from "../src/transport/t3code-adapter.ts";
 import {
   parseInlineMarkdown,
@@ -4283,8 +4285,8 @@ test("prepare-android.mjs patches manifests accurately (never false-positives), 
   assert.ok(appSrc.includes("{visibleGates.map"), "Classic Split inbox uses visibleGates");
   assert.ok(appSrc.includes("activeRepo={activeRepoTitle}"), "Tasks Kanban and Hive Memory receive resolved repo titles");
   assert.ok(appSrc.includes("return ordered.map((s, idx) => ({ ...s, theme: getRepoSuiteTheme(s.repo, idx) }));"), "repoSuites unconditionally re-indexes floor themes");
-  assert.ok(appSrc.includes("transportRef.current.unsubscribeThread?.(liveThreadTarget)"), "App passes expectedThreadId to unsubscribeThread cleanup");
-  assert.ok(appSrc.includes("transportRef.current.releaseSearchedThread?.(prev)"), "App releases pinned archived searched thread on selection change");
+  assert.ok(appSrc.includes("unsubscribeThread?.(liveThreadTarget)"), "App passes expectedThreadId to unsubscribeThread cleanup");
+  assert.ok(appSrc.includes("releaseSearchedThread?.(prev)"), "App releases pinned archived searched thread on selection change");
 });
 
 // ---------------------------------------------------------------------------
@@ -5601,7 +5603,7 @@ test("Moonshot #5: Living Floor 2.0 real-time sky clock & collision-safe desk la
   const updated = applyFloorLayoutToAgents(INITIAL_AGENTS, { deskPositions: preset.deskPositions });
   const arch = updated.find((a) => a.id === "CLAUDE-A")!;
   assert.equal(arch.seatX, 58);
-  assert.equal(arch.seatY, 158);
+  assert.equal(arch.seatY, 168);
 });
 
 test("Moonshot #7: MockTransport createThread with initialMessage & preview mock lifecycle", async () => {
@@ -5627,4 +5629,466 @@ test("Moonshot #7: MockTransport createThread with initialMessage & preview mock
   assert.equal(prevs.length, 1);
   const opened = await mock.openPreview("SWARM-TEST", "http://127.0.0.1:8080", "mobile");
   assert.equal(opened?.viewport, "mobile");
+});
+
+// ---------------------------------------------------------------------------
+// 51. Regression hardening: Desk Layout pipeline, Preview CSP/XSS, Watched
+//     Streams + initialMessage, Fleet Mesh collision/routing, Swarm lifecycle,
+//     DVR bounds/Markdown, Persistence sanitization, Triage safety, CSS tokens
+// ---------------------------------------------------------------------------
+test("Custom bullpen desk layout pipeline preserves custom seats, moves collision obstacles, and stays clear of printer", () => {
+  const preset = FLOOR_LAYOUT_PRESETS.find((p) => p.id === "u-formation")!;
+  const layout = { presetId: preset.id, deskPositions: preset.deskPositions };
+  const customDesks = buildCustomDesks(layout);
+  const movedAgents = applyFloorLayoutToAgents(INITIAL_AGENTS, layout);
+  const wing = computeFloorWingLayout(movedAgents, [], { desks: customDesks });
+  const arch = wing.visibleAgents.find((a) => a.id === "CLAUDE-A")!;
+  assert.equal(arch.seatX, 58, "computeFloorWingLayout must honor custom desk seatX instead of reverting to static DESKS");
+  assert.equal(arch.seatY, 168, "computeFloorWingLayout must honor custom desk seatY instead of reverting to static DESKS");
+
+  // Every custom desk footprint (d.x-28..d.x+28, d.y-12..d.y+14) across all presets stays clear of the printer SOLID_PROP
+  const printer = SOLID_PROPS.find((p) => p.id === "printer")!;
+  for (const p of FLOOR_LAYOUT_PRESETS) {
+    for (const d of buildCustomDesks({ presetId: p.id, deskPositions: p.deskPositions })) {
+      const overlapsPrinter =
+        d.x - 28 < printer.x + printer.w &&
+        d.x + 28 > printer.x &&
+        d.y - 12 < printer.y + printer.h &&
+        d.y + 14 > printer.y;
+      assert.equal(overlapsPrinter, false, `Preset ${p.id} desk ${d.id} must not overlap printer prop`);
+    }
+  }
+
+  // Collision grid moves with custom desks (dynamic obstacles)
+  const shiftedLayout = { deskPositions: { "bay-arch": { x: 205, y: 190 } } };
+  const shiftedDesks = buildCustomDesks(shiftedLayout);
+  const baseGrid = buildCollisionGrid(DESKS);
+  const customGrid = buildCollisionGrid(shiftedDesks);
+  const newDesk = shiftedDesks.find((d) => d.id === "bay-arch")!;
+  const newCellC = Math.floor(newDesk.x / CELL);
+  const newCellR = Math.floor(newDesk.y / CELL);
+  assert.equal(customGrid[newCellR][newCellC], 1, "Custom desk footprint must be solid in collision grid");
+  assert.equal(baseGrid[newCellR][newCellC], 0, "Shifted desk location was open in default grid");
+
+  // StudioFloorCanvas uses floorLayout prop + activeDesksRef + Focus Cam virtualToClient/clientToVirtual
+  const canvasSrc = fs.readFileSync(path.resolve("src/components/StudioFloorCanvas.tsx"), "utf8");
+  assert.ok(canvasSrc.includes("buildCustomDesks(floorLayout)"), "StudioFloorCanvas computes custom desks from floorLayout");
+  assert.ok(canvasSrc.includes("clientToVirtual(e.clientX, e.clientY, rect)"), "Focus Cam context menu uses clientToVirtual");
+  assert.ok(canvasSrc.includes("virtualToClient("), "Focus Cam hover/gate popovers use virtualToClient");
+  const appSrc = fs.readFileSync(path.resolve("src/App.tsx"), "utf8");
+  assert.ok(appSrc.includes("floorLayout={activeFloorLayout}"), "App passes activeFloorLayout to StudioFloorCanvas");
+});
+
+test("Live Preview CSP, URL sanitization, sandbox isolation, and WCAG AA SVG badge contracts", () => {
+  // 1. Tauri CSP permits http:/https: preview iframes
+  const tauriConf = JSON.parse(fs.readFileSync(path.resolve("src-tauri/tauri.conf.json"), "utf8")) as {
+    app?: { security?: { csp?: string } };
+  };
+  const csp = tauriConf.app?.security?.csp ?? "";
+  assert.match(csp, /frame-src[^;]*http:[^;]*https:/, "Tauri CSP must allow http: and https: frame-src for Live Preview");
+
+  // 2. Protocol sanitization blocks dangerous schemes and accepts safe http/https URLs
+  assert.equal(sanitizePreviewUrl("javascript:alert(1)"), null);
+  assert.equal(sanitizePreviewUrl("JAVASCRIPT:fetch('/x')"), null);
+  assert.equal(sanitizePreviewUrl("data:text/html,<script>alert(1)</script>"), null);
+  assert.equal(sanitizePreviewUrl("file:///C:/Windows/System32/drivers/etc/hosts"), null);
+  assert.equal(sanitizePreviewUrl("blob:https://example.com/1"), null);
+  assert.equal(sanitizePreviewUrl("   "), null);
+  assert.equal(sanitizePreviewUrl("http://127.0.0.1:4173"), "http://127.0.0.1:4173/");
+  assert.equal(sanitizePreviewUrl("https://localhost:3000/app"), "https://localhost:3000/app");
+  assert.equal(sanitizePreviewUrl("127.0.0.1:5174"), "http://127.0.0.1:5174/");
+
+  // 3. LivePreviewView omits allow-same-origin, decouples urlInput from iframe src, stabilizes onListPreviews, and guards ORCH-01
+  const prevSrc = fs.readFileSync(path.resolve("src/components/LivePreviewView.tsx"), "utf8");
+  assert.ok(prevSrc.includes('sandbox="allow-scripts allow-forms allow-popups"'), "Preview iframe must omit allow-same-origin");
+  assert.equal(prevSrc.includes("allow-same-origin"), false, "Preview iframe must never combine allow-scripts with allow-same-origin");
+  assert.ok(prevSrc.includes("onListPreviewsRef"), "LivePreviewView stabilizes onListPreviews via ref");
+  assert.ok(prevSrc.includes("committedUrl"), "LivePreviewView separates committedUrl from urlInput");
+  assert.ok(prevSrc.includes('fill="#121417"'), "Preview SVG overlay callouts use WCAG AA dark ink on Beacon fill");
+});
+
+test("T3CodeTransport watched/active stream interleaving, synthetic ID filter, plan/checkpoint events, and createThread initialMessage result", async () => {
+  const origWs = (globalThis as Record<string, unknown>).WebSocket;
+  const origWin = (globalThis as Record<string, unknown>).window;
+  const origFetch = globalThis.fetch;
+  try {
+    (globalThis as Record<string, unknown>).window = globalThis;
+    const sent: Array<{ _tag: string; id?: string; requestId?: string; tag?: string; payload?: Record<string, unknown> }> = [];
+    let lastWs: { readyState: number; onmessage: ((ev: { data: string }) => void) | null } | null = null;
+    const openSubByReq = new Map<string, string>();
+
+    class FakeInterleaveWs {
+      static OPEN = 1;
+      readyState = 0;
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      constructor(_url: string) {
+        lastWs = this;
+        queueMicrotask(() => {
+          this.readyState = 1;
+          this.onopen?.();
+        });
+      }
+      send(raw: string) {
+        const frame = JSON.parse(raw) as { _tag: string; id?: string; requestId?: string; tag?: string; payload?: Record<string, unknown> };
+        sent.push(frame);
+        if (frame._tag === "Request" && frame.id && frame.tag === "orchestration.subscribeThread") {
+          openSubByReq.set(frame.id, String(frame.payload?.threadId ?? ""));
+        } else if (frame._tag === "Interrupt" && frame.requestId) {
+          openSubByReq.delete(frame.requestId);
+        } else if (frame._tag === "Request" && frame.id && frame.tag === "orchestration.dispatchCommand") {
+          const p = frame.payload ?? {};
+          if (p.type === "thread.create") {
+            const reqId = frame.id;
+            queueMicrotask(() => {
+              this.onmessage?.({
+                data: JSON.stringify({ _tag: "Exit", requestId: reqId, exit: { _tag: "Success", value: {} } })
+              });
+            });
+          }
+        }
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+
+    (globalThis as Record<string, unknown>).WebSocket = FakeInterleaveWs;
+    (globalThis as Record<string, unknown>).fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+
+    const events: TransportEvent[] = [];
+    const tr = new T3CodeTransport();
+    tr.onEvent((e) => events.push(e));
+    await tr.connect("ws://127.0.0.1:3773/ws");
+
+    // Seed a live project so createThread finds a matching project
+    const shellReq = sent.find((f) => f.tag === "orchestration.subscribeShell")!;
+    lastWs!.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: shellReq.id,
+        values: [
+          {
+            kind: "snapshot",
+            snapshot: {
+              projects: [{ id: "proj-1", title: "stage-floor", workspaceRoot: "/srv/stage-floor" }],
+              threads: []
+            }
+          }
+        ]
+      })
+    });
+
+    // 1. Interleave subscribeThread("A") -> setWatchedThreads(["A","B","C","ORCH-01"]) -> subscribeThread("B") -> unsubscribeThread("B")
+    tr.subscribeThread("A");
+    tr.setWatchedThreads(["A", "B", "C", "ORCH-01", "FRONT-01"]);
+    const activeSubs1 = [...openSubByReq.values()].sort();
+    assert.deepEqual(activeSubs1, ["A", "B", "C"], "Synthetic ORCH-01/FRONT-01 must never be subscribed");
+
+    // Promote B to active thread -> A must resume watched stream and B must NOT have duplicate streams
+    tr.subscribeThread("B");
+    const activeSubs2 = [...openSubByReq.values()].sort();
+    assert.deepEqual(activeSubs2, ["A", "B", "C"], "Promoting watched thread B must interrupt duplicate B and restore watched A");
+
+    // Unsubscribe active thread B -> B must resume watched stream since it is still in desiredWatchedThreadIds
+    tr.unsubscribeThread("B");
+    const activeSubs3 = [...openSubByReq.values()].sort();
+    assert.deepEqual(activeSubs3, ["A", "B", "C"], "Unsubscribing active thread B must restore its watched stream");
+
+    // 2. Watched stream handles checkpoint.captured and runtime-request.updated
+    const reqForA = [...openSubByReq.entries()].find(([, tid]) => tid === "A")![0];
+    lastWs!.onmessage?.({
+      data: JSON.stringify({
+        _tag: "Chunk",
+        requestId: reqForA,
+        values: [
+          {
+            kind: "event",
+            event: {
+              type: "checkpoint.captured",
+              payload: { id: "cp-1", turnCount: 1, title: "Checkpoint 1", createdAt: "2026-12-11T00:00:00Z" }
+            }
+          }
+        ]
+      })
+    });
+    assert.ok(
+      events.some((e) => e.type === "thread_hydrated" && e.agentId === "A" && e.checkpoints.some((c) => c.id === "cp-1")),
+      "Watched stream must process checkpoint.captured events"
+    );
+
+    // 3. createThread with initialMessage awaits sendTurn and dispatches message.dispatch
+    const createdOk = await tr.createThread({
+      threadId: "th-init-1",
+      title: "Init Worker",
+      repo: "stage-floor",
+      providerId: "claude",
+      model: "claude-opus-4-6",
+      thinkingLevel: "high",
+      permissionMode: "full-access",
+      initialMessage: "Run the test suite"
+    });
+    assert.equal(createdOk, true);
+    assert.ok(
+      sent.some((f) => f.tag === "orchestration.dispatchCommand" && f.payload?.type === "message.dispatch" && f.payload?.threadId === "th-init-1"),
+      "createThread must dispatch initialMessage before resolving"
+    );
+
+    // 4. MissionControlView uses stable ref instead of callback prop in useEffect deps
+    const mcSrc = fs.readFileSync(path.resolve("src/components/MissionControlView.tsx"), "utf8");
+    assert.ok(mcSrc.includes("onWatchedRef"), "MissionControlView stabilizes onWatchedAgentsChange via ref");
+    assert.ok(mcSrc.includes("}, [watchedKey]);"), "MissionControlView effect depends only on watchedKey");
+
+    tr.disconnect();
+  } finally {
+    (globalThis as Record<string, unknown>).WebSocket = origWs;
+    (globalThis as Record<string, unknown>).window = origWin;
+    (globalThis as Record<string, unknown>).fetch = origFetch;
+  }
+});
+
+test("Multi-Host FleetManager isolates colliding IDs across hosts, forwards streaming/PTY/diff events, unscopes RPCs, and cleans up failed connects", async () => {
+  const listenersByHost: Array<Array<(ev: TransportEvent) => void>> = [];
+  const callsByHost: Array<Array<{ method: string; args: unknown[] }>> = [];
+  let seq = 0;
+
+  const fm = new FleetManager(() => {
+    const idx = seq++;
+    const listeners: Array<(ev: TransportEvent) => void> = [];
+    const calls: Array<{ method: string; args: unknown[] }> = [];
+    listenersByHost.push(listeners);
+    callsByHost.push(calls);
+    return {
+      mode: "t3code",
+      onEvent: (fn: (ev: TransportEvent) => void) => {
+        listeners.push(fn);
+        return () => {};
+      },
+      connect: async (url: string) => {
+        if (url.includes("unreachable")) throw new Error("ECONNREFUSED");
+        for (const fn of listeners) {
+          fn({ type: "status", status: "connected", detail: "ok" });
+          // Deliberately identical raw IDs across BOTH hosts!
+          fn({
+            type: "shell_snapshot",
+            agents: [{ ...INITIAL_AGENTS[1], id: "th-shared", projectId: "proj-shared", name: `Worker-${idx}`, repo: "shared-repo" }],
+            gates: [{ ...INITIAL_GATES[0], id: "gate-shared", agentId: "th-shared" }],
+            projects: [{ id: "proj-shared", title: "shared-repo", workspaceRoot: `/srv/h${idx}` }]
+          });
+        }
+      },
+      disconnect: () => {
+        calls.push({ method: "disconnect", args: [] });
+      },
+      sendTurn: async (id: string, text: string) => {
+        calls.push({ method: "sendTurn", args: [id, text] });
+        return true;
+      },
+      resolveGate: async (id: string, dec: string) => {
+        calls.push({ method: "resolveGate", args: [id, dec] });
+        return true;
+      },
+      setWatchedThreads: (ids: string[]) => {
+        calls.push({ method: "setWatchedThreads", args: [ids] });
+      }
+    } as unknown as T3CodeTransport;
+  });
+
+  const observedEvents: TransportEvent[] = [];
+  fm.onChange((p) => {
+    if (p.event?.raw) observedEvents.push(p.event.raw);
+  });
+
+  await fm.connectHost({ id: "h1", label: "Homelab", url: "ws://100.64.0.2:3773/ws" });
+  await fm.connectHost({ id: "h2", label: "Laptop", url: "ws://100.64.0.9:3773/ws" });
+
+  // Colliding raw IDs become distinct fleet-scoped IDs (zero dropped entries!)
+  const snap = fm.getSnapshot();
+  assert.equal(snap.agents.length, 2);
+  assert.equal(snap.projects.length, 2);
+  assert.equal(snap.gates.length, 2);
+  assert.equal(snap.agents[0].id, makeFleetScopedId("h1", "th-shared"));
+  assert.equal(snap.agents[1].id, makeFleetScopedId("h2", "th-shared"));
+  assert.deepEqual(parseFleetScopedId(snap.agents[1].id), { hostId: "h2", rawId: "th-shared" });
+
+  // RPC calls strip the fleet scope back to raw wire IDs on the exact owning host
+  const h2Target = fm.resolveTransportForAgent(snap.agents[1].id)!;
+  assert.equal(h2Target.hostId, "h2");
+  await h2Target.transport.sendTurn(snap.agents[1].id, "hello laptop");
+  assert.deepEqual(callsByHost[1][0], { method: "sendTurn", args: ["th-shared", "hello laptop"] });
+
+  const h1Gate = fm.resolveTransportForGate(snap.gates[0].id)!;
+  await h1Gate.transport.resolveGate(snap.gates[0].id, "approved", false);
+  assert.deepEqual(callsByHost[0][0], { method: "resolveGate", args: ["gate-shared", "approved"] });
+
+  // setWatchedThreads routes scoped IDs to their owning secondary transports as raw IDs
+  fm.setWatchedThreads([snap.agents[1].id]);
+  assert.deepEqual(callsByHost[0][callsByHost[0].length - 1], { method: "setWatchedThreads", args: [[]] });
+  assert.deepEqual(callsByHost[1][callsByHost[1].length - 1], { method: "setWatchedThreads", args: [["th-shared"]] });
+
+  // Secondary streaming events (turn_upserted, pty_chunk, diff_loaded) are scoped and forwarded
+  listenersByHost[1][0]({ type: "pty_chunk", agentId: "th-shared", chunk: "ok\n" });
+  assert.ok(observedEvents.some((e) => e.type === "pty_chunk" && e.agentId === makeFleetScopedId("h2", "th-shared")));
+
+  // Failed connectHost cleans up its transport and does not leak an orphaned host entry
+  const failOk = await fm.connectHost({ id: "h-bad", label: "Offline", url: "ws://unreachable:3773/ws" });
+  assert.equal(failOk, false);
+  assert.equal(fm.getSnapshot().hosts.length, 2);
+  assert.ok(callsByHost[2].some((c) => c.method === "disconnect"), "Failed connectHost must disconnect its transport");
+
+  fm.disconnectAll();
+  assert.equal(fm.getSnapshot().hosts.length, 0);
+});
+
+test("Director Swarm prevents launching false-settle, marks all-failed runs failed, and generates unique worktree branches", () => {
+  const opts = {
+    repo: "stage-floor",
+    providers: INITIAL_PROVIDERS,
+    tiers: INITIAL_TIERS,
+    modelCatalog: DEFAULT_MODEL_CATALOG,
+    autoVerify: true
+  };
+  const w1 = decomposeSwarmBrief("Build OAuth PKCE flow", opts);
+  const w2 = decomposeSwarmBrief("Build OAuth PKCE flow", opts);
+  assert.notEqual(w1[0].branch, w2[0].branch, "Repeated swarm briefs must generate unique worktree branch names");
+
+  // 1. Workers in status: "launching" must NEVER false-settle even if agent appears idle > 10s
+  const launchingRun = {
+    id: "sw-launch",
+    brief: "Slow worktree test",
+    repo: "stage-floor",
+    createdAt: Date.now() - 10_000,
+    autoVerify: true,
+    verifierSpawned: false,
+    status: "running" as const,
+    workers: w1.map((w) => ({
+      ...w,
+      status: w.deferred ? ("pending" as const) : ("launching" as const),
+      launchedAt: Date.now() - 10_000
+    }))
+  };
+  const idleAgents = w1.map((w) => ({ ...INITIAL_AGENTS[1], id: w.threadId, state: "idle" as const }));
+  const rLaunching = reconcileSwarmRunWithAgents(launchingRun, idleAgents);
+  assert.equal(rLaunching.shouldSpawnVerifier, null, "Must never spawn Verifier while builders are still launching");
+  assert.equal(rLaunching.nextRun.status, "running");
+
+  // 2. All-failed builders must mark run "failed" and NEVER spawn Verifier or mark "completed"
+  const failedRun = {
+    ...launchingRun,
+    workers: w1.map((w) => ({
+      ...w,
+      status: w.deferred ? ("pending" as const) : ("failed" as const)
+    }))
+  };
+  const rFailed = reconcileSwarmRunWithAgents(failedRun, []);
+  assert.equal(rFailed.shouldSpawnVerifier, null, "Must never spawn Verifier when 100% of builders failed");
+  assert.equal(rFailed.nextRun.status, "failed", "All-failed run must report status 'failed', not 'completed'");
+});
+
+test("Session DVR hardening: out-of-range timestamps, newest-500 retrieval, Markdown pipe/fence escaping, and persistence/CSS/triage guards", () => {
+  const hive = openHiveDb(":memory:");
+  try {
+    // 1. Huge/negative timestamps never throw RangeError
+    const hugeEv = hive.recordDvrEvent({
+      sessionId: "dvr-fuzz",
+      ts: 9999999999999999,
+      kind: "invalid_kind",
+      state: "invalid_state",
+      summary: "huge ts"
+    });
+    assert.ok(Number.isFinite(hugeEv.ts) && hugeEv.ts < 4_102_444_800_000);
+    assert.equal(hugeEv.kind, "agent_state");
+    assert.equal(hugeEv.state, undefined);
+
+    // 2. >500 events returns the NEWEST 500 in chronological order (never dropping recent events)
+    hive.createDvrSession({ id: "dvr-510", title: "Long Sprint", repo: "stage-floor", startedAt: 1000 });
+    for (let i = 1; i <= 510; i++) {
+      hive.recordDvrEvent({
+        id: `ev-${i}`,
+        sessionId: "dvr-510",
+        ts: 1000 + i * 10,
+        kind: "turn",
+        agentId: "CLAUDE-A",
+        agentName: "Architect",
+        summary: `Step ${i}`
+      });
+    }
+    const recent = hive.getDvrEvents("dvr-510", { limit: 500 });
+    assert.equal(recent.length, 500);
+    assert.equal(recent[0].id, "ev-11", "Newest-500 window must start at ev-11");
+    assert.equal(recent[499].id, "ev-510", "Newest-500 window must include latest ev-510");
+
+    // 3. Markdown post-mortem escapes pipes/newlines in agentName & raises backtick fence around triple backticks
+    const md = exportDvrPostMortemMarkdown(
+      { id: "dvr-esc", title: "Escape Test", repo: "stage-floor", startedAt: 1000, endedAt: 2000, eventCount: 1 },
+      [
+        {
+          id: "e1",
+          sessionId: "dvr-esc",
+          ts: 1500,
+          kind: "tool",
+          agentId: "A|1",
+          agentName: "Bot | One\nLine2",
+          repo: "stage-floor",
+          summary: "ran `cmd` | ok",
+          detail: "before\n```sh\necho hi\n```\nafter"
+        }
+      ]
+    );
+    assert.ok(md.includes("Bot \\| One Line2"), "Markdown table must escape pipes and newlines in agentName");
+    assert.ok(md.includes("````text"), "Markdown detail fence must expand past triple backticks inside body");
+  } finally {
+    hive.close();
+  }
+
+  // 4. Persistence sanitizes corrupt floorLayouts (strips null/invalid entries and clamps coords)
+  const mem = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      mem.set(k, v);
+    },
+    removeItem: (k: string) => {
+      mem.delete(k);
+    }
+  };
+  mockStorage.setItem(
+    "stage-floor:workspace:v1",
+    JSON.stringify({
+      version: 1,
+      settings: {
+        floorLayouts: {
+          "stage-floor": {
+            deskPositions: {
+              "bay-arch": "bad",
+              "bay-verify": null,
+              "bay-ui": { x: -500, y: 999 }
+            }
+          }
+        }
+      }
+    })
+  );
+  const loaded = loadPersistedWorkspace(mockStorage);
+  assert.equal(loaded?.settings?.floorLayouts?.["stage-floor"]?.deskPositions?.["bay-arch"], undefined);
+  assert.equal(loaded?.settings?.floorLayouts?.["stage-floor"]?.deskPositions?.["bay-verify"], undefined);
+  assert.deepEqual(loaded?.settings?.floorLayouts?.["stage-floor"]?.deskPositions?.["bay-ui"], {
+    x: BULLPEN_SAFE_BOUNDS.minX,
+    y: BULLPEN_SAFE_BOUNDS.maxY
+  });
+
+  // 5. Every var(--rfs-*) referenced in app.css must be defined in rfs.css (prevents undefined --rfs-surface-1!)
+  const rfsCss = fs.readFileSync(path.resolve("src/styles/rfs.css"), "utf8");
+  const appCss = fs.readFileSync(path.resolve("src/styles/app.css"), "utf8");
+  const definedVars = new Set([...rfsCss.matchAll(/(--rfs-[a-z0-9-]+)\s*:/gi)].map((m) => m[1]));
+  const usedVars = new Set([...appCss.matchAll(/var\(\s*(--rfs-[a-z0-9-]+)\s*\)/gi)].map((m) => m[1]));
+  const undefinedVars = [...usedVars].filter((v) => !definedVars.has(v));
+  assert.deepEqual(undefinedVars, [], `Undefined --rfs-* CSS tokens in app.css: ${undefinedVars.join(", ")}`);
+
+  // 6. PocketTriageDeck cancels safely on pointercancel and tracks grabbed dragGateId
+  const triageSrc = fs.readFileSync(path.resolve("src/components/PocketTriageDeck.tsx"), "utf8");
+  assert.ok(triageSrc.includes("onPointerCancel={handlePointerCancel}"), "PocketTriageDeck must reset drag on pointercancel");
+  assert.ok(triageSrc.includes("dragGateId === topGate.id"), "PocketTriageDeck must verify grabbed gate ID before committing swipe");
 });

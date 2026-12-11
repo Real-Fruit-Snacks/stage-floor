@@ -151,7 +151,7 @@ export const WAR_ROOM_SEATS: WarRoomSeat[] = [
 
 export const FLOOR_WING_CAPACITY = DESKS.length + WAR_ROOM_SEATS.length;
 
-export function buildCollisionGrid(): Uint8Array[] {
+export function buildCollisionGrid(desks: DeskStation[] = DESKS): Uint8Array[] {
   const grid = Array.from({ length: ROWS }, () => new Uint8Array(COLS));
   const markRect = (rx: number, ry: number, rw: number, rh: number, pad = 2) => {
     const c0 = Math.max(0, Math.floor((rx - pad) / CELL));
@@ -165,7 +165,7 @@ export function buildCollisionGrid(): Uint8Array[] {
 
   WALLS.forEach((w) => markRect(w.x, w.y, w.w, w.h, 1));
   SOLID_PROPS.forEach((p) => markRect(p.x, p.y, p.w, p.h, 2));
-  DESKS.forEach((d) => markRect(d.x - 28, d.y - 12, 56, 26, 1));
+  desks.forEach((d) => markRect(d.x - 28, d.y - 12, 56, 26, 1));
   return grid;
 }
 
