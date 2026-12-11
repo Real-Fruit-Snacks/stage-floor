@@ -98,6 +98,20 @@ interface ToolBadge {
   kind: "ok" | "gear" | "fail";
 }
 
+interface FloatingTicker {
+  x: number;
+  y: number;
+  text: string;
+  tone: "ok" | "warn" | "fail" | "steel" | "beacon";
+  start: number;
+  dur: number;
+}
+
+export interface AgentTelemetrySignal {
+  kind: "edit" | "bash" | "tool" | "subagent" | "error";
+  updatedAt: number;
+}
+
 export interface StudioFloorHandle {
   triggerBrief: () => void;
   triggerHuddle: () => void;
@@ -107,6 +121,7 @@ export interface StudioFloorHandle {
   returnAllHome: () => void;
   sayTransient: (agentId: string, text: string, durSec?: number) => void;
   spawnFx: (agentId: string, kind: "ok" | "gear" | "fail" | "confetti") => void;
+  spawnTicker: (agentId: string, text: string, tone?: "ok" | "warn" | "fail" | "steel" | "beacon") => void;
 }
 
 interface Props {
@@ -123,6 +138,11 @@ interface Props {
   worldId: WorldId;
   isLight: boolean;
   soundOn: boolean;
+  agentTelemetry?: Record<string, AgentTelemetrySignal>;
+  dvrOpen?: boolean;
+  dvrReplayMode?: boolean;
+  onToggleDvr?: () => void;
+  onOpenDesigner?: () => void;
   onSelectAgent: (id: string | null) => void;
   onSwitchToHq?: () => void;
   suitePinned?: boolean;
@@ -162,6 +182,11 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     worldId,
     isLight,
     soundOn,
+    agentTelemetry = {},
+    dvrOpen = false,
+    dvrReplayMode = false,
+    onToggleDvr,
+    onOpenDesigner,
     onSelectAgent,
     onSwitchToHq,
     suitePinned = false,
@@ -224,6 +249,12 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
 
   const agentsRef = useRef<FloorAgent[]>(seatedAgents);
   agentsRef.current = seatedAgents;
+  const telemetryRef = useRef<Record<string, AgentTelemetrySignal>>(agentTelemetry);
+  telemetryRef.current = agentTelemetry;
+  const [focusCam, setFocusCam] = useState(false);
+  const focusCamRef = useRef(false);
+  focusCamRef.current = focusCam;
+  const camRef = useRef<{ zoom: number; cx: number; cy: number }>({ zoom: 1, cx: VW / 2, cy: VH / 2 });
 
   const simMapRef = useRef<Map<string, AgentSim>>(new Map());
   const gridRef = useRef<Uint8Array[]>(buildCollisionGrid());
@@ -235,6 +266,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     whiteboardNotes: number;
     particles: Particle[];
     badges: ToolBadge[];
+    tickers: FloatingTicker[];
     pulses: Record<string, { start: number; until: number; color: string }>;
   }>({
     ringing: {},
@@ -244,6 +276,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     whiteboardNotes: 4,
     particles: [],
     badges: [],
+    tickers: [],
     pulses: {}
   });
 
@@ -524,6 +557,22 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       } else {
         fxRef.current.badges.push({ x: sim.x, y: sim.y, start: t, dur: 2.4, kind });
         playStudioTone(soundOn, kind === "ok" ? "ok" : kind === "fail" ? "fail" : "click");
+      }
+    },
+    spawnTicker: (agentId, text, tone = "steel") => {
+      const sim = simMapRef.current.get(agentId);
+      if (!sim || !text.trim()) return;
+      const t = timeRef.current;
+      fxRef.current.tickers.push({
+        x: sim.x + (Math.random() - 0.5) * 10,
+        y: sim.y - 14,
+        text: text.trim().slice(0, 22),
+        tone,
+        start: t,
+        dur: 2.6
+      });
+      if (fxRef.current.tickers.length > 24) {
+        fxRef.current.tickers = fxRef.current.tickers.slice(-24);
       }
     }
   }));
@@ -1072,27 +1121,77 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
             dst.width = pw;
             dst.height = ph;
           }
+          // Smooth Focus Cam zoom/pan lerp centered on selected agent
+          const focusSim = focusCamRef.current && selectedId ? simMapRef.current.get(selectedId) : null;
+          const targetZoom = focusSim ? 1.55 : 1.0;
+          const halfW = VW / (2 * targetZoom);
+          const halfH = VH / (2 * targetZoom);
+          const targetCx = focusSim ? Math.max(halfW, Math.min(VW - halfW, focusSim.x)) : VW / 2;
+          const targetCy = focusSim ? Math.max(halfH, Math.min(VH - halfH, focusSim.y)) : VH / 2;
+          const ease = Math.min(1, dt * 7.5);
+          camRef.current.zoom += (targetZoom - camRef.current.zoom) * ease;
+          camRef.current.cx += (targetCx - camRef.current.cx) * ease;
+          camRef.current.cy += (targetCy - camRef.current.cy) * ease;
+          const cam = camRef.current;
+          const viewW = VW / cam.zoom;
+          const viewH = VH / cam.zoom;
+          const viewX = Math.max(0, Math.min(VW - viewW, cam.cx - viewW / 2));
+          const viewY = Math.max(0, Math.min(VH - viewH, cam.cy - viewH / 2));
+
           const dc = dst.getContext("2d")!;
           dc.setTransform(1, 0, 0, 1, 0, 0);
           dc.imageSmoothingEnabled = false;
-          dc.drawImage(off, 0, 0, pw, ph);
+          dc.drawImage(off, viewX, viewY, viewW, viewH, 0, 0, pw, ph);
 
           dc.setTransform(dpr, 0, 0, dpr, 0, 0);
           dc.imageSmoothingEnabled = true;
-          const sx = rw / VW;
-          const sy = rh / VH;
-          const fontPx = Math.max(8, Math.round(11 * Math.min(1, sx / 1.45)));
+          const sx = rw / viewW;
+          const sy = rh / viewH;
+          const toScreenX = (vx: number) => (vx - viewX) * sx;
+          const toScreenY = (vy: number) => (vy - viewY) * sy;
+          const fontPx = Math.max(8, Math.round(11 * Math.min(1.15, (rw / VW) / 1.45)));
           const placed: Array<{ x: number; y: number; w: number; h: number }> = [];
+
+          // Real-time desk monitor telemetry glow halo keyed to active tool kind
+          const nowWall = Date.now();
+          dc.save();
+          for (const meta of agentsRef.current) {
+            const sig = telemetryRef.current[meta.id];
+            if (!sig || nowWall - sig.updatedAt > 18_000) continue;
+            const sim = simMapRef.current.get(meta.id);
+            if (!sim) continue;
+            const glowCol =
+              sig.kind === "edit"
+                ? "rgba(61, 220, 151, 0.34)"
+                : sig.kind === "bash"
+                  ? "rgba(255, 194, 71, 0.34)"
+                  : sig.kind === "subagent"
+                    ? "rgba(240, 110, 43, 0.36)"
+                    : sig.kind === "error"
+                      ? "rgba(244, 63, 94, 0.40)"
+                      : "rgba(116, 184, 232, 0.34)";
+            const mx = toScreenX(sim.x);
+            const my = toScreenY(sim.y - (sim.seated ? 11 : 4));
+            const pulseR = (10 + Math.sin(tSec * 5 + meta.num) * 2.5) * Math.min(sx, sy);
+            const grad = dc.createRadialGradient(mx, my, 1, mx, my, pulseR);
+            grad.addColorStop(0, glowCol);
+            grad.addColorStop(1, "rgba(0,0,0,0)");
+            dc.fillStyle = grad;
+            dc.beginPath();
+            dc.arc(mx, my, pulseR, 0, Math.PI * 2);
+            dc.fill();
+          }
+          dc.restore();
 
           // Upper Repo Suite DPR Labels: crisp Elevator Bay button + Suite Branch Console readout
           if (suiteOpts) {
-            const elevFont = Math.max(7, Math.round(9 * Math.min(1, sx / 1.45)));
+            const elevFont = Math.max(7, Math.round(9 * Math.min(1, (rw / VW) / 1.45)));
             dc.save();
             dc.font = `700 ${elevFont}px "Azeret Mono", Consolas, monospace`;
             dc.textAlign = "center";
             dc.textBaseline = "middle";
-            const ex = Math.round(398 * sx);
-            const ey = Math.round(242 * sy);
+            const ex = Math.round(toScreenX(398));
+            const ey = Math.round(toScreenY(242));
             const label = hoveredElevatorRef.current
               ? `${suiteOpts.floorLabel} -> DIRECTORY HQ`
               : `${suiteOpts.floorLabel} · ELEVATOR`;
@@ -1108,8 +1207,8 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
 
             if (!recMeta && suiteOpts.primaryBranch) {
               const bLabel = suiteOpts.primaryBranch.slice(0, 18);
-              const bx = Math.round(398 * sx);
-              const by = Math.round(191 * sy);
+              const bx = Math.round(toScreenX(398));
+              const by = Math.round(toScreenY(191));
               const bw = Math.ceil(dc.measureText(bLabel).width) + 8;
               const bh = elevFont + 4;
               dc.fillStyle = isLight ? "rgba(255,255,255,0.9)" : "rgba(11,13,19,0.84)";
@@ -1131,10 +1230,10 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               const pSim = simMapRef.current.get(link.parentId);
               const cSim = simMapRef.current.get(link.childId);
               if (!pSim || !cSim) continue;
-              const px = pSim.x * sx;
-              const py = (pSim.y - 6) * sy;
-              const cx = cSim.x * sx;
-              const cy = (cSim.y - 6) * sy;
+              const px = toScreenX(pSim.x);
+              const py = toScreenY(pSim.y - 6);
+              const cx = toScreenX(cSim.x);
+              const cy = toScreenY(cSim.y - 6);
               const mx = (px + cx) / 2;
               const my = Math.min(py, cy) - Math.max(18, Math.min(44, Math.hypot(cx - px, cy - py) * 0.22));
               const isFocused =
@@ -1182,8 +1281,8 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
           agentsRef.current.forEach((meta) => {
             const sim = simMapRef.current.get(meta.id);
             if (!sim) return;
-            const ax = Math.round(sim.x * sx);
-            const ay = Math.round(sim.y * sy);
+            const ax = Math.round(toScreenX(sim.x));
+            const ay = Math.round(toScreenY(sim.y));
             const isSelected = meta.id === selectedId;
             const isHovered = meta.id === hoveredIdRef.current;
             const isAlert = sim.state === "alert";
@@ -1289,7 +1388,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
             pt.x += pt.vx * dt;
             pt.y += pt.vy * dt;
             dc.fillStyle = pt.col;
-            dc.fillRect(Math.round(pt.x * sx), Math.round(pt.y * sy), Math.max(3, Math.round(2 * sx)), Math.max(3, Math.round(2 * sy)));
+            dc.fillRect(Math.round(toScreenX(pt.x)), Math.round(toScreenY(pt.y)), Math.max(3, Math.round(2 * sx)), Math.max(3, Math.round(2 * sy)));
             return true;
           });
 
@@ -1297,8 +1396,8 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
             const u = (tSec - tb.start) / tb.dur;
             if (u >= 1) return false;
             const fade = u > 0.78 ? Math.max(0, 1 - (u - 0.78) / 0.22) : 1;
-            const bx = Math.round(tb.x * sx);
-            const by = Math.round((tb.y - 36 - u * 12) * sy);
+            const bx = Math.round(toScreenX(tb.x));
+            const by = Math.round(toScreenY(tb.y - 36 - u * 12));
             dc.save();
             dc.globalAlpha = fade;
             dc.fillStyle = "#14111D";
@@ -1317,6 +1416,41 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               dc.strokeStyle = "#FFFFFF"; dc.lineWidth = 2.5; dc.lineCap = "square";
               dc.beginPath(); dc.moveTo(bx - 5, by - 5); dc.lineTo(bx + 5, by + 5); dc.moveTo(bx + 5, by - 5); dc.lineTo(bx - 5, by + 5); dc.stroke();
             }
+            dc.restore();
+            return true;
+          });
+
+          // Floating micro-tickers (+42 -8, ok passed, [mcp], [swarm]) rising from desks
+          fx.tickers = fx.tickers.filter((tk) => {
+            const u = (tSec - tk.start) / tk.dur;
+            if (u >= 1) return false;
+            const fade = u > 0.7 ? Math.max(0, 1 - (u - 0.7) / 0.3) : 1;
+            const tx = Math.round(toScreenX(tk.x));
+            const ty = Math.round(toScreenY(tk.y - u * 22));
+            dc.save();
+            dc.globalAlpha = fade;
+            dc.font = `700 ${Math.max(8, fontPx - 1)}px "Azeret Mono", Consolas, monospace`;
+            dc.textAlign = "center";
+            dc.textBaseline = "middle";
+            const tw = Math.ceil(dc.measureText(tk.text).width) + 10;
+            const th = Math.max(14, fontPx + 5);
+            const bg =
+              tk.tone === "ok"
+                ? "#127247"
+                : tk.tone === "warn"
+                  ? "#A86300"
+                  : tk.tone === "fail"
+                    ? "#B91C32"
+                    : tk.tone === "beacon"
+                      ? "#C84D12"
+                      : "#1F547A";
+            dc.fillStyle = bg;
+            dc.fillRect(Math.round(tx - tw / 2), Math.round(ty - th / 2), tw, th);
+            dc.strokeStyle = "rgba(255,255,255,0.28)";
+            dc.lineWidth = 1;
+            dc.strokeRect(Math.round(tx - tw / 2) + 0.5, Math.round(ty - th / 2) + 0.5, tw - 1, th - 1);
+            dc.fillStyle = "#FFFFFF";
+            dc.fillText(tk.text, tx, ty + 0.5);
             dc.restore();
             return true;
           });
@@ -1345,11 +1479,22 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     return hit;
   };
 
+  const clientToVirtual = (clientX: number, clientY: number, rect: DOMRect): { vx: number; vy: number } => {
+    const cam = camRef.current;
+    const viewW = VW / cam.zoom;
+    const viewH = VH / cam.zoom;
+    const viewX = Math.max(0, Math.min(VW - viewW, cam.cx - viewW / 2));
+    const viewY = Math.max(0, Math.min(VH - viewH, cam.cy - viewH / 2));
+    return {
+      vx: viewX + ((clientX - rect.left) / rect.width) * viewW,
+      vy: viewY + ((clientY - rect.top) / rect.height) * viewH
+    };
+  };
+
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
-    const vx = ((e.clientX - rect.left) / rect.width) * VW;
-    const vy = ((e.clientY - rect.top) / rect.height) * VH;
+    const { vx, vy } = clientToVirtual(e.clientX, e.clientY, rect);
     const hit = hitTestAgent(vx, vy);
     const overElev = Boolean(!hit && suiteOptsRef.current && onSwitchToHq && isPointInElevator(vx, vy));
     hoveredElevatorRef.current = overElev;
@@ -1377,8 +1522,9 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
   const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
-    const vx = Math.round(((e.clientX - rect.left) / rect.width) * VW);
-    const vy = Math.round(((e.clientY - rect.top) / rect.height) * VH);
+    const pt = clientToVirtual(e.clientX, e.clientY, rect);
+    const vx = Math.round(pt.vx);
+    const vy = Math.round(pt.vy);
 
     // Direct coordinate hit-test (works on touch/mobile AND moving agents!)
     const hit = hitTestAgent(vx, vy);
@@ -1525,6 +1671,39 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
                 onClick={onOpenInbox}
               >
                 [!] {otherRepoGateCount} gate{otherRepoGateCount > 1 ? "s" : ""} on other floors
+              </button>
+            )}
+            <button
+              type="button"
+              className={`rfs-btn ${focusCam ? "rfs-btn-primary" : "rfs-btn-outline"}`}
+              aria-pressed={focusCam}
+              style={{ padding: "2px 7px", fontSize: 10 }}
+              title="Smoothly zoom & follow the selected agent on the studio floor"
+              onClick={() => setFocusCam((f) => !f)}
+            >
+              {focusCam ? "Focus Cam: ON" : "Focus Cam"}
+            </button>
+            {onOpenDesigner && (
+              <button
+                type="button"
+                className="rfs-btn rfs-btn-outline"
+                style={{ padding: "2px 7px", fontSize: 10 }}
+                title="Customize crew wardrobe, desk layout, and sky clock"
+                onClick={onOpenDesigner}
+              >
+                Designer
+              </button>
+            )}
+            {onToggleDvr && (
+              <button
+                type="button"
+                className={`rfs-btn ${dvrOpen || dvrReplayMode ? "rfs-btn-primary" : "rfs-btn-outline"}`}
+                aria-pressed={dvrOpen}
+                style={{ padding: "2px 7px", fontSize: 10 }}
+                title="Toggle Time-Travel Session DVR & Replay Scrubber"
+                onClick={onToggleDvr}
+              >
+                {dvrReplayMode ? "DVR: REPLAY" : dvrOpen ? "DVR: ON" : "DVR"}
               </button>
             )}
             <button

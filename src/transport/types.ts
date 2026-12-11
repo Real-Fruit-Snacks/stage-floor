@@ -6,7 +6,76 @@ export type AgentState = "typing" | "walking" | "idle" | "alert" | "sleeping";
 export type FacingDir = "down" | "up" | "left" | "right";
 export type HairStyle = "part" | "bob" | "curly" | "pony" | "cap" | "messy";
 export type WorldId = "studio" | "bridge" | "bunker" | "loft";
+export type SkyMode = "auto" | WorldId;
 export type ThreadRelationship = "subagent" | "fork" | null;
+export type PreviewViewportPreset = "desktop" | "tablet" | "mobile" | "fill";
+
+export interface PreviewSession {
+  threadId: string;
+  tabId: string;
+  url: string;
+  title?: string;
+  status: "idle" | "loading" | "ready" | "failed";
+  error?: string;
+  viewport: PreviewViewportPreset;
+  width?: number;
+  height?: number;
+  colorScheme?: "system" | "light" | "dark";
+  updatedAt?: string;
+}
+
+export type DvrEventKind =
+  | "agent_state"
+  | "turn"
+  | "tool"
+  | "gate"
+  | "question"
+  | "checkpoint"
+  | "diff"
+  | "handoff"
+  | "swarm";
+
+export interface DvrEvent {
+  id: string;
+  sessionId: string;
+  ts: number;
+  kind: DvrEventKind;
+  agentId: string;
+  agentName: string;
+  repo: string;
+  state?: AgentState;
+  bubble?: string;
+  summary: string;
+  detail?: string;
+  tone?: "neutral" | "ok" | "warn" | "bad" | "beacon";
+}
+
+export interface DvrSessionSummary {
+  id: string;
+  title: string;
+  repo: string;
+  startedAt: number;
+  endedAt?: number | null;
+  eventCount: number;
+}
+
+export interface FloorLayoutOverride {
+  deskPositions?: Record<string, { x: number; y: number }>;
+  propPositions?: Record<string, { x: number; y: number }>;
+}
+
+export interface HostConnectionInfo {
+  id: string;
+  label: string;
+  url: string;
+  status: ConnectionStatus;
+  detail?: string;
+  latencyMs?: number;
+  serverLabel?: string;
+  agentCount: number;
+  projectCount: number;
+  primary?: boolean;
+}
 
 export interface ServerProfile {
   id: string;
@@ -41,6 +110,8 @@ export interface FloorAgent {
   tier: "[orch]" | "[tier-1]" | "[tier-2]" | "[tier-3]" | "[intake]";
   repo: string;
   projectId?: string;
+  hostId?: string;
+  hostLabel?: string;
   fullTitle?: string;
   archivedAt?: string | null;
   providerId: string;
@@ -91,6 +162,8 @@ export interface ApprovalGate {
   command: string;
   age: string;
   status: "pending" | "approved" | "denied";
+  hostId?: string;
+  hostLabel?: string;
 }
 
 export interface TurnAttachment {
@@ -129,6 +202,8 @@ export interface PendingQuestionRequest {
   status: "pending" | "answered" | "dismissed";
   answers?: Record<string, string | string[]>;
   age: string;
+  hostId?: string;
+  hostLabel?: string;
 }
 
 export interface ProposedPlanItem {
@@ -278,6 +353,7 @@ export interface StudioSettings {
   hiveUrl?: string;
   defaultWorktreeIsolated: boolean;
   defaultWorldId: WorldId;
+  skyMode?: SkyMode;
   soundCuesEnabled: boolean;
   desktopGateNotifications: boolean;
   repoDefaultProviders: Record<string, string>;
@@ -286,6 +362,7 @@ export interface StudioSettings {
   pinnedFloors?: string[];
   promptTemplates?: string[];
   customAppearances?: Record<string, AgentAppearance>;
+  floorLayouts?: Record<string, FloorLayoutOverride>;
   serverProfiles: ServerProfile[];
 }
 
@@ -359,6 +436,8 @@ export interface StudioProjectSummary {
   pinnedAt?: string | null;
   archivedAt?: string | null;
   threadCount?: number;
+  hostId?: string;
+  hostLabel?: string;
 }
 
 export interface FilesystemBrowseEntry {
@@ -460,6 +539,9 @@ export interface CreateThreadInput {
   branch?: string;
   useWorktree?: boolean;
   baseRef?: string;
+  initialMessage?: string;
+  threadId?: string;
+  hostId?: string;
 }
 
 export interface StageTransport {
@@ -483,6 +565,11 @@ export interface StageTransport {
   attachTerminal?(agentId: string): void;
   subscribeThread?(agentId: string): void;
   unsubscribeThread?(expectedThreadId?: string): void;
+  setWatchedThreads?(threadIds: string[]): void;
+  listPreviews?(threadId: string): Promise<PreviewSession[]>;
+  openPreview?(threadId: string, url: string, viewport?: PreviewViewportPreset): Promise<PreviewSession | null>;
+  resizePreview?(threadId: string, tabId: string, viewport: PreviewViewportPreset): Promise<PreviewSession | null>;
+  closePreview?(threadId: string, tabId?: string): Promise<boolean>;
   releaseSearchedThread?(threadId: string): void;
   requestDiffPreview?(agentId: string): void;
   runGitAction?(agentId: string, action: "commit_push" | "commit_push_pr" | "create_pr"): Promise<boolean>;

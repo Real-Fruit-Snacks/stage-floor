@@ -1,4 +1,4 @@
-import type { BlackboardFact, KanbanTask } from "./types";
+import type { BlackboardFact, DvrEvent, DvrSessionSummary, KanbanTask } from "./types";
 
 export const DEFAULT_HIVE_URL = "http://127.0.0.1:3774";
 
@@ -57,6 +57,8 @@ export interface HiveSnapshot {
   handoffs: HiveHandoff[];
   cronRuns: HiveCronRun[];
   projectRules?: Record<string, string>;
+  dvrSupported?: boolean;
+  dvrSessions?: DvrSessionSummary[];
 }
 
 export const DEFAULT_CLI_CONFIGS: HiveCliConfig[] = [
@@ -250,6 +252,53 @@ export async function hivePostHandoff(
     baseUrl
   );
   return res?.handoff ?? null;
+}
+
+export async function hiveCreateDvrSession(
+  payload: { id?: string; title: string; repo?: string; startedAt?: number },
+  baseUrl = activeHiveBaseUrl
+): Promise<DvrSessionSummary | null> {
+  const res = await hiveFetch<{ session: DvrSessionSummary }>(
+    "/api/hive/dvr/sessions",
+    { method: "POST", body: JSON.stringify(payload) },
+    baseUrl
+  );
+  return res?.session ?? null;
+}
+
+export async function hiveRecordDvrEvent(
+  event: Omit<DvrEvent, "id"> & { id?: string },
+  baseUrl = activeHiveBaseUrl
+): Promise<DvrEvent | null> {
+  const res = await hiveFetch<{ event: DvrEvent }>(
+    "/api/hive/dvr/events",
+    { method: "POST", body: JSON.stringify(event) },
+    baseUrl
+  );
+  return res?.event ?? null;
+}
+
+export async function hiveListDvrSessions(baseUrl = activeHiveBaseUrl): Promise<DvrSessionSummary[] | null> {
+  const res = await hiveFetch<{ sessions: DvrSessionSummary[] }>("/api/hive/dvr/sessions", undefined, baseUrl);
+  return res?.sessions ?? null;
+}
+
+export async function hiveGetDvrEvents(sessionId: string, baseUrl = activeHiveBaseUrl): Promise<DvrEvent[] | null> {
+  const res = await hiveFetch<{ events: DvrEvent[] }>(
+    `/api/hive/dvr/sessions/${encodeURIComponent(sessionId)}/events`,
+    undefined,
+    baseUrl
+  );
+  return res?.events ?? null;
+}
+
+export async function hiveDeleteDvrSession(sessionId: string, baseUrl = activeHiveBaseUrl): Promise<boolean> {
+  const res = await hiveFetch<{ deleted: boolean }>(
+    `/api/hive/dvr/sessions/${encodeURIComponent(sessionId)}`,
+    { method: "DELETE" },
+    baseUrl
+  );
+  return Boolean(res?.deleted);
 }
 
 export async function hiveAckHandoff(

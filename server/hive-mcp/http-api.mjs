@@ -404,6 +404,39 @@ export function createHiveHttpServer(
         return;
       }
 
+      /* ---- Session DVR ---- */
+      if (method === "GET" && pathname === "/api/hive/dvr/sessions") {
+        const limit = Number(url.searchParams.get("limit") || 20);
+        sendJson(res, 200, { sessions: hive.listDvrSessions({ limit }) }, origin, allowedOrigins);
+        return;
+      }
+      if (method === "POST" && pathname === "/api/hive/dvr/sessions") {
+        const body = await readJsonBody(req);
+        const session = hive.createDvrSession(body);
+        broadcastUpdate("dvr");
+        sendJson(res, 201, { session }, origin, allowedOrigins);
+        return;
+      }
+      if (method === "POST" && pathname === "/api/hive/dvr/events") {
+        const body = await readJsonBody(req);
+        const event = hive.recordDvrEvent(body);
+        sendJson(res, 201, { event }, origin, allowedOrigins);
+        return;
+      }
+      if (method === "GET" && pathname.startsWith("/api/hive/dvr/sessions/") && pathname.endsWith("/events")) {
+        const sid = decodeURIComponent(pathname.slice("/api/hive/dvr/sessions/".length, -"/events".length));
+        const limit = Number(url.searchParams.get("limit") || 500);
+        sendJson(res, 200, { events: hive.getDvrEvents(sid, { limit }) }, origin, allowedOrigins);
+        return;
+      }
+      if (method === "DELETE" && pathname.startsWith("/api/hive/dvr/sessions/")) {
+        const sid = decodeURIComponent(pathname.slice("/api/hive/dvr/sessions/".length));
+        const deleted = hive.deleteDvrSession(sid);
+        broadcastUpdate("dvr");
+        sendJson(res, 200, { deleted, id: sid }, origin, allowedOrigins);
+        return;
+      }
+
       sendJson(res, 404, { error: `Unknown Hive route: ${method} ${pathname}` }, origin, allowedOrigins);
     } catch (err) {
       const code = err instanceof HttpError ? err.statusCode : 400;

@@ -17,8 +17,11 @@ import type {
 import { THINKING_LEVELS } from "../transport/mock-adapter";
 import type { HiveCliConfig, HiveCronRun, HiveHandoff } from "../transport/hive-client";
 import { resolveProviderForTier } from "../engine/director-brain";
+import { decomposeSwarmBrief, type SwarmRun } from "../engine/director-swarm";
+import type { HostConnectionInfo } from "../transport/types";
 import { getRepoSuiteTheme } from "../engine/suites";
 import { InteractiveQuestionCard } from "./QuestionAndPlanCards";
+import { PocketTriageDeck } from "./PocketTriageDeck";
 import { RfsCodeBlock } from "./RfsCodeBlock";
 import { UiIcon } from "./NavIcon";
 import { RfsSelect } from "./RfsSelect";
@@ -69,6 +72,20 @@ export function ApprovalInboxView({
           <span className="k">[Alt+Enter]</span> approve top gate
         </span>
       </div>
+
+      <PocketTriageDeck
+        gates={gates}
+        questions={questions}
+        onResolveGate={(id, d, always) => onResolve(id, d, always)}
+        onJumpToQuestion={(agentId) => {
+          const ag = agents.find((a) => a.id === agentId);
+          if (ag && onJumpToFloor) onJumpToFloor(ag.repo, ag.id);
+        }}
+        onJumpToAgent={(agentId) => {
+          const ag = agents.find((a) => a.id === agentId);
+          if (ag && onJumpToFloor) onJumpToFloor(ag.repo, ag.id);
+        }}
+      />
 
       {visibleQuestions.map((q) =>
         onRespondQuestion ? (
@@ -202,6 +219,12 @@ export function DirectorRoutingView({
   tiers,
   modelCatalog,
   isLiveConnected = false,
+  swarmRuns = [],
+  connectedHosts = [],
+  activeRepo = "stage-floor",
+  onLaunchSwarm,
+  onStopSwarm,
+  onJumpToAgent,
   onUpdateProviders,
   onUpdateTiers,
   onUpdateAgentModel,
@@ -213,6 +236,12 @@ export function DirectorRoutingView({
   tiers: RoleTier[];
   modelCatalog: ModelOption[];
   isLiveConnected?: boolean;
+  swarmRuns?: SwarmRun[];
+  connectedHosts?: HostConnectionInfo[];
+  activeRepo?: string;
+  onLaunchSwarm?: (opts: { brief: string; repo: string; autoVerify: boolean; hostId?: string }) => void;
+  onStopSwarm?: (runId: string) => void;
+  onJumpToAgent?: (agentId: string) => void;
   onUpdateProviders: (next: ProviderQuota[]) => void;
   onUpdateTiers: (next: RoleTier[]) => void;
   onUpdateAgentModel: (
@@ -225,7 +254,22 @@ export function DirectorRoutingView({
   onDispatchAll: (summary: string) => void;
 }) {
   const [autoFailover, setAutoFailover] = useState(true);
-  const repos = [...new Set(agents.map((a) => a.repo))];
+  const [swarmBrief, setSwarmBrief] = useState("");
+  const [swarmAutoVerify, setSwarmAutoVerify] = useState(true);
+  const repos = [...new Set([activeRepo, ...agents.map((a) => a.repo)].filter(Boolean))];
+  const [swarmRepo, setSwarmRepo] = useState(activeRepo || repos[0] || "stage-floor");
+  const [swarmHostId, setSwarmHostId] = useState<string>("");
+
+  const previewPlan = swarmBrief.trim()
+    ? decomposeSwarmBrief(swarmBrief, {
+        repo: swarmRepo,
+        providers,
+        tiers,
+        modelCatalog,
+        autoVerify: swarmAutoVerify,
+        autoFailover
+      })
+    : [];
 
   const thinkingOptionsFor = (levels: ThinkingLevel[]) =>
     THINKING_LEVELS.filter((lvl) => levels.includes(lvl.value)).map((lvl) => ({
@@ -258,6 +302,154 @@ export function DirectorRoutingView({
 
   return (
     <div className="page-wrap">
+      {onLaunchSwarm && (
+        <section className="rfs-card" data-testid="director-swarm-card">
+          <div className="rfs-card-head">
+            <div className="row">
+              <h2 className="rfs-card-title">AUTONOMOUS DIRECTOR SWARM (ORCH-01)</h2>
+              <span className="rfs-badge b-beacon">
+                <span className="k">[swarm]</span> {isLiveConnected ? "live worktrees" : "sandbox simulation"}
+              </span>
+            </div>
+            <label className="row" style={{ cursor: "pointer", fontSize: 12 }}>
+              <input
+                type="checkbox"
+                className="rfs-switch"
+                checked={swarmAutoVerify}
+                onChange={(e) => setSwarmAutoVerify(e.target.checked)}
+              />
+              <span>Auto-spawn Verifier when builders settle</span>
+            </label>
+          </div>
+          <div className="rfs-card-body" style={{ display: "grid", gap: 10 }}>
+            <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+              <input
+                className="rfs-input"
+                style={{ flex: "1 1 280px" }}
+                value={swarmBrief}
+                onChange={(e) => setSwarmBrief(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && swarmBrief.trim()) {
+                    onLaunchSwarm({
+                      brief: swarmBrief.trim(),
+                      repo: swarmRepo,
+                      autoVerify: swarmAutoVerify,
+                      hostId: swarmHostId || undefined
+                    });
+                    setSwarmBrief("");
+                  }
+                }}
+                placeholder="High-level brief (e.g. Build OAuth2 PKCE refresh flow with unit tests and LX 512 UI audit)..."
+                aria-label="Autonomous Director Swarm brief"
+              />
+              <RfsSelect
+                ariaLabel="Target repository for swarm"
+                value={swarmRepo}
+                options={repos.map((r) => ({ value: r, label: `Repo: ${r}` }))}
+                onChange={setSwarmRepo}
+                style={{ minWidth: 155 }}
+              />
+              {connectedHosts.length > 1 && (
+                <RfsSelect
+                  ariaLabel="Target host for swarm"
+                  value={swarmHostId}
+                  options={[
+                    { value: "", label: "Host: Primary" },
+                    ...connectedHosts
+                      .filter((h) => !h.primary)
+                      .map((h) => ({ value: h.id, label: `Host: ${h.label}` }))
+                  ]}
+                  onChange={setSwarmHostId}
+                  style={{ minWidth: 155 }}
+                />
+              )}
+              <button
+                className="rfs-btn rfs-btn-primary"
+                type="button"
+                disabled={!swarmBrief.trim()}
+                onClick={() => {
+                  if (!swarmBrief.trim()) return;
+                  onLaunchSwarm({
+                    brief: swarmBrief.trim(),
+                    repo: swarmRepo,
+                    autoVerify: swarmAutoVerify,
+                    hostId: swarmHostId || undefined
+                  });
+                  setSwarmBrief("");
+                }}
+              >
+                Launch Swarm ({previewPlan.length || 2} trees)
+              </button>
+            </div>
+
+            {previewPlan.length > 0 && (
+              <div className="swarm-plan-preview">
+                {previewPlan.map((w) => (
+                  <div key={w.role} className="swarm-plan-chip">
+                    <span className="rfs-badge b-steel">
+                      <span className="k">{w.role}</span> {w.model}
+                    </span>
+                    <span className="mono mute" style={{ fontSize: 11 }}>
+                      {w.branch} · {w.deferred ? "auto-after-build" : w.routeReason}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {swarmRuns.length > 0 && (
+              <div style={{ display: "grid", gap: 8 }}>
+                {swarmRuns.slice(0, 4).map((run) => (
+                  <div key={run.id} className="swarm-run-card">
+                    <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+                      <div className="row" style={{ gap: 8 }}>
+                        <span
+                          className={`rfs-badge ${
+                            run.status === "completed"
+                              ? "b-ok"
+                              : run.status === "verifying"
+                                ? "b-warn"
+                                : run.status === "stopped"
+                                  ? "b-fail"
+                                  : "b-beacon"
+                          }`}
+                        >
+                          <span className="k">[{run.status}]</span> {run.repo}
+                        </span>
+                        <strong style={{ fontSize: 12 }}>{run.brief}</strong>
+                      </div>
+                      {run.status !== "completed" && run.status !== "stopped" && onStopSwarm && (
+                        <button className="rfs-btn rfs-btn-sm" type="button" onClick={() => onStopSwarm(run.id)}>
+                          Stop Swarm
+                        </button>
+                      )}
+                    </div>
+                    <div className="swarm-worker-grid">
+                      {run.workers.map((w) => (
+                        <button
+                          key={w.threadId}
+                          type="button"
+                          className="swarm-worker-pill"
+                          onClick={() => onJumpToAgent?.(w.threadId)}
+                          title={`Jump to ${w.title} (${w.branch})`}
+                        >
+                          <span className={`dot ${w.status === "running" ? "typing" : w.status === "settled" ? "idle" : w.status === "failed" ? "alert" : "sleeping"}`} style={{ flexShrink: 0 }} />
+                          <span className="mono" style={{ fontWeight: 600, flexShrink: 0 }}>{w.role}</span>
+                          <span className="mute mono" style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{w.branch}</span>
+                          <span className="rfs-badge b-steel" style={{ flexShrink: 0 }}>
+                            <span className="k">{w.status}</span>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
       <section className="rfs-card">
         <div className="rfs-card-head">
           <div className="row">

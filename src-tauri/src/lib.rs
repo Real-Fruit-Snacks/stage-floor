@@ -1,4 +1,6 @@
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+#[cfg(desktop)]
+use serde::Deserialize;
 
 #[cfg(desktop)]
 use std::net::{SocketAddr, TcpStream};

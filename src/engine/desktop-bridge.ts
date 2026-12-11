@@ -59,7 +59,72 @@ export async function listenDesktopEvents(handlers: {
   }
 }
 
-export async function sendDesktopGateNotification(title: string, body: string): Promise<boolean> {
+export interface GateNotificationActionEvent {
+  actionId: string;
+  gateId?: string;
+  agentId?: string;
+}
+
+const GATE_CHANNEL_ID = "stagefloor-gates";
+const GATE_ACTION_TYPE_ID = "stagefloor-gate-actions";
+let gateNotificationActionsReady = false;
+
+export async function registerGateNotificationActions(
+  onAction: (ev: GateNotificationActionEvent) => void
+): Promise<() => void> {
+  if (!isTauriDesktop()) return () => {};
+  try {
+    const notif = await import("@tauri-apps/plugin-notification");
+    if (!gateNotificationActionsReady) {
+      try {
+        await notif.createChannel({
+          id: GATE_CHANNEL_ID,
+          name: "Approval Gates",
+          description: "Actionable agent command approval notifications",
+          importance: notif.Importance.High,
+          visibility: notif.Visibility.Private,
+          vibration: true,
+          lights: true
+        });
+      } catch {
+        /* desktop platforms may not implement Android channels */
+      }
+      try {
+        await notif.registerActionTypes([
+          {
+            id: GATE_ACTION_TYPE_ID,
+            actions: [
+              { id: "approve-once", title: "Approve", foreground: false },
+              { id: "deny-gate", title: "Deny", destructive: true, foreground: false }
+            ]
+          }
+        ]);
+      } catch {
+        /* ignore if unsupported */
+      }
+      gateNotificationActionsReady = true;
+    }
+    const listener = await notif.onAction((performed) => {
+      const extra = (performed.notification?.extra ?? {}) as Record<string, unknown>;
+      onAction({
+        actionId: performed.actionId,
+        gateId: typeof extra.gateId === "string" ? extra.gateId : undefined,
+        agentId: typeof extra.agentId === "string" ? extra.agentId : undefined
+      });
+    });
+    return () => {
+      void listener.unregister();
+    };
+  } catch {
+    return () => {};
+  }
+}
+
+export async function sendDesktopGateNotification(
+  title: string,
+  body: string,
+  meta?: { gateId?: string; agentId?: string }
+): Promise<boolean> {
   if (!isTauriDesktop()) return false;
   try {
     const notif = await import("@tauri-apps/plugin-notification");
@@ -69,7 +134,13 @@ export async function sendDesktopGateNotification(title: string, body: string): 
       granted = perm === "granted";
     }
     if (!granted) return false;
-    notif.sendNotification({ title, body });
+    notif.sendNotification({
+      title,
+      body,
+      channelId: GATE_CHANNEL_ID,
+      actionTypeId: meta?.gateId ? GATE_ACTION_TYPE_ID : undefined,
+      extra: meta?.gateId ? { gateId: meta.gateId, agentId: meta.agentId } : undefined
+    });
     return true;
   } catch {
     return false;

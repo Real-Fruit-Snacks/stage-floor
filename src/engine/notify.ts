@@ -31,12 +31,13 @@ export async function requestOperatorNotificationPermission(): Promise<"granted"
 export async function sendOperatorNotification(
   title: string,
   body: string,
-  enabled: boolean
+  enabled: boolean,
+  meta?: { gateId?: string; agentId?: string }
 ): Promise<boolean> {
   if (!enabled || typeof window === "undefined") return false;
   try {
     if (isTauriDesktop()) {
-      return await sendDesktopGateNotification(title, body);
+      return await sendDesktopGateNotification(title, body, meta);
     }
     if ("Notification" in window && Notification.permission === "granted") {
       try {

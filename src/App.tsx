@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
+  AgentAppearance,
   AgentDiffSnapshot,
   AutomationItem,
   BlackboardFact,
   Checkpoint,
   ConnectionStatus,
+  DvrEvent,
+  DvrSessionSummary,
   FloorAgent,
+  FloorLayoutOverride,
   ApprovalGate,
+  HostConnectionInfo,
   InteractionMode,
   KanbanTask,
   LiveToolInventory,
@@ -14,9 +19,11 @@ import type {
   ModelOption,
   PendingQuestionRequest,
   PermissionMode,
+  PreviewViewportPreset,
   ProviderQuota,
   RoleTier,
   ServerProfile,
+  SkyMode,
   StageTransport,
   StudioProjectSummary,
   StudioSettings,
@@ -64,13 +71,17 @@ import {
   fetchHiveConfigs,
   fetchHiveSnapshot,
   hiveAckHandoff,
+  hiveCreateDvrSession,
   hiveCreateTask,
   hiveDeleteFact,
   hiveDeleteTask,
+  hiveGetDvrEvents,
+  hiveListDvrSessions,
   hivePatchTask,
   hivePinFact,
   hivePostHandoff,
   hiveRecordCronRun,
+  hiveRecordDvrEvent,
   hiveSaveProjectRules,
   normalizeHiveUrl,
   searchHiveFacts,
@@ -86,10 +97,26 @@ import {
   ensureDesktopBackends,
   getDesktopBackendStatus,
   listenDesktopEvents,
+  registerGateNotificationActions,
   stopManagedDesktopBackends,
   type DesktopBackendStatus
 } from "./engine/desktop-bridge";
 import { planDirectorTurn, type StudioPageId } from "./engine/director-brain";
+import {
+  buildCreateThreadInputForWorker,
+  decomposeSwarmBrief,
+  reconcileSwarmRunWithAgents,
+  type SwarmRun
+} from "./engine/director-swarm";
+import {
+  buildDemoDvrEvents,
+  createSessionId,
+  loadLocalDvrEvents,
+  reconstructFloorStateAt,
+  saveLocalDvrEvents
+} from "./engine/dvr";
+import { applyFloorLayoutToAgents, resolveEffectiveWorldId } from "./engine/floor-layout";
+import { FleetManager } from "./transport/fleet-manager";
 import {
   clearPersistedWorkspace,
   DEFAULT_PROMPT_TEMPLATES,
@@ -109,7 +136,16 @@ import {
   resolveFloorDisplayName
 } from "./engine/suites";
 import { BuildingDirectoryView, type ArchivedFloorItem } from "./components/BuildingDirectoryView";
-import { StudioFloorCanvas, type StudioFloorHandle } from "./components/StudioFloorCanvas";
+import {
+  StudioFloorCanvas,
+  type AgentTelemetrySignal,
+  type StudioFloorHandle
+} from "./components/StudioFloorCanvas";
+import { MissionControlView } from "./components/MissionControlView";
+import { LivePreviewView } from "./components/LivePreviewView";
+import { StudioDesignerModal } from "./components/StudioDesignerModal";
+import { SessionDvrBar } from "./components/SessionDvrBar";
+import { PocketDirectorBar } from "./components/PocketTriageDeck";
 import { AgentPortrait } from "./components/AgentPortrait";
 import { RfsContextMenu, type ContextMenuState } from "./components/RfsContextMenu";
 import { PERMISSION_MODE_OPTIONS, RfsSelect } from "./components/RfsSelect";
@@ -240,6 +276,7 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [newAgentOpen, setNewAgentOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
+  const [designerOpen, setDesignerOpen] = useState(false);
   const [destructive, setDestructive] = useState<DestructiveRequest | null>(null);
   const [renameFloorReq, setRenameFloorReq] = useState<RenameFloorRequest | null>(null);
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
@@ -248,6 +285,37 @@ export default function App() {
     time: new Date().toTimeString().slice(0, 5),
     text: "Studio floor online · 7 bays active across 2 projects"
   });
+
+  // Moonshot #1: Autonomous Director Swarm state
+  const [swarmRuns, setSwarmRuns] = useState<SwarmRun[]>([]);
+  // Moonshot #2: Mission Control Wall pinned tile agent IDs
+  const [wallPinnedIds, setWallPinnedIds] = useState<string[]>([]);
+  // Moonshot #3: Multi-Host Fleet Mesh state
+  const fleetRef = useRef<FleetManager | null>(null);
+  if (!fleetRef.current) fleetRef.current = new FleetManager();
+  const [fleetHosts, setFleetHosts] = useState<HostConnectionInfo[]>([]);
+  const [fleetAgents, setFleetAgents] = useState<FloorAgent[]>([]);
+  const [fleetProjects, setFleetProjects] = useState<StudioProjectSummary[]>([]);
+  const [fleetGates, setFleetGates] = useState<ApprovalGate[]>([]);
+  const [fleetQuestions, setFleetQuestions] = useState<PendingQuestionRequest[]>([]);
+  // Moonshot #4: Time-Travel Session DVR state
+  const [dvrSessionId, setDvrSessionId] = useState<string>(() => createSessionId());
+  const [dvrSessions, setDvrSessions] = useState<DvrSessionSummary[]>([]);
+  const [dvrEvents, setDvrEvents] = useState<DvrEvent[]>(() => {
+    const saved = loadLocalDvrEvents();
+    return saved.length > 0 ? saved : buildDemoDvrEvents("dvr-sandbox");
+  });
+  const [dvrRecording, setDvrRecording] = useState(true);
+  const dvrRecordingRef = useRef(true);
+  dvrRecordingRef.current = dvrRecording;
+  const dvrSessionIdRef = useRef(dvrSessionId);
+  dvrSessionIdRef.current = dvrSessionId;
+  const [dvrOpen, setDvrOpen] = useState(false);
+  const [dvrReplayMode, setDvrReplayMode] = useState(false);
+  const [dvrCursorTs, setDvrCursorTs] = useState<number>(() => Date.now());
+  const hiveDvrSupportedRef = useRef(false);
+  // Moonshot #5: Living Floor 2.0 real-time telemetry per agent
+  const [agentTelemetry, setAgentTelemetry] = useState<Record<string, AgentTelemetrySignal>>({});
 
   const floorRef = useRef<StudioFloorHandle | null>(null);
   const transportRef = useRef<StageTransport>(new MockTransport());
@@ -287,6 +355,51 @@ export default function App() {
   const pushTicker = (text: string) => {
     setTicker({ time: new Date().toTimeString().slice(0, 5), text });
   };
+
+  const recordDvr = useCallback(
+    (partial: Omit<DvrEvent, "id" | "sessionId" | "ts"> & { ts?: number }) => {
+      if (!dvrRecordingRef.current) return;
+      const ev: DvrEvent = {
+        id: `ev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        sessionId: dvrSessionIdRef.current,
+        ts: partial.ts ?? Date.now(),
+        ...partial
+      };
+      setDvrEvents((prev) => {
+        const next = [...prev.slice(-499), ev];
+        saveLocalDvrEvents(next);
+        return next;
+      });
+      if (hiveOnline && hiveDvrSupportedRef.current) {
+        void hiveRecordDvrEvent(ev);
+      }
+    },
+    [hiveOnline]
+  );
+
+  const pulseAgentTelemetry = useCallback(
+    (agentId: string, kind: AgentTelemetrySignal["kind"], tickerText?: string, tickerTone?: "ok" | "warn" | "fail" | "steel" | "beacon") => {
+      setAgentTelemetry((prev) => ({
+        ...prev,
+        [agentId]: { kind, updatedAt: Date.now() }
+      }));
+      if (tickerText) {
+        floorRef.current?.spawnTicker(agentId, tickerText, tickerTone ?? "steel");
+      }
+    },
+    []
+  );
+
+  // Resolve the owning StageTransport for an agent or gate (primary vs mounted Multi-Host Fleet Mesh)
+  const getTransportForAgent = useCallback((agentId: string): StageTransport => {
+    const meshHit = fleetRef.current?.resolveTransportForAgent(agentId);
+    return meshHit ? meshHit.transport : transportRef.current;
+  }, []);
+
+  const getTransportForGate = useCallback((gateId: string): StageTransport => {
+    const meshHit = fleetRef.current?.resolveTransportForGate(gateId);
+    return meshHit ? meshHit.transport : transportRef.current;
+  }, []);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -427,8 +540,21 @@ export default function App() {
             void sendOperatorNotification(
               `Stage-Floor Gate: ${gate.agentName}`,
               `${gate.title} — $ ${gate.command}`,
-              desktopGateNotificationsRef.current
+              desktopGateNotificationsRef.current,
+              { gateId: gate.id, agentId: gate.agentId }
             );
+            recordDvr({
+              kind: "gate",
+              agentId: gate.agentId,
+              agentName: gate.agentName,
+              repo: nextAgent.repo,
+              state: "alert",
+              bubble: `[!] ${gate.command.slice(0, 20)}`,
+              summary: `Gate raised: ${gate.command}`,
+              detail: `Scope: ${gate.scope}`,
+              tone: "warn"
+            });
+            pulseAgentTelemetry(gate.agentId, "bash", "[!] gate", "warn");
           }
         } else if (ev.clearGateForAgent) {
           setGates((prev) => prev.filter((g) => !(g.agentId === ev.agent.id && g.status === "pending")));
@@ -756,6 +882,12 @@ export default function App() {
     if (snap.projectRules && Object.keys(snap.projectRules).length > 0) {
       setProjectRules((prev) => ({ ...prev, ...snap.projectRules }));
     }
+    if (snap.dvrSupported) {
+      hiveDvrSupportedRef.current = true;
+      if (Array.isArray(snap.dvrSessions)) setDvrSessions(snap.dvrSessions);
+    } else {
+      hiveDvrSupportedRef.current = false;
+    }
     setHiveHandoffs(snap.handoffs);
     setHiveCronRuns(snap.cronRuns);
     const cfgs = await fetchHiveConfigs(targetUrl);
@@ -799,6 +931,68 @@ export default function App() {
     };
   }, []);
 
+  // Multi-Host Fleet Mesh subscription
+  useEffect(() => {
+    const fm = fleetRef.current;
+    if (!fm) return;
+    const unsub = fm.onChange((snap) => {
+      setFleetHosts(snap.hosts);
+      setFleetAgents(snap.agents);
+      setFleetProjects(snap.projects);
+      setFleetGates(snap.gates);
+      setFleetQuestions(snap.questions);
+      if (snap.event?.raw.type === "thread_hydrated") {
+        const hyd = snap.event.raw;
+        setTurns((prev) => [...prev.filter((t) => t.agentId !== hyd.agentId), ...hyd.turns]);
+      } else if (snap.event?.raw.type === "turn_added") {
+        const turn = snap.event.raw.turn;
+        setTurns((prev) => (prev.some((t) => t.id === turn.id) ? prev : [...prev, turn]));
+      }
+    });
+    return () => {
+      unsub();
+    };
+  }, []);
+
+  // Register current DVR session on Hive when DVR capability is present (zero 404s on older Hive builds)
+  useEffect(() => {
+    if (!hiveOnline || !hiveDvrSupportedRef.current) return;
+    void hiveCreateDvrSession({
+      id: dvrSessionIdRef.current,
+      title: `Studio ${new Date().toISOString().slice(0, 16).replace("T", " ")}`,
+      repo: "all"
+    }).then(() => hiveListDvrSessions()).then((list) => {
+      if (list) setDvrSessions(list);
+    });
+  }, [hiveOnline]);
+
+  // Actionable Android & Desktop OS notification handler (Approve / Deny straight from notification shade)
+  const handleResolveGateRef = useRef<(gateId: string, decision: "approved" | "denied", always?: boolean) => Promise<boolean>>(async () => false);
+  useEffect(() => {
+    let cleanup: (() => void) | undefined;
+    void registerGateNotificationActions((ev) => {
+      if (!ev.gateId) {
+        if (ev.agentId) {
+          setSelectedId(ev.agentId);
+          setPage("inbox");
+        }
+        return;
+      }
+      if (ev.actionId === "approve-once") {
+        void handleResolveGateRef.current(ev.gateId, "approved", false);
+      } else if (ev.actionId === "deny-gate") {
+        void handleResolveGateRef.current(ev.gateId, "denied", false);
+      } else {
+        setPage("inbox");
+      }
+    }).then((unsub) => {
+      cleanup = unsub;
+    });
+    return () => {
+      cleanup?.();
+    };
+  }, []);
+
   // Automatically attach live t3code PTY stream when inspecting a thread in Terminal Deck or Classic Split
   useEffect(() => {
     if (connStatus !== "connected") return;
@@ -807,9 +1001,52 @@ export default function App() {
     }
   }, [connStatus, page, layout, selectedId]);
 
+  const allAgents = useMemo(() => {
+    if (fleetAgents.length === 0) return agents;
+    const seen = new Set(agents.map((a) => a.id));
+    return [...agents, ...fleetAgents.filter((a) => !seen.has(a.id))];
+  }, [agents, fleetAgents]);
+
+  const allGates = useMemo(() => {
+    if (fleetGates.length === 0) return gates;
+    const seen = new Set(gates.map((g) => g.id));
+    return [...gates, ...fleetGates.filter((g) => !seen.has(g.id))];
+  }, [gates, fleetGates]);
+
+  const allQuestions = useMemo(() => {
+    if (fleetQuestions.length === 0) return questions;
+    const seen = new Set(questions.map((q) => q.id));
+    return [...questions, ...fleetQuestions.filter((q) => !seen.has(q.id))];
+  }, [questions, fleetQuestions]);
+
+  const allProjects = useMemo(() => {
+    if (fleetProjects.length === 0) return liveProjects;
+    const seen = new Set(liveProjects.map((p) => p.id));
+    return [...liveProjects, ...fleetProjects.filter((p) => !seen.has(p.id))];
+  }, [liveProjects, fleetProjects]);
+
+  const connectedHosts: HostConnectionInfo[] = useMemo(() => {
+    const primaryLabel =
+      connStatus === "connected"
+        ? (settings.serverProfiles.find((p) => p.id === activeProfile && p.id !== "demo")?.label ??
+          lastServerUrl.replace(/^wss?:\/\//, "").replace(/\/ws$/, ""))
+        : "Local Sandbox";
+    const primaryHost: HostConnectionInfo = {
+      id: "primary",
+      label: primaryLabel,
+      url: connStatus === "connected" ? lastServerUrl : "sandbox://local",
+      status: connStatus,
+      detail: connDetail,
+      agentCount: agents.length,
+      projectCount: liveProjects.length,
+      primary: true
+    };
+    return [primaryHost, ...fleetHosts];
+  }, [connStatus, connDetail, activeProfile, lastServerUrl, settings.serverProfiles, agents.length, liveProjects.length, fleetHosts]);
+
   const selectedAgent = useMemo(
-    () => (selectedId ? agents.find((a) => a.id === selectedId) : undefined) ?? agents[0],
-    [agents, selectedId]
+    () => (selectedId ? allAgents.find((a) => a.id === selectedId) : undefined) ?? allAgents[0],
+    [allAgents, selectedId]
   );
 
   // Automatically subscribe to live t3code thread history & streaming events when viewing Thread Timeline, Split chat, or Floor Live Chat drawer
@@ -971,19 +1208,19 @@ export default function App() {
   }, [connStatus, liveProjects, settings.archivedFloors]);
 
   const visibleAgents = useMemo(() => {
-    if (archivedRepoSet.size === 0) return agents;
+    if (archivedRepoSet.size === 0) return allAgents;
     if (connStatus === "connected") {
       // Live adapter already filters archived projects except explicitly opened searched threads
-      return agents.filter(
+      return allAgents.filter(
         (a) => a.id === "ORCH-01" || a.id === selectedId || !a.projectId || !archivedRepoSet.has(a.projectId)
       );
     }
-    return agents.filter((a) => a.id === "ORCH-01" || !archivedRepoSet.has(a.repo));
-  }, [agents, archivedRepoSet, connStatus, selectedId]);
+    return allAgents.filter((a) => a.id === "ORCH-01" || !archivedRepoSet.has(a.repo));
+  }, [allAgents, archivedRepoSet, connStatus, selectedId]);
 
   const { visibleGates, visibleQuestions, pendingCount } = useMemo(
-    () => filterVisibleStudioInbox(visibleAgents, gates, questions, archivedRepoSet.size > 0),
-    [visibleAgents, gates, questions, archivedRepoSet]
+    () => filterVisibleStudioInbox(visibleAgents, allGates, allQuestions, archivedRepoSet.size > 0),
+    [visibleAgents, allGates, allQuestions, archivedRepoSet]
   );
 
   const activeSkills = useMemo(
@@ -1116,8 +1353,9 @@ export default function App() {
   });
 
   const handleResolveGate = async (gateId: string, decision: "approved" | "denied", always = false): Promise<boolean> => {
-    const gate = gates.find((g) => g.id === gateId);
-    const ok = await transportRef.current.resolveGate(gateId, decision, always);
+    const gate = allGates.find((g) => g.id === gateId);
+    const targetTransport = getTransportForGate(gateId);
+    const ok = await targetTransport.resolveGate(gateId, decision, always);
     if (!ok) return false;
     if (gate) {
       setAgents((prev) =>
@@ -1129,11 +1367,200 @@ export default function App() {
       );
       floorRef.current?.spawnFx(gate.agentId, decision === "approved" ? "ok" : "fail");
       floorRef.current?.sayTransient(gate.agentId, decision === "approved" ? "[ok] running tests" : "gate denied", 3.4);
+      pulseAgentTelemetry(
+        gate.agentId,
+        decision === "approved" ? "bash" : "error",
+        decision === "approved" ? "ok approved" : "x denied",
+        decision === "approved" ? "ok" : "fail"
+      );
+      recordDvr({
+        kind: "gate",
+        agentId: gate.agentId,
+        agentName: gate.agentName,
+        repo: allAgents.find((a) => a.id === gate.agentId)?.repo ?? "stage-floor",
+        state: decision === "approved" ? "typing" : "idle",
+        bubble: decision === "approved" ? "gate approved" : "gate denied",
+        summary: `Operator ${decision} gate: ${gate.command}`,
+        tone: decision === "approved" ? "ok" : "bad"
+      });
       pushTicker(`${gate.agentName} gate ${decision}: ${gate.command}`);
     }
     showToast(`[${decision === "approved" ? "ok" : "x"}] ${gate?.agentName ?? gateId} ${decision}`);
     return true;
   };
+  handleResolveGateRef.current = handleResolveGate;
+
+  // Moonshot #1: Autonomous Director Swarm Launcher
+  const launchDirectorSwarm = useCallback(
+    async ({ brief, repo, autoVerify = true, hostId }: { brief: string; repo: string; autoVerify?: boolean; hostId?: string }) => {
+      const cleanBrief = brief.trim();
+      if (!cleanBrief) return;
+      const fallbackRepo =
+        allProjects.find((p) => !p.archivedAt)?.title ||
+        allAgents.find((a) => a.id !== "ORCH-01")?.repo ||
+        "stage-floor";
+      const targetRepo = repo && repo !== "all" ? repo : fallbackRepo;
+      const specs = decomposeSwarmBrief(cleanBrief, {
+        repo: targetRepo,
+        providers,
+        tiers,
+        modelCatalog,
+        autoVerify
+      });
+      const runId = `swarm-${Date.now().toString(36)}`;
+      const targetTransport: StageTransport =
+        hostId && fleetRef.current?.getTransport(hostId)
+          ? fleetRef.current.getTransport(hostId)!
+          : transportRef.current;
+      const matchedProj = allProjects.find((p) => !p.archivedAt && (p.title === targetRepo || p.id === targetRepo));
+
+      const initialWorkers = specs.map((s) => ({
+        ...s,
+        status: (s.deferred ? "pending" : "launching") as "pending" | "launching" | "running" | "settled" | "failed",
+        launchedAt: s.deferred ? undefined : Date.now()
+      }));
+
+      const newRun: SwarmRun = {
+        id: runId,
+        brief: cleanBrief,
+        repo: targetRepo,
+        hostId,
+        hostLabel: connectedHosts.find((h) => h.id === hostId)?.label,
+        createdAt: Date.now(),
+        autoVerify,
+        verifierSpawned: !autoVerify,
+        status: "running",
+        workers: initialWorkers
+      };
+
+      setSwarmRuns((prev) => [newRun, ...prev.slice(0, 9)]);
+      floorRef.current?.triggerHuddle();
+      floorRef.current?.sayTransient("ORCH-01", `swarm: ${specs.length} trees`, 4.2);
+      pulseAgentTelemetry("ORCH-01", "subagent", `[swarm] ${specs.length} trees`, "beacon");
+      recordDvr({
+        kind: "swarm",
+        agentId: "ORCH-01",
+        agentName: "Director",
+        repo: targetRepo,
+        state: "typing",
+        bubble: `swarm: ${specs.length} trees`,
+        summary: `Director launched Autonomous Swarm (${specs.length} worktrees): ${cleanBrief}`,
+        detail: specs.map((w) => `- ${w.role}: ${w.branch} (${w.model})`).join("\n"),
+        tone: "beacon"
+      });
+
+      if (hiveOnline) {
+        void hivePinFact({
+          author: "ORCH-01",
+          repo: targetRepo,
+          text: `[SWARM ${runId}] ${cleanBrief} -> ${specs.map((w) => `${w.role}:${w.branch}`).join(", ")}`
+        });
+      }
+
+      const immediateWorkers = specs.filter((w) => !w.deferred);
+      for (const worker of immediateWorkers) {
+        const input = buildCreateThreadInputForWorker(worker, {
+          repo: targetRepo,
+          workspaceRoot: matchedProj?.workspaceRoot,
+          permissionMode: settings.defaultPermissionMode,
+          hostId
+        });
+        const ok = targetTransport.createThread ? await targetTransport.createThread(input) : false;
+        setSwarmRuns((prev) =>
+          prev.map((r) =>
+            r.id !== runId
+              ? r
+              : {
+                  ...r,
+                  workers: r.workers.map((w) =>
+                    w.threadId === worker.threadId ? { ...w, status: ok ? "running" : "failed" } : w
+                  )
+                }
+          )
+        );
+        if (ok && hiveOnline) {
+          void hivePostHandoff({
+            fromAgent: "ORCH-01",
+            toAgent: worker.threadId,
+            repo: targetRepo,
+            kind: "brief",
+            summary: `[Swarm ${worker.role}] ${cleanBrief.slice(0, 90)}`,
+            body: worker.prompt
+          });
+        }
+      }
+      showToast(`[swarm] launched ${immediateWorkers.length} isolated worktree${immediateWorkers.length === 1 ? "" : "s"} on ${targetRepo}`);
+    },
+    [allProjects, allAgents, providers, tiers, modelCatalog, connectedHosts, settings.defaultPermissionMode, hiveOnline, pulseAgentTelemetry, recordDvr]
+  );
+
+  const stopDirectorSwarm = useCallback(
+    (runId: string) => {
+      const target = swarmRuns.find((r) => r.id === runId);
+      if (!target) return;
+      for (const w of target.workers) {
+        if (w.status === "running" || w.status === "launching") {
+          void getTransportForAgent(w.threadId).interruptTurn(w.threadId);
+        }
+      }
+      setSwarmRuns((prev) => prev.map((r) => (r.id === runId ? { ...r, status: "stopped" } : r)));
+      showToast(`[swarm] stopped run ${runId}`);
+    },
+    [swarmRuns, getTransportForAgent]
+  );
+
+  // Auto-reconcile active Director Swarm runs & auto-spawn deferred Verifier when builders settle
+  useEffect(() => {
+    if (swarmRuns.length === 0) return;
+    let changed = false;
+    const toSpawn: Array<{ run: SwarmRun; worker: SwarmRun["workers"][number] }> = [];
+    const nextRuns = swarmRuns.map((run) => {
+      const { nextRun, shouldSpawnVerifier } = reconcileSwarmRunWithAgents(run, allAgents);
+      if (nextRun !== run && JSON.stringify(nextRun) !== JSON.stringify(run)) {
+        changed = true;
+      }
+      if (shouldSpawnVerifier) {
+        toSpawn.push({ run: nextRun, worker: shouldSpawnVerifier });
+      }
+      return nextRun;
+    });
+    if (changed) {
+      setSwarmRuns(nextRuns);
+    }
+    for (const { run, worker } of toSpawn) {
+      const targetTransport: StageTransport =
+        run.hostId && fleetRef.current?.getTransport(run.hostId)
+          ? fleetRef.current.getTransport(run.hostId)!
+          : transportRef.current;
+      const matchedProj = allProjects.find((p) => !p.archivedAt && (p.title === run.repo || p.id === run.repo));
+      const input = buildCreateThreadInputForWorker(worker, {
+        repo: run.repo,
+        workspaceRoot: matchedProj?.workspaceRoot,
+        permissionMode: settings.defaultPermissionMode,
+        hostId: run.hostId
+      });
+      void targetTransport.createThread?.(input).then((ok) => {
+        setSwarmRuns((prev) =>
+          prev.map((r) =>
+            r.id !== run.id
+              ? r
+              : {
+                  ...r,
+                  workers: r.workers.map((w) =>
+                    w.threadId === worker.threadId
+                      ? { ...w, status: ok ? "running" : "failed", launchedAt: Date.now() }
+                      : w
+                  )
+                }
+          )
+        );
+        if (ok) {
+          floorRef.current?.spawnTicker("ORCH-01", "[verify] spawned", "ok");
+          showToast(`[swarm] builders settled -> auto-spawned Verifier (${worker.branch})`);
+        }
+      });
+    }
+  }, [allAgents, swarmRuns, allProjects, settings.defaultPermissionMode]);
 
   /** Unified turn dispatcher: when targeting Director (ORCH-01), plans and executes concrete studio actions across Kanban, Routing, Memory, Approvals, Terminals, Diffs & MCP/Cron. */
   const sendAgentTurn = async (
@@ -1162,12 +1589,25 @@ export default function App() {
         }
       ]);
     } else {
-      const ok = await transportRef.current.sendTurn(agentId, text, opts);
+      const targetTransport = getTransportForAgent(agentId);
+      const ok = await targetTransport.sendTurn(agentId, text, opts);
       if (!ok) return false;
     }
-    const targetName = agents.find((a) => a.id === agentId)?.name ?? agentId;
+    const targetAgentObj = allAgents.find((a) => a.id === agentId);
+    const targetName = targetAgentObj?.name ?? agentId;
     floorRef.current?.spawnFx(agentId, "gear");
     floorRef.current?.sayTransient(agentId, text.slice(0, 24), 3.4);
+    pulseAgentTelemetry(agentId, agentId === "ORCH-01" ? "subagent" : "edit", "[turn] sent", "steel");
+    recordDvr({
+      kind: "turn",
+      agentId,
+      agentName: targetName,
+      repo: targetAgentObj?.repo ?? "stage-floor",
+      state: "typing",
+      bubble: text.slice(0, 24),
+      summary: `Turn sent to ${targetName}: ${text.slice(0, 120)}`,
+      tone: "neutral"
+    });
     pushTicker(`Dispatched turn to ${targetName}: "${text.slice(0, 48)}"`);
 
     if (agentId === "ORCH-01") {
@@ -1255,6 +1695,12 @@ export default function App() {
             pushTicker(`Director ran automation ${auto.name} -> ${auto.route}`);
             showToast(`[orch] ran ${auto.name} -> ${auto.route}`);
           }
+        } else if (eff.type === "launch_swarm") {
+          void launchDirectorSwarm({
+            brief: eff.brief,
+            repo: activeRepoTitle === "all" ? repos[0] || "stage-floor" : activeRepoTitle,
+            autoVerify: eff.autoVerify
+          });
         } else if (eff.type === "navigate" && !opts?.stayOnPage && layout === "studio") {
           setPage(eff.page);
         } else if (eff.type === "floor_action") {
@@ -1399,7 +1845,11 @@ export default function App() {
         run: () => setSelectedId(a.id)
       })),
       { id: "p-floor", tag: "[view]", label: "Go to 2D Studio Floor", hint: "Nav", run: () => { setLayout("studio"); setPage("floor"); } },
+      { id: "p-wall", tag: "[wall]", label: "Open Mission Control 2x2 Wall & Firehose", hint: "Nav", run: () => { setLayout("studio"); setPage("wall"); } },
       { id: "p-thread", tag: "[view]", label: "Open Structured Thread Timeline", hint: "Nav", run: () => { setLayout("studio"); setPage("thread"); } },
+      { id: "p-preview", tag: "[preview]", label: "Open Live App Preview & Click-to-Annotate", hint: "Nav", run: () => { setLayout("studio"); setPage("preview"); } },
+      { id: "p-designer", tag: "[design]", label: "Open Studio Floor & Crew Wardrobe Designer", hint: "Modal", run: () => setDesignerOpen(true) },
+      { id: "p-dvr", tag: "[dvr]", label: dvrOpen ? "Hide Time-Travel Session DVR" : "Open Time-Travel Session DVR & Replay", hint: "DVR", run: () => { setLayout("studio"); setPage("floor"); setDvrOpen((v) => !v); } },
       { id: "p-pty", tag: "[view]", label: "Open Multi-Terminal Deck (@xterm)", hint: "Nav", run: () => { setLayout("studio"); setPage("pty"); } },
       { id: "p-diffs", tag: "[view]", label: "Open Git & Diffs Viewer", hint: "Nav", run: () => { setLayout("studio"); setPage("diffs"); } },
       { id: "p-inbox", tag: "[gate]", label: `Open Approval Inbox (${pendingCount} pending)`, hint: "Nav", run: () => { setLayout("studio"); setPage("inbox"); } },
@@ -1773,14 +2223,34 @@ export default function App() {
     }
   };
 
+  const effectiveWorldId = useMemo(
+    () => resolveEffectiveWorldId(settings.skyMode, worldId),
+    [settings.skyMode, worldId]
+  );
+
+  const dvrReplayFrame = useMemo(
+    () => (dvrReplayMode ? reconstructFloorStateAt(dvrEvents, dvrCursorTs, visibleAgents) : null),
+    [dvrReplayMode, dvrEvents, dvrCursorTs, visibleAgents]
+  );
+
   const floorAgents = useMemo(() => {
-    if (activeRepo === "all") return visibleAgents;
-    const matchSuite = repoSuites.find((s) => s.suiteKey === activeRepo || s.projectId === activeRepo || s.repo === activeRepo);
-    if (matchSuite?.projectId) {
-      return visibleAgents.filter((a) => a.projectId === matchSuite.projectId || a.id === "ORCH-01");
+    let base: FloorAgent[];
+    if (activeRepo === "all") {
+      base = visibleAgents;
+    } else {
+      const matchSuite = repoSuites.find((s) => s.suiteKey === activeRepo || s.projectId === activeRepo || s.repo === activeRepo);
+      base = matchSuite?.projectId
+        ? visibleAgents.filter((a) => a.projectId === matchSuite.projectId || a.id === "ORCH-01")
+        : visibleAgents.filter((a) => a.repo === activeRepo || a.id === "ORCH-01");
     }
-    return visibleAgents.filter((a) => a.repo === activeRepo || a.id === "ORCH-01");
-  }, [visibleAgents, activeRepo, repoSuites]);
+    const layoutKey = activeRepoTitle === "all" ? "stage-floor" : activeRepoTitle;
+    const withLayout = applyFloorLayoutToAgents(base, settings.floorLayouts?.[layoutKey]);
+    if (!dvrReplayFrame) return withLayout;
+    return withLayout.map((ag) => {
+      const ov = dvrReplayFrame.agentOverrides[ag.id];
+      return ov ? { ...ag, state: ov.state, bubble: ov.bubble } : ag;
+    });
+  }, [visibleAgents, activeRepo, activeRepoTitle, repoSuites, settings.floorLayouts, dvrReplayFrame]);
 
   const otherRepoGateCount = useMemo(() => {
     if (activeRepo === "all") return 0;
@@ -2244,11 +2714,13 @@ export default function App() {
                 {(
                   [
                     ["floor", "2D Floor Home"],
+                    ["wall", "Mission Control"],
                     ["thread", "Thread Timeline"],
+                    ["preview", "Live Preview"],
                     ["pty", "Terminal Deck"],
                     ["diffs", "Git & Diffs"],
                     ["inbox", "Approval Inbox"],
-                    ["routing", "Director Routing"],
+                    ["routing", "Director Swarm"],
                     ["tasks", "Tasks Kanban"],
                     ["memory", "Hive Memory"],
                     ["mcp", "MCP & Cron"],
@@ -2532,9 +3004,15 @@ export default function App() {
                       selectedId={selectedId}
                       pendingGateCount={pendingCount}
                       pendingQuestionAgentIds={pendingQuestionAgentIds}
-                      worldId={worldId}
+                      worldId={effectiveWorldId}
                       isLight={isLight}
                       hqDisplayName={hqDisplayName}
+                      connectedHosts={connectedHosts}
+                      onOpenConnectHost={() => setConnectOpen(true)}
+                      onDisconnectHost={(hid) => {
+                        fleetRef.current?.disconnectHost(hid);
+                        showToast("[ok] disconnected secondary host from Fleet Mesh");
+                      }}
                       onEnterSuite={enterRepoSuite}
                       onSelectAgent={setSelectedId}
                       onOpenInbox={() => setPage("inbox")}
@@ -2558,9 +3036,14 @@ export default function App() {
                       suiteOpenTasks={activeSuiteSummary?.openTasks}
                       suiteBranch={activeSuiteSummary?.primaryBranch}
                       otherRepoGateCount={otherRepoGateCount}
-                      worldId={worldId}
+                      worldId={effectiveWorldId}
                       isLight={isLight}
                       soundOn={soundOn}
+                      agentTelemetry={agentTelemetry}
+                      dvrOpen={dvrOpen}
+                      dvrReplayMode={dvrReplayMode}
+                      onToggleDvr={() => setDvrOpen((v) => !v)}
+                      onOpenDesigner={() => setDesignerOpen(true)}
                       onSelectAgent={setSelectedId}
                       onSwitchToHq={() => setActiveRepo("all")}
                       suitePinned={pinnedRepoSet.has(activeSuiteSummary?.projectId ?? activeRepo)}
@@ -2866,7 +3349,102 @@ export default function App() {
                       </form>
                     );
                   })()}
+                  {dvrOpen && (
+                    <SessionDvrBar
+                      sessions={dvrSessions}
+                      activeSessionId={dvrSessionId}
+                      events={dvrEvents}
+                      recording={dvrRecording}
+                      replayMode={dvrReplayMode}
+                      cursorTs={dvrCursorTs}
+                      onToggleRecording={() => setDvrRecording((r) => !r)}
+                      onSelectSession={(sid) => {
+                        setDvrSessionId(sid);
+                        void hiveGetDvrEvents(sid).then((evs) => {
+                          if (evs && evs.length > 0) {
+                            setDvrEvents(evs);
+                            setDvrCursorTs(evs[0].ts);
+                          }
+                        });
+                      }}
+                      onToggleReplayMode={(next) => {
+                        setDvrReplayMode(next);
+                        if (!next) setDvrCursorTs(Date.now());
+                      }}
+                      onSeekTs={setDvrCursorTs}
+                      onJumpToAgent={(aid) => setSelectedId(aid)}
+                      onToast={showToast}
+                    />
+                  )}
+                  <PocketDirectorBar
+                    pendingGateCount={pendingCount}
+                    onSendToDirector={(cmd) => {
+                      setSelectedId("ORCH-01");
+                      void sendAgentTurn("ORCH-01", cmd, { stayOnPage: true });
+                    }}
+                    onOpenInbox={() => setPage("inbox")}
+                  />
                 </>
+              )}
+
+              {page === "wall" && (
+                <MissionControlView
+                  agents={visibleAgents}
+                  turns={turns}
+                  gates={visibleGates}
+                  questions={visibleQuestions}
+                  dvrEvents={dvrEvents}
+                  connectedHosts={connectedHosts}
+                  isLight={isLight}
+                  pinnedTileIds={wallPinnedIds}
+                  onPinnedTileIdsChange={setWallPinnedIds}
+                  onWatchedAgentsChange={(ids) => {
+                    transportRef.current.setWatchedThreads?.(ids);
+                  }}
+                  onSendTurn={(aid, text, dispatchMode) =>
+                    void sendAgentTurn(aid, text, { stayOnPage: true, dispatchMode })
+                  }
+                  onStopAgent={(aid) => void getTransportForAgent(aid).interruptTurn(aid)}
+                  onResolveGate={(id, d, always) => void handleResolveGate(id, d, always)}
+                  onAnswerQuestion={(_aid, reqId, ans) => handleRespondQuestion(reqId, ans)}
+                  onDismissQuestion={(_aid, reqId) => handleDismissQuestion(reqId)}
+                  onImplementPlan={(aid, planId) => handleImplementPlan(aid, planId)}
+                  onJumpToAgent={(aid) => {
+                    setSelectedId(aid);
+                    setPage("thread");
+                  }}
+                  onFetchToolDetail={(aid, itemId) =>
+                    getTransportForAgent(aid).fetchTurnItemDetail?.(aid, itemId) ?? Promise.resolve(false)
+                  }
+                />
+              )}
+
+              {page === "preview" && (
+                <LivePreviewView
+                  agents={visibleAgents}
+                  selectedAgentId={selectedAgent?.id ?? null}
+                  isLight={isLight}
+                  isLiveConnected={connStatus === "connected"}
+                  onSelectAgent={(aid) => setSelectedId(aid)}
+                  onListPreviews={(tid) =>
+                    getTransportForAgent(tid).listPreviews?.(tid) ?? Promise.resolve([])
+                  }
+                  onOpenPreview={(tid, url, vp: PreviewViewportPreset) =>
+                    getTransportForAgent(tid).openPreview?.(tid, url, vp) ?? Promise.resolve(null)
+                  }
+                  onResizePreview={(tid, tabId, vp: PreviewViewportPreset) =>
+                    getTransportForAgent(tid).resizePreview?.(tid, tabId, vp) ?? Promise.resolve(null)
+                  }
+                  onClosePreview={(tid, tabId) =>
+                    getTransportForAgent(tid).closePreview?.(tid, tabId) ?? Promise.resolve(false)
+                  }
+                  onSendAnnotatedToAgent={(aid, prompt, attachment) => {
+                    setSelectedId(aid);
+                    void sendAgentTurn(aid, prompt, { stayOnPage: true, attachments: [attachment] });
+                    showToast(`[ok] sent annotated preview snapshot to ${allAgents.find((a) => a.id === aid)?.name ?? aid}`);
+                  }}
+                  onToast={showToast}
+                />
               )}
 
               {page === "thread" && (
@@ -3065,6 +3643,15 @@ export default function App() {
                   tiers={tiers}
                   modelCatalog={modelCatalog}
                   isLiveConnected={connStatus === "connected"}
+                  swarmRuns={swarmRuns}
+                  connectedHosts={connectedHosts}
+                  activeRepo={activeRepoTitle === "all" ? repos[0] || "stage-floor" : activeRepoTitle}
+                  onLaunchSwarm={(opts) => void launchDirectorSwarm(opts)}
+                  onStopSwarm={stopDirectorSwarm}
+                  onJumpToAgent={(aid) => {
+                    setSelectedId(aid);
+                    setPage("thread");
+                  }}
                   onUpdateProviders={setProviders}
                   onUpdateTiers={setTiers}
                   onRefreshUsage={() => transportRef.current.requestUsageSummary?.()}
@@ -3542,9 +4129,15 @@ export default function App() {
                   selectedId={selectedId}
                   pendingGateCount={pendingCount}
                   pendingQuestionAgentIds={pendingQuestionAgentIds}
-                  worldId={worldId}
+                  worldId={effectiveWorldId}
                   isLight={isLight}
                   hqDisplayName={hqDisplayName}
+                  connectedHosts={connectedHosts}
+                  onOpenConnectHost={() => setConnectOpen(true)}
+                  onDisconnectHost={(hid) => {
+                    fleetRef.current?.disconnectHost(hid);
+                    showToast("[ok] disconnected secondary host from Fleet Mesh");
+                  }}
                   onEnterSuite={enterRepoSuite}
                   onSelectAgent={setSelectedId}
                   onOpenInbox={() => {
@@ -3571,9 +4164,14 @@ export default function App() {
                   suiteOpenTasks={activeSuiteSummary?.openTasks}
                   suiteBranch={activeSuiteSummary?.primaryBranch}
                   otherRepoGateCount={otherRepoGateCount}
-                  worldId={worldId}
+                  worldId={effectiveWorldId}
                   isLight={isLight}
                   soundOn={soundOn}
+                  agentTelemetry={agentTelemetry}
+                  dvrOpen={dvrOpen}
+                  dvrReplayMode={dvrReplayMode}
+                  onToggleDvr={() => setDvrOpen((v) => !v)}
+                  onOpenDesigner={() => setDesignerOpen(true)}
                   onSelectAgent={setSelectedId}
                   onSwitchToHq={() => setActiveRepo("all")}
                   suitePinned={pinnedRepoSet.has(activeSuiteSummary?.projectId ?? activeRepo)}
@@ -4165,9 +4763,11 @@ export default function App() {
               <div className="row" style={{ gap: 5, flexWrap: "wrap", padding: "4px 2px 8px" }}>
                 {(
                   [
+                    ["wall", "Wall"],
+                    ["preview", "Preview"],
                     ["tasks", "Kanban"],
                     ["diffs", "Diffs"],
-                    ["routing", "Routing"],
+                    ["routing", "Swarm"],
                     ["memory", "Memory"],
                     ["mcp", "MCP & Cron"]
                   ] as Array<[PageId, string]>
@@ -4404,10 +5004,68 @@ export default function App() {
         defaultUrl={lastServerUrl}
         profiles={settings.serverProfiles}
         activeProfileId={activeProfile}
+        connectedHosts={connectedHosts}
         onSelectProfile={handleSelectProfile}
+        onConnectAdditionalHost={(prof) => {
+          void fleetRef.current?.connectHost(prof).then((ok) => {
+            showToast(ok ? `[mesh] mounted ${prof.label} to Fleet Mesh` : `[!] could not reach ${prof.label}`);
+          });
+        }}
+        onDisconnectHost={(hid) => {
+          fleetRef.current?.disconnectHost(hid);
+          showToast("[ok] disconnected host from Fleet Mesh");
+        }}
         onClose={() => setConnectOpen(false)}
         onConnectLive={(url, token) => void connectLiveServer(url, token)}
         onUseDemo={switchToDemo}
+      />
+      <StudioDesignerModal
+        open={designerOpen}
+        isLight={isLight}
+        agents={visibleAgents}
+        activeRepo={activeRepoTitle === "all" ? repos[0] || "stage-floor" : activeRepoTitle}
+        initialAgentId={selectedId}
+        skyMode={settings.skyMode ?? worldId}
+        currentLayout={settings.floorLayouts?.[activeRepoTitle === "all" ? repos[0] || "stage-floor" : activeRepoTitle]}
+        onSaveAppearance={(aid: string, appearance: AgentAppearance) => {
+          customAppearancesRef.current = { ...customAppearancesRef.current, [aid]: appearance };
+          setSettings((prev) => ({
+            ...prev,
+            customAppearances: { ...(prev.customAppearances ?? {}), [aid]: appearance }
+          }));
+          setAgents((prev) => prev.map((a) => (a.id === aid ? { ...a, appearance } : a)));
+          showToast("[ok] saved custom crew wardrobe");
+        }}
+        onResetAppearance={(aid: string) => {
+          const nextMap = { ...customAppearancesRef.current };
+          delete nextMap[aid];
+          customAppearancesRef.current = nextMap;
+          setSettings((prev) => {
+            const copy = { ...(prev.customAppearances ?? {}) };
+            delete copy[aid];
+            return { ...prev, customAppearances: copy };
+          });
+          const base = INITIAL_AGENTS.find((a) => a.id === aid);
+          if (base) {
+            setAgents((prev) => prev.map((a) => (a.id === aid ? { ...a, appearance: base.appearance } : a)));
+          }
+          showToast("[ok] reset crew wardrobe");
+        }}
+        onSaveFloorLayout={(repoKey: string, nextLayout: FloorLayoutOverride | null) => {
+          setSettings((prev) => {
+            const copy = { ...(prev.floorLayouts ?? {}) };
+            if (!nextLayout) delete copy[repoKey];
+            else copy[repoKey] = nextLayout;
+            return { ...prev, floorLayouts: copy };
+          });
+          showToast(nextLayout ? `[ok] saved floor layout for ${repoKey}` : `[ok] reset floor layout for ${repoKey}`);
+        }}
+        onChangeSkyMode={(mode: SkyMode) => {
+          setSettings((prev) => ({ ...prev, skyMode: mode }));
+          if (mode !== "auto") setWorldId(mode);
+          showToast(mode === "auto" ? "[ok] sky clock -> Auto (real-time local hour)" : `[ok] sky world -> ${mode}`);
+        }}
+        onClose={() => setDesignerOpen(false)}
       />
       <DestructiveDialog request={destructive} onClose={() => setDestructive(null)} />
       <RenameFloorModal

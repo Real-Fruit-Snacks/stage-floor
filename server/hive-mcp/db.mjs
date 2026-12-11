@@ -167,6 +167,31 @@ export function openHiveDb(dbPath = resolveDefaultDbPath()) {
       rules TEXT NOT NULL,
       updated_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS dvr_sessions (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      repo TEXT NOT NULL DEFAULT 'all',
+      started_at INTEGER NOT NULL,
+      ended_at INTEGER
+    );
+
+    CREATE TABLE IF NOT EXISTS dvr_events (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      ts INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      agent_name TEXT NOT NULL,
+      repo TEXT NOT NULL DEFAULT 'all',
+      state TEXT,
+      bubble TEXT,
+      summary TEXT NOT NULL,
+      detail TEXT,
+      tone TEXT NOT NULL DEFAULT 'neutral'
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_dvr_events_session_ts ON dvr_events(session_id, ts);
   `);
 
   return {
@@ -437,6 +462,126 @@ export function openHiveDb(dbPath = resolveDefaultDbPath()) {
       return { repo: key, rules: clean };
     },
 
+    /* ---- 5. SESSION DVR RECORDINGS ---- */
+    createDvrSession({ id, title = "Studio Session", repo = "all", startedAt = Date.now() } = {}) {
+      const sid = id ? String(id) : makeId("dvr");
+      const cleanTitle = String(title || "Studio Session").trim().slice(0, 120) || "Studio Session";
+      const ts = Number.isFinite(Number(startedAt)) ? Math.trunc(Number(startedAt)) : Date.now();
+      db.prepare(
+        `INSERT INTO dvr_sessions(id, title, repo, started_at, ended_at)
+         VALUES (?, ?, ?, ?, NULL)
+         ON CONFLICT(id) DO UPDATE SET title = excluded.title, repo = excluded.repo`
+      ).run(sid, cleanTitle, String(repo || "all"), ts);
+      return { id: sid, title: cleanTitle, repo: String(repo || "all"), startedAt: ts, endedAt: null, eventCount: 0 };
+    },
+
+    recordDvrEvent({
+      id,
+      sessionId,
+      ts = Date.now(),
+      kind = "agent_state",
+      agentId = "ORCH-01",
+      agentName = "Director",
+      repo = "all",
+      state = null,
+      bubble = null,
+      summary = "",
+      detail = null,
+      tone = "neutral"
+    }) {
+      const sid = String(sessionId || "dvr-default");
+      const existing = db.prepare("SELECT id FROM dvr_sessions WHERE id = ?").get(sid);
+      const stamp = Number.isFinite(Number(ts)) ? Math.trunc(Number(ts)) : Date.now();
+      if (!existing) {
+        this.createDvrSession({ id: sid, title: `Session ${new Date(stamp).toISOString().slice(0, 16).replace("T", " ")}`, repo, startedAt: stamp });
+      }
+      const evId = id ? String(id) : makeId("ev");
+      const cleanSummary = String(summary || kind).slice(0, 260);
+      const cleanDetail = detail != null ? String(detail).slice(0, 2000) : null;
+      const validTone = ["neutral", "ok", "warn", "bad", "beacon"].includes(tone) ? tone : "neutral";
+      db.prepare(
+        `INSERT OR REPLACE INTO dvr_events(id, session_id, ts, kind, agent_id, agent_name, repo, state, bubble, summary, detail, tone)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        evId,
+        sid,
+        stamp,
+        String(kind || "agent_state"),
+        String(agentId || "ORCH-01"),
+        String(agentName || "Agent"),
+        String(repo || "all"),
+        state ? String(state) : null,
+        bubble ? String(bubble).slice(0, 80) : null,
+        cleanSummary,
+        cleanDetail,
+        validTone
+      );
+      db.prepare("UPDATE dvr_sessions SET ended_at = MAX(COALESCE(ended_at, 0), ?) WHERE id = ?").run(stamp, sid);
+      return {
+        id: evId,
+        sessionId: sid,
+        ts: stamp,
+        kind: String(kind || "agent_state"),
+        agentId: String(agentId || "ORCH-01"),
+        agentName: String(agentName || "Agent"),
+        repo: String(repo || "all"),
+        state: state ? String(state) : undefined,
+        bubble: bubble ? String(bubble).slice(0, 80) : undefined,
+        summary: cleanSummary,
+        detail: cleanDetail ?? undefined,
+        tone: validTone
+      };
+    },
+
+    listDvrSessions({ limit = 20 } = {}) {
+      const cap = Math.max(1, Math.min(100, Number(limit) || 20));
+      const rows = db
+        .prepare(
+          `SELECT s.id, s.title, s.repo, s.started_at, s.ended_at, COUNT(e.id) AS event_count
+           FROM dvr_sessions s
+           LEFT JOIN dvr_events e ON e.session_id = s.id
+           GROUP BY s.id
+           ORDER BY s.started_at DESC
+           LIMIT ?`
+        )
+        .all(cap);
+      return rows.map((r) => ({
+        id: String(r.id),
+        title: String(r.title),
+        repo: String(r.repo ?? "all"),
+        startedAt: Number(r.started_at ?? 0),
+        endedAt: r.ended_at != null ? Number(r.ended_at) : null,
+        eventCount: Number(r.event_count ?? 0)
+      }));
+    },
+
+    getDvrEvents(sessionId, { limit = 500 } = {}) {
+      const cap = Math.max(1, Math.min(2000, Number(limit) || 500));
+      const rows = db
+        .prepare("SELECT * FROM dvr_events WHERE session_id = ? ORDER BY ts ASC, rowid ASC LIMIT ?")
+        .all(String(sessionId), cap);
+      return rows.map((r) => ({
+        id: String(r.id),
+        sessionId: String(r.session_id),
+        ts: Number(r.ts ?? 0),
+        kind: String(r.kind),
+        agentId: String(r.agent_id),
+        agentName: String(r.agent_name),
+        repo: String(r.repo ?? "all"),
+        state: r.state ? String(r.state) : undefined,
+        bubble: r.bubble ? String(r.bubble) : undefined,
+        summary: String(r.summary),
+        detail: r.detail ? String(r.detail) : undefined,
+        tone: String(r.tone ?? "neutral")
+      }));
+    },
+
+    deleteDvrSession(sessionId) {
+      db.prepare("DELETE FROM dvr_events WHERE session_id = ?").run(String(sessionId));
+      const info = db.prepare("DELETE FROM dvr_sessions WHERE id = ?").run(String(sessionId));
+      return Number(info.changes) > 0;
+    },
+
     getSnapshot() {
       return {
         dbPath,
@@ -444,7 +589,9 @@ export function openHiveDb(dbPath = resolveDefaultDbPath()) {
         tasks: this.listTasks({ includeArchived: true }),
         handoffs: this.readInbox({ limit: 40 }),
         cronRuns: this.getRecentCronRuns({ limit: 30 }),
-        projectRules: this.listProjectRules()
+        projectRules: this.listProjectRules(),
+        dvrSupported: true,
+        dvrSessions: this.listDvrSessions({ limit: 20 })
       };
     }
   };

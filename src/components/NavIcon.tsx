@@ -27,6 +27,25 @@ export function NavIcon({ page, size = 16 }: { page: StudioPageId; size?: number
           <path d="M10 3v8M3 11h11M17 11h4M15 11v10" />
         </svg>
       );
+    case "wall":
+      // Mission Control 2x2 live multi-agent wall
+      return (
+        <svg {...common}>
+          <rect x="3" y="3" width="7.5" height="7.5" />
+          <rect x="13.5" y="3" width="7.5" height="7.5" />
+          <rect x="3" y="13.5" width="7.5" height="7.5" />
+          <rect x="13.5" y="13.5" width="7.5" height="7.5" />
+        </svg>
+      );
+    case "preview":
+      // Live App Preview viewport frame
+      return (
+        <svg {...common}>
+          <rect x="3" y="4" width="18" height="16" />
+          <path d="M3 8.5h18M7 6.2h.01M10 6.2h.01" />
+          <path d="M9.5 14l2 2 4-4" />
+        </svg>
+      );
     case "thread":
       // Thread timeline nodes & turn stream
       return (

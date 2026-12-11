@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { FloorAgent, WorldId } from "../transport/types";
+import type { FloorAgent, HostConnectionInfo, WorldId } from "../transport/types";
 import type { RepoSuiteSummary } from "../engine/suites";
 import { VH, VW } from "../engine/collision";
 import { drawMiniSuiteCutaway, drawStaticRoomBase, getWorldPalette, type SuiteRenderOptions } from "../engine/worlds";
@@ -102,6 +102,9 @@ interface Props {
   worldId: WorldId;
   isLight: boolean;
   hqDisplayName?: string;
+  connectedHosts?: HostConnectionInfo[];
+  onOpenConnectHost?: () => void;
+  onDisconnectHost?: (hostId: string) => void;
   onEnterSuite: (repo: string, targetAgentId?: string) => void;
   onSelectAgent: (agentId: string | null) => void;
   onOpenInbox: () => void;
@@ -124,6 +127,9 @@ export function BuildingDirectoryView({
   worldId,
   isLight,
   hqDisplayName = "Building Directory HQ",
+  connectedHosts = [],
+  onOpenConnectHost,
+  onDisconnectHost,
   onEnterSuite,
   onSelectAgent,
   onOpenInbox,
@@ -136,6 +142,7 @@ export function BuildingDirectoryView({
 }: Props) {
   const [showArchived, setShowArchived] = useState(false);
   const [activeOnly, setActiveOnly] = useState(false);
+  const [hostFilter, setHostFilter] = useState<string>("all");
   const longPressCtrl = useLongPressController();
   const hqStaff = agents.filter((a) => a.id === "ORCH-01" || a.id === "FRONT-01");
   const totalOpenTasks = suites.reduce((sum, s) => sum + s.openTasks, 0);
@@ -144,7 +151,11 @@ export function BuildingDirectoryView({
     s.gatedCount > 0 ||
     (pendingQuestionAgentIds ? s.agents.some((a) => pendingQuestionAgentIds.has(a.id)) : false);
   const activeSuiteCount = suites.filter(isSuiteActiveNow).length;
-  const displayedSuites = activeOnly ? suites.filter(isSuiteActiveNow) : suites;
+  const hostFilteredSuites =
+    hostFilter === "all"
+      ? suites
+      : suites.filter((s) => s.agents.some((a) => (a.hostId ?? "primary") === hostFilter));
+  const displayedSuites = activeOnly ? hostFilteredSuites.filter(isSuiteActiveNow) : hostFilteredSuites;
   const archivedPanelOpen = archivedFloors.length > 0 && (showArchived || suites.length === 0);
 
   return (
@@ -201,6 +212,65 @@ export function BuildingDirectoryView({
           )}
         </div>
       </div>
+
+      {/* Multi-Host Fleet Mesh Towers Bar */}
+      {(connectedHosts.length > 0 || onOpenConnectHost) && (
+        <div className="fleet-mesh-bar" data-testid="fleet-mesh-bar">
+          <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+            <span className="mono mute" style={{ fontSize: 10, letterSpacing: "0.06em" }}>
+              FLEET MESH
+            </span>
+            {connectedHosts.length > 1 && (
+              <button
+                type="button"
+                className={`rfs-btn rfs-btn-sm ${hostFilter === "all" ? "rfs-btn-primary" : ""}`}
+                onClick={() => setHostFilter("all")}
+              >
+                All Towers ({connectedHosts.length})
+              </button>
+            )}
+            {connectedHosts.map((h) => {
+              const isSelected = hostFilter === h.id;
+              return (
+                <div key={h.id} className={`fleet-host-pill ${isSelected ? "is-active" : ""}`}>
+                  <button
+                    type="button"
+                    className="fleet-host-btn"
+                    onClick={() => setHostFilter(isSelected ? "all" : h.id)}
+                    title={`${h.label} (${h.url})`}
+                  >
+                    <span className={`dot ${h.status === "connected" ? "idle" : h.status === "connecting" ? "typing" : h.status === "demo" ? "idle" : "alert"}`} />
+                    <strong style={{ fontSize: 11 }}>{h.label}</strong>
+                    <span className="mono mute" style={{ fontSize: 10 }}>
+                      {h.status === "demo" ? "sandbox" : h.latencyMs != null ? `${h.latencyMs}ms` : h.status} · {h.agentCount}b
+                    </span>
+                  </button>
+                  {!h.primary && onDisconnectHost && (
+                    <button
+                      type="button"
+                      className="fleet-host-drop"
+                      aria-label={`Disconnect ${h.label}`}
+                      title={`Disconnect ${h.label}`}
+                      onClick={() => onDisconnectHost(h.id)}
+                    >
+                      x
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            {onOpenConnectHost && (
+              <button
+                type="button"
+                className="rfs-btn rfs-btn-sm rfs-btn-outline"
+                onClick={onOpenConnectHost}
+              >
+                + Mount Host
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Command Staff Quick-Jump Strip */}
       {hqStaff.length > 0 && (

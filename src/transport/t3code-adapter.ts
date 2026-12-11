@@ -18,6 +18,8 @@ import type {
   ModelOption,
   PendingQuestionRequest,
   PermissionMode,
+  PreviewSession,
+  PreviewViewportPreset,
   ProjectEntryHit,
   ProviderQuota,
   StageTransport,
@@ -1990,6 +1992,58 @@ function isRpcInterruptExit(exit: unknown): boolean {
   return walk(exit, 0);
 }
 
+type ThreadStreamMirror = {
+  threadId: string;
+  messages: Map<string, T3ThreadMessage>;
+  turnItems: Map<string, T3TurnItem>;
+  itemOrder: string[];
+  checkpoints: Map<string, T3CheckpointItem>;
+  runtimeRequests: Map<string, { id?: string; kind?: string; status?: string; answers?: Record<string, string | string[]> }>;
+  hasMoreHistory?: boolean;
+};
+
+function toWirePreviewViewport(preset: PreviewViewportPreset = "desktop"): Record<string, unknown> {
+  if (preset === "fill") return { _tag: "fill" };
+  if (preset === "tablet") return { _tag: "freeform", width: 768, height: 1024 };
+  if (preset === "mobile") return { _tag: "freeform", width: 390, height: 844 };
+  return { _tag: "freeform", width: 1440, height: 900 };
+}
+
+export function mapT3PreviewSnapshot(raw: unknown): PreviewSession | null {
+  if (!raw || typeof raw !== "object") return null;
+  const rec = raw as Record<string, unknown>;
+  const threadId = typeof rec.threadId === "string" ? rec.threadId : "";
+  const tabId = typeof rec.tabId === "string" ? rec.tabId : "default";
+  if (!threadId) return null;
+  const nav = (rec.navStatus && typeof rec.navStatus === "object" ? rec.navStatus : {}) as Record<string, unknown>;
+  const navTag = String(nav._tag ?? "Idle");
+  const status: PreviewSession["status"] =
+    navTag === "Success" ? "ready" : navTag === "Loading" ? "loading" : navTag === "LoadFailed" ? "failed" : "idle";
+  const url = typeof nav.url === "string" ? nav.url : typeof rec.url === "string" ? rec.url : "";
+  const title = typeof nav.title === "string" ? nav.title : undefined;
+  const error = navTag === "LoadFailed" && typeof nav.description === "string" ? nav.description : undefined;
+  const vp = (rec.viewport && typeof rec.viewport === "object" ? rec.viewport : {}) as Record<string, unknown>;
+  const width = typeof vp.width === "number" ? vp.width : undefined;
+  const height = typeof vp.height === "number" ? vp.height : undefined;
+  let viewport: PreviewViewportPreset = "desktop";
+  if (vp._tag === "fill") viewport = "fill";
+  else if (width && width <= 480) viewport = "mobile";
+  else if (width && width <= 900) viewport = "tablet";
+  return {
+    threadId,
+    tabId,
+    url,
+    title,
+    status,
+    error,
+    viewport,
+    width,
+    height,
+    colorScheme: rec.colorScheme === "light" || rec.colorScheme === "dark" || rec.colorScheme === "system" ? rec.colorScheme : undefined,
+    updatedAt: typeof rec.updatedAt === "string" ? rec.updatedAt : undefined
+  };
+}
+
 /**
  * Isolated WebSocket RPC transport adapter for a local or remote `t3code` server.
  * Speaks T3 Code's native `@effect/rpc` JSON WebSocket framing (`_tag: "Request" | "Ack" | "Chunk" | "Exit" | "Pong"`),
@@ -2018,15 +2072,13 @@ export class T3CodeTransport implements StageTransport {
   private desiredThreadId: string | null = null;
   private activeThreadStreamId: string | null = null;
   private activeThreadId: string | null = null;
-  private threadMirror: {
-    threadId: string;
-    messages: Map<string, T3ThreadMessage>;
-    turnItems: Map<string, T3TurnItem>;
-    itemOrder: string[];
-    checkpoints: Map<string, T3CheckpointItem>;
-    runtimeRequests: Map<string, { id?: string; kind?: string; status?: string; answers?: Record<string, string | string[]> }>;
-    hasMoreHistory?: boolean;
-  } | null = null;
+  private threadMirror: ThreadStreamMirror | null = null;
+  private desiredWatchedThreadIds: string[] = [];
+  private watchedStreams = new Map<string, { reqId: string; mirror: ThreadStreamMirror | null }>();
+  private watchedStreamByReqId = new Map<string, string>();
+  private pendingPreviewListRequests = new Map<string, (sessions: PreviewSession[]) => void>();
+  private pendingPreviewSessionRequests = new Map<string, (session: PreviewSession | null) => void>();
+  private pendingPreviewCloseRequests = new Map<string, (ok: boolean) => void>();
   private checkpointScopes = new Map<string, string>(); // checkpointId -> scopeId
   private pendingDiffRequests = new Map<string, string>(); // requestId -> agentId
   private pendingSearchRequests = new Map<string, (hits: ProjectEntryHit[]) => void>();
@@ -2061,7 +2113,10 @@ export class T3CodeTransport implements StageTransport {
   private familyThreadShells = new Map<string, T3ThreadShell>();
   private pinnedOpenThreadIds = new Set<string>();
   private ephemeralOpenedThreadIds = new Set<string>();
-  private pendingThreadCreates = new Map<string, { resolve: (ok: boolean) => void; title: string; repo: string }>();
+  private pendingThreadCreates = new Map<
+    string,
+    { resolve: (ok: boolean) => void; title: string; repo: string; threadId: string; initialMessage?: string }
+  >();
   private pendingQuestionCommands = new Map<
     string,
     {
@@ -2110,6 +2165,14 @@ export class T3CodeTransport implements StageTransport {
     this.activeThreadStreamId = null;
     this.activeThreadId = null;
     this.threadMirror = null;
+    this.watchedStreams.clear();
+    this.watchedStreamByReqId.clear();
+    for (const resolve of this.pendingPreviewListRequests.values()) resolve([]);
+    this.pendingPreviewListRequests.clear();
+    for (const resolve of this.pendingPreviewSessionRequests.values()) resolve(null);
+    this.pendingPreviewSessionRequests.clear();
+    for (const resolve of this.pendingPreviewCloseRequests.values()) resolve(false);
+    this.pendingPreviewCloseRequests.clear();
     this.pendingDiffRequests.clear();
     for (const resolve of this.pendingSearchRequests.values()) resolve([]);
     this.pendingSearchRequests.clear();
@@ -2304,6 +2367,9 @@ export class T3CodeTransport implements StageTransport {
           if (this.desiredThreadId) {
             this.openThreadStream(this.desiredThreadId);
           }
+          if (this.desiredWatchedThreadIds.length > 0) {
+            this.syncWatchedThreadStreams();
+          }
           doneResolve();
         };
 
@@ -2352,6 +2418,14 @@ export class T3CodeTransport implements StageTransport {
           this.activeThreadStreamId = null;
           this.activeThreadId = null;
           this.threadMirror = null;
+          this.watchedStreams.clear();
+          this.watchedStreamByReqId.clear();
+          for (const resolve of this.pendingPreviewListRequests.values()) resolve([]);
+          this.pendingPreviewListRequests.clear();
+          for (const resolve of this.pendingPreviewSessionRequests.values()) resolve(null);
+          this.pendingPreviewSessionRequests.clear();
+          for (const resolve of this.pendingPreviewCloseRequests.values()) resolve(false);
+          this.pendingPreviewCloseRequests.clear();
           this.pendingDiffRequests.clear();
           for (const resolve of this.pendingSearchRequests.values()) resolve([]);
           this.pendingSearchRequests.clear();
@@ -2420,9 +2494,14 @@ export class T3CodeTransport implements StageTransport {
       rejectPrev(new Error("Disconnected"));
     }
     this.desiredThreadId = null;
+    this.desiredWatchedThreadIds = [];
     this.threadMirror = null;
     this.clearReconnect();
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      for (const entry of this.watchedStreams.values()) {
+        this.interruptedRequestIds.add(entry.reqId);
+        this.sendRaw(encodeRpcInterrupt(entry.reqId));
+      }
       if (this.activeThreadStreamId) {
         this.interruptedRequestIds.add(this.activeThreadStreamId);
         this.sendRaw(encodeRpcInterrupt(this.activeThreadStreamId));
@@ -2818,12 +2897,7 @@ export class T3CodeTransport implements StageTransport {
     }
   }
 
-  private emitHydratedThreadMirror() {
-    if (this.threadMirrorEmitRaf !== null && typeof cancelAnimationFrame === "function") {
-      cancelAnimationFrame(this.threadMirrorEmitRaf);
-      this.threadMirrorEmitRaf = null;
-    }
-    const mirror = this.threadMirror;
+  private emitHydratedMirror(mirror: ThreadStreamMirror | null) {
     if (!mirror) return;
     const orderedItems: T3TurnItem[] = [];
     for (const id of mirror.itemOrder) {
@@ -2858,6 +2932,126 @@ export class T3CodeTransport implements StageTransport {
     for (const q of questions) {
       if (q.status === "pending") {
         this.emit({ type: "question_updated", request: q });
+      }
+    }
+  }
+
+  private emitHydratedThreadMirror() {
+    if (this.threadMirrorEmitRaf !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(this.threadMirrorEmitRaf);
+      this.threadMirrorEmitRaf = null;
+    }
+    this.emitHydratedMirror(this.threadMirror);
+  }
+
+  private handleWatchedThreadStreamItem(threadId: string, item: Record<string, unknown>) {
+    const entry = this.watchedStreams.get(threadId);
+    if (!entry) return;
+    const kind = String(item.kind ?? "");
+    if (kind === "snapshot" && item.projection && typeof item.projection === "object") {
+      const proj = item.projection as T3ThreadProjection;
+      const messages = new Map<string, T3ThreadMessage>();
+      for (const m of proj.messages ?? []) {
+        if (m?.id) messages.set(m.id, m);
+      }
+      const turnItems = new Map<string, T3TurnItem>();
+      const itemOrder: string[] = [];
+      const sourceItems: T3TurnItem[] =
+        Array.isArray(proj.visibleTurnItems) && proj.visibleTurnItems.length > 0
+          ? [...proj.visibleTurnItems]
+              .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+              .map((v) => v?.item)
+              .filter((x): x is T3TurnItem => Boolean(x && typeof x.id === "string"))
+          : [...(proj.turnItems ?? [])].filter((x): x is T3TurnItem => Boolean(x && typeof x.id === "string"));
+      for (const it of sourceItems) {
+        if (!turnItems.has(it.id)) itemOrder.push(it.id);
+        turnItems.set(it.id, it);
+      }
+      const checkpoints = new Map<string, T3CheckpointItem>();
+      for (const c of proj.checkpoints ?? []) {
+        if (c?.id) checkpoints.set(c.id, c);
+      }
+      const runtimeRequests = new Map<string, { id?: string; kind?: string; status?: string; answers?: Record<string, string | string[]> }>();
+      for (const rr of proj.runtimeRequests ?? []) {
+        const rrId = rr?.id ?? rr?.requestId;
+        if (rrId) runtimeRequests.set(rrId, { ...rr, id: rrId });
+      }
+      entry.mirror = {
+        threadId,
+        messages,
+        turnItems,
+        itemOrder,
+        checkpoints,
+        runtimeRequests,
+        hasMoreHistory: item.hasMoreHistory === true
+      };
+      this.emitHydratedMirror(entry.mirror);
+      return;
+    }
+    if (!entry.mirror) {
+      entry.mirror = {
+        threadId,
+        messages: new Map(),
+        turnItems: new Map(),
+        itemOrder: [],
+        checkpoints: new Map(),
+        runtimeRequests: new Map()
+      };
+    }
+    const mirror = entry.mirror;
+    if (kind === "text-delta") {
+      const target = String(item.target ?? "");
+      const id = typeof item.id === "string" ? item.id : "";
+      const mirrorItemId = typeof item.mirrorItemId === "string" ? item.mirrorItemId : "";
+      const offset = typeof item.offset === "number" ? item.offset : Number.MAX_SAFE_INTEGER;
+      const chunk = typeof item.chunk === "string" ? item.chunk : "";
+      const done = item.done === true;
+      if (!id) return;
+      if (target === "message") {
+        const prevMsg = mirror.messages.get(id);
+        const nextText = applyTextDeltaAtOffset(prevMsg?.text, offset, chunk);
+        mirror.messages.set(id, { ...(prevMsg ?? { id, threadId, role: "assistant" }), text: nextText, streaming: !done });
+        if (mirrorItemId) {
+          const prevTi = mirror.turnItems.get(mirrorItemId);
+          if (prevTi) {
+            mirror.turnItems.set(mirrorItemId, { ...prevTi, text: applyTextDeltaAtOffset(prevTi.text, offset, chunk), streaming: !done });
+          } else {
+            mirror.itemOrder.push(mirrorItemId);
+            mirror.turnItems.set(mirrorItemId, { id: mirrorItemId, type: "assistant_message", threadId, messageId: id, text: nextText, streaming: !done });
+          }
+        }
+        this.emitHydratedMirror(mirror);
+      } else if (target === "turn-item") {
+        const prevTi = mirror.turnItems.get(id);
+        if (prevTi) {
+          mirror.turnItems.set(id, { ...prevTi, text: applyTextDeltaAtOffset(prevTi.text, offset, chunk), streaming: !done });
+          this.emitHydratedMirror(mirror);
+        }
+      }
+      return;
+    }
+    if (kind === "event" && item.event && typeof item.event === "object") {
+      const ev = item.event as { type?: string; payload?: unknown };
+      const evType = String(ev.type ?? "");
+      if (evType === "message.updated" && ev.payload && typeof ev.payload === "object") {
+        const m = ev.payload as T3ThreadMessage;
+        if (m.id) {
+          mirror.messages.set(m.id, m);
+          this.emitHydratedMirror(mirror);
+        }
+      } else if (evType === "turn-item.updated" && ev.payload && typeof ev.payload === "object") {
+        const ti = ev.payload as T3TurnItem;
+        if (ti.id) {
+          if (!mirror.turnItems.has(ti.id)) mirror.itemOrder.push(ti.id);
+          mirror.turnItems.set(ti.id, ti);
+          this.emitHydratedMirror(mirror);
+        }
+      } else if (evType === "checkpoint.updated" && ev.payload && typeof ev.payload === "object") {
+        const cp = ev.payload as T3CheckpointItem;
+        if (cp.id) {
+          mirror.checkpoints.set(cp.id, cp);
+          this.emitHydratedMirror(mirror);
+        }
       }
     }
   }
@@ -3178,6 +3372,13 @@ export class T3CodeTransport implements StageTransport {
             this.handleThreadStreamItem(tid, val as Record<string, unknown>);
           }
         }
+      } else if (this.watchedStreamByReqId.has(requestId)) {
+        const watchedTid = this.watchedStreamByReqId.get(requestId)!;
+        for (const val of values) {
+          if (val && typeof val === "object") {
+            this.handleWatchedThreadStreamItem(watchedTid, val as Record<string, unknown>);
+          }
+        }
       } else if (this.gitActionStreams.has(requestId)) {
         const aid = this.gitActionStreams.get(requestId)!;
         for (const val of values) {
@@ -3230,6 +3431,18 @@ export class T3CodeTransport implements StageTransport {
       this.pendingVcsRefsRequests.delete(requestId);
       const vcsActionPending = this.pendingVcsActionRequests.get(requestId);
       this.pendingVcsActionRequests.delete(requestId);
+      const previewListResolve = this.pendingPreviewListRequests.get(requestId);
+      this.pendingPreviewListRequests.delete(requestId);
+      const previewSessionResolve = this.pendingPreviewSessionRequests.get(requestId);
+      this.pendingPreviewSessionRequests.delete(requestId);
+      const previewCloseResolve = this.pendingPreviewCloseRequests.get(requestId);
+      this.pendingPreviewCloseRequests.delete(requestId);
+      const watchedExitedTid = this.watchedStreamByReqId.get(requestId);
+      if (watchedExitedTid) {
+        this.watchedStreamByReqId.delete(requestId);
+        const cur = this.watchedStreams.get(watchedExitedTid);
+        if (cur?.reqId === requestId) this.watchedStreams.delete(watchedExitedTid);
+      }
       const cmdStreamMeta = this.commandOutputStreams.get(requestId);
       if (cmdStreamMeta) {
         this.commandOutputStreams.delete(requestId);
@@ -3253,6 +3466,9 @@ export class T3CodeTransport implements StageTransport {
         const value = exit.value;
         if (pendingThreadCreate) {
           this.emit({ type: "toast", message: `[ok] spawned "${pendingThreadCreate.title}" on ${pendingThreadCreate.repo}` });
+          if (pendingThreadCreate.initialMessage?.trim()) {
+            void this.sendTurn(pendingThreadCreate.threadId, pendingThreadCreate.initialMessage.trim());
+          }
           pendingThreadCreate.resolve(true);
         }
         if (rpcTag === "review.getDiffPreview" && diffAgentId && value && typeof value === "object") {
@@ -3567,6 +3783,16 @@ export class T3CodeTransport implements StageTransport {
                 }))
             : [];
           searchResolve(entries);
+        } else if (rpcTag === "preview.list" && previewListResolve) {
+          const rawList = Array.isArray((value as { sessions?: unknown[] })?.sessions)
+            ? (value as { sessions: unknown[] }).sessions
+            : [];
+          const sessions = rawList.map(mapT3PreviewSnapshot).filter((s): s is PreviewSession => Boolean(s));
+          previewListResolve(sessions);
+        } else if ((rpcTag === "preview.open" || rpcTag === "preview.resize" || rpcTag === "preview.adjust") && previewSessionResolve) {
+          previewSessionResolve(mapT3PreviewSnapshot(value));
+        } else if (rpcTag === "preview.close" && previewCloseResolve) {
+          previewCloseResolve(true);
         } else if (rpcTag === "server.getConfig" && value && typeof value === "object") {
           const cfg = value as Record<string, unknown>;
           if (typeof cfg.hostname === "string" && cfg.hostname) {
@@ -3590,6 +3816,9 @@ export class T3CodeTransport implements StageTransport {
         if (vcsStatusResolve) vcsStatusResolve(null);
         if (vcsRefsResolve) vcsRefsResolve([]);
         if (vcsActionPending) vcsActionPending.resolve(false);
+        if (previewListResolve) previewListResolve([]);
+        if (previewSessionResolve) previewSessionResolve(null);
+        if (previewCloseResolve) previewCloseResolve(false);
         if (pendingThreadCreate) pendingThreadCreate.resolve(false);
         if (wasClientInterrupted) {
           return;
@@ -3720,6 +3949,142 @@ export class T3CodeTransport implements StageTransport {
     }
     this.activeThreadStreamId = null;
     this.activeThreadId = null;
+  }
+
+  /**
+   * Mission Control Wall multi-stream subscription: concurrently subscribes to up to 4
+   * threads via `orchestration.subscribeThread` so tiled transcripts stream live in parallel.
+   */
+  setWatchedThreads(threadIds: string[]): void {
+    const clean = [...new Set(threadIds.map((id) => id.trim()).filter(Boolean))].slice(0, 4);
+    this.desiredWatchedThreadIds = clean;
+    this.syncWatchedThreadStreams();
+  }
+
+  private syncWatchedThreadStreams(): void {
+    const desiredSet = new Set(this.desiredWatchedThreadIds.filter((id) => id !== this.activeThreadId));
+    for (const [tid, entry] of [...this.watchedStreams.entries()]) {
+      if (!desiredSet.has(tid)) {
+        this.watchedStreams.delete(tid);
+        this.watchedStreamByReqId.delete(entry.reqId);
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          this.interruptedRequestIds.add(entry.reqId);
+          this.sendRaw(encodeRpcInterrupt(entry.reqId));
+        }
+      }
+    }
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    for (const tid of desiredSet) {
+      if (this.watchedStreams.has(tid)) continue;
+      const reqId = this.sendRpc("orchestration.subscribeThread", {
+        threadId: tid,
+        acceptTextDeltas: true
+      });
+      if (reqId) {
+        this.watchedStreams.set(tid, { reqId, mirror: null });
+        this.watchedStreamByReqId.set(reqId, tid);
+      }
+    }
+  }
+
+  async listPreviews(threadId: string): Promise<PreviewSession[]> {
+    if (!threadId) return [];
+    return new Promise<PreviewSession[]>((resolve) => {
+      const reqId = this.sendRpc("preview.list", { threadId });
+      if (!reqId) {
+        resolve([]);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        if (this.pendingPreviewListRequests.has(reqId)) {
+          this.pendingPreviewListRequests.delete(reqId);
+          this.pendingTags.delete(reqId);
+          resolve([]);
+        }
+      }, 6000);
+      this.pendingPreviewListRequests.set(reqId, (sessions) => {
+        window.clearTimeout(timer);
+        resolve(sessions);
+      });
+    });
+  }
+
+  async openPreview(threadId: string, url: string, viewport: PreviewViewportPreset = "desktop"): Promise<PreviewSession | null> {
+    if (!threadId || !url.trim()) return null;
+    return new Promise<PreviewSession | null>((resolve) => {
+      const reqId = this.sendRpc("preview.open", {
+        threadId,
+        url: url.trim(),
+        viewport: toWirePreviewViewport(viewport),
+        reveal: true
+      });
+      if (!reqId) {
+        resolve(null);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        if (this.pendingPreviewSessionRequests.has(reqId)) {
+          this.pendingPreviewSessionRequests.delete(reqId);
+          this.pendingTags.delete(reqId);
+          resolve(null);
+        }
+      }, 8000);
+      this.pendingPreviewSessionRequests.set(reqId, (sess) => {
+        window.clearTimeout(timer);
+        resolve(sess);
+      });
+    });
+  }
+
+  async resizePreview(threadId: string, tabId: string, viewport: PreviewViewportPreset): Promise<PreviewSession | null> {
+    if (!threadId || !tabId) return null;
+    return new Promise<PreviewSession | null>((resolve) => {
+      const reqId = this.sendRpc("preview.resize", {
+        threadId,
+        tabId,
+        viewport: toWirePreviewViewport(viewport)
+      });
+      if (!reqId) {
+        resolve(null);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        if (this.pendingPreviewSessionRequests.has(reqId)) {
+          this.pendingPreviewSessionRequests.delete(reqId);
+          this.pendingTags.delete(reqId);
+          resolve(null);
+        }
+      }, 6000);
+      this.pendingPreviewSessionRequests.set(reqId, (sess) => {
+        window.clearTimeout(timer);
+        resolve(sess);
+      });
+    });
+  }
+
+  async closePreview(threadId: string, tabId?: string): Promise<boolean> {
+    if (!threadId) return false;
+    return new Promise<boolean>((resolve) => {
+      const reqId = this.sendRpc("preview.close", {
+        threadId,
+        ...(tabId ? { tabId } : {})
+      });
+      if (!reqId) {
+        resolve(false);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        if (this.pendingPreviewCloseRequests.has(reqId)) {
+          this.pendingPreviewCloseRequests.delete(reqId);
+          this.pendingTags.delete(reqId);
+          resolve(false);
+        }
+      }, 6000);
+      this.pendingPreviewCloseRequests.set(reqId, (ok) => {
+        window.clearTimeout(timer);
+        resolve(ok);
+      });
+    });
   }
 
   releaseSearchedThread(threadId: string): void {
@@ -4712,12 +5077,13 @@ export class T3CodeTransport implements StageTransport {
       model: input.model,
       ...(Object.keys(options).length > 0 ? { options } : {})
     };
+    const desiredThreadId = input.threadId?.trim() || makeCommandId("th");
     return new Promise<boolean>((resolve) => {
       const reqId = input.useWorktree
         ? this.sendRpc("orchestration.launchThread", {
             commandId: makeCommandId("cmd-launch"),
             creationSource: "web",
-            threadId: makeCommandId("th"),
+            threadId: desiredThreadId,
             projectId: projectEntry.id,
             title: cleanTitle,
             modelSelection,
@@ -4732,7 +5098,7 @@ export class T3CodeTransport implements StageTransport {
         : this.sendRpc("orchestration.dispatchCommand", {
             type: "thread.create",
             commandId: makeCommandId("cmd-create"),
-            threadId: makeCommandId("th"),
+            threadId: desiredThreadId,
             projectId: projectEntry.id,
             title: cleanTitle,
             modelSelection,
@@ -4761,7 +5127,9 @@ export class T3CodeTransport implements StageTransport {
           resolve(ok);
         },
         title: cleanTitle,
-        repo: repoName
+        repo: repoName,
+        threadId: desiredThreadId,
+        initialMessage: input.initialMessage
       });
     });
   }

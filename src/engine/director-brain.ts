@@ -12,7 +12,9 @@ import type {
 
 export type StudioPageId =
   | "floor"
+  | "wall"
   | "thread"
+  | "preview"
   | "pty"
   | "diffs"
   | "inbox"
@@ -42,6 +44,7 @@ export type DirectorEffect =
   | { type: "toggle_mcp"; mcpId: string; enabled: boolean }
   | { type: "run_automation"; automationId: string }
   | { type: "navigate"; page: StudioPageId }
+  | { type: "launch_swarm"; brief: string; autoVerify: boolean }
   | { type: "floor_action"; kind: "brief" | "huddle" | "whiteboard" | "ok" | "confetti"; bubble: string };
 
 export interface DirectorPlan {
@@ -221,6 +224,29 @@ function findMatchingTask(prompt: string, tasks: KanbanTask[]): KanbanTask | und
 export function planDirectorTurn(rawPrompt: string, snap: StudioSnapshot): DirectorPlan {
   const prompt = rawPrompt.trim();
   const q = prompt.toLowerCase();
+
+  // 0. AUTONOMOUS DIRECTOR SWARM LAUNCH
+  const swarmMatch = prompt.match(/^(?:!swarm|launch\s+swarm|start\s+swarm|swarm)[:\-\s]+(.+)/i);
+  if (swarmMatch && swarmMatch[1].trim()) {
+    const brief = swarmMatch[1].trim();
+    const autoVerify = !/\bno[-\s]?verify\b/i.test(prompt);
+    return {
+      thinking: `Operator requested an autonomous Director Swarm for "${brief}". Decomposing into isolated Git worktrees across configured Role Tiers and recording Hive handoffs.`,
+      replyText: `Launching Autonomous Director Swarm for: **${brief}**.\n- Spawning isolated Git worktree threads mapped to your active Role Tiers & failover rules.\n- Pinning mission handoff briefs to \`stagefloor-hive\`.\n- ${autoVerify ? "Auto-Verifier enabled: Verifier thread will launch automatically once implementation worktrees settle." : "Auto-Verifier disabled for this run."}`,
+      tools: [
+        {
+          kind: "subagent",
+          label: "director.launchSwarm",
+          summary: autoVerify ? "isolated worktrees + auto-verify" : "isolated worktrees",
+          body: `brief: ${brief}\nautoVerify: ${autoVerify}`
+        }
+      ],
+      effects: [
+        { type: "launch_swarm", brief, autoVerify },
+        { type: "floor_action", kind: "huddle", bubble: "launching swarm!" }
+      ]
+    };
+  }
 
   // 1. HELP / CAPABILITIES
   if (/(^help\b|what can you do|capabilities|commands|how do you use)/.test(q)) {

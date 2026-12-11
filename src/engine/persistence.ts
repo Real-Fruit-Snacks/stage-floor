@@ -261,6 +261,17 @@ export function loadPersistedWorkspace(storage?: StorageLike | null): PersistedW
                   .slice(0, 16)
               : DEFAULT_PROMPT_TEMPLATES,
             customAppearances: sanitizeAppearanceRecord(rawSettings.customAppearances),
+            skyMode:
+              rawSettings.skyMode === "auto" ||
+              rawSettings.skyMode === "studio" ||
+              rawSettings.skyMode === "bridge" ||
+              rawSettings.skyMode === "bunker" ||
+              rawSettings.skyMode === "loft"
+                ? rawSettings.skyMode
+                : undefined,
+            floorLayouts: isPlainObj(rawSettings.floorLayouts)
+              ? (rawSettings.floorLayouts as StudioSettings["floorLayouts"])
+              : undefined,
             serverProfiles: validProfiles.length > 0 ? validProfiles : DEFAULT_SERVER_PROFILES
           }
         : undefined

@@ -13,6 +13,7 @@ import type {
   FilesystemBrowseResult,
   FloorAgent,
   HairStyle,
+  HostConnectionInfo,
   InteractionMode,
   ModelOption,
   PermissionMode,
@@ -1364,7 +1365,10 @@ export function ConnectModal({
   defaultUrl,
   profiles = [],
   activeProfileId,
+  connectedHosts = [],
   onSelectProfile,
+  onConnectAdditionalHost,
+  onDisconnectHost,
   onClose,
   onConnectLive,
   onUseDemo
@@ -1373,7 +1377,10 @@ export function ConnectModal({
   defaultUrl: string;
   profiles?: ServerProfile[];
   activeProfileId?: string;
+  connectedHosts?: HostConnectionInfo[];
   onSelectProfile?: (profile: ServerProfile) => void;
+  onConnectAdditionalHost?: (profile: ServerProfile) => void;
+  onDisconnectHost?: (hostId: string) => void;
   onClose: () => void;
   onConnectLive: (url: string, token?: string) => void;
   onUseDemo: () => void;
@@ -1673,7 +1680,36 @@ export function ConnectModal({
             <span className="mono mute" style={{ fontSize: 10 }}>{qrStatus}</span>
           )}
         </div>
-        <div className="rfs-dialog-actions">
+        {connectedHosts.filter((h) => !h.primary).length > 0 && (
+          <div style={{ display: "grid", gap: 5 }}>
+            <span className="mono mute" style={{ fontSize: 10, letterSpacing: "0.06em" }}>
+              MOUNTED FLEET MESH HOSTS
+            </span>
+            <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+              {connectedHosts
+                .filter((h) => !h.primary)
+                .map((h) => (
+                  <div key={h.id} className="fleet-host-pill">
+                    <span className={`dot ${h.status === "connected" ? "idle" : "alert"}`} />
+                    <span className="mono" style={{ fontSize: 11 }}>{h.label}</span>
+                    <span className="mono mute" style={{ fontSize: 10 }}>{h.agentCount}b</span>
+                    {onDisconnectHost && (
+                      <button
+                        type="button"
+                        className="fleet-host-drop"
+                        aria-label={`Disconnect ${h.label}`}
+                        onClick={() => onDisconnectHost(h.id)}
+                      >
+                        x
+                      </button>
+                    )}
+                  </div>
+                ))}
+            </div>
+          </div>
+        )}
+
+        <div className="rfs-dialog-actions" style={{ flexWrap: "wrap" }}>
           <button
             className="rfs-btn rfs-btn-outline"
             type="button"
@@ -1684,8 +1720,36 @@ export function ConnectModal({
           >
             Offline Sandbox
           </button>
+          {onConnectAdditionalHost && (
+            <button
+              className="rfs-btn"
+              type="button"
+              onClick={() => {
+                const cleanUrl = url.trim();
+                if (!cleanUrl) return;
+                const hostLabel =
+                  probe?.label ||
+                  (() => {
+                    try {
+                      return new URL(cleanUrl.replace(/^ws/, "http")).hostname;
+                    } catch {
+                      return "Remote Host";
+                    }
+                  })();
+                onConnectAdditionalHost({
+                  id: `mesh-${hostLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${Date.now().toString(36).slice(-3)}`,
+                  label: hostLabel,
+                  url: cleanUrl,
+                  token: token.trim() || undefined
+                });
+                onClose();
+              }}
+            >
+              + Mount to Fleet Mesh
+            </button>
+          )}
           <button className="rfs-btn rfs-btn-horizon" type="submit">
-            <span>Connect Live</span>
+            <span>Connect Primary</span>
             <UiIcon name="arrow-right" size={12} />
           </button>
         </div>

@@ -36,6 +36,25 @@ import {
   flattenThreadFamilyTree
 } from "../src/engine/family.ts";
 import {
+  buildCreateThreadInputForWorker,
+  decomposeSwarmBrief,
+  reconcileSwarmRunWithAgents
+} from "../src/engine/director-swarm.ts";
+import {
+  buildDemoDvrEvents,
+  exportDvrPostMortemMarkdown,
+  reconstructFloorStateAt
+} from "../src/engine/dvr.ts";
+import {
+  applyFloorLayoutToAgents,
+  BULLPEN_SAFE_BOUNDS,
+  FLOOR_LAYOUT_PRESETS,
+  resolveEffectiveWorldId,
+  validateDeskPosition
+} from "../src/engine/floor-layout.ts";
+import { FleetManager } from "../src/transport/fleet-manager.ts";
+import { mapT3PreviewSnapshot } from "../src/transport/t3code-adapter.ts";
+import {
   parseInlineMarkdown,
   parseMarkdownBlocks,
   sanitizeMarkdownHref
@@ -54,6 +73,7 @@ import { openHiveDb } from "../server/hive-mcp/db.mjs";
 import { buildCliRegistrationConfigs, handleMcpMessage, HIVE_MCP_TOOLS } from "../server/hive-mcp/mcp-protocol.mjs";
 import { createHiveHttpServer } from "../server/hive-mcp/http-api.mjs";
 import {
+  DEFAULT_MODEL_CATALOG,
   INITIAL_AGENTS,
   INITIAL_AUTOMATIONS,
   INITIAL_FACTS,
@@ -61,7 +81,8 @@ import {
   INITIAL_MCPS,
   INITIAL_PROVIDERS,
   INITIAL_TASKS,
-  INITIAL_TIERS
+  INITIAL_TIERS,
+  MockTransport
 } from "../src/transport/mock-adapter.ts";
 import { planDirectorTurn, resolveProviderForTier } from "../src/engine/director-brain.ts";
 import {
@@ -5239,4 +5260,371 @@ test("T3CodeTransport emits auth_required on remote-reachable servers without to
     (globalThis as Record<string, unknown>).window = origWin;
     (globalThis as Record<string, unknown>).fetch = origFetch;
   }
+});
+
+
+test("Moonshot #1: Autonomous Director Swarm decomposes briefs, routes tiers, reconciles auto-Verifier, and parses !swarm", () => {
+  const workers = decomposeSwarmBrief("Build OAuth2 PKCE login UI with SQLite Hive audit and unit tests", {
+    repo: "stage-floor",
+    providers: INITIAL_PROVIDERS,
+    tiers: INITIAL_TIERS,
+    modelCatalog: DEFAULT_MODEL_CATALOG,
+    autoVerify: true
+  });
+  assert.ok(workers.length >= 3, "Expected core + UI + ops + verifier decomposition");
+  const roles = workers.map((w) => w.role);
+  assert.ok(roles.includes("architect"));
+  assert.ok(roles.includes("frontend"));
+  assert.ok(roles.includes("ops"));
+  assert.ok(roles.includes("verifier"));
+  const verifier = workers.find((w) => w.role === "verifier")!;
+  assert.equal(verifier.deferred, true, "Auto-verifier should wait until builders settle");
+
+  const launchInput = buildCreateThreadInputForWorker(workers[0], {
+    repo: "stage-floor",
+    permissionMode: "full-access"
+  });
+  assert.equal(launchInput.useWorktree, true);
+  assert.ok(launchInput.initialMessage?.includes("OAuth2 PKCE"));
+
+  const run = {
+    id: "swarm-test-1",
+    brief: "Build OAuth2 PKCE",
+    repo: "stage-floor",
+    createdAt: Date.now() - 10_000,
+    autoVerify: true,
+    verifierSpawned: false,
+    status: "running" as const,
+    workers: workers.map((w) => ({
+      ...w,
+      status: w.deferred ? ("pending" as const) : ("running" as const),
+      launchedAt: Date.now() - 5000
+    }))
+  };
+  const settledAgents = workers
+    .filter((w) => !w.deferred)
+    .map((w) => ({
+      ...INITIAL_AGENTS[1],
+      id: w.threadId,
+      state: "idle" as const
+    }));
+  const reconciled = reconcileSwarmRunWithAgents(run, settledAgents);
+  assert.equal(reconciled.nextRun.status, "verifying");
+  assert.equal(reconciled.nextRun.verifierSpawned, true);
+  assert.equal(reconciled.shouldSpawnVerifier?.role, "verifier");
+
+  const dirPlan = planDirectorTurn("!swarm Ship dark mode polish across mobile", {
+    agents: INITIAL_AGENTS,
+    tasks: INITIAL_TASKS,
+    gates: INITIAL_GATES,
+    providers: INITIAL_PROVIDERS,
+    tiers: INITIAL_TIERS,
+    facts: INITIAL_FACTS,
+    mcps: INITIAL_MCPS,
+    automations: INITIAL_AUTOMATIONS
+  });
+  assert.ok(dirPlan.effects.some((e) => e.type === "launch_swarm" && e.brief.includes("dark mode polish")));
+});
+
+test("Moonshots #2 & #6: T3CodeTransport multi-stream setWatchedThreads + preview.* RPC round-trips", async () => {
+  const origWs = (globalThis as Record<string, unknown>).WebSocket;
+  const origWin = (globalThis as Record<string, unknown>).window;
+  const origFetch = (globalThis as Record<string, unknown>).fetch;
+  try {
+    (globalThis as Record<string, unknown>).window = globalThis;
+    const sent: Array<{ id?: string; tag?: string; _tag: string; payload?: Record<string, unknown> }> = [];
+    const streamsByThread = new Map<string, string>();
+
+    class FakeMultiWs {
+      static OPEN = 1;
+      readyState = 0;
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      constructor(_url: string) {
+        queueMicrotask(() => {
+          this.readyState = 1;
+          this.onopen?.();
+        });
+      }
+      send(raw: string) {
+        const frame = JSON.parse(raw) as { _tag: string; id?: string; tag?: string; payload?: Record<string, unknown> };
+        sent.push(frame);
+        if (frame._tag !== "Request" || !frame.id) return;
+        const reqId = frame.id;
+        if (frame.tag === "orchestration.subscribeThread") {
+          const tid = String(frame.payload?.threadId ?? "");
+          streamsByThread.set(tid, reqId);
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: JSON.stringify({
+                _tag: "Chunk",
+                requestId: reqId,
+                values: [
+                  {
+                    kind: "snapshot",
+                    projection: {
+                      messages: [{ id: `m-${tid}`, threadId: tid, role: "assistant", text: `Hello from ${tid}` }],
+                      turnItems: []
+                    }
+                  }
+                ]
+              })
+            });
+          });
+        } else if (frame.tag === "preview.list") {
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: JSON.stringify({
+                _tag: "Exit",
+                requestId: reqId,
+                exit: {
+                  _tag: "Success",
+                  value: {
+                    sessions: [
+                      {
+                        threadId: frame.payload?.threadId,
+                        tabId: "tab-1",
+                        navStatus: { _tag: "Success", url: "http://127.0.0.1:4173", title: "Demo" },
+                        viewport: { _tag: "freeform", width: 1440, height: 900 }
+                      }
+                    ]
+                  }
+                }
+              })
+            });
+          });
+        } else if (frame.tag === "preview.open" || frame.tag === "preview.resize") {
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: JSON.stringify({
+                _tag: "Exit",
+                requestId: reqId,
+                exit: {
+                  _tag: "Success",
+                  value: {
+                    threadId: frame.payload?.threadId,
+                    tabId: frame.payload?.tabId ?? "tab-new",
+                    navStatus: { _tag: "Success", url: frame.payload?.url ?? "http://127.0.0.1:4173", title: "Live" },
+                    viewport: frame.payload?.viewport ?? { _tag: "freeform", width: 390, height: 844 }
+                  }
+                }
+              })
+            });
+          });
+        } else if (frame.tag === "preview.close") {
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: JSON.stringify({ _tag: "Exit", requestId: reqId, exit: { _tag: "Success", value: {} } })
+            });
+          });
+        }
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+
+    (globalThis as Record<string, unknown>).WebSocket = FakeMultiWs;
+    (globalThis as Record<string, unknown>).fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+
+    const hydrated: Record<string, string> = {};
+    const tr = new T3CodeTransport();
+    tr.onEvent((e) => {
+      if (e.type === "thread_hydrated" && e.turns[0]) {
+        hydrated[e.agentId] = e.turns[0].text;
+      }
+    });
+    await tr.connect("ws://127.0.0.1:3773/ws");
+
+    // Watch 3 concurrent threads on Mission Control Wall
+    tr.setWatchedThreads(["th-a", "th-b", "th-c"]);
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(hydrated["th-a"], "Hello from th-a");
+    assert.equal(hydrated["th-b"], "Hello from th-b");
+    assert.equal(hydrated["th-c"], "Hello from th-c");
+    assert.equal(streamsByThread.size, 3);
+
+    // Preview RPC round-trips
+    const listed = await tr.listPreviews("th-a");
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0].viewport, "desktop");
+
+    const opened = await tr.openPreview("th-a", "http://127.0.0.1:5173", "mobile");
+    assert.equal(opened?.viewport, "mobile");
+    assert.equal(opened?.width, 390);
+
+    const resized = await tr.resizePreview("th-a", opened!.tabId, "tablet");
+    assert.equal(resized?.viewport, "tablet");
+    assert.equal(resized?.width, 768);
+
+    assert.equal(await tr.closePreview("th-a", opened!.tabId), true);
+    assert.equal(mapT3PreviewSnapshot(null), null);
+
+    tr.disconnect();
+  } finally {
+    (globalThis as Record<string, unknown>).WebSocket = origWs;
+    (globalThis as Record<string, unknown>).window = origWin;
+    (globalThis as Record<string, unknown>).fetch = origFetch;
+  }
+});
+
+test("Moonshot #3: Multi-Host FleetManager mounts secondary hosts, tags entities, and routes by agent/gate ID", async () => {
+  const fakeListeners = new Map<string, Array<(ev: TransportEvent) => void>>();
+  let seq = 0;
+  const fm = new FleetManager(() => {
+    const id = `t-${++seq}`;
+    const list: Array<(ev: TransportEvent) => void> = [];
+    fakeListeners.set(id, list);
+    return {
+      mode: "t3code",
+      onEvent: (fn: (ev: TransportEvent) => void) => {
+        list.push(fn);
+        return () => {};
+      },
+      connect: async () => {
+        for (const fn of list) {
+          fn({ type: "status", status: "connected", detail: "ok" });
+          fn({
+            type: "shell_snapshot",
+            agents: [{ ...INITIAL_AGENTS[1], id: `remote-ag-${id}`, name: `Remote-${id}`, repo: `repo-${id}` }],
+            gates: [{ ...INITIAL_GATES[0], id: `remote-gate-${id}`, agentId: `remote-ag-${id}` }],
+            projects: [{ id: `proj-${id}`, title: `repo-${id}`, workspaceRoot: `/srv/${id}` }]
+          });
+        }
+      },
+      disconnect: () => {}
+    } as unknown as T3CodeTransport;
+  });
+
+  await fm.connectHost({ id: "homelab", label: "Homelab Pi", url: "ws://100.64.0.2:3773/ws" });
+  await fm.connectHost({ id: "laptop", label: "MacBook Pro", url: "ws://100.64.0.9:3773/ws" });
+
+  const snap = fm.getSnapshot();
+  assert.equal(snap.hosts.length, 2);
+  assert.equal(snap.agents.length, 2);
+  assert.equal(snap.agents[0].hostId, "homelab");
+  assert.equal(snap.agents[0].hostLabel, "Homelab Pi");
+  assert.equal(snap.gates[1].hostId, "laptop");
+  assert.equal(fm.resolveTransportForAgent("remote-ag-t-2")?.hostId, "laptop");
+  assert.equal(fm.resolveTransportForGate("remote-gate-t-1")?.hostId, "homelab");
+
+  fm.disconnectHost("homelab");
+  assert.equal(fm.getSnapshot().hosts.length, 1);
+  fm.disconnectAll();
+  assert.equal(fm.getSnapshot().hosts.length, 0);
+});
+
+test("Moonshot #4: Session DVR SQLite + HTTP API + state reconstruction + Markdown post-mortem export", async () => {
+  const hive = openHiveDb(":memory:");
+  try {
+    const sess = hive.createDvrSession({ id: "dvr-t1", title: "Release Sprint", repo: "stage-floor", startedAt: 1000 });
+    assert.equal(sess.id, "dvr-t1");
+
+    const ev1 = hive.recordDvrEvent({
+      sessionId: "dvr-t1",
+      ts: 2000,
+      kind: "swarm",
+      agentId: "ORCH-01",
+      agentName: "Director",
+      repo: "stage-floor",
+      state: "typing",
+      bubble: "launching swarm",
+      summary: "Launched 3 isolated worktrees",
+      tone: "beacon"
+    });
+    const ev2 = hive.recordDvrEvent({
+      sessionId: "dvr-t1",
+      ts: 5000,
+      kind: "gate",
+      agentId: "CODEX-B",
+      agentName: "Verifier",
+      repo: "stage-floor",
+      state: "alert",
+      bubble: "$ cargo test",
+      summary: "Approval gate raised",
+      tone: "warn"
+    });
+    assert.ok(ev1.id && ev2.id);
+
+    const httpSrv = createHiveHttpServer(hive, {
+      entryScriptPath: "C:/stage-floor/server/hive-mcp/index.mjs",
+      host: "127.0.0.1",
+      port: 0
+    });
+    const { url } = await httpSrv.listen();
+    try {
+      const listRes = (await (await fetch(`${url}/api/hive/dvr/sessions`)).json()) as {
+        sessions: Array<{ id: string; eventCount: number }>;
+      };
+      assert.equal(listRes.sessions.length, 1);
+      assert.equal(listRes.sessions[0].eventCount, 2);
+
+      const evsRes = (await (await fetch(`${url}/api/hive/dvr/sessions/dvr-t1/events`)).json()) as {
+        events: Array<{ id: string; ts: number; kind: string; agentId: string; agentName: string; repo: string; summary: string }>;
+      };
+      assert.equal(evsRes.events.length, 2);
+
+      // Reconstruct floor at ts=3000 -> Director typing, Verifier still standby!
+      const midFrame = reconstructFloorStateAt(evsRes.events as never, 3000, INITIAL_AGENTS);
+      assert.equal(midFrame.agentOverrides["ORCH-01"].state, "typing");
+      assert.equal(midFrame.agentOverrides["CODEX-B"].state, "idle");
+
+      // Reconstruct floor at ts=5500 -> Verifier now alert!
+      const endFrame = reconstructFloorStateAt(evsRes.events as never, 5500, INITIAL_AGENTS);
+      assert.equal(endFrame.agentOverrides["CODEX-B"].state, "alert");
+
+      const md = exportDvrPostMortemMarkdown(sess, buildDemoDvrEvents("dvr-t1", 1000));
+      assert.match(md, /Stage-Floor Session Post-Mortem: Release Sprint/);
+      assert.match(md, /Chronological Timeline/);
+    } finally {
+      await httpSrv.close();
+    }
+  } finally {
+    hive.close();
+  }
+});
+
+test("Moonshot #5: Living Floor 2.0 real-time sky clock & collision-safe desk layout overrides", () => {
+  assert.equal(resolveEffectiveWorldId("auto", "studio", 6), "loft");
+  assert.equal(resolveEffectiveWorldId("auto", "studio", 13), "studio");
+  assert.equal(resolveEffectiveWorldId("auto", "studio", 18), "bridge");
+  assert.equal(resolveEffectiveWorldId("auto", "studio", 23), "bunker");
+  assert.equal(resolveEffectiveWorldId("bridge", "studio", 13), "bridge");
+
+  const clamped = validateDeskPosition(-999, 999);
+  assert.equal(clamped.x, BULLPEN_SAFE_BOUNDS.minX);
+  assert.equal(clamped.y, BULLPEN_SAFE_BOUNDS.maxY);
+
+  const preset = FLOOR_LAYOUT_PRESETS.find((p) => p.id === "u-formation")!;
+  const updated = applyFloorLayoutToAgents(INITIAL_AGENTS, { deskPositions: preset.deskPositions });
+  const arch = updated.find((a) => a.id === "CLAUDE-A")!;
+  assert.equal(arch.seatX, 58);
+  assert.equal(arch.seatY, 158);
+});
+
+test("Moonshot #7: MockTransport createThread with initialMessage & preview mock lifecycle", async () => {
+  const mock = new MockTransport();
+  const seen: TransportEvent[] = [];
+  mock.onEvent((e) => seen.push(e));
+  const ok = await mock.createThread({
+    threadId: "SWARM-TEST",
+    title: "Pocket Worker",
+    repo: "stage-floor",
+    providerId: "claude",
+    model: "Opus 4.6",
+    thinkingLevel: "high",
+    permissionMode: "full-access",
+    useWorktree: true,
+    initialMessage: "Audit mobile triage gestures"
+  });
+  assert.equal(ok, true);
+  assert.ok(seen.some((e) => e.type === "agent_upserted" && e.agent.id === "SWARM-TEST"));
+  assert.ok(seen.some((e) => e.type === "turn_added" && e.turn.agentId === "SWARM-TEST"));
+
+  const prevs = await mock.listPreviews("SWARM-TEST");
+  assert.equal(prevs.length, 1);
+  const opened = await mock.openPreview("SWARM-TEST", "http://127.0.0.1:8080", "mobile");
+  assert.equal(opened?.viewport, "mobile");
 });

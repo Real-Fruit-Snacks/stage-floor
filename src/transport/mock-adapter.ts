@@ -3,6 +3,7 @@ import type {
   AutomationItem,
   BlackboardFact,
   Checkpoint,
+  CreateThreadInput,
   FloorAgent,
   ApprovalGate,
   InteractionMode,
@@ -12,6 +13,8 @@ import type {
   ModelOption,
   PendingQuestionRequest,
   PermissionMode,
+  PreviewSession,
+  PreviewViewportPreset,
   ProjectEntryHit,
   ProviderQuota,
   RoleTier,
@@ -855,6 +858,128 @@ export class MockTransport implements StageTransport {
 
   async pullVcsBranch(_agentId: string): Promise<boolean> {
     this.emit({ type: "toast", message: "[ok] branch already up to date (sandbox)" });
+    return true;
+  }
+
+  private mockPreviews = new Map<string, PreviewSession[]>();
+
+  setWatchedThreads(_threadIds: string[]): void {
+    // Sandbox turns are already hydrated locally; no additional sockets needed.
+  }
+
+  async listPreviews(threadId: string): Promise<PreviewSession[]> {
+    const existing = this.mockPreviews.get(threadId);
+    if (existing) return existing;
+    const seed: PreviewSession = {
+      threadId,
+      tabId: "tab-sandbox-1",
+      url: "http://127.0.0.1:4173",
+      title: "Stage-Floor Local Preview (Sandbox)",
+      status: "ready",
+      viewport: "desktop",
+      width: 1440,
+      height: 900,
+      colorScheme: "dark",
+      updatedAt: new Date().toISOString()
+    };
+    this.mockPreviews.set(threadId, [seed]);
+    return [seed];
+  }
+
+  async openPreview(threadId: string, url: string, viewport: PreviewViewportPreset = "desktop"): Promise<PreviewSession | null> {
+    const dims =
+      viewport === "mobile"
+        ? { width: 390, height: 844 }
+        : viewport === "tablet"
+          ? { width: 768, height: 1024 }
+          : { width: 1440, height: 900 };
+    const sess: PreviewSession = {
+      threadId,
+      tabId: `tab-${Date.now().toString(36)}`,
+      url: url.trim(),
+      title: `Preview · ${url.trim()}`,
+      status: "ready",
+      viewport,
+      width: dims.width,
+      height: dims.height,
+      colorScheme: "dark",
+      updatedAt: new Date().toISOString()
+    };
+    const prev = this.mockPreviews.get(threadId) ?? [];
+    this.mockPreviews.set(threadId, [sess, ...prev.slice(0, 3)]);
+    return sess;
+  }
+
+  async resizePreview(threadId: string, tabId: string, viewport: PreviewViewportPreset): Promise<PreviewSession | null> {
+    const dims =
+      viewport === "mobile"
+        ? { width: 390, height: 844 }
+        : viewport === "tablet"
+          ? { width: 768, height: 1024 }
+          : { width: 1440, height: 900 };
+    const list = this.mockPreviews.get(threadId) ?? [];
+    let updated: PreviewSession | null = null;
+    const next = list.map((s) => {
+      if (s.tabId !== tabId) return s;
+      updated = { ...s, viewport, width: dims.width, height: dims.height, updatedAt: new Date().toISOString() };
+      return updated;
+    });
+    this.mockPreviews.set(threadId, next);
+    return updated;
+  }
+
+  async closePreview(threadId: string, tabId?: string): Promise<boolean> {
+    if (!tabId) {
+      this.mockPreviews.delete(threadId);
+      return true;
+    }
+    const list = this.mockPreviews.get(threadId) ?? [];
+    this.mockPreviews.set(threadId, list.filter((s) => s.tabId !== tabId));
+    return true;
+  }
+
+  async createThread(input: CreateThreadInput): Promise<boolean> {
+    const tid = input.threadId?.trim() || `SWARM-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+    const branch = input.branch?.trim() || `wt/${input.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 18) || "task"}`;
+    const slot = Math.floor(Math.random() * 4);
+    const agent: FloorAgent = {
+      id: tid,
+      num: 10 + slot,
+      ext: String(110 + slot),
+      name: input.title.trim().slice(0, 18) || "Worker",
+      fullTitle: input.title.trim() || "Swarm Worker",
+      title: `${input.providerId} · ${input.repo}`,
+      tier: input.providerId.includes("claude") ? "[tier-1]" : input.providerId.includes("ollama") ? "[tier-3]" : "[tier-2]",
+      repo: input.repo || "stage-floor",
+      providerId: input.providerId,
+      cli: input.providerId,
+      model: input.model,
+      thinkingLevel: input.thinkingLevel,
+      worktree: branch,
+      hasIsolatedWorktree: Boolean(input.useWorktree),
+      permissionMode: input.permissionMode,
+      interactionMode: input.interactionMode ?? "default",
+      ctxPct: 12,
+      uptime: "1m",
+      shipped: branch,
+      bio: `Autonomous worktree worker (${branch}) spawned by Director Swarm.`,
+      perk: `Provider: ${input.providerId}`,
+      state: "typing",
+      bubble: "starting worktree...",
+      seatType: "bullpen",
+      seatX: 68 + slot * 84,
+      seatY: 169,
+      exitX: 68 + slot * 84,
+      exitY: 188,
+      homeFace: "up",
+      appearance: INITIAL_AGENTS[1 + (slot % 4)].appearance,
+      ptyLog: [`$ git worktree add ${branch}`, `[swarm] launched "${input.title}" (${input.model})`]
+    };
+    this.emit({ type: "agent_upserted", agent });
+    this.emit({ type: "toast", message: `[ok] spawned "${agent.name}" (${branch}) in sandbox` });
+    if (input.initialMessage?.trim()) {
+      void this.sendTurn(tid, input.initialMessage.trim());
+    }
     return true;
   }
 }
