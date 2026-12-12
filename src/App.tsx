@@ -1990,11 +1990,16 @@ export default function App() {
   );
 
   const pinnedRepoSet = useMemo(() => {
-    if (connStatus === "connected") {
-      return new Set(liveProjects.filter((p) => !p.archivedAt && Boolean(p.pinnedAt)).map((p) => p.id));
+    const set = new Set<string>(
+      connStatus === "connected"
+        ? liveProjects.filter((p) => !p.archivedAt && Boolean(p.pinnedAt)).map((p) => p.id)
+        : (settings.pinnedFloors ?? [])
+    );
+    for (const p of fleetProjects) {
+      if (!p.archivedAt && Boolean(p.pinnedAt)) set.add(p.id);
     }
-    return new Set(settings.pinnedFloors ?? []);
-  }, [connStatus, liveProjects, settings.pinnedFloors]);
+    return set;
+  }, [connStatus, liveProjects, fleetProjects, settings.pinnedFloors]);
 
   const pendingQuestionAgentIds = useMemo(
     () => new Set(visibleQuestions.filter((q) => q.status === "pending").map((q) => q.agentId)),

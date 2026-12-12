@@ -6261,6 +6261,8 @@ test("Hardening & mutation regression suite: DVR session bounds, printer clearan
   const appSrc = fs.readFileSync(path.resolve("src/App.tsx"), "utf8");
   assert.ok(appSrc.includes("fleetRef.current?.setWatchedThreads(secondaryIds)"), "App must route secondary watched threads to FleetManager");
   assert.ok(appSrc.includes("resolveProjectTransport"), "App must route Fleet Mesh Pin/Archive/Delete floor RPCs via resolveProjectTransport");
+  assert.ok(appSrc.includes("for (const p of fleetProjects)"), "pinnedRepoSet must include pinned secondary Fleet Mesh floors");
+  assert.ok(appSrc.includes(".sort((a, b) => a.num - b.num)"), "Command Palette bay entries must render in numerical order");
   assert.ok(appSrc.includes("stageMainRef.current.scrollTop = 0"), "App must reset main scroll position on view switches");
   const createIdx = appSrc.indexOf("await targetTransport.createThread(");
   const stampIdx = appSrc.indexOf("launchedAt: Date.now()", createIdx);

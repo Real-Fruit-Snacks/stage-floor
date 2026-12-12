@@ -459,7 +459,6 @@ export function DirectorRoutingView({
                           onClick={() => onJumpToAgent?.(w.threadId)}
                           title={`Jump to ${w.title} (${w.branch})`}
                         >
-                          <span className={`dot ${w.status === "running" ? "typing" : w.status === "settled" ? "idle" : w.status === "failed" ? "alert" : "sleeping"}`} style={{ flexShrink: 0 }} />
                           <span className="mono" style={{ fontWeight: 600, flexShrink: 0 }}>{w.role}</span>
                           <span className="mute mono" style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{w.branch}</span>
                           <span className="rfs-badge b-steel" style={{ flexShrink: 0 }}>
