@@ -810,6 +810,14 @@ export function NewAgentModal({
               <span className="k">{isLiveConnected ? "[live]" : "[sandbox]"}</span>{" "}
               {isLiveConnected ? "thread.create" : "local bay"}
             </span>
+            <button
+              type="button"
+              className="rfs-btn rfs-btn-outline rfs-btn-sm"
+              aria-label="Close character builder"
+              onClick={onClose}
+            >
+              <UiIcon name="close" size={12} />
+            </button>
           </div>
         </div>
 
@@ -1547,14 +1555,13 @@ export function ConnectModal({
           onClose();
         }}
       >
-        <div className="row" style={{ justifyContent: "space-between", gap: 6 }}>
-          <span className="rfs-badge b-steel">
-            <span className="k">[rpc]</span> Effect-RPC v2 · /ws?orchestrationProtocol=2
+        <div className="row" style={{ justifyContent: "space-between", gap: 6, flexWrap: "wrap" }}>
+          <span className="rfs-badge b-steel" style={{ minWidth: 0, flexShrink: 1 }}>
+            <span className="k">[rpc]</span> Effect-RPC v2 · /ws
           </span>
           <button
             type="button"
-            className="rfs-btn rfs-btn-outline"
-            style={{ padding: "2px 7px", fontSize: 10 }}
+            className="rfs-btn rfs-btn-outline rfs-btn-sm"
             onClick={() => void runProbe(url.trim())}
           >
             {probing ? "Probing..." : "Probe"}
@@ -1669,7 +1676,7 @@ export function ConnectModal({
               const parsed = extractPairingInput(val);
               if (parsed.derivedWsUrl) setUrl(parsed.derivedWsUrl);
             }}
-            placeholder="Paste T3 Code pairing link, pairing code, or bearer token..."
+            placeholder="Pairing link, code, or bearer token..."
           />
           {qrOpen && (
             <div style={{ border: "1px solid var(--rfs-beacon)", borderRadius: 6, overflow: "hidden", background: "#000" }}>
@@ -1690,7 +1697,9 @@ export function ConnectModal({
                 .filter((h) => !h.primary)
                 .map((h) => (
                   <div key={h.id} className="fleet-host-pill">
-                    <span className={`dot ${h.status === "connected" ? "idle" : "alert"}`} />
+                    <span className={`mono ${h.status === "connected" ? "t-ok" : "t-warn"}`} style={{ fontSize: 10 }}>
+                      [{h.status === "connected" ? "ok" : "!"}]
+                    </span>
                     <span className="mono" style={{ fontSize: 11 }}>{h.label}</span>
                     <span className="mono mute" style={{ fontSize: 10 }}>{h.agentCount}b</span>
                     {onDisconnectHost && (

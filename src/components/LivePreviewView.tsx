@@ -27,7 +27,7 @@ const VIEWPORT_META: Record<Exclude<PreviewViewportPreset, "fill">, { label: str
 };
 
 /**
- * Pure helper: composites an annotated PNG Data URL containing the preview frame metadata,
+ * Pure helper: composites a viewport region overlay PNG Data URL containing the preview frame metadata,
  * grid reference, and user-drawn highlight rectangles/arrows ready to attach to any agent turn.
  */
 export function renderAnnotatedPreviewPng(opts: {
@@ -398,7 +398,7 @@ export function LivePreviewView({
             className={`rfs-btn rfs-btn-sm ${annotateMode ? "rfs-btn-primary" : ""}`}
             onClick={() => setAnnotateMode((m) => !m)}
           >
-            {annotateMode ? "Annotate: ON" : "Snap & Annotate"}
+            {annotateMode ? "Annotate: ON" : "Annotate Overlay"}
           </button>
           {activeSession && activeAgent && (
             <button
@@ -454,7 +454,7 @@ export function LivePreviewView({
               style={{ flex: "1 1 160px", minWidth: 0, minHeight: 30, fontSize: 12 }}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="Tell agent what to change in the marked region..."
+              placeholder="Describe change for marked region..."
               aria-label="Annotation note for agent"
             />
             <button
@@ -501,7 +501,7 @@ export function LivePreviewView({
                   <span className="k">[preview.{activeSession ? "ready" : "idle"}]</span> {vpDims.label}
                 </div>
                 <p className="mute" style={{ margin: 0, maxWidth: 440, textAlign: "center", fontSize: 12.5 }}>
-                  Enter a running local dev server URL (e.g. <code>http://127.0.0.1:4173</code> or <code>http://localhost:3000</code>) and click <strong>Open</strong>, or toggle <strong>Snap &amp; Annotate</strong> to mark UI feedback and send an annotated PNG directly to <strong>{activeAgent?.name ?? "your agent"}</strong>.
+                  Enter a running local dev server URL (e.g. <code>http://127.0.0.1:4173</code> or <code>http://localhost:3000</code>) and click <strong>Open</strong>, or toggle <strong>Annotate Overlay</strong> to mark UI regions and send a viewport region overlay directly to <strong>{activeAgent?.name ?? "your agent"}</strong>.
                 </p>
                 <div className="row" style={{ gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
                   <button type="button" className="rfs-btn rfs-btn-primary" onClick={() => void handleOpenUrl()}>

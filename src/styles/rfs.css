@@ -253,9 +253,23 @@ html, body, #root {
   white-space: nowrap;
   transition: background var(--rfs-dur-fast) var(--rfs-ease), border-color var(--rfs-dur-fast) var(--rfs-ease), transform var(--rfs-dur-detent) var(--rfs-ease-detent);
 }
-.rfs-btn:hover { background: var(--rfs-surface-2); border-color: var(--rfs-steel-ink); }
-.rfs-btn:active { transform: translateY(1px); }
-.rfs-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.rfs-btn:hover:not(:disabled) { background: var(--rfs-surface-2); border-color: var(--rfs-steel-ink); }
+.rfs-btn:active:not(:disabled) { transform: translateY(1px); }
+.rfs-btn:disabled,
+.rfs-btn-horizon:disabled,
+.rfs-btn-steel:disabled,
+.rfs-btn-beacon:disabled,
+.rfs-btn-fault:disabled,
+.rfs-btn-primary:disabled {
+  opacity: 1;
+  background: var(--rfs-surface-2);
+  border: 1px dashed var(--rfs-line-strong);
+  color: var(--rfs-mute);
+  box-shadow: none;
+  filter: none;
+  transform: none;
+  cursor: not-allowed;
+}
 .rfs-btn:focus-visible,
 .rfs-seg-btn:focus-visible,
 .rfs-nav-btn:focus-visible,
@@ -283,9 +297,9 @@ textarea:focus-visible {
   }
 }
 .rfs-btn-horizon { background: var(--rfs-horizon-btn); border-color: rgba(255,255,255,0.18); color: #FFFFFF; }
-.rfs-btn-horizon:hover { filter: brightness(1.08); background: var(--rfs-horizon-btn); }
+.rfs-btn-horizon:hover:not(:disabled) { filter: brightness(1.08); background: var(--rfs-horizon-btn); }
 .rfs-btn-steel { background: var(--rfs-steel-fill); border-color: var(--rfs-steel); color: #FFFFFF; }
-.rfs-btn-steel:hover { filter: brightness(1.1); background: var(--rfs-steel-fill); }
+.rfs-btn-steel:hover:not(:disabled) { filter: brightness(1.1); background: var(--rfs-steel-fill); }
 .rfs-btn-beacon { background: var(--rfs-beacon-fill); border-color: var(--rfs-beacon); color: #FFFFFF; }
 .rfs-btn-fault { background: var(--rfs-fail-fill); border-color: var(--rfs-fail-fill); color: #FFFFFF; }
 .rfs-btn-outline { background: transparent; }
@@ -631,7 +645,16 @@ dialog.rfs-dialog {
   background: var(--rfs-surface);
   color: var(--rfs-text);
   width: min(460px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
   box-shadow: var(--rfs-shadow-pop);
+}
+@media (max-width: 720px) {
+  dialog.rfs-dialog {
+    width: min(460px, calc(100vw - 20px));
+    max-height: calc(100dvh - 116px);
+    margin: auto;
+  }
 }
 dialog.rfs-dialog::backdrop { background: rgba(5, 5, 7, 0.74); }
 .rfs-dialog-bar { height: 4px; flex: 0 0 auto; background: var(--rfs-horizon-rule); }

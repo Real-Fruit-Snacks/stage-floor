@@ -292,6 +292,33 @@ export class FleetManager {
     return null;
   }
 
+  /** Find which secondary host owns a given projectId or repo title (accepts fleet-scoped or raw ID). */
+  resolveTransportForProject(
+    projectIdOrRepo: string
+  ): { hostId: string; status: ConnectionStatus; transport: StageTransport; project?: StudioProjectSummary } | null {
+    const parsed = parseFleetScopedId(projectIdOrRepo);
+    if (parsed) {
+      const entry = this.hosts.get(parsed.hostId);
+      if (entry) {
+        const project = entry.projects.find(
+          (p) => p.id === projectIdOrRepo || stripFleetScope(parsed.hostId, p.id) === parsed.rawId
+        );
+        return { hostId: parsed.hostId, status: entry.info.status, transport: entry.scopedTransport, project };
+      }
+      return null;
+    }
+    for (const [hostId, entry] of this.hosts.entries()) {
+      const project =
+        entry.projects.find((p) => p.id === projectIdOrRepo || stripFleetScope(hostId, p.id) === projectIdOrRepo) ??
+        entry.projects.find((p) => !p.archivedAt && p.title === projectIdOrRepo) ??
+        entry.projects.find((p) => p.title === projectIdOrRepo);
+      if (project) {
+        return { hostId, status: entry.info.status, transport: entry.scopedTransport, project };
+      }
+    }
+    return null;
+  }
+
   /** Route Mission Control Wall watched thread IDs to each connected secondary host. */
   setWatchedThreads(scopedThreadIds: string[]): void {
     const byHost = new Map<string, string[]>();

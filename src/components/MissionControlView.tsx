@@ -418,7 +418,7 @@ export function MissionControlView({
                 style={{ width: "100%", minHeight: 28, fontSize: 12 }}
                 value={firehoseSearch}
                 onChange={(e) => setFirehoseSearch(e.target.value)}
-                placeholder="Filter firehose by agent, repo, or tool..."
+                placeholder="Filter by agent, repo, or tool..."
                 aria-label="Filter firehose events"
               />
             </div>

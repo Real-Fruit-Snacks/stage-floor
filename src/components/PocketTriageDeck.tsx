@@ -117,8 +117,11 @@ export function PocketTriageDeck({
                 </span>
               )}
             </div>
-            <span className="rfs-badge b-warn">
-              <span className="k">{swipeIntent === "approve" ? "RELEASE -> APPROVE" : swipeIntent === "deny" ? "RELEASE -> DENY" : topGate.scope}</span>
+            <span className={`rfs-badge ${swipeIntent === "approve" ? "b-ok" : swipeIntent === "deny" ? "b-fail" : "b-steel"}`}>
+              <span className="k">
+                {swipeIntent === "approve" ? "RELEASE -> APPROVE" : swipeIntent === "deny" ? "RELEASE -> DENY" : "[scope]"}
+              </span>
+              {swipeIntent === "idle" ? ` ${topGate.scope}` : ""}
             </span>
           </div>
 
@@ -128,7 +131,7 @@ export function PocketTriageDeck({
             <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
               <button
                 type="button"
-                className="rfs-btn rfs-btn-primary"
+                className="rfs-btn rfs-btn-steel"
                 disabled={resolvingGateId === topGate.id}
                 onClick={() => triggerResolve(topGate.id, "approved", false)}
               >
@@ -140,7 +143,7 @@ export function PocketTriageDeck({
                 disabled={resolvingGateId === topGate.id}
                 onClick={() => triggerResolve(topGate.id, "approved", true)}
               >
-                Always (Session)
+                Always Allow
               </button>
               <button
                 type="button"
@@ -238,7 +241,7 @@ export function PocketDirectorBar({
               submit();
             }
           }}
-          placeholder="Voice or type to Director (!swarm ..., check approvals)..."
+          placeholder="Ask Director..."
           aria-label="Pocket Director command input"
         />
         <button type="button" className="rfs-btn rfs-btn-primary rfs-btn-sm" disabled={!draft.trim()} onClick={submit}>

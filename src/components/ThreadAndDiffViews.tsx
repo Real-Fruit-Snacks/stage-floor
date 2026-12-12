@@ -231,8 +231,8 @@ export function ThreadTimelineView({
   return (
     <div className="page-wrap">
       <div className={hasRightRail ? "thread-split" : "thread-split is-single"}>
-        <div style={{ display: "grid", gap: 12 }}>
-          <div className="rfs-card">
+        <div className="thread-main-col" style={{ display: "grid", gap: 12 }}>
+          <div className="rfs-card thread-sticky-head">
             <div className="rfs-card-head">
               <div className="row">
                 <span className="rfs-badge" style={{ borderColor: suiteTheme.inkVar }}>
@@ -694,7 +694,7 @@ export function ThreadTimelineView({
 
         {/* Right Rail: Thread Family Tree & Durable Checkpoints */}
         {hasRightRail && (
-          <div style={{ display: "grid", gap: 12, alignContent: "start" }}>
+          <div className="thread-right-rail" style={{ display: "grid", gap: 12, alignContent: "start" }}>
             {hasFamilyPanel && onSelectFamilyThread && (
               <ThreadFamilyTree
                 family={family}

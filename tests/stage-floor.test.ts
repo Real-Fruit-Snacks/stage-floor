@@ -6092,3 +6092,264 @@ test("Session DVR hardening: out-of-range timestamps, newest-500 retrieval, Mark
   assert.ok(triageSrc.includes("onPointerCancel={handlePointerCancel}"), "PocketTriageDeck must reset drag on pointercancel");
   assert.ok(triageSrc.includes("dragGateId === topGate.id"), "PocketTriageDeck must verify grabbed gate ID before committing swipe");
 });
+
+test("FleetManager project-level RPC routing & T3CodeTransport createThread awaits sendTurn failure", async () => {
+  // 1. Multi-Host FleetManager resolves & unscopes project-level Pin/Archive/Delete RPCs
+  const callsByHost: Array<Array<{ method: string; args: unknown[] }>> = [];
+  let seq = 0;
+  const fm = new FleetManager(() => {
+    const idx = seq++;
+    const listeners: Array<(ev: TransportEvent) => void> = [];
+    const calls: Array<{ method: string; args: unknown[] }> = [];
+    callsByHost.push(calls);
+    return {
+      mode: "t3code",
+      onEvent: (fn: (ev: TransportEvent) => void) => {
+        listeners.push(fn);
+        return () => {};
+      },
+      connect: async () => {
+        for (const fn of listeners) {
+          fn({ type: "status", status: "connected", detail: "ok" });
+          fn({
+            type: "shell_snapshot",
+            agents: [],
+            gates: [],
+            projects: [{ id: "proj-shared", title: `repo-${idx}`, workspaceRoot: `/srv/h${idx}` }]
+          });
+        }
+      },
+      disconnect: () => {},
+      setProjectPinned: async (id: string, pinned: boolean) => {
+        calls.push({ method: "setProjectPinned", args: [id, pinned] });
+        return true;
+      },
+      setProjectArchived: async (id: string, archived: boolean) => {
+        calls.push({ method: "setProjectArchived", args: [id, archived] });
+        return true;
+      },
+      deleteProject: async (id: string, force: boolean) => {
+        calls.push({ method: "deleteProject", args: [id, force] });
+        return true;
+      }
+    } as unknown as T3CodeTransport;
+  });
+
+  await fm.connectHost({ id: "h1", label: "Homelab", url: "ws://100.64.0.2:3773/ws" });
+  await fm.connectHost({ id: "h2", label: "Laptop", url: "ws://100.64.0.9:3773/ws" });
+
+  const scopedProjH2 = makeFleetScopedId("h2", "proj-shared");
+  const target = fm.resolveTransportForProject(scopedProjH2);
+  assert.ok(target && target.hostId === "h2", "resolveTransportForProject must match fleet-scoped project ID");
+  await target.transport.setProjectPinned?.(scopedProjH2, true);
+  await target.transport.setProjectArchived?.(scopedProjH2, true);
+  await target.transport.deleteProject?.(scopedProjH2, true);
+  assert.deepEqual(callsByHost[1], [
+    { method: "setProjectPinned", args: ["proj-shared", true] },
+    { method: "setProjectArchived", args: ["proj-shared", true] },
+    { method: "deleteProject", args: ["proj-shared", true] }
+  ]);
+  assert.equal(callsByHost[0].length, 0, "Secondary host project RPCs must never leak to another host");
+  fm.disconnectAll();
+
+  // 2. T3CodeTransport.createThread awaits sendTurn and surfaces failure when initialMessage dispatch fails
+  const origWs = (globalThis as Record<string, unknown>).WebSocket;
+  const origWin = (globalThis as Record<string, unknown>).window;
+  const origFetch = globalThis.fetch;
+  try {
+    (globalThis as Record<string, unknown>).window = {
+      setTimeout: globalThis.setTimeout,
+      clearTimeout: globalThis.clearTimeout,
+      requestAnimationFrame: (cb: () => void) => setTimeout(cb, 0),
+      cancelAnimationFrame: (id: number) => clearTimeout(id)
+    };
+    globalThis.fetch = (async () => ({
+      ok: true,
+      json: async () => ({ authenticated: true })
+    })) as unknown as typeof fetch;
+
+    class MockWSFailInitial {
+      static OPEN = 1;
+      static CLOSED = 3;
+      readyState = 1;
+      onopen?: () => void;
+      onmessage?: (ev: { data: string }) => void;
+      onclose?: () => void;
+      onerror?: () => void;
+      constructor() {
+        queueMicrotask(() => this.onopen?.());
+      }
+      send(raw: string) {
+        const msg = JSON.parse(raw) as { _tag?: string; id?: string; tag?: string; payload?: Record<string, unknown> };
+        if (msg._tag !== "Request" || !msg.id) return;
+        const reply = (value: unknown) =>
+          queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ _tag: "Exit", requestId: msg.id, exit: { _tag: "Success", value } }) }));
+        const fail = (message: string) =>
+          queueMicrotask(() =>
+            this.onmessage?.({
+              data: JSON.stringify({
+                _tag: "Exit",
+                requestId: msg.id,
+                exit: { _tag: "Failure", cause: { _tag: "Fail", error: { message } } }
+              })
+            })
+          );
+        if (msg.tag === "server.getConfig") {
+          reply({
+            cwd: "/ws",
+            providers: [{ provider: "claudeAgent", enabled: true, status: "ready", models: [{ slug: "claude-opus-4-6", name: "Opus 4.6" }] }]
+          });
+        } else if (msg.tag === "orchestration.getSnapshot") {
+          reply({ snapshotSequence: 1, projects: [{ id: "p-1", title: "stage-floor", workspaceRoot: "/ws/sf", defaultModelSelection: null }], threads: [] });
+        } else if (msg.tag === "orchestration.dispatchCommand") {
+          if (msg.payload?.type === "message.dispatch") {
+            fail("Simulated initial turn dispatch failure");
+          } else {
+            reply({ ok: true });
+          }
+        } else {
+          reply({ ok: true });
+        }
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+
+    (globalThis as Record<string, unknown>).WebSocket = MockWSFailInitial;
+    const tr = new T3CodeTransport();
+    await tr.connect("ws://127.0.0.1:3773/ws");
+    const created = await tr.createThread({
+      threadId: "th-fail-init",
+      title: "Fail Init Worker",
+      repo: "stage-floor",
+      providerId: "claude",
+      model: "claude-opus-4-6",
+      thinkingLevel: "high",
+      permissionMode: "full-access",
+      initialMessage: "Should fail because sendTurn fails"
+    });
+    assert.equal(created, false, "createThread must return false when awaited initialMessage sendTurn fails");
+    tr.disconnect();
+  } finally {
+    (globalThis as Record<string, unknown>).WebSocket = origWs;
+    (globalThis as Record<string, unknown>).window = origWin;
+    (globalThis as Record<string, unknown>).fetch = origFetch;
+  }
+
+  const adapterSrc = fs.readFileSync(path.resolve("src/transport/t3code-adapter.ts"), "utf8");
+  assert.ok(adapterSrc.includes("input.useWorktree ? 25000 : 8000"), "Worktree creation must use 25s RPC timeout");
+});
+
+test("Hardening & mutation regression suite: DVR session bounds, printer clearance, SSE, Tauri guards, and UI wiring", () => {
+  // 1. Both createDvrSession and recordDvrEvent clamp extreme timestamps independently
+  const hive = openHiveDb(":memory:");
+  try {
+    const sess = hive.createDvrSession({ id: "dvr-clamp-sess", title: "Bounds", repo: "stage-floor", startedAt: 9999999999999999 });
+    assert.ok(Number.isFinite(sess.startedAt) && sess.startedAt < 4_102_444_800_000, "createDvrSession must clamp absurd future timestamps");
+    const sessNeg = hive.createDvrSession({ id: "dvr-clamp-neg", title: "Neg", repo: "stage-floor", startedAt: -5000 });
+    assert.ok(sessNeg.startedAt >= 0 && sessNeg.startedAt < 4_102_444_800_000, "createDvrSession must clamp negative timestamps");
+  } finally {
+    hive.close();
+  }
+
+  // 2. Printer-bay clearance on explicit drag coordinate x=306
+  const clamped = validateDeskPosition(306, 170);
+  assert.ok(clamped.x <= 252, `validateDeskPosition(306, 170) must keep bullpen clear of printer bay (got x=${clamped.x})`);
+
+  // 3. Source invariants covering UI & integration wiring paths
+  const appSrc = fs.readFileSync(path.resolve("src/App.tsx"), "utf8");
+  assert.ok(appSrc.includes("fleetRef.current?.setWatchedThreads(secondaryIds)"), "App must route secondary watched threads to FleetManager");
+  assert.ok(appSrc.includes("resolveProjectTransport"), "App must route Fleet Mesh Pin/Archive/Delete floor RPCs via resolveProjectTransport");
+  assert.ok(appSrc.includes("stageMainRef.current.scrollTop = 0"), "App must reset main scroll position on view switches");
+  const createIdx = appSrc.indexOf("await targetTransport.createThread(");
+  const stampIdx = appSrc.indexOf("launchedAt: Date.now()", createIdx);
+  assert.ok(createIdx > 0 && stampIdx > createIdx, "Director Swarm must stamp launchedAt AFTER createThread resolves");
+
+  const mcSrc = fs.readFileSync(path.resolve("src/components/MissionControlView.tsx"), "utf8");
+  assert.ok(
+    mcSrc.includes('id !== "ORCH-01" && id !== "FRONT-01"'),
+    "MissionControlView must exclude synthetic ORCH-01/FRONT-01 from watchedKey"
+  );
+
+  const previewSrc = fs.readFileSync(path.resolve("src/components/LivePreviewView.tsx"), "utf8");
+  assert.ok(previewSrc.includes("onListPreviewsRef"), "LivePreviewView must stabilize onListPreviews via ref");
+  assert.ok(!previewSrc.includes("Snap & Annotate") && !previewSrc.includes("Snap &amp; Annotate"), "LivePreviewView must not contain stale Snap & Annotate copy");
+  assert.ok(!previewSrc.includes("annotated PNG"), "LivePreviewView must accurately describe Viewport Region Overlay instead of annotated PNG");
+
+  const canvasSrc = fs.readFileSync(path.resolve("src/components/StudioFloorCanvas.tsx"), "utf8");
+  assert.ok(canvasSrc.includes("gridRef.current = buildCollisionGrid(activeDesks)"), "StudioFloorCanvas must dynamically rebuild collision grid from activeDesks");
+
+  const httpApiSrc = fs.readFileSync(path.resolve("server/hive-mcp/http-api.mjs"), "utf8");
+  assert.ok(httpApiSrc.includes('broadcastUpdate("dvr")'), "Hive HTTP API must broadcast SSE dvr updates");
+
+  const notifySrc = fs.readFileSync(path.resolve("src/engine/notify.ts"), "utf8");
+  assert.ok(notifySrc.includes("isPermissionGranted") && notifySrc.includes("requestPermission"), "notify.ts must verify and request Tauri notification permission");
+
+  const bridgeSrc = fs.readFileSync(path.resolve("src/engine/desktop-bridge.ts"), "utf8");
+  assert.ok(bridgeSrc.includes("let disposed = false"), "desktop-bridge.ts must guard async event listener setup against StrictMode unmount");
+
+  const modalsSrc = fs.readFileSync(path.resolve("src/components/Modals.tsx"), "utf8");
+  assert.ok(modalsSrc.includes("extractPairingInput(token)"), "ConnectServerModal Fleet Mesh mount must parse pairing links via extractPairingInput");
+  assert.ok(!modalsSrc.includes('className={`dot '), "ConnectServerModal must not render unstyled .dot indicators");
+
+  const hqSrc = fs.readFileSync(path.resolve("src/components/BuildingDirectoryView.tsx"), "utf8");
+  assert.ok(hqSrc.includes("s.hostId ?? s.agents[0]?.hostId"), "BuildingDirectoryView host filter must honor s.hostId for zero-thread suites");
+
+  const proSrc = fs.readFileSync(path.resolve("src/components/ProSuiteViews.tsx"), "utf8");
+  assert.ok(proSrc.includes('filter !== "resolved"'), "ApprovalInboxView must hide PocketTriageDeck on resolved filter");
+  assert.ok(proSrc.includes("topTriageGateId"), "ApprovalInboxView must deduplicate top pending gate shown in PocketTriageDeck");
+  assert.ok(proSrc.includes("onOpenThread"), "ApprovalInboxView must wire PocketTriageDeck inspection to onOpenThread");
+  assert.ok(proSrc.includes("setSwarmRepo("), "DirectorRoutingView must sync swarmRepo when activeRepo/repos change");
+
+  const designerSrc = fs.readFileSync(path.resolve("src/components/StudioDesignerModal.tsx"), "utf8");
+  assert.ok(designerSrc.includes("if (restored) setDraftApp({ ...restored })"), "StudioDesignerModal Reset Look must update draftApp preview");
+  assert.ok(designerSrc.includes("#261C2C") && designerSrc.includes("#DCA078"), "StudioDesignerModal swatches must include default Architect hair & skin tones");
+
+  const dvrBarSrc = fs.readFileSync(path.resolve("src/components/SessionDvrBar.tsx"), "utf8");
+  assert.ok(dvrBarSrc.includes("[REPLAY]"), "SessionDvrBar must render explicit [REPLAY] indicator");
+});
+
+test("Cyclorama Dawn brand CSS invariants: WCAG AA >= 4.5:1 disabled contrast, 4px terminal badges, and responsive cascade order", () => {
+  const rfsCss = fs.readFileSync(path.resolve("src/styles/rfs.css"), "utf8");
+  const appCss = fs.readFileSync(path.resolve("src/styles/app.css"), "utf8");
+
+  // 1. Zero 999px pill badges anywhere in app.css, zero 50% circular .rfs-live-dot
+  assert.equal(/border-radius\s*:\s*999px/i.test(appCss), false, "app.css must not use 999px pill badges");
+  const liveDotMatch = appCss.match(/\.rfs-live-dot\s*\{[^}]*\}/);
+  assert.ok(liveDotMatch && !/border-radius\s*:\s*50%/i.test(liveDotMatch[0]), ".rfs-live-dot must use square/2px geometry, not 50% circle");
+
+  // 2. .rfs-jump-latest must not negatively overlap .rfs-live-activity-bar
+  const jumpMatch = appCss.match(/\.rfs-jump-latest\s*\{[^}]*\}/);
+  assert.ok(jumpMatch && !/margin-top\s*:\s*-/.test(jumpMatch[0]), ".rfs-jump-latest must not use negative margin-top that overlaps live bar");
+
+  // 3. Disabled buttons must never rely on washed-out opacity: 0.45 / 0.72 and must hit WCAG AA >= 4.5:1 in Dark & Light
+  assert.equal(/\.rfs-btn:disabled[^}]*opacity\s*:\s*0\.[1-8]/i.test(rfsCss), false, "rfs.css disabled buttons must not use low opacity");
+  assert.equal(/\.rfs-btn-primary:disabled[^}]*opacity\s*:\s*0\.[1-8]/i.test(appCss), false, "app.css disabled primary buttons must not use low opacity");
+
+  const relLum = (hex: string): number => {
+    const clean = hex.replace("#", "");
+    const [r, g, b] = [0, 2, 4].map((o) => {
+      const c = parseInt(clean.slice(o, o + 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (fg: string, bg: string): number => {
+    const [l1, l2] = [relLum(fg), relLum(bg)].sort((a, b) => b - a);
+    return (l1 + 0.05) / (l2 + 0.05);
+  };
+  const darkBlock = rfsCss.slice(rfsCss.indexOf(":root {"), rfsCss.indexOf('html[data-rfs-theme="light"]'));
+  const lightBlock = rfsCss.slice(rfsCss.indexOf('html[data-rfs-theme="light"]'), rfsCss.indexOf("*, *::before"));
+  const pickHex = (blk: string, name: string) => blk.match(new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`))?.[1] ?? "";
+
+  const darkRatio = contrast(pickHex(darkBlock, "--rfs-mute"), pickHex(darkBlock, "--rfs-surface-2"));
+  const lightRatio = contrast(pickHex(lightBlock, "--rfs-mute"), pickHex(lightBlock, "--rfs-surface-2"));
+  assert.ok(darkRatio >= 4.5, `Dark disabled contrast must be >= 4.5:1 (got ${darkRatio.toFixed(2)}:1)`);
+  assert.ok(lightRatio >= 4.5, `Light disabled contrast must be >= 4.5:1 (got ${lightRatio.toFixed(2)}:1)`);
+
+  // 4. Base .rfs-btn-sm rule must appear BEFORE @media (max-width: 900px) so touch min-height is never clobbered
+  const baseBtnSmIdx = appCss.indexOf(".rfs-btn-sm {\n  height: 26px;");
+  const mediaTouchIdx = appCss.indexOf("@media (max-width: 900px)");
+  assert.ok(baseBtnSmIdx > 0 && mediaTouchIdx > baseBtnSmIdx, "Base .rfs-btn-sm must precede @media (max-width: 900px) touch override");
+});

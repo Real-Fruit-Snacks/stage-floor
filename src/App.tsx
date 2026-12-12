@@ -210,7 +210,10 @@ export default function App() {
   const [layout, setLayout] = useState<LayoutMode>("studio");
   const [page, setPage] = useState<PageId>("floor");
   const [activeRepo, setActiveRepo] = useState<string | "all">("all");
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => typeof window !== "undefined" && window.innerWidth <= 960 && window.innerWidth > 720
+  );
+  const sidebarUserToggledRef = useRef(false);
   const [worldId, setWorldId] = useState<WorldId>(() => initialSaved?.settings?.defaultWorldId ?? "studio");
   const [soundOn, setSoundOn] = useState(() => initialSaved?.settings?.soundCuesEnabled ?? false);
 
@@ -345,6 +348,24 @@ export default function App() {
   const familyReqGenRef = useRef(0);
   const vcsReqGenRef = useRef(0);
   const mobileDrawerLongPress = useLongPressController();
+
+  // Reset scroll container to top when switching views/suites so pages never open pre-scrolled mid-body
+  useEffect(() => {
+    if (stageMainRef.current) {
+      stageMainRef.current.scrollTop = 0;
+    }
+  }, [page, activeRepo, layout]);
+
+  // Auto-collapse sidebar into icon rail on tablet widths (721..960px) unless manually toggled
+  useEffect(() => {
+    const onResize = () => {
+      if (sidebarUserToggledRef.current) return;
+      const w = window.innerWidth;
+      setSidebarCollapsed(w <= 960 && w > 720);
+    };
+    window.addEventListener("resize", onResize, { passive: true });
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   const rememberNotifiedId = (set: Set<string>, id: string) => {
     set.add(id);
@@ -2006,13 +2027,16 @@ export default function App() {
 
   const paletteActions: PaletteAction[] = useMemo(
     () => [
-      ...prioritizedAgents.slice(0, 60).map((a) => ({
-        id: `focus-${a.id}`,
-        tag: `[bay ${a.num}]`,
-        label: `Focus ${a.name} (${formatShortAgentId(a.id)} · ${a.worktree})`,
-        hint: "Agent",
-        run: () => setSelectedId(a.id)
-      })),
+      ...[...prioritizedAgents]
+        .slice(0, 60)
+        .sort((a, b) => a.num - b.num)
+        .map((a) => ({
+          id: `focus-${a.id}`,
+          tag: `[bay ${a.num}]`,
+          label: `Focus ${a.name} (${formatShortAgentId(a.id)} · ${a.worktree})`,
+          hint: "Agent",
+          run: () => setSelectedId(a.id)
+        })),
       { id: "p-floor", tag: "[view]", label: "Go to 2D Studio Floor", hint: "Nav", run: () => { setLayout("studio"); setPage("floor"); } },
       { id: "p-wall", tag: "[wall]", label: "Open Mission Control 2x2 Wall & Firehose", hint: "Nav", run: () => { setLayout("studio"); setPage("wall"); } },
       { id: "p-thread", tag: "[view]", label: "Open Structured Thread Timeline", hint: "Nav", run: () => { setLayout("studio"); setPage("thread"); } },
@@ -2074,16 +2098,44 @@ export default function App() {
   }, [tasks, facts, projectRules, providers, tiers, mcps, automations, agents, settings, connStatus]);
 
   const resolveLiveProjectTarget = (idOrRepo: string): StudioProjectSummary | undefined =>
-    liveProjects.find((p) => p.id === idOrRepo) ??
-    liveProjects.find((p) => !p.archivedAt && p.title === idOrRepo) ??
-    liveProjects.find((p) => p.title === idOrRepo);
+    allProjects.find((p) => p.id === idOrRepo) ??
+    allProjects.find((p) => !p.archivedAt && p.title === idOrRepo) ??
+    allProjects.find((p) => p.title === idOrRepo);
+
+  const resolveProjectTransport = (
+    idOrRepo: string,
+    matchedProj?: StudioProjectSummary
+  ): { isLive: boolean; transport: StageTransport; isSecondary: boolean } => {
+    const fleetHit =
+      fleetRef.current?.resolveTransportForProject(matchedProj?.id ?? idOrRepo) ??
+      (matchedProj?.hostId && matchedProj.hostId !== "primary"
+        ? (() => {
+            const tr = fleetRef.current?.getTransport(matchedProj.hostId!);
+            const st = fleetRef.current?.getHostStatus(matchedProj.hostId!);
+            return tr && st ? { hostId: matchedProj.hostId!, status: st, transport: tr } : null;
+          })()
+        : null);
+    if (fleetHit) {
+      return {
+        isLive: fleetHit.status === "connected",
+        transport: fleetHit.transport,
+        isSecondary: true
+      };
+    }
+    return {
+      isLive: connStatus === "connected",
+      transport: transportRef.current,
+      isSecondary: false
+    };
+  };
 
   const handleTogglePinFloor = async (idOrRepo: string) => {
     const matchedProj = resolveLiveProjectTarget(idOrRepo);
-    const targetKey = connStatus === "connected" ? (matchedProj?.id ?? idOrRepo) : (matchedProj?.title ?? idOrRepo);
+    const { isLive, transport: targetTransport } = resolveProjectTransport(idOrRepo, matchedProj);
+    const targetKey = isLive ? (matchedProj?.id ?? idOrRepo) : (matchedProj?.title ?? idOrRepo);
     const nextPinned = !pinnedRepoSet.has(targetKey);
-    if (connStatus === "connected" && transportRef.current.setProjectPinned) {
-      await transportRef.current.setProjectPinned(targetKey, nextPinned);
+    if (isLive && targetTransport.setProjectPinned) {
+      await targetTransport.setProjectPinned(targetKey, nextPinned);
       return;
     }
     setSettings((prev) => {
@@ -2259,19 +2311,21 @@ export default function App() {
   };
 
   const archivedFloorItems: ArchivedFloorItem[] = useMemo(() => {
-    if (connStatus === "connected") {
-      return liveProjects
-        .filter((p) => Boolean(p.archivedAt))
-        .map((p) => ({
-          id: p.id,
-          repo: p.title,
-          displayName: resolveFloorDisplayName(p.id, settings.floorDisplayNames) !== p.id
-            ? resolveFloorDisplayName(p.id, settings.floorDisplayNames)
-            : resolveFloorDisplayName(p.title, settings.floorDisplayNames),
-          workspaceRoot: p.workspaceRoot,
-          archivedAt: p.archivedAt,
-          threadCount: p.threadCount ?? 0
-        }));
+    const liveArchived: StudioProjectSummary[] = [
+      ...(connStatus === "connected" ? liveProjects.filter((p) => Boolean(p.archivedAt)) : []),
+      ...fleetProjects.filter((p) => Boolean(p.archivedAt))
+    ];
+    if (connStatus === "connected" || fleetProjects.length > 0) {
+      return liveArchived.map((p) => ({
+        id: p.id,
+        repo: p.title,
+        displayName: resolveFloorDisplayName(p.id, settings.floorDisplayNames) !== p.id
+          ? resolveFloorDisplayName(p.id, settings.floorDisplayNames)
+          : resolveFloorDisplayName(p.title, settings.floorDisplayNames),
+        workspaceRoot: p.workspaceRoot,
+        archivedAt: p.archivedAt,
+        threadCount: p.threadCount ?? 0
+      }));
     }
     const archivedList = settings.archivedFloors ?? [];
     return archivedList.map((repoKey) => ({
@@ -2280,14 +2334,15 @@ export default function App() {
       displayName: resolveFloorDisplayName(repoKey, settings.floorDisplayNames),
       threadCount: agents.filter((a) => a.id !== "ORCH-01" && a.repo === repoKey).length
     }));
-  }, [connStatus, liveProjects, settings.archivedFloors, settings.floorDisplayNames, agents]);
+  }, [connStatus, liveProjects, fleetProjects, settings.archivedFloors, settings.floorDisplayNames, agents]);
 
   const handleArchiveFloor = async (idOrRepo: string, archived: boolean) => {
     const matchedProj = resolveLiveProjectTarget(idOrRepo);
-    const targetKey = connStatus === "connected" ? (matchedProj?.id ?? idOrRepo) : (matchedProj?.title ?? idOrRepo);
+    const { isLive, transport: targetTransport } = resolveProjectTransport(idOrRepo, matchedProj);
+    const targetKey = isLive ? (matchedProj?.id ?? idOrRepo) : (matchedProj?.title ?? idOrRepo);
     const repoTitle = matchedProj?.title ?? idOrRepo;
-    if (connStatus === "connected" && transportRef.current.setProjectArchived) {
-      const ok = await transportRef.current.setProjectArchived(targetKey, archived);
+    if (isLive && targetTransport.setProjectArchived) {
+      const ok = await targetTransport.setProjectArchived(targetKey, archived);
       if (ok && archived) {
         setActiveRepo((cur) => (cur === targetKey || cur === repoTitle ? "all" : cur));
       }
@@ -2313,11 +2368,11 @@ export default function App() {
 
   const handleRequestDeleteFloor = (idOrRepo: string, displayName: string) => {
     const matchedProj = resolveLiveProjectTarget(idOrRepo);
-    const targetKey = connStatus === "connected" ? (matchedProj?.id ?? idOrRepo) : (matchedProj?.title ?? idOrRepo);
+    const { isLive, transport: targetTransport } = resolveProjectTransport(idOrRepo, matchedProj);
+    const targetKey = isLive ? (matchedProj?.id ?? idOrRepo) : (matchedProj?.title ?? idOrRepo);
     const repoTitle = matchedProj?.title ?? idOrRepo;
-    const isLive = connStatus === "connected";
     const threadCount = isLive
-      ? (matchedProj?.threadCount ?? agents.filter((a) => a.projectId === matchedProj?.id).length)
+      ? (matchedProj?.threadCount ?? allAgents.filter((a) => a.projectId === matchedProj?.id).length)
       : agents.filter((a) => a.id !== "ORCH-01" && a.repo === repoTitle).length;
     const pathNote = matchedProj?.workspaceRoot ? ` (${matchedProj.workspaceRoot})` : "";
     setDestructive({
@@ -2327,8 +2382,8 @@ export default function App() {
         : `Removes demo floor "${displayName}" and its ${threadCount} local sandbox bay${threadCount === 1 ? "" : "s"} from this session.`,
       confirmLabel: "Delete Floor",
       onConfirm: () => {
-        if (isLive && transportRef.current.deleteProject) {
-          void transportRef.current.deleteProject(targetKey, true).then((ok) => {
+        if (isLive && targetTransport.deleteProject) {
+          void targetTransport.deleteProject(targetKey, true).then((ok) => {
             if (ok) {
               setActiveRepo((cur) => (cur === targetKey || cur === repoTitle ? "all" : cur));
             }
@@ -2807,15 +2862,14 @@ export default function App() {
       {/* APP-SHELL TOP TELEMETRY BAR ([dwg] rfs-05) */}
       <header className="rfs-shell-header">
         <div className="topbar-inner">
-          <div className="row">
-            <img src="./icon.svg" alt="" width={26} height={26} style={{ display: "block" }} />
-            <strong style={{ fontFamily: "var(--rfs-font-display)", fontSize: 19, letterSpacing: "0.06em" }}>
+          <div className="row topbar-brand-row">
+            <img src="./icon.svg" alt="" width={24} height={24} style={{ display: "block", flexShrink: 0 }} />
+            <strong className="topbar-wordmark">
               STAGE-FLOOR
             </strong>
             <button
-              className="rfs-btn"
+              className="rfs-btn topbar-conn-btn"
               type="button"
-              style={{ padding: "3px 9px", fontSize: 11 }}
               title="Switch or pair T3 Code server"
               onClick={() => setConnectOpen(true)}
             >
@@ -2836,28 +2890,53 @@ export default function App() {
                     ? "[sync]"
                     : "[offline]"}
               </span>
-              {connStatus === "connected"
-                ? (settings.serverProfiles.find((p) => p.id === activeProfile && p.id !== "demo")?.label ??
-                  lastServerUrl.replace(/^wss?:\/\//, "").replace(/\/ws$/, ""))
-                : connStatus === "connecting"
-                  ? "Connecting..."
-                  : connStatus === "disconnected"
-                    ? "Reconnect"
-                    : "Sandbox"}
+              <span className="topbar-conn-label">
+                {connStatus === "connected"
+                  ? (settings.serverProfiles.find((p) => p.id === activeProfile && p.id !== "demo")?.label ??
+                    lastServerUrl.replace(/^wss?:\/\//, "").replace(/\/ws$/, ""))
+                  : connStatus === "connecting"
+                    ? "Connecting..."
+                    : connStatus === "disconnected"
+                      ? "Reconnect"
+                      : "Sandbox"}
+              </span>
             </button>
           </div>
 
-          <div className="row">
+          <div className="row topbar-actions-row">
             <button
-              className="rfs-btn mob-only"
+              className={`rfs-btn mob-only topbar-crew-btn ${(["wall", "preview", "tasks", "diffs", "routing", "memory", "mcp"] as PageId[]).includes(page) ? "is-drawer-page" : ""}`}
               type="button"
               aria-expanded={mobileDrawerOpen}
               onClick={() => setMobileDrawerOpen(true)}
             >
-              Crew ({visibleAgents.length})
+              <span>
+                {page === "wall"
+                  ? "Crew · Wall"
+                  : page === "preview"
+                    ? "Crew · Preview"
+                    : page === "tasks"
+                      ? "Crew · Kanban"
+                      : page === "diffs"
+                        ? "Crew · Diffs"
+                        : page === "routing"
+                          ? "Crew · Swarm"
+                          : page === "memory"
+                            ? "Crew · Memory"
+                            : page === "mcp"
+                              ? "Crew · MCP"
+                              : `Crew (${visibleAgents.length})`}
+              </span>
             </button>
-            <button className="rfs-btn" type="button" onClick={() => setPaletteOpen(true)}>
-              Ctrl+K
+            <button
+              className="rfs-btn topbar-palette-btn"
+              type="button"
+              aria-label="Open command palette"
+              title="Open command palette (Ctrl+K)"
+              onClick={() => setPaletteOpen(true)}
+            >
+              <span className="mob-hide">Ctrl+K</span>
+              <span className="mob-only">Cmd</span>
             </button>
             <div className="rfs-seg mob-hide" role="tablist" aria-label="Workspace layout">
               <button className="rfs-seg-btn" role="tab" aria-selected={layout === "split"} type="button" onClick={() => setLayout("split")}>
@@ -2896,11 +2975,13 @@ export default function App() {
                   <div className="sb-title">WORKSPACE</div>
                 </div>
                 <button
-                  className="rfs-btn"
+                  className="rfs-btn rfs-btn-sm"
                   type="button"
-                  style={{ padding: "3px 6px" }}
                   aria-label="Toggle sidebar"
-                  onClick={() => setSidebarCollapsed((c) => !c)}
+                  onClick={() => {
+                    sidebarUserToggledRef.current = true;
+                    setSidebarCollapsed((c) => !c);
+                  }}
                 >
                   <UiIcon name={sidebarCollapsed ? "chevron-right" : "chevron-left"} size={13} />
                 </button>
@@ -3134,11 +3215,11 @@ export default function App() {
                                       <div className="row" style={{ justifyContent: "space-between", gap: 4 }}>
                                         <strong style={{ fontSize: 12 }}>
                                           {a.pinnedAt ? "[pin] " : ""}
-                                          {a.relationshipToParent === "subagent"
-                                            ? "↳ "
-                                            : a.relationshipToParent === "fork"
-                                              ? "⑂ "
-                                              : ""}
+                                          {a.relationshipToParent === "subagent" ? (
+                                            <span className="mono t-steel" style={{ fontSize: 10 }}>[sub] </span>
+                                          ) : a.relationshipToParent === "fork" ? (
+                                            <span className="mono t-beacon" style={{ fontSize: 10 }}>[fork] </span>
+                                          ) : null}
                                           {a.name}
                                         </strong>
                                         <span
@@ -3510,50 +3591,52 @@ export default function App() {
                           onRemove={(id) => setComposerAtts((prev) => prev.filter((a) => a.id !== id))}
                         />
                         <div className="row composer-input-row" style={{ alignItems: "flex-end", gap: 8, flexWrap: "nowrap" }}>
-                          {!composerExpanded && (
-                            <span
-                              className="row"
-                              style={{ gap: 6, flexShrink: 0, alignSelf: "center" }}
-                              title="Routes to Studio Director unless a specific bay is selected"
-                            >
-                              <AgentPortrait appearance={selectedAgent.appearance} size={28} isLight={isLight} />
-                            </span>
-                          )}
-                          <textarea
-                            ref={composerInputRef}
-                            className="composer-input"
-                            style={{ flex: 1, minHeight: 36 }}
-                            rows={1}
-                            value={composerText}
-                            onChange={(e) => {
-                              setComposerText(e.target.value);
-                              setComposerCursor(e.target.selectionStart ?? e.target.value.length);
-                            }}
-                            onClick={(e) => setComposerCursor(e.currentTarget.selectionStart ?? composerText.length)}
-                            onKeyUp={(e) => setComposerCursor(e.currentTarget.selectionStart ?? composerText.length)}
-                            onPaste={(e) =>
-                              void handleClipboardFiles(
-                                e,
-                                composerAtts.length,
-                                (items) => setComposerAtts((prev) => [...prev, ...items]),
-                                showToast
-                              )
-                            }
-                            onKeyDown={(e) => {
-                              if (floorAssist.handleKeyDown(e)) return;
-                              if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
-                                e.preventDefault();
-                                e.currentTarget.form?.requestSubmit();
+                          <div className="composer-input-field">
+                            {!composerExpanded && (
+                              <span
+                                className="row"
+                                style={{ gap: 6, flexShrink: 0, alignSelf: "center" }}
+                                title="Routes to Studio Director unless a specific bay is selected"
+                              >
+                                <AgentPortrait appearance={selectedAgent.appearance} size={28} isLight={isLight} />
+                              </span>
+                            )}
+                            <textarea
+                              ref={composerInputRef}
+                              className="composer-input"
+                              style={{ flex: 1, minHeight: 36 }}
+                              rows={1}
+                              value={composerText}
+                              onChange={(e) => {
+                                setComposerText(e.target.value);
+                                setComposerCursor(e.target.selectionStart ?? e.target.value.length);
+                              }}
+                              onClick={(e) => setComposerCursor(e.currentTarget.selectionStart ?? composerText.length)}
+                              onKeyUp={(e) => setComposerCursor(e.currentTarget.selectionStart ?? composerText.length)}
+                              onPaste={(e) =>
+                                void handleClipboardFiles(
+                                  e,
+                                  composerAtts.length,
+                                  (items) => setComposerAtts((prev) => [...prev, ...items]),
+                                  showToast
+                                )
                               }
-                            }}
-                            placeholder={
-                              !selectedId
-                                ? "Message Director (/skills, @files)..."
-                                : selectedAgent.id === "ORCH-01"
-                                  ? "Ask Director (/skills, @files)..."
-                                  : `Message ${selectedAgent.name} (/skills, @files)...`
-                            }
-                          />
+                              onKeyDown={(e) => {
+                                if (floorAssist.handleKeyDown(e)) return;
+                                if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+                                  e.preventDefault();
+                                  e.currentTarget.form?.requestSubmit();
+                                }
+                              }}
+                              placeholder={
+                                !selectedId
+                                  ? "Message Director (/skills, @files)..."
+                                  : selectedAgent.id === "ORCH-01"
+                                    ? "Ask Director (/skills, @files)..."
+                                    : `Message ${selectedAgent.name} (/skills, @files)...`
+                              }
+                            />
+                          </div>
                           {composerVoice.supported && (
                             <button
                               className={`rfs-btn ${composerVoice.listening ? "rfs-btn-fault" : "rfs-btn-outline"}`}
@@ -4450,7 +4533,11 @@ export default function App() {
                         <AgentPortrait appearance={a.appearance} size={28} isLight={isLight} />
                         <div style={{ minWidth: 0, overflow: "hidden" }}>
                           <strong style={{ fontSize: 12, display: "block", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                            {a.relationshipToParent === "subagent" ? "↳ " : a.relationshipToParent === "fork" ? "⑂ " : ""}
+                            {a.relationshipToParent === "subagent" ? (
+                              <span className="mono t-steel" style={{ fontSize: 10 }}>[sub] </span>
+                            ) : a.relationshipToParent === "fork" ? (
+                              <span className="mono t-beacon" style={{ fontSize: 10 }}>[fork] </span>
+                            ) : null}
                             {a.name}
                           </strong>
                           <div className="mono mute" style={{ fontSize: 10, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{a.model} · {a.uptime}</div>
@@ -4910,18 +4997,20 @@ export default function App() {
         </div>
       </footer>
 
-      {/* MOBILE POCKET DIRECTOR VOICE & QUICK-COMMAND BAR (docked directly above .mobile-nav on <= 720px) */}
-      <PocketDirectorBar
-        pendingGateCount={pendingCount}
-        onSendToDirector={(cmd) => {
-          setSelectedId("ORCH-01");
-          void sendAgentTurn("ORCH-01", cmd, { stayOnPage: true });
-        }}
-        onOpenInbox={() => {
-          setLayout("studio");
-          setPage("inbox");
-        }}
-      />
+      {/* MOBILE POCKET DIRECTOR VOICE & QUICK-COMMAND BAR (docked directly above .mobile-nav on <= 720px when no Director composer is already visible) */}
+      {page !== "floor" && !(page === "thread" && selectedAgent.id === "ORCH-01") && (
+        <PocketDirectorBar
+          pendingGateCount={pendingCount}
+          onSendToDirector={(cmd) => {
+            setSelectedId("ORCH-01");
+            void sendAgentTurn("ORCH-01", cmd, { stayOnPage: true });
+          }}
+          onOpenInbox={() => {
+            setLayout("studio");
+            setPage("inbox");
+          }}
+        />
+      )}
 
       {/* MOBILE BOTTOM NAVIGATION (<= 720px Android PWA over NetBird) */}
       <nav className="mobile-nav" aria-label="Mobile navigation">
@@ -4978,7 +5067,7 @@ export default function App() {
               </button>
             </div>
             <div className="sb-scroll">
-              <div className="row" style={{ gap: 5, flexWrap: "wrap", padding: "4px 2px 8px" }}>
+              <div className="row mob-drawer-pages" style={{ gap: 6, flexWrap: "wrap", padding: "4px 2px 10px" }}>
                 {(
                   [
                     ["wall", "Wall"],
@@ -4993,8 +5082,8 @@ export default function App() {
                   <button
                     key={pid}
                     type="button"
-                    className={`rfs-btn ${page === pid ? "rfs-btn-steel" : "rfs-btn-outline"}`}
-                    style={{ padding: "4px 8px", fontSize: 11 }}
+                    aria-current={page === pid ? "page" : undefined}
+                    className={`rfs-btn mob-drawer-page-btn ${page === pid ? "rfs-btn-steel" : "rfs-btn-outline"}`}
                     onClick={() => {
                       setLayout("studio");
                       setPage(pid);
@@ -5008,9 +5097,8 @@ export default function App() {
               <div className="sb-div">
                 <span>FLOORS · {repoSuites.length}</span>
                 <button
-                  className="rfs-btn"
+                  className="rfs-btn rfs-btn-sm"
                   type="button"
-                  style={{ padding: "2px 7px", fontSize: 10 }}
                   onClick={() => {
                     setMobileDrawerOpen(false);
                     setNewAgentOpen(true);

@@ -25,8 +25,10 @@ const HAIR_STYLES: Array<{ id: HairStyle; label: string }> = [
 ];
 
 const HAIR_SWATCHES = [
+  { name: "Obsidian", base: "#261C2C", hi: "#4D3B59", sh: "#15101A" },
+  { name: "Carbon", base: "#1D1B22", hi: "#3E3A47", sh: "#111015" },
   { name: "Espresso", base: "#3A241B", hi: "#664232", sh: "#241510" },
-  { name: "Jet", base: "#1B1E28", hi: "#3A4258", sh: "#101218" },
+  { name: "Chestnut", base: "#823D22", hi: "#B55D3A", sh: "#522412" },
   { name: "Copper", base: "#8D351E", hi: "#BF5234", sh: "#591E0F" },
   { name: "Amber", base: "#A97535", hi: "#D19A52", sh: "#734B1D" },
   { name: "Silver", base: "#8D96A6", hi: "#C1CAD8", sh: "#59606E" },
@@ -34,9 +36,11 @@ const HAIR_SWATCHES = [
 ];
 
 const SKIN_SWATCHES = [
+  { name: "Ivory", base: "#F6D4B8", hi: "#FFE7D2", sh: "#D6A885" },
   { name: "Porcelain", base: "#FADAC2", hi: "#FFEDE0", sh: "#DCA986" },
   { name: "Peach", base: "#F4C9A4", hi: "#FFE0C4", sh: "#D49E74" },
-  { name: "Tan", base: "#DDA374", hi: "#F2BD91", sh: "#B37A4E" },
+  { name: "Warm Peach", base: "#EEC2A0", hi: "#FFD9BC", sh: "#C9936D" },
+  { name: "Warm Tan", base: "#DCA078", hi: "#F0BA95", sh: "#B57952" },
   { name: "Caramel", base: "#B2744C", hi: "#CC8E64", sh: "#875232" },
   { name: "Umber", base: "#73462F", hi: "#945F44", sh: "#4F2D1C" }
 ];
@@ -44,6 +48,7 @@ const SKIN_SWATCHES = [
 const SHIRT_SWATCHES = [
   { name: "Steel Navy", base: "#1F547A", hi: "#3579A8", sh: "#133650", accent: "#F06E2B" },
   { name: "Beacon Rust", base: "#C84D12", hi: "#F06E2B", sh: "#8E3308", accent: "#74B8E8" },
+  { name: "Midnight Slate", base: "#2C3E52", hi: "#486482", sh: "#1B2836", accent: "#FFC247" },
   { name: "Emerald Lab", base: "#1B6B4F", hi: "#2F9672", sh: "#114634", accent: "#FFC247" },
   { name: "Carbon Slate", base: "#3A3F50", hi: "#575F78", sh: "#242834", accent: "#F06E2B" },
   { name: "Burgundy", base: "#5E2D3D", hi: "#8A445B", sh: "#3D1B26", accent: "#74B8E8" },
@@ -177,7 +182,7 @@ export function StudioDesignerModal({
                 value={activeAgent.id}
                 options={agents.map((a) => ({ value: a.id, label: `${a.name} (${a.repo})`, hint: a.tier }))}
                 onChange={handleSelectAgent}
-                style={{ minWidth: 170 }}
+                style={{ width: "100%", minWidth: 0 }}
               />
               <div className="designer-portrait-stage">
                 <AgentPortrait appearance={draftApp} size={96} isLight={isLight} />
@@ -224,16 +229,19 @@ export function StudioDesignerModal({
               </div>
 
               <div>
-                <div className="mono mute" style={{ fontSize: 10, marginBottom: 4 }}>HAIR COLOR</div>
+                <div className="mono mute" style={{ fontSize: 10, marginBottom: 5 }}>
+                  HAIR COLOR · {HAIR_SWATCHES.find((sw) => sw.base.toLowerCase() === draftApp.hair.toLowerCase())?.name ?? "Custom"}
+                </div>
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                   {HAIR_SWATCHES.map((sw) => (
                     <button
                       key={sw.name}
                       type="button"
-                      className={`swatch-btn ${draftApp.hair === sw.base ? "is-on" : ""}`}
+                      className={`swatch-btn ${draftApp.hair.toLowerCase() === sw.base.toLowerCase() ? "is-on" : ""}`}
                       style={{ background: sw.base }}
                       title={sw.name}
                       aria-label={`Hair color ${sw.name}`}
+                      aria-pressed={draftApp.hair.toLowerCase() === sw.base.toLowerCase()}
                       onClick={() => setDraftApp({ ...draftApp, hair: sw.base, hairHi: sw.hi, hairSh: sw.sh })}
                     />
                   ))}
@@ -241,16 +249,19 @@ export function StudioDesignerModal({
               </div>
 
               <div>
-                <div className="mono mute" style={{ fontSize: 10, marginBottom: 4 }}>SKIN TONE</div>
+                <div className="mono mute" style={{ fontSize: 10, marginBottom: 5 }}>
+                  SKIN TONE · {SKIN_SWATCHES.find((sw) => sw.base.toLowerCase() === draftApp.skin.toLowerCase())?.name ?? "Custom"}
+                </div>
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                   {SKIN_SWATCHES.map((sw) => (
                     <button
                       key={sw.name}
                       type="button"
-                      className={`swatch-btn ${draftApp.skin === sw.base ? "is-on" : ""}`}
+                      className={`swatch-btn ${draftApp.skin.toLowerCase() === sw.base.toLowerCase() ? "is-on" : ""}`}
                       style={{ background: sw.base }}
                       title={sw.name}
                       aria-label={`Skin tone ${sw.name}`}
+                      aria-pressed={draftApp.skin.toLowerCase() === sw.base.toLowerCase()}
                       onClick={() => setDraftApp({ ...draftApp, skin: sw.base, skinHi: sw.hi, skinSh: sw.sh })}
                     />
                   ))}
@@ -258,16 +269,19 @@ export function StudioDesignerModal({
               </div>
 
               <div>
-                <div className="mono mute" style={{ fontSize: 10, marginBottom: 4 }}>STUDIO UNIFORM</div>
+                <div className="mono mute" style={{ fontSize: 10, marginBottom: 5 }}>
+                  STUDIO UNIFORM · {SHIRT_SWATCHES.find((sw) => sw.base.toLowerCase() === draftApp.shirt.toLowerCase())?.name ?? "Custom"}
+                </div>
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                   {SHIRT_SWATCHES.map((sw) => (
                     <button
                       key={sw.name}
                       type="button"
-                      className={`swatch-btn ${draftApp.shirt === sw.base ? "is-on" : ""}`}
+                      className={`swatch-btn ${draftApp.shirt.toLowerCase() === sw.base.toLowerCase() ? "is-on" : ""}`}
                       style={{ background: sw.base, borderColor: sw.accent }}
                       title={sw.name}
                       aria-label={`Shirt color ${sw.name}`}
+                      aria-pressed={draftApp.shirt.toLowerCase() === sw.base.toLowerCase()}
                       onClick={() =>
                         setDraftApp({
                           ...draftApp,
@@ -362,13 +376,16 @@ export function StudioDesignerModal({
               onPointerLeave={handleMapPointerUp}
               aria-label="Interactive bullpen desk layout editor"
             >
-              <span className="mono mute floor-designer-landmark" style={{ top: 8, left: "50%", transform: "translateX(-50%)" }}>
-                DIRECTOR SUITE &amp; WAR ROOM (NORTH)
-              </span>
-              <span className="mono mute floor-designer-landmark" style={{ top: "68%", right: 8 }}>
-                PRINTER BAY
-              </span>
-              <span className="mono mute floor-designer-landmark" style={{ bottom: 6, left: "50%", transform: "translateX(-50%)" }}>
+              <div className="floor-designer-room" style={{ left: "3%", top: "6%", width: "44%", height: "38%" }}>
+                <span className="mono mute floor-designer-room-lbl">DIRECTOR SUITE (ORCH-01)</span>
+              </div>
+              <div className="floor-designer-room" style={{ left: "50%", top: "6%", width: "47%", height: "38%" }}>
+                <span className="mono mute floor-designer-room-lbl">CONFERENCE WAR ROOM</span>
+              </div>
+              <div className="floor-designer-room is-utility" style={{ left: "61%", top: "51%", width: "36%", height: "34%" }}>
+                <span className="mono mute floor-designer-room-lbl">PRINTER &amp; LOUNGE</span>
+              </div>
+              <span className="mono mute floor-designer-landmark" style={{ bottom: 5, left: "50%", transform: "translateX(-50%)" }}>
                 SOUTH CORRIDOR
               </span>
               <div

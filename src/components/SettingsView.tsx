@@ -249,7 +249,7 @@ export function SettingsView({
                     setNewUrl(parsed.derivedWsUrl);
                   }
                 }}
-                placeholder="Optional pairing link (http://.../pair?token=...) or bearer token"
+                placeholder="Optional pairing link or bearer token"
               />
               <div className="row">
                 <input

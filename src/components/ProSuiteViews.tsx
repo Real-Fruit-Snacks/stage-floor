@@ -58,6 +58,9 @@ export function ApprovalInboxView({
   const pendingTotal =
     gates.filter((g) => g.status === "pending").length +
     questions.filter((q) => q.status === "pending").length;
+  const showTriageDeck = filter !== "resolved";
+  const topTriageGateId = showTriageDeck ? (gates.find((g) => g.status === "pending")?.id ?? null) : null;
+  const remainingGates = topTriageGateId ? visible.filter((g) => g.id !== topTriageGateId) : visible;
   const repos = [...new Set(agents.map((a) => a.repo))];
 
   return (
@@ -70,12 +73,12 @@ export function ApprovalInboxView({
             </button>
           ))}
         </div>
-        <span className="rfs-badge b-steel">
+        <span className="rfs-badge b-steel mob-hide">
           <span className="k">[Alt+Enter]</span> approve top gate
         </span>
       </div>
 
-      {filter !== "resolved" && (
+      {showTriageDeck && (
         <PocketTriageDeck
           gates={gates}
           questions={questions}
@@ -120,7 +123,7 @@ export function ApprovalInboxView({
           </div>
         </div>
       ) : (
-        visible.map((g) => {
+        remainingGates.map((g) => {
           const agent = agents.find((a) => a.id === g.agentId);
           const repo = agent?.repo;
           const theme = repo ? getRepoSuiteTheme(repo, Math.max(0, repos.indexOf(repo))) : null;
@@ -164,7 +167,7 @@ export function ApprovalInboxView({
                       Approve Once
                     </button>
                     <button className="rfs-btn" type="button" onClick={() => onResolve(g.id, "approved", true)}>
-                      Always Allow in Thread
+                      Always Allow
                     </button>
                     <button className="rfs-btn rfs-btn-outline" type="button" onClick={() => onResolve(g.id, "denied")}>
                       Deny
@@ -362,7 +365,7 @@ export function DirectorRoutingView({
                     setSwarmBrief("");
                   }
                 }}
-                placeholder="High-level brief (e.g. Build OAuth2 PKCE refresh flow with unit tests and LX 512 UI audit)..."
+                placeholder="Swarm brief (e.g. OAuth2 PKCE + unit tests)..."
                 aria-label="Autonomous Director Swarm brief"
               />
               <RfsSelect
@@ -960,7 +963,7 @@ export function TasksKanbanView({
           style={{ flex: 1, minWidth: 200 }}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder={`Add task to ${draftRepo} backlog (drag cards across columns or right-click for actions)...`}
+          placeholder={`Add task to ${draftRepo}...`}
         />
         <button className="rfs-btn rfs-btn-horizon" type="submit">
           <UiIcon name="plus" size={12} />
