@@ -344,7 +344,7 @@ export function LivePreviewView({
   return (
     <div className="preview-shell" data-testid="live-preview-view">
       <div className="preview-toolbar">
-        <div className="row" style={{ gap: 8, flexWrap: "wrap", flex: 1, minWidth: 0 }}>
+        <div className="row" style={{ gap: 8, flexWrap: "wrap", flex: "1 1 340px", minWidth: 0 }}>
           <span className="rfs-badge b-beacon">
             <span className="k">[preview]</span> {isLiveConnected ? "T3 Code RPC" : "Sandbox"}
           </span>
@@ -359,7 +359,7 @@ export function LivePreviewView({
           )}
           <form
             className="row"
-            style={{ flex: "1 1 180px", minWidth: 0, gap: 6 }}
+            style={{ flex: "1 1 200px", minWidth: 0, gap: 6 }}
             onSubmit={(e) => {
               e.preventDefault();
               void handleOpenUrl();
