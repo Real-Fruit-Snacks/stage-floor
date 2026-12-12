@@ -359,7 +359,7 @@ export function LivePreviewView({
           )}
           <form
             className="row"
-            style={{ flex: "1 1 240px", gap: 6 }}
+            style={{ flex: "1 1 180px", minWidth: 0, gap: 6 }}
             onSubmit={(e) => {
               e.preventDefault();
               void handleOpenUrl();
@@ -367,7 +367,7 @@ export function LivePreviewView({
           >
             <input
               className="rfs-input mono"
-              style={{ flex: 1, minHeight: 30, fontSize: 12 }}
+              style={{ flex: 1, minWidth: 0, minHeight: 30, fontSize: 12 }}
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
               placeholder="http://127.0.0.1:4173"
@@ -448,10 +448,10 @@ export function LivePreviewView({
               Clear ({shapes.length})
             </button>
           </div>
-          <div className="row" style={{ gap: 6, flex: "1 1 260px" }}>
+          <div className="row" style={{ gap: 6, flex: "1 1 220px", minWidth: 0, flexWrap: "wrap" }}>
             <input
               className="rfs-input"
-              style={{ flex: 1, minHeight: 28, fontSize: 12 }}
+              style={{ flex: "1 1 160px", minWidth: 0, minHeight: 30, fontSize: 12 }}
               value={note}
               onChange={(e) => setNote(e.target.value)}
               placeholder="Tell agent what to change in the marked region..."
@@ -460,6 +460,7 @@ export function LivePreviewView({
             <button
               type="button"
               className="rfs-btn rfs-btn-horizon rfs-btn-sm"
+              style={{ maxWidth: "100%", whiteSpace: "normal", textAlign: "center" }}
               onClick={handleSendAnnotated}
             >
               Send Region Overlay to {activeAgent?.name ?? "Agent"}

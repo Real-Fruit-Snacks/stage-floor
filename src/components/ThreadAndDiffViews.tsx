@@ -622,7 +622,7 @@ export function ThreadTimelineView({
                 onRemoveTemplate={onRemovePromptTemplate}
               />
               <AttachmentTray attachments={replyAtts} onRemove={(id) => setReplyAtts((prev) => prev.filter((a) => a.id !== id))} />
-              <div className="row" style={{ alignItems: "flex-end", gap: 6 }}>
+              <div className="row composer-input-row" style={{ alignItems: "flex-end", gap: 6 }}>
                 <textarea
                   ref={replyInputRef}
                   className="composer-input"

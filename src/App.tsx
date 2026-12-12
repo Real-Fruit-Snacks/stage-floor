@@ -3509,7 +3509,7 @@ export default function App() {
                           attachments={composerAtts}
                           onRemove={(id) => setComposerAtts((prev) => prev.filter((a) => a.id !== id))}
                         />
-                        <div className="row" style={{ alignItems: "flex-end", gap: 8, flexWrap: "nowrap" }}>
+                        <div className="row composer-input-row" style={{ alignItems: "flex-end", gap: 8, flexWrap: "nowrap" }}>
                           {!composerExpanded && (
                             <span
                               className="row"
