@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="976" height="448" viewBox="-224 0 976 448">
-<title>A studio robot in orange headphones typing at a laptop by the lake</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="976" height="448" viewBox="-295 -28 1037 476" role="img" aria-labelledby="operator-title">
+<title id="operator-title">A studio robot in orange headphones typing at a laptop by the lake</title>
 <defs>
   <linearGradient id="sf-desk" x2="0" y2="1">
     <stop stop-color="#67839a"/><stop offset=".03" stop-color="#39536a"/>
@@ -19,17 +19,19 @@
     <stop stop-color="#285675"/><stop offset=".38" stop-color="#103757"/><stop offset="1" stop-color="#031728"/>
   </linearGradient>
 </defs>
-<g transform="scale(4)">
+<g transform="translate(37 35) scale(3.6875)">
   <!-- Studio desk and the warm light along its far edge. -->
-  <path fill="url(#sf-desk)" d="M9 88H190V104H-50Z"/>
-  <path fill="url(#sf-rim)" d="M8 88H190V89H5Z"/>
-  <path fill="#081523" d="M-50 103H190V112H-50Z"/>
-  <path fill="#234664" d="M-50 103H190V105H-50Z"/>
-  <path fill="#395e79" d="M-50 103H102V104H-50Z"/>
+  <path fill="url(#sf-desk)" d="M-2 88H190V104H-34Z"/>
+  <path fill="url(#sf-rim)" d="M-2 88H190V89H-4Z"/>
+  <path fill="#081523" d="M-34 104H190V112H-31L-34 110Z"/>
+  <path fill="#234664" d="M-32 103H190V105H-34V104Z"/>
+  <path fill="#395e79" d="M-32 103H102V104H-34ZM-34 105L-32 106V111L-34 109Z"/>
   <path fill="#112639" d="M88 107H119V110H88Z"/>
   <path fill="#67b6ee" d="M90 108H98V109H90Z"/>
   <path fill="#fe893a" d="M100 108H103V109H100Z"/>
   <path fill="#030d1c" opacity=".68" d="M31 94H115V97H110V99H89V101H36V99H29V96H31Z"/>
+  <path fill="#335473" d="M-10 96H15V97H-10ZM4 94H26V95H4ZM122 95H139V96H122Z"/>
+  <path fill="#6196B5" opacity=".42" d="M-17 97H2V98H-17ZM2 95H9V96H2ZM124 96H130V97H124Z"/>
   <!-- The operator leans toward the keyboard. -->
   <path fill="#071728" d="M78 72H101V75H106V79H110V84H112V94H109V96H70V83H74V76H78Z"/>
   <path fill="#245479" d="M79 77H101V80H105V90H76V81H79Z"/>
@@ -39,7 +41,7 @@
   <path fill="#ff9951" d="M82 84H86V86H82Z"/>
   <path fill="#387399" d="M77 84H81V86H77Z"/>
   <!-- Fitted steel shell. -->
-  <path fill="#071729" d="M77 50H99V52H103V56H106V72H103V76H99V79H77V77H73V73H70V56H73V53H77Z"/>
+  <path fill="#071729" d="M75 50H99V52H103V56H106V72H103V76H99V79H77V77H73V73H70V55H73V52H75Z"/>
   <path fill="#3d7194" d="M79 52H98V54H102V57H104V72H101V75H97V77H78V75H74V71H72V59H74V55H79Z"/>
   <path fill="#80bfe7" d="M78 52H97V54H100V57H102V71H99V74H95V77H78V75H74V71H72V59H74V55H78Z"/>
   <path fill="#e9f6ff" d="M78 52H94V54H97V57H99V71H96V74H76V72H73V57H75V55H78Z"/>
@@ -55,7 +57,7 @@
   <path fill="#e5fbff" d="M77 62H81V64H77ZM87 62H91V64H87Z"/>
   <path fill="#489ed6" d="M77 70H80V71H77ZM87 70H90V71H87Z"/>
   <!-- Beacon band with the shaded return inside it. -->
-  <path fill="#071626" d="M67 63V53H70V49H74V46H79V43H98V45H103V48H107V52H110V66H104V55H101V52H97V50H79V52H75V55H73V63Z"/>
+  <path fill="#071626" d="M67 63V52H70V48H74V45H79V43H98V45H103V48H107V52H110V66H104V55H101V52H97V50H79V52H75V55H73V63Z"/>
   <path fill="#ce4615" d="M68 61V53H71V49H75V46H79V44H98V46H102V49H106V53H109V64H105V55H102V52H98V49H78V51H74V55H71V61Z"/>
   <path fill="#ff8836" d="M68 59V53H71V49H75V46H79V44H97V46H101V49H105V53H107V59H105V55H102V51H98V48H78V50H74V54H71V59Z"/>
   <path fill="#ffd08b" d="M79 44H97V45H79V47H75V50H71V49H74V46H79ZM68 53H71V54H68Z"/>
@@ -64,7 +66,7 @@
   <path fill="url(#sf-ear)" d="M67 59H71V71H67V69H65V61H67ZM103 59H109V61H111V70H109V72H103Z"/>
   <path fill="#a23a17" d="M69 60H71V71H69ZM101 60H104V72H101Z"/>
   <path fill="#ffc073" d="M66 61H68V66H66ZM104 59H109V61H104ZM105 63H109V68H105Z"/>
-  <path fill="#f47424" d="M106 64H109V68H106Z"/>
+  <path fill="#f47424" d="M106 64H108V67H106Z"/>
   <path fill="#101f2a" d="M106 72H110V78H106V81H94V83H85V77H95V78H105V76H106Z"/>
   <path fill="#f06e2b" d="M106 72H109V77H106V80H93V78H105V76H106Z"/>
   <path fill="#ff984c" d="M86 78H94V82H86Z"/>
@@ -83,6 +85,7 @@
   <path fill="#071422" d="M32 71H71L77 93H92V98H38L31 73Z"/>
   <path fill="#799ebd" d="M32 71H70L76 94H38Z"/>
   <path fill="url(#sf-lid)" d="M33 72H69L75 94H39Z"/>
+  <path fill="#365779" opacity=".49" d="M35 73H46L40 84H38ZM50 73H53L44 91H41ZM71 83L73 92H64Z"/>
   <path fill="#e4ad83" d="M32 71H70V72H32Z"/>
   <path fill="#466785" d="M33 72H35L41 94H39Z"/>
   <path fill="#a3c7db" d="M38 94H92V96H38Z"/>

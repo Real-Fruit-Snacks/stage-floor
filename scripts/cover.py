@@ -19,6 +19,7 @@ def main():
     spec.loader.exec_module(cover)
     cfg = tomllib.loads((ASSETS / "cover.toml").read_text(encoding="utf-8"))
 
+    cover.TRACK_DISPLAY = 0.055
     scene = (ASSETS / "operator.svg").read_text(encoding="utf-8")
     foreground = scene.split("</title>", 1)[1].rsplit("</svg>", 1)[0]
     with tempfile.TemporaryDirectory() as directory:
@@ -27,7 +28,7 @@ def main():
             panel = Path(directory) / f"landscape-{mode}.svg"
             # Set the sun between the title and headset on the 528-unit panel.
             sky = landscape.read_text(encoding="utf-8").strip()
-            panel.write_text(f'<g transform="translate(-100 0)">{sky}</g>\n{foreground}',
+            panel.write_text(f'<g transform="translate(-82 0)">{sky}</g>\n{foreground}',
                              encoding="utf-8", newline="\n")
             output = ASSETS / f"cover-{mode}.svg"
             svg = cover.compose(cfg, mode, directory)
