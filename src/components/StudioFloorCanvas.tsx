@@ -1,4 +1,5 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, forwardRef } from "react";
+import { watchCanvas } from "../engine/canvas-clock";
 import type { AgentState, ApprovalGate, FacingDir, FloorAgent, FloorLayoutOverride, WorldId } from "../transport/types";
 import {
   buildCollisionGrid,
@@ -177,7 +178,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     activeRepo = "all",
     suiteTheme,
     suiteDisplayName,
-    hqDisplayName = "Building Directory HQ",
+    hqDisplayName = "Project floors",
     suiteOpenTasks,
     suiteBranch,
     otherRepoGateCount = 0,
@@ -595,7 +596,10 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     }
   }));
 
-  // Main animation loop (wall-clock delta-time synced for 60Hz–240Hz)
+  const repaint = useRef<() => void>(undefined);
+  useEffect(() => { repaint.current?.(); });
+
+  // Draw at native pixel resolution only while this floor is visible.
   useEffect(() => {
     if (!offRef.current) {
       const c = document.createElement("canvas");
@@ -609,11 +613,12 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       sc.height = VH;
       staticOffRef.current = sc;
     }
-    let raf = 0;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
     let lastTs = performance.now();
 
-    const step = (now: number) => {
-      const dt = Math.min(0.08, (now - lastTs) / 1000);
+    const step = (now: number, still: boolean) => {
+      const dt = still ? 0 : Math.max(0, Math.min(0.08, (now - lastTs) / 1000));
       lastTs = now;
       timeRef.current += dt;
       const tSec = timeRef.current;
@@ -626,7 +631,31 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       const fx = fxRef.current;
 
       // 0. Autonomous Studio Life Scheduler (calm, organic office movement & interactions)
-      if (tSec >= autoLifeRef.current.nextAt) {
+      if (still) {
+        fx.ringing = {};
+        fx.onPhoneUntil = {};
+        fx.callArc = null;
+        fx.particles = [];
+        fx.pulses = {};
+        fx.badges = [];
+        fx.tickers = [];
+        // Keep selections and approval indicators live without idle walks,
+        // camera travel, flashing lamps or floating effects.
+        for (const agent of agentsRef.current) {
+          const sim = simMapRef.current.get(agent.id);
+          if (!sim) continue;
+          sim.jobs = [];
+          sim.x = agent.seatX;
+          sim.y = agent.seatY;
+          sim.dir = agent.homeFace;
+          sim.seated = agent.seatType !== "standing";
+          sim.state = agent.state;
+          sim.holdingCoffee = false;
+          sim.lastPath = [];
+          sim.overrideBubble = undefined;
+          sim.bubbleUntil = undefined;
+        }
+      } else if (tSec >= autoLifeRef.current.nextAt) {
         const stepIdx = autoLifeRef.current.cursor % 6;
         autoLifeRef.current.cursor += 1;
         autoLifeRef.current.nextAt = tSec + 10.0 + (stepIdx % 3) * 2.4;
@@ -865,7 +894,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
         suiteOpts && typeof suiteNotesRef.current === "number"
           ? Math.max(1, Math.min(5, suiteNotesRef.current))
           : fx.whiteboardNotes;
-      const hourBucket = Math.floor(new Date().getHours() / 2);
+      const hourBucket = new Date().getHours();
       const sKey = `${worldId}|${isLight ? "L" : "D"}|${wbNotes}|h${hourBucket}|${suiteOpts ? `${suiteOpts.repo}:${suiteOpts.accent}:${suiteOpts.hasReceptionist ? "r" : "c"}` : "hq"}`;
       if (staticKeyRef.current !== sKey) {
         const sctx = staticOffRef.current!.getContext("2d")!;
@@ -1146,7 +1175,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
           const halfH = VH / (2 * targetZoom);
           const targetCx = focusSim ? Math.max(halfW, Math.min(VW - halfW, focusSim.x)) : VW / 2;
           const targetCy = focusSim ? Math.max(halfH, Math.min(VH - halfH, focusSim.y)) : VH / 2;
-          const ease = Math.min(1, dt * 7.5);
+          const ease = still ? 1 : Math.min(1, dt * 7.5);
           camRef.current.zoom += (targetZoom - camRef.current.zoom) * ease;
           camRef.current.cx += (targetCx - camRef.current.cx) * ease;
           camRef.current.cy += (targetCy - camRef.current.cy) * ease;
@@ -1474,12 +1503,11 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
           });
         }
       }
-
-      raf = requestAnimationFrame(step);
     };
 
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
+    const clock = watchCanvas(canvas, step);
+    repaint.current = clock.repaint;
+    return clock.dispose;
   }, [worldId, isLight, selectedId]);
 
   const hitTestAgent = (vx: number, vy: number): FloorAgent | null => {
@@ -1559,7 +1587,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
       playStudioTone(soundOn, "click");
       setActiveGatePopover(null);
       onSwitchToHq();
-      onToast("[hq] rode elevator back to Building Directory HQ");
+      onToast("[hq] rode elevator back to Project floors");
       return;
     }
     if (hit) {
@@ -1652,7 +1680,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               {typeof suiteOpenTasks === "number" ? ` · ${suiteOpenTasks} open task${suiteOpenTasks === 1 ? "" : "s"}` : ""}
             </span>
             {wingLayout.warRoomCount > 0 && (
-              <span className="rfs-badge b-steel" style={{ fontSize: 10, padding: "0 5px" }} title="Conference War-Room overflow laptop seats active (slots 7-12)">
+              <span className="rfs-badge b-steel" style={{ fontSize: 11, padding: "0 5px" }} title="Conference War-Room overflow laptop seats active (slots 7-12)">
                 <span className="k">[war-room]</span> +{wingLayout.warRoomCount}
               </span>
             )}
@@ -1663,7 +1691,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
                     key={w.index}
                     type="button"
                     className="rfs-seg-btn"
-                    style={{ padding: "2px 7px", fontSize: 10 }}
+                    style={{ padding: "2px 7px", fontSize: 11 }}
                     aria-pressed={wingLayout.activeWing === w.index}
                     onClick={() => setActiveWing(w.index)}
                   >
@@ -1680,7 +1708,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
                 type="button"
                 className={`rfs-btn ${hideSettled ? "rfs-btn-steel" : "rfs-btn-outline"}`}
                 aria-pressed={hideSettled}
-                style={{ padding: "2px 7px", fontSize: 10 }}
+                style={{ padding: "2px 7px", fontSize: 11 }}
                 title="Hide sleeping/settled threads from the 2D floor (still accessible in the sidebar)"
                 onClick={() => setHideSettled((h) => !h)}
               >
@@ -1691,7 +1719,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               <button
                 type="button"
                 className="rfs-btn"
-                style={{ padding: "2px 7px", fontSize: 10, borderColor: "var(--rfs-warn)", color: "var(--rfs-warn)" }}
+                style={{ padding: "2px 7px", fontSize: 11, borderColor: "var(--rfs-warn)", color: "var(--rfs-warn)" }}
                 onClick={onOpenInbox}
               >
                 [!] {otherRepoGateCount} gate{otherRepoGateCount > 1 ? "s" : ""} on other floors
@@ -1701,17 +1729,17 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               type="button"
               className={`rfs-btn ${focusCam ? "rfs-btn-primary" : "rfs-btn-outline"}`}
               aria-pressed={focusCam}
-              style={{ padding: "2px 7px", fontSize: 10 }}
-              title="Smoothly zoom & follow the selected agent on the studio floor"
+              style={{ padding: "2px 7px", fontSize: 11 }}
+              title="Follow the selected agent"
               onClick={() => setFocusCam((f) => !f)}
             >
-              {focusCam ? "Focus Cam: ON" : "Focus Cam"}
+              {focusCam ? "Stop following" : "Follow"}
             </button>
             {onOpenDesigner && (
               <button
                 type="button"
                 className="rfs-btn rfs-btn-outline"
-                style={{ padding: "2px 7px", fontSize: 10 }}
+                style={{ padding: "2px 7px", fontSize: 11 }}
                 title="Customize crew wardrobe, desk layout, and sky clock"
                 onClick={onOpenDesigner}
               >
@@ -1723,18 +1751,18 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
                 type="button"
                 className={`rfs-btn ${dvrOpen || dvrReplayMode ? "rfs-btn-primary" : "rfs-btn-outline"}`}
                 aria-pressed={dvrOpen}
-                style={{ padding: "2px 7px", fontSize: 10 }}
-                title="Toggle Time-Travel Session DVR & Replay Scrubber"
+                style={{ padding: "2px 7px", fontSize: 11 }}
+                title="Show or hide session replay"
                 onClick={onToggleDvr}
               >
-                {dvrReplayMode ? "DVR: REPLAY" : dvrOpen ? "DVR: ON" : "DVR"}
+                Replay
               </button>
             )}
             <button
               type="button"
               className="rfs-btn rfs-btn-outline mob-only"
               aria-pressed={mobileZoomed}
-              style={{ padding: "2px 7px", fontSize: 10 }}
+              style={{ padding: "2px 7px", fontSize: 11 }}
               onClick={() => setMobileZoomed((z) => !z)}
             >
               {mobileZoomed ? "1x Fit" : "1.6x Zoom"}
@@ -1746,7 +1774,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
                 aria-pressed={suitePinned}
                 style={{
                   padding: "2px 7px",
-                  fontSize: 10,
+                  fontSize: 11,
                   borderColor: suitePinned ? "var(--rfs-beacon)" : undefined,
                   color: suitePinned ? "var(--rfs-beacon-ink)" : undefined
                 }}
@@ -1760,7 +1788,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               <button
                 type="button"
                 className="rfs-btn rfs-btn-outline"
-                style={{ padding: "2px 7px", fontSize: 10 }}
+                style={{ padding: "2px 7px", fontSize: 11 }}
                 title="Archive / settle this floor (keeps threads & files)"
                 onClick={onArchiveSuite}
               >
@@ -1771,7 +1799,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               <button
                 type="button"
                 className="rfs-btn rfs-btn-outline"
-                style={{ padding: "2px 7px", fontSize: 10, color: "var(--rfs-fail)" }}
+                style={{ padding: "2px 7px", fontSize: 11, color: "var(--rfs-fail)" }}
                 title="Delete this floor..."
                 onClick={onDeleteSuite}
               >
@@ -1826,7 +1854,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               <strong style={{ color: "var(--rfs-beacon-ink)" }}>
                 BAY #{String(hoveredAgent.num).padStart(2, "0")} · EXT {hoveredAgent.ext}
               </strong>
-              <span className="rfs-badge b-steel" style={{ padding: "0 5px", fontSize: 10 }}>
+              <span className="rfs-badge b-steel" style={{ padding: "0 5px", fontSize: 11 }}>
                 <span className="k">
                   {hoveredAgent.relationshipToParent === "subagent"
                     ? "[subagent]"
@@ -1913,7 +1941,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               </button>
             </div>
             <div style={{ fontSize: 12, fontWeight: 600 }}>{activeGatePopover.gate.title}</div>
-            <div className="mono mute" style={{ fontSize: 10 }}>Scope: {activeGatePopover.gate.scope}</div>
+            <div className="mono mute" style={{ fontSize: 11 }}>Scope: {activeGatePopover.gate.scope}</div>
             <RfsCodeBlock
               code={`$ ${activeGatePopover.gate.command}`}
               lang="shell"
@@ -1969,7 +1997,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
                 <button
                   className="rfs-btn rfs-btn-outline"
                   type="button"
-                  style={{ marginLeft: "auto", padding: "4px 6px", fontSize: 10 }}
+                  style={{ marginLeft: "auto", padding: "4px 6px", fontSize: 11 }}
                   onClick={() => {
                     setActiveGatePopover(null);
                     onOpenInbox();

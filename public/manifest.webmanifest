@@ -1,8 +1,10 @@
 {
-  "name": "stage-floor",
-  "short_name": "stage-floor",
-  "description": "2D pixel-art studio floor and agent console for T3 Code",
+  "name": "Stage Floor",
+  "short_name": "Stage Floor",
+  "description": "Manage T3 Code agents in a pixel art studio",
   "start_url": "./",
+  "scope": "./",
+  "id": "./",
   "display": "standalone",
   "background_color": "#050507",
   "theme_color": "#050507",

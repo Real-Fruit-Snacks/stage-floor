@@ -154,7 +154,12 @@ async function hiveFetch<T>(path: string, init?: RequestInit, baseUrl = activeHi
 }
 
 export async function fetchHiveSnapshot(baseUrl = activeHiveBaseUrl): Promise<HiveSnapshot | null> {
-  return hiveFetch<HiveSnapshot>("/api/hive/snapshot", undefined, baseUrl);
+  const snapshot = await hiveFetch<HiveSnapshot>("/api/hive/snapshot", undefined, baseUrl);
+  if (!snapshot || typeof snapshot.dbPath !== "string" || !Array.isArray(snapshot.facts)
+    || !Array.isArray(snapshot.tasks) || !Array.isArray(snapshot.handoffs) || !Array.isArray(snapshot.cronRuns)) return null;
+  if (!snapshot.facts.every(fact => fact && typeof fact.id === "string" && typeof fact.text === "string")
+    || !snapshot.tasks.every(task => task && typeof task.id === "string" && typeof task.title === "string")) return null;
+  return snapshot;
 }
 
 export async function fetchHiveConfigs(

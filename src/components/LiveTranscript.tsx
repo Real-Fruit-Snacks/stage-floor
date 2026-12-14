@@ -95,6 +95,7 @@ export function LiveTranscript({
   // Track user's explicit expand/collapse overrides per tool item so streaming updates never fight clicks
   const [toolToggleOverrides, setToolToggleOverrides] = useState<Record<string, boolean>>({});
   const [loadingDetailIds, setLoadingDetailIds] = useState<Record<string, boolean>>({});
+  const [copyFailed, setCopyFailed] = useState(false);
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -224,11 +225,12 @@ export function LiveTranscript({
     if (!content) return;
     try {
       await navigator.clipboard.writeText(content);
-      setCopiedTurnId(turn.id);
-      window.setTimeout(() => setCopiedTurnId((cur) => (cur === turn.id ? null : cur)), 1500);
+      setCopyFailed(false);
     } catch {
-      /* clipboard unavailable */
+      setCopyFailed(true);
     }
+    setCopiedTurnId(turn.id);
+    window.setTimeout(() => setCopiedTurnId(cur => cur === turn.id ? null : cur), 2000);
   };
 
   const body = (
@@ -299,11 +301,11 @@ export function LiveTranscript({
                       <button
                         type="button"
                         className="rfs-btn rfs-btn-outline"
-                        style={{ padding: "1px 6px", fontSize: 10, height: 22 }}
-                        title="Copy full message"
+                        style={{ padding: "1px 6px", fontSize: 11, height: 22 }}
+                        title="Copy full message" aria-live="polite"
                         onClick={() => void copyTurnText(t)}
                       >
-                        {copiedTurnId === t.id ? "Copied" : "Copy"}
+                        {copiedTurnId === t.id ? (copyFailed ? "Copy failed" : "Copied") : "Copy"}
                       </button>
                     )}
                   </div>
@@ -398,7 +400,7 @@ export function LiveTranscript({
                               {(tool.runnable || tool.childThreadId || (tool.detailOmitted && tool.id && onFetchTurnItemDetail)) && (
                                 <div className="rfs-tool-actions">
                                   {tool.liveOutput && (
-                                    <span className="mono t-beacon" style={{ fontSize: 10 }}>
+                                    <span className="mono t-beacon" style={{ fontSize: 11 }}>
                                       [stdout] streaming live
                                     </span>
                                   )}
@@ -408,7 +410,7 @@ export function LiveTranscript({
                                       className="rfs-btn rfs-btn-outline"
                                       type="button"
                                       disabled={isLoadingDetail}
-                                      style={{ padding: "2px 7px", fontSize: 10.5 }}
+                                      style={{ padding: "2px 7px", fontSize: 11 }}
                                       onClick={async () => {
                                         const iid = tool.id!;
                                         setLoadingDetailIds((prev) => ({ ...prev, [iid]: true }));
@@ -426,7 +428,7 @@ export function LiveTranscript({
                                     <button
                                       className="rfs-btn rfs-btn-steel"
                                       type="button"
-                                      style={{ padding: "2px 7px", fontSize: 10.5 }}
+                                      style={{ padding: "2px 7px", fontSize: 11 }}
                                       onClick={() => onOpenSubagentThread(tool.childThreadId!)}
                                     >
                                       Open Subagent -&gt;
@@ -436,7 +438,7 @@ export function LiveTranscript({
                                     <button
                                       className="rfs-btn"
                                       type="button"
-                                      style={{ padding: "2px 7px", fontSize: 10.5 }}
+                                      style={{ padding: "2px 7px", fontSize: 11 }}
                                       onClick={() => onRunInTerminal(tool.runnable!)}
                                     >
                                       Run in Terminal
@@ -542,7 +544,7 @@ export function LiveTranscript({
           <div className="row" style={{ gap: 8, minWidth: 0, flexWrap: "nowrap", overflow: "hidden" }}>
             <span className="rfs-live-dot" aria-hidden="true" />
             <span className="mono t-beacon" style={{ fontSize: 11, fontWeight: 700, flexShrink: 0 }}>
-              [live]
+              [working]
             </span>
             <span
               className="mono"
@@ -564,7 +566,7 @@ export function LiveTranscript({
               <button
                 type="button"
                 className="rfs-btn rfs-btn-fault"
-                style={{ padding: "2px 8px", fontSize: 10.5, height: 24 }}
+                style={{ padding: "2px 8px", fontSize: 11, height: 24 }}
                 onClick={onInterrupt}
               >
                 Stop

@@ -151,6 +151,7 @@ export async function sendDesktopGateNotification(
     notif.sendNotification({
       title,
       body,
+      ...(/Android/i.test(navigator.userAgent) ? { icon: "ic_studio", iconColor: "#F06E2B" } : {}),
       channelId: GATE_CHANNEL_ID,
       actionTypeId: meta?.gateId ? GATE_ACTION_TYPE_ID : undefined,
       extra: meta?.gateId ? { gateId: meta.gateId, agentId: meta.agentId } : undefined

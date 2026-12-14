@@ -1,27 +1,16 @@
-# Architecture
+# How Stage Floor works
 
-`stage-floor` is a local-first thin client paired with an optional local SQLite FTS5 Hive MCP daemon.
+Stage Floor is a React client for T3 Code. A canvas shows project activity, while the timeline, terminal and approvals use the same underlying threads. The sandbox uses a local adapter with sample data. Live repositories, worktrees, terminals and provider access stay under T3 Code’s control.
 
-```text
-  t3code Server (local or private mesh)
-    ├── HTTP Auth (/oauth/token + /api/auth/websocket-ticket/rpc -> wsTicket)
-    └── Effect-RPC v2 WebSocket (/ws)
-          │
-          ▼
-  stage-floor (React 19 + Canvas 2D + @xterm/xterm + Tauri v2)
-    ├── Transport Layer (src/transport/t3code-adapter.ts)
-    ├── 2D Studio Engine (src/engine/collision.ts, sprites-tall.ts, worlds.ts, suites.ts)
-    ├── Operator Views (Thread, Diffs, PTY, Inbox, Routing, Kanban, Hive, Settings)
-    └── Local Storage Persistence (appearance presets, floor labels, server profiles)
-          │
-          ▼ (127.0.0.1:3774 HTTP + Stdio MCP)
-  stagefloor-hive (server/hive-mcp/)
-    └── SQLite WAL + FTS5 (~/.stage-floor/hive.db)
-```
+## Starting a session
 
-## Transport Layer (`src/transport/t3code-adapter.ts`)
+On a fresh browser visit there is no automatic connection to local services. The Windows app and `pnpm studio` can initialize a local session. An explicitly saved connection takes priority when reconnect is enabled. Choosing the offline sandbox pauses automatic connections.
 
-`T3CodeTransport` speaks T3 Code's Effect-RPC v2 framing (`Request`, `Chunk`, `Exit`, `Ack`, `Interrupt`) directly over `/ws`:
+The browser stores preferences and sandbox data under `stage-floor:workspace:v1`. Saved profiles can include access tokens. The service worker caches the app shell and its static assets. It does not cache API responses or open socket connections.
+
+## T3 Code transport
+
+`src/transport/t3code-adapter.ts` handles authentication, short-lived WebSocket tickets and Effect-RPC v2 traffic over `/ws`. Secondary connections use host-specific identifiers so actions return to the correct server.
 
 | Domain | RPC / Command Tags |
 |---|---|
@@ -32,20 +21,28 @@
 | Workspace & Git | `projects.searchEntries`, `review.getDiffPreview`, `git.runStackedAction`, `checkpoint.rollback`, `vcs.removeWorktree` |
 | PTY Streaming | `terminal.attach`, `terminal.write` / live stream chunks mapped into `@xterm/xterm` |
 
-## 2D Studio Engine (`src/engine/`)
+## Studio rendering
 
-- **`collision.ts`:** Defines the `60x34` navigation grid (`8x8 px` A* cells across the `480x272` virtual canvas; `16x16 px` pixel-art floor tiles = `30x17` base tiles), 6 bullpen desks, 6 War-Room overflow seats, solid furniture bounds, and A* pathfinding for autonomous crew choreography (coffee, server rack, conference table, water cooler).
-- **`sprites-tall.ts`:** Renders tall multi-part pixel-art crew sprites across 4 directions, seated desk occlusion, and integer-scaled `14x13` portrait headshots (`28/56/84/112px`).
-- **`worlds.ts`:** Draws four distinct studio palettes (`Cyclorama Studio`, `Starbridge Deck`, `Broadcast Control`, `Alabaster Loft`) and recessed architectural windows with time-of-day sky gradients (`dawn`, `day`, `dusk`, `night`) and skyline silhouettes.
-- **`suites.ts`:** Computes per-repo floor directories, hybrid wing pagination (`12` seats per wing), and live miniature cutaways.
+- `collision.ts` maps a 480 × 272 pixel room to a 60 × 34 navigation grid. Characters use A* to walk around furniture.
+- `sprites-tall.ts` draws the crew, seated poses and portraits. `worlds.ts` handles the four studio environments, mountain scene and changing light.
+- `suites.ts` groups projects and adds another wing after twelve seats. `canvas-clock.ts` manages redraws, visibility and reduced motion.
+- The terminal view loads separately. The production build includes its chunk in the offline cache.
 
-## Local Hive MCP (`server/hive-mcp/`)
+## Local Hive
 
-- **Database (`db.mjs`):** Node built-in `node:sqlite` (`DatabaseSync`) with WAL journaling and an FTS5 index over pinned blackboard facts, Kanban tasks, and agent dispatches.
-- **Stdio MCP (`mcp-protocol.mjs`):** JSON-RPC 2.0 server exposing 15 tools: `pin_fact`, `search_facts`, `list_facts`, `list_tasks`, `create_task`, `claim_task`, `advance_task`, `edit_task`, `delete_task`, `post_handoff`, `read_inbox`, `ack_handoff`, `report_status`, `record_cron_run`, and `get_recent_runs`.
-- **Hardened HTTP API (`http-api.mjs`):** Loopback-only (`127.0.0.1`) API enforcing `Host` allowlists, explicit localhost/Tauri CORS origins, strict `Content-Type: application/json` (`415`) checks on write requests, UTF-8 validation, and `1 MiB` body limits.
+`server/hive-mcp/db.mjs` uses Node’s built-in SQLite, write-ahead logging and FTS5. The default database is `~/.stage-floor/hive.db`. Set `STAGEFLOOR_HIVE_DB` for an isolated database.
 
-## Desktop & Mobile Packaging (`src-tauri/`)
+The studio uses the HTTP service on `127.0.0.1:3774` by default. External MCP clients use JSON-RPC over standard input and output. Both can work with the same local database.
 
-- **Windows x64:** Tauri v2 desktop wrapper with automatic local `stagefloor-hive` sidecar management, native notifications, and explicit CSP.
-- **Android ARM64:** Tauri v2 Android APK plus installable PWA (`public/manifest.webmanifest`, `public/sw.js`) designed for `390x844` mobile viewports with zero horizontal overflow.
+The 15 MCP tools are grouped by purpose.
+
+| Purpose | Tools |
+| --- | --- |
+| Notes | `pin_fact`, `search_facts`, `list_facts` |
+| Tasks | `list_tasks`, `create_task`, `claim_task`, `advance_task`, `edit_task`, `delete_task` |
+| Handoffs | `post_handoff`, `read_inbox`, `ack_handoff` |
+| Activity | `report_status`, `record_cron_run`, `get_recent_runs` |
+
+## Native clients
+
+The Tauri shell shares the production web interface. Windows adds a tray menu, desktop shortcuts, notifications and local service management. Android uses a separate launcher and pairs with an existing server. See [native build steps](DEVELOPMENT.md) and [the data boundary](../SECURITY.md).

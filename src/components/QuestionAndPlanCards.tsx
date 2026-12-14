@@ -79,7 +79,7 @@ export function InteractiveQuestionCard({ request, compact = false, onSubmit, on
           <span className={`rfs-badge ${request.status === "answered" ? "b-ok" : ""}`}>
             <span className="k">[{request.status}]</span> {request.questions[0]?.header ?? "Agent Question"}
           </span>
-          <span className="mono mute" style={{ fontSize: 10 }}>{request.age}</span>
+          <span className="mono mute" style={{ fontSize: 11 }}>{request.age}</span>
         </div>
         {summaryPairs.length > 0 && (
           <div className="mono" style={{ fontSize: 11, color: "var(--rfs-mute)", display: "grid", gap: 3 }}>
@@ -100,7 +100,7 @@ export function InteractiveQuestionCard({ request, compact = false, onSubmit, on
         <span className="rfs-badge b-steel">
           <span className="k">[?]</span> question · {request.agentName} ({request.worktree})
         </span>
-        <span className="mono mute" style={{ fontSize: 10 }}>{request.age}</span>
+        <span className="mono mute" style={{ fontSize: 11 }}>{request.age}</span>
       </div>
 
       <div style={{ display: "grid", gap: compact ? 10 : 12 }}>
@@ -110,11 +110,11 @@ export function InteractiveQuestionCard({ request, compact = false, onSubmit, on
           return (
             <div key={q.id} style={{ display: "grid", gap: 6 }}>
               <div className="row" style={{ justifyContent: "space-between", gap: 6 }}>
-                <span className="mono t-steel" style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.05em", textTransform: "uppercase" }}>
+                <span className="mono t-steel" style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.05em", textTransform: "uppercase" }}>
                   {q.header}
                 </span>
                 {q.multiSelect && (
-                  <span className="mono mute" style={{ fontSize: 10 }}>select one or more</span>
+                  <span className="mono mute" style={{ fontSize: 11 }}>select one or more</span>
                 )}
               </div>
               <div style={{ fontSize: compact ? 12 : 13, fontWeight: 600, lineHeight: 1.4 }}>{q.question}</div>
@@ -262,7 +262,7 @@ export function ProposedPlanCard({ plan, onImplement, onRequestRevision }: PlanC
         <span className="rfs-badge b-beacon">
           <span className="k">[plan]</span> {plan.streaming ? "drafting plan..." : plan.status === "superseded" ? "plan superseded" : isImplemented ? "plan approved" : "proposed plan"}
         </span>
-        <span className="mono mute" style={{ fontSize: 10 }}>{plan.planId}</span>
+        <span className="mono mute" style={{ fontSize: 11 }}>{plan.planId}</span>
       </div>
       <RfsCodeBlock code={plan.markdown} lang="markdown" className="t3-plan-body" />
       {!plan.streaming && !isImplemented && (

@@ -114,14 +114,25 @@ export function NavIcon({ page, size = 16 }: { page: StudioPageId; size?: number
         </svg>
       );
     case "settings":
-      // Precision Silkscreen gear / hardware preferences
       return (
         <svg {...common}>
-          <circle cx="12" cy="12" r="3.5" />
-          <path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8" />
+          <use href="./rfs-icons.svg#rfs-i-settings" />
         </svg>
       );
   }
+}
+
+type StudioGlyph = "search" | "sun" | "moon" | "server" | "menu" | "settings" | "plus" |
+  "pin" | "archive" | "close" | "chevron-down" | "arrow-right" | "git-branch" | "play" | "pause" |
+  "edit" | "trash" | "check" | "sliders" | "bell" | "wifi" | "shield-check" |
+  "alert-triangle" | "terminal" | "filter" | "check-circle" | "folder";
+
+export function Glyph({ name, size = 18 }: { name: StudioGlyph; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" className="studio-glyph" aria-hidden="true">
+      <use href={`./rfs-icons.svg#rfs-i-${name}`} />
+    </svg>
+  );
 }
 
 export type UiIconName = "arrow-left" | "arrow-right" | "chevron-left" | "chevron-right" | "close" | "plus";

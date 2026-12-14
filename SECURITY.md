@@ -1,14 +1,17 @@
-# Security Policy
+# Reporting a security issue
 
-## Scope
+Report vulnerabilities privately through [GitHub Security Advisories](https://github.com/Real-Fruit-Snacks/stage-floor/security/advisories/new). Include the affected version, operating system and steps to reproduce with sample data. Keep real credentials, pairing links, screenshots of private work and database contents out of reports.
 
-`stage-floor` runs locally on your machine or private mesh network (such as NetBird or WireGuard) and connects directly to a user-operated `t3code` server and optional local `stagefloor-hive` SQLite HTTP/MCP server.
+## What stays on the device
 
-Key local boundaries:
-- `stagefloor-hive` HTTP API binds to `127.0.0.1` only, enforces `Host` header allowlists, restricts CORS to explicit localhost/Tauri origins, enforces strict `Content-Type: application/json` (`415`) on state-changing writes, and caps request bodies at `1 MiB`.
-- `T3CodeTransport` exchanges bearer credentials for short-lived `wsTicket` tokens over HTTP before opening WebSockets and fails closed when authentication is rejected.
-- Tauri desktop builds enforce an explicit Content Security Policy in `src-tauri/tauri.conf.json` and run `stagefloor-hive` strictly on loopback.
+Stage Floor stores preferences, sandbox state and saved server profiles on the device. Paired profiles can include session tokens. Protect the browser profile or Windows account that runs the app. Removing a saved profile does not revoke an existing session on the server. Revoke access there if a device is lost.
 
-## Reporting a Vulnerability
+The production web app caches static assets for offline use. Hive stores tasks, notes and handoffs in a local SQLite database. Treat the database and its backups as private.
 
-Do not open a public issue for security vulnerabilities. Report them privately through [GitHub Security Advisories](https://github.com/Real-Fruit-Snacks/stage-floor/security/advisories/new) with reproduction steps and affected versions.
+## What connects to a server
+
+T3 Code manages worktrees, terminals and model providers. A connected session can send prompts, files and tool results to that server and its configured providers. Review those settings and the requested action before granting approval.
+
+Hive defaults to `127.0.0.1`. Its HTTP interface checks host and origin, validates JSON writes and limits request bodies to 1 MiB. Keep it local. The launcher’s `--lan` option makes the web app and a newly started T3 Code server reachable from the network.
+
+Only pair with servers you trust. The Android client permits plain HTTP and WebSocket connections for local compatibility. Use HTTPS and secure WebSockets for remote access. Camera and notification permissions are optional.

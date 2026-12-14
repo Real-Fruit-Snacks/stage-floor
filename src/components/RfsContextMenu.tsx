@@ -124,7 +124,7 @@ export function RfsContextMenu({
   if (!menu) return null;
 
   return (
-    <>
+    <div role="region" aria-label="Available actions">
       {isMobileSheet && (
         <div
           className="rfs-ctx-backdrop"
@@ -197,6 +197,6 @@ export function RfsContextMenu({
           );
         })}
       </div>
-    </>
+    </div>
   );
 }

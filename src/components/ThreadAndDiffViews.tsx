@@ -388,7 +388,7 @@ export function ThreadTimelineView({
                   onKeyDown={(e) => {
                     if (e.key === "Escape") setRenaming(false);
                   }}
-                  placeholder="New thread title..."
+                  aria-label="Thread name" placeholder="New thread title..."
                   autoFocus
                 />
                 <button className="rfs-btn rfs-btn-horizon" type="submit" style={{ padding: "4px 10px" }}>
@@ -416,7 +416,7 @@ export function ThreadTimelineView({
                       setFindQuery("");
                     }
                   }}
-                  placeholder="Find in transcript (messages, reasoning, tools, diffs)..."
+                  aria-label="Find in transcript" placeholder="Find in transcript (messages, reasoning, tools, diffs)..."
                 />
                 {findQuery && (
                   <button
@@ -643,7 +643,7 @@ export function ThreadTimelineView({
                     }
                   }}
                   onPaste={(e) => void handleClipboardFiles(e, replyAtts.length, (items) => setReplyAtts((prev) => [...prev, ...items]), onToast)}
-                  placeholder={`Reply to ${agent.name} — Enter to send, Shift+Enter for newline, / for skills, @ for files...`}
+                  aria-label={`Reply to ${agent.name}`} placeholder={`Reply to ${agent.name} — Enter to send, Shift+Enter for newline, / for skills, @ for files...`}
                 />
                 {voice.supported && (
                   <button
@@ -707,7 +707,7 @@ export function ThreadTimelineView({
             {hasCheckpoints && (
           <aside className="rfs-card">
             <div className="rfs-card-head">
-              <h2 className="rfs-card-title">CHECKPOINTS</h2>
+              <h2 className="rfs-card-title">Checkpoints</h2>
               <span className="rfs-badge b-steel">
                 <span className="k">[git]</span> durable
               </span>
@@ -784,7 +784,7 @@ export function ThreadTimelineView({
                   )}
                   {diffState && diffState !== "loading" && diffState !== "empty" && diffState !== "error" && (
                     <div style={{ display: "grid", gap: 4, marginTop: 4 }}>
-                      <div className="mono t-steel" style={{ fontSize: 10 }}>
+                      <div className="mono t-steel" style={{ fontSize: 11 }}>
                         {diffState.files.length} file{diffState.files.length === 1 ? "" : "s"} changed (turn {diffState.fromTurnCount} -&gt; {diffState.toTurnCount})
                       </div>
                       <RfsCodeBlock
@@ -1068,7 +1068,7 @@ export function DiffViewer({
                   <input
                     className="rfs-input"
                     style={{ width: 170, height: 26, fontSize: 11 }}
-                    placeholder="feat/branch-name"
+                    aria-label="Branch name" placeholder="feat/branch-name"
                     value={newBranchDraft}
                     onChange={(e) => setNewBranchDraft(e.target.value)}
                     onKeyDown={(e) => {
@@ -1142,7 +1142,7 @@ export function DiffViewer({
         <div className="diff-split">
           <div className="rfs-card">
             <div className="rfs-card-head">
-              <h2 className="rfs-card-title">CHANGED FILES</h2>
+              <h2 className="rfs-card-title">Changed files</h2>
               <span className="rfs-badge">
                 <span className="k">{files.length}</span>
               </span>

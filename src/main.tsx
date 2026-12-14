@@ -1,17 +1,20 @@
 import { Component, StrictMode, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles/rfs.css";
+import "../docs/assets/rfs-motion.js";
 import "./styles/app.css";
+import "./styles/directory.css";
 import App from "./App";
+import { DestructiveDialog } from "./components/Modals";
 import { clearPersistedWorkspace } from "./engine/persistence";
 
 class StudioErrorBoundary extends Component<
   { children: ReactNode },
-  { hasError: boolean; message: string }
+  { hasError: boolean; message: string; confirmReset: boolean }
 > {
   constructor(props: { children: ReactNode }) {
     super(props);
-    this.state = { hasError: false, message: "" };
+    this.state = { hasError: false, message: "", confirmReset: false };
   }
 
   static getDerivedStateFromError(error: Error) {
@@ -37,14 +40,14 @@ class StudioErrorBoundary extends Component<
       >
         <div className="rfs-card" style={{ maxWidth: 460, width: "100%" }}>
           <div className="rfs-card-head">
-            <h1 className="rfs-card-title">STAGE-FLOOR RECOVERY</h1>
+            <h1 className="rfs-card-title">Recover Stage Floor</h1>
             <span className="rfs-badge b-fail">
               <span className="k">[!]</span> render fault
             </span>
           </div>
           <div className="rfs-card-body" style={{ display: "grid", gap: 12 }}>
             <p className="mute" style={{ margin: 0, fontSize: 13 }}>
-              Stage-Floor hit an unexpected UI error. If local workspace storage was corrupted, reset local state and reload.
+              Stage Floor couldn’t display the workspace. Try reloading first. A reset removes your saved local data.
             </p>
             <div
               className="mono"
@@ -70,13 +73,22 @@ class StudioErrorBoundary extends Component<
               <button
                 type="button"
                 className="rfs-btn rfs-btn-fault"
-                onClick={() => {
-                  clearPersistedWorkspace();
-                  window.location.reload();
-                }}
+                onClick={() => this.setState({ confirmReset: true })}
               >
-                Reset Local State &amp; Reload
+                Reset and reload…
               </button>
+              <DestructiveDialog
+                request={this.state.confirmReset ? {
+                  title: "Reset the local workspace?",
+                  body: "This removes saved tasks, notes, server profiles and preferences from this device.",
+                  confirmLabel: "Reset and reload",
+                  onConfirm: () => {
+                    clearPersistedWorkspace();
+                    window.location.reload();
+                  }
+                } : null}
+                onClose={() => this.setState({ confirmReset: false })}
+              />
             </div>
           </div>
         </div>
@@ -86,6 +98,7 @@ class StudioErrorBoundary extends Component<
 }
 
 if (
+  import.meta.env.PROD &&
   typeof window !== "undefined" &&
   !("__TAURI_INTERNALS__" in window) &&
   "serviceWorker" in navigator &&

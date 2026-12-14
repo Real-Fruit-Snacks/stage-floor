@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { watchCanvas } from "../engine/canvas-clock";
 import type { FloorAgent, HostConnectionInfo, WorldId } from "../transport/types";
 import type { RepoSuiteSummary } from "../engine/suites";
 import { VH, VW } from "../engine/collision";
 import { drawMiniSuiteCutaway, drawStaticRoomBase, getWorldPalette, type SuiteRenderOptions } from "../engine/worlds";
 import { AgentPortrait } from "./AgentPortrait";
-import { UiIcon } from "./NavIcon";
+import { Glyph } from "./NavIcon";
 import { useLongPressController } from "../engine/touch";
 
 interface MiniCanvasProps {
@@ -19,6 +20,8 @@ function MiniSuiteCanvas({ summary, worldId, isLight }: MiniCanvasProps) {
   const baseKeyRef = useRef<string>("");
   const summaryRef = useRef(summary);
   summaryRef.current = summary;
+  const repaint = useRef<() => void>(undefined);
+  useEffect(() => { repaint.current?.(); });
 
   useEffect(() => {
     const canvas = ref.current;
@@ -34,41 +37,36 @@ function MiniSuiteCanvas({ summary, worldId, isLight }: MiniCanvasProps) {
       baseKeyRef.current = "";
     }
 
-    let rafId = 0;
-    const tick = (nowMs: number) => {
-      if (!document.hidden) {
-        const s = summaryRef.current;
-        const notes = Math.min(5, s.openTasks);
-        const hasRec = s.agents.some((a) => a.id === "FRONT-01");
-        const hourBucket = new Date().getHours();
-        const key = `${worldId}|${isLight}|${s.repo}|${s.theme.accent}|${s.primaryBranch}|${notes}|${hasRec}|${hourBucket}`;
-        if (baseKeyRef.current !== key && baseRef.current) {
-          const bctx = baseRef.current.getContext("2d");
-          if (bctx) {
-            const p = getWorldPalette(worldId, isLight);
-            const suiteOpts: SuiteRenderOptions = {
-              repo: s.repo,
-              floorLabel: s.theme.floorLabel,
-              accent: s.theme.accent,
-              rugA: isLight ? s.theme.rugALight : s.theme.rugADark,
-              rugB: isLight ? s.theme.rugBLight : s.theme.rugBDark,
-              rugTrim: s.theme.rugTrim,
-              windowHorizon: isLight ? s.theme.windowHorizonLight : s.theme.windowHorizonDark,
-              primaryBranch: s.primaryBranch,
-              hasReceptionist: hasRec
-            };
-            bctx.imageSmoothingEnabled = false;
-            drawStaticRoomBase(bctx, p, notes, suiteOpts);
-            baseKeyRef.current = key;
-          }
+    const clock = watchCanvas(canvas, (nowMs, still) => {
+      const s = summaryRef.current;
+      const notes = Math.min(5, s.openTasks);
+      const hasRec = s.agents.some((a) => a.id === "FRONT-01");
+      const hourBucket = new Date().getHours();
+      const key = `${worldId}|${isLight}|${s.repo}|${s.theme.accent}|${s.primaryBranch}|${notes}|${hasRec}|${hourBucket}`;
+      if (baseKeyRef.current !== key && baseRef.current) {
+        const bctx = baseRef.current.getContext("2d");
+        if (bctx) {
+          const p = getWorldPalette(worldId, isLight);
+          const suiteOpts: SuiteRenderOptions = {
+            repo: s.repo,
+            floorLabel: s.theme.floorLabel,
+            accent: s.theme.accent,
+            rugA: isLight ? s.theme.rugALight : s.theme.rugADark,
+            rugB: isLight ? s.theme.rugBLight : s.theme.rugBDark,
+            rugTrim: s.theme.rugTrim,
+            windowHorizon: isLight ? s.theme.windowHorizonLight : s.theme.windowHorizonDark,
+            primaryBranch: s.primaryBranch,
+            hasReceptionist: hasRec
+          };
+          bctx.imageSmoothingEnabled = false;
+          drawStaticRoomBase(bctx, p, notes, suiteOpts);
+          baseKeyRef.current = key;
         }
-        drawMiniSuiteCutaway(ctx, canvas.width, canvas.height, worldId, isLight, s, nowMs / 1000, baseRef.current);
       }
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
+      drawMiniSuiteCutaway(ctx, canvas.width, canvas.height, worldId, isLight, s, still ? 0 : nowMs / 1000, baseRef.current);
+    }, 12);
+    repaint.current = clock.repaint;
+    return clock.dispose;
   }, [worldId, isLight]);
 
   return (
@@ -109,7 +107,6 @@ interface Props {
   onSelectAgent: (agentId: string | null) => void;
   onOpenInbox: () => void;
   onTogglePinFloor?: (repo: string) => void;
-  onArchiveFloor?: (repo: string) => void;
   onRestoreFloor?: (idOrRepo: string) => void;
   onDeleteFloor?: (idOrRepo: string, displayName: string) => void;
   onContextSuite?: (e: { clientX: number; clientY: number }, repo: string) => void;
@@ -126,7 +123,7 @@ export function BuildingDirectoryView({
   pendingQuestionAgentIds,
   worldId,
   isLight,
-  hqDisplayName = "Building Directory HQ",
+  hqDisplayName = "Project floors",
   connectedHosts = [],
   onOpenConnectHost,
   onDisconnectHost,
@@ -134,7 +131,6 @@ export function BuildingDirectoryView({
   onSelectAgent,
   onOpenInbox,
   onTogglePinFloor,
-  onArchiveFloor,
   onRestoreFloor,
   onDeleteFloor,
   onContextSuite,
@@ -143,6 +139,10 @@ export function BuildingDirectoryView({
   const [showArchived, setShowArchived] = useState(false);
   const [activeOnly, setActiveOnly] = useState(false);
   const [hostFilter, setHostFilter] = useState<string>("all");
+  useEffect(() => {
+    if (hostFilter !== "all" && !connectedHosts.some(host => host.id === hostFilter)) setHostFilter("all");
+  }, [hostFilter, connectedHosts]);
+
   const longPressCtrl = useLongPressController();
   const hqStaff = agents.filter((a) => a.id === "ORCH-01" || a.id === "FRONT-01");
   const totalOpenTasks = suites.reduce((sum, s) => sum + s.openTasks, 0);
@@ -163,172 +163,91 @@ export function BuildingDirectoryView({
   const archivedPanelOpen = archivedFloors.length > 0 && (showArchived || suites.length === 0);
 
   return (
-    <section className="floor-bezel hq-dir-bezel" aria-label="Studio HQ Building Directory">
-      <div className="suite-bar">
-        <div className="row" style={{ gap: 7 }}>
-          <span className="rfs-badge b-beacon">
-            <span className="k">[hq]</span> {hqDisplayName.toUpperCase()}
-          </span>
-          <span className="mono mute" style={{ fontSize: 11 }}>
-            {suites.length} repo suite{suites.length === 1 ? "" : "s"} · {agents.length} bays · {totalOpenTasks} open task{totalOpenTasks === 1 ? "" : "s"}
-          </span>
+    <section className="hq-directory" aria-label={hqDisplayName}>
+      <header className="hq-banner">
+        <div className="hq-banner-copy">
+          <span className="studio-kicker">F1 / Studio</span>
+          <h1>{hqDisplayName}</h1>
+          <p>{suites.length} {suites.length === 1 ? "project" : "projects"} · {agents.length} {agents.length === 1 ? "agent" : "agents"} · {totalOpenTasks} open {totalOpenTasks === 1 ? "task" : "tasks"}</p>
         </div>
-        <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-          <button
-            type="button"
-            className="rfs-btn rfs-btn-outline"
-            aria-pressed={activeOnly}
-            style={{
-              padding: "2px 8px",
-              fontSize: 10,
-              borderColor: activeOnly ? "var(--rfs-beacon)" : undefined,
-              color: activeOnly ? "var(--rfs-beacon-ink)" : undefined
-            }}
-            onClick={() => setActiveOnly((v) => !v)}
-          >
-            Active Only ({activeSuiteCount})
+      </header>
+
+      {connectedHosts.length > 1 && (
+        <div className="fleet-mesh-bar row" data-testid="fleet-mesh-bar" role="group" aria-label="Filter by host">
+          <button type="button" className="rfs-btn" aria-pressed={hostFilter === "all"} onClick={() => setHostFilter("all")}>
+            All hosts ({connectedHosts.length})
           </button>
-          {archivedFloors.length > 0 && (
-            <button
-              type="button"
-              className="rfs-btn rfs-btn-outline"
-              aria-expanded={archivedPanelOpen}
-              style={{
-                padding: "2px 8px",
-                fontSize: 10,
-                borderColor: archivedPanelOpen ? "var(--rfs-steel-ink)" : undefined,
-                color: archivedPanelOpen ? "var(--rfs-steel-ink)" : undefined
-              }}
-              onClick={() => setShowArchived((v) => !v)}
-            >
-              Archived ({archivedFloors.length})
+          {connectedHosts.map(h => (
+            <div key={h.id} className="fleet-host-pill">
+              <button type="button" className="fleet-host-btn" aria-pressed={hostFilter === h.id}
+                onClick={() => setHostFilter(hostFilter === h.id ? "all" : h.id)}>
+                <strong>{h.label}</strong>
+                <span className="mono">{h.status === "demo" ? "Sandbox" : h.status}</span>
+                {h.latencyMs != null && <span className="mute">{h.latencyMs} ms</span>}
+              </button>
+              {!h.primary && onDisconnectHost && (
+                <button type="button" className="fleet-host-drop" aria-label={`Disconnect ${h.label}`} title={`Disconnect ${h.label}`}
+                  onClick={() => onDisconnectHost(h.id)}><Glyph name="close" size={16} /></button>
+              )}
+            </div>
+          ))}
+          {onOpenConnectHost && <button className="rfs-btn" type="button" onClick={onOpenConnectHost}><Glyph name="plus" size={15} />Add host</button>}
+        </div>
+      )}
+
+      <div className="hq-tools">
+        {hqStaff.length > 0 && (
+          <div className="hq-staff" role="group" aria-label="Message a team member">
+            {hqStaff.map(staff => (
+              <button key={staff.id} type="button" className="hq-staff-btn" aria-pressed={selectedId === staff.id}
+                title={staff.bubble || staff.name} onClick={() => onSelectAgent(selectedId === staff.id ? null : staff.id)}
+                onContextMenu={e => {
+                  if (!onContextAgent) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onContextAgent(e, staff);
+                }}>
+                <AgentPortrait appearance={staff.appearance} size={28} isLight={isLight} />
+                <strong>{staff.name}</strong>
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="hq-filters">
+          <button type="button" className="rfs-btn" aria-pressed={activeOnly} onClick={() => setActiveOnly(!activeOnly)}>
+            <Glyph name="filter" size={16} /> Active ({activeSuiteCount})
+          </button>
+          {archivedFloors.length > 0 && suites.length > 0 && (
+            <button type="button" className="rfs-btn" aria-expanded={archivedPanelOpen}
+              onClick={() => setShowArchived(!showArchived)}>
+              <Glyph name="archive" size={16} /> Archived ({archivedFloors.length})
             </button>
           )}
           {pendingGateCount > 0 && (
-            <button
-              type="button"
-              className="rfs-btn"
-              style={{ padding: "2px 7px", fontSize: 10, borderColor: "var(--rfs-warn)", color: "var(--rfs-warn)" }}
-              onClick={onOpenInbox}
-            >
-              [!] {pendingGateCount} pending gate{pendingGateCount === 1 ? "" : "s"}
+            <button type="button" className="rfs-btn hq-approvals" onClick={onOpenInbox}>
+              <Glyph name="bell" size={16} /> {pendingGateCount} {pendingGateCount === 1 ? "request" : "requests"}
             </button>
           )}
         </div>
       </div>
 
-      {/* Multi-Host Fleet Mesh Towers Bar */}
-      {(connectedHosts.length > 0 || onOpenConnectHost) && (
-        <div className="fleet-mesh-bar" data-testid="fleet-mesh-bar">
-          <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-            <span className="mono mute" style={{ fontSize: 10, letterSpacing: "0.06em" }}>
-              FLEET MESH
-            </span>
-            {connectedHosts.length > 1 && (
-              <button
-                type="button"
-                className={`rfs-btn rfs-btn-sm ${hostFilter === "all" ? "rfs-btn-primary" : ""}`}
-                onClick={() => setHostFilter("all")}
-              >
-                All Towers ({connectedHosts.length})
-              </button>
-            )}
-            {connectedHosts.map((h) => {
-              const isSelected = hostFilter === h.id;
-              return (
-                <div key={h.id} className={`fleet-host-pill ${isSelected ? "is-active" : ""}`}>
-                  <button
-                    type="button"
-                    className="fleet-host-btn"
-                    onClick={() => setHostFilter(isSelected ? "all" : h.id)}
-                    title={`${h.label} (${h.url})`}
-                  >
-                    <span
-                      className={`mono ${h.status === "connected" ? "t-ok" : h.status === "connecting" ? "t-beacon" : h.status === "demo" ? "t-steel" : "t-fail"}`}
-                      style={{ fontSize: 10 }}
-                    >
-                      [{h.status === "connected" ? "ok" : h.status === "connecting" ? ".." : h.status === "demo" ? "sim" : "!"}]
-                    </span>
-                    <strong style={{ fontSize: 11 }}>{h.label}</strong>
-                    <span className="mono mute" style={{ fontSize: 10 }}>
-                      {h.status === "demo" ? "sandbox" : h.latencyMs != null ? `${h.latencyMs}ms` : h.status} · {h.agentCount}b
-                    </span>
-                  </button>
-                  {!h.primary && onDisconnectHost && (
-                    <button
-                      type="button"
-                      className="fleet-host-drop"
-                      aria-label={`Disconnect ${h.label}`}
-                      title={`Disconnect ${h.label}`}
-                      onClick={() => onDisconnectHost(h.id)}
-                    >
-                      x
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-            {onOpenConnectHost && (
-              <button
-                type="button"
-                className="rfs-btn rfs-btn-sm rfs-btn-outline"
-                onClick={onOpenConnectHost}
-              >
-                + Mount Host
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Command Staff Quick-Jump Strip */}
-      {hqStaff.length > 0 && (
-        <div className="hq-cmd-strip">
-          <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-            <span className="mono mute" style={{ fontSize: 10, letterSpacing: "0.06em" }}>
-              COMMAND
-            </span>
-            {hqStaff.map((staff) => {
-              const staffFloor = suites.find((s) => s.repo === staff.repo)?.theme.floorLabel;
-              return (
-                <button
-                  key={staff.id}
-                  type="button"
-                  className={`hq-staff-pill ${selectedId === staff.id ? "is-selected" : ""}`}
-                  onClick={() => onSelectAgent(selectedId === staff.id ? null : staff.id)}
-                  onContextMenu={(e) => {
-                    if (!onContextAgent) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    onContextAgent(e, staff);
-                  }}
-                >
-                  <AgentPortrait appearance={staff.appearance} size={28} isLight={isLight} />
-                  <strong style={{ fontSize: 11 }}>{staff.name}</strong>
-                  {staffFloor && (
-                    <span className="mono mute" style={{ fontSize: 9 }}>
-                      [{staffFloor}]
-                    </span>
-                  )}
-                  <span className="mono mute" style={{ fontSize: 10 }}>
-                    {staff.bubble}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
       {/* Multi-Repo Miniature Suite Cutaway Grid */}
-      {displayedSuites.length === 0 && activeOnly ? (
+      {displayedSuites.length === 0 && !activeOnly && !archivedPanelOpen ? (
+        <div className="hq-empty">
+          <h2>No projects on this host</h2>
+          <p>{hostFilter !== "all" ? "Choose another host to see its projects." : "Connect a T3 Code server to see its projects here."}</p>
+          {hostFilter !== "all" ? (
+            <button className="rfs-btn" type="button" onClick={() => setHostFilter("all")}>Show all hosts</button>
+          ) : onOpenConnectHost && <button className="rfs-btn rfs-btn-primary" type="button" onClick={onOpenConnectHost}>Connect a server</button>}
+        </div>
+      ) : displayedSuites.length === 0 && activeOnly ? (
         <div className="hq-archived-panel" style={{ marginTop: 10, textAlign: "center", padding: 18 }}>
           <div className="mono mute" style={{ fontSize: 12 }}>
-            0 floors currently running or gated.
+            No projects are running or waiting for approval.
           </div>
           <div style={{ justifySelf: "center" }}>
             <button type="button" className="rfs-btn rfs-btn-outline" onClick={() => setActiveOnly(false)}>
-              Show All {suites.length} Floors
+              Show all projects
             </button>
           </div>
         </div>
@@ -357,27 +276,38 @@ export function BuildingDirectoryView({
               }}
               {...longPress}
             >
-              <div className="hq-suite-rule" />
               <div className="hq-suite-head">
-                <div className="row" style={{ gap: 6, minWidth: 0 }}>
-                  <span className="hq-floor-tag">{suite.theme.floorLabel}</span>
-                  <strong className="hq-repo-name" title={suite.displayName !== suite.repo ? `${suite.displayName} (${suite.repo})` : suite.repo}>
+                <span className="hq-floor-tag">{suite.theme.floorLabel}</span>
+                <div className="hq-project">
+                  <h2 title={suite.displayName !== suite.repo ? `${suite.displayName} (${suite.repo})` : suite.repo}>
                     {suite.displayName}
-                  </strong>
-                  {isPinned && (
-                    <span className="rfs-badge b-beacon" style={{ padding: "0 4px", fontSize: 9 }}>
-                      <span className="k">[pin]</span>
-                    </span>
-                  )}
+                  </h2>
+                  <span className="hq-branch" title={suite.primaryBranch}>
+                    <Glyph name="git-branch" size={14} />
+                    <span>{suite.primaryBranch}</span>
+                  </span>
                 </div>
-                <div className="row" style={{ gap: 5 }}>
-                  <span className="hq-branch-pill">{suite.primaryBranch}</span>
-                  {hasGates && (
-                    <span className="rfs-badge b-warn" style={{ padding: "0 5px", fontSize: 10 }}>
-                      <span className="k">[!]</span> {suite.pendingGates.length}
-                    </span>
-                  )}
-                </div>
+                {onTogglePinFloor && (
+                  <button type="button" className="hq-card-action" aria-pressed={isPinned}
+                    title={isPinned ? "Unpin floor" : "Pin floor to top"}
+                    aria-label={`${isPinned ? "Unpin" : "Pin"} floor ${suite.displayName}`}
+                    onClick={e => { e.stopPropagation(); onTogglePinFloor(suiteTarget); }}>
+                    <Glyph name="pin" />
+                  </button>
+                )}
+                {onContextSuite && (
+                  <button type="button" className="hq-card-action hq-menu-btn"
+                    title="Floor actions" aria-haspopup="menu" aria-label={`Actions for ${suite.displayName}`}
+                    onClick={e => {
+                      e.stopPropagation();
+                      const box = e.currentTarget.getBoundingClientRect();
+                      onContextSuite({ clientX: box.left, clientY: box.bottom + 4 }, suiteTarget);
+                    }}>
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+                      <path d="M3 10h4v4H3zm7 0h4v4h-4zm7 0h4v4h-4z" />
+                    </svg>
+                  </button>
+                )}
               </div>
 
               <div className="hq-mini-frame">
@@ -385,93 +315,32 @@ export function BuildingDirectoryView({
               </div>
 
               <div className="hq-suite-foot">
-                <div className="row" style={{ gap: 6, minWidth: 0 }}>
+                <div className="hq-state">
+                  <span>{suite.runningCount} of {suite.crewCount} running</span>
+                  <span>{suite.openTasks} {suite.openTasks === 1 ? "task" : "tasks"}</span>
+                  {hasGates && <span className="t-warn">{suite.pendingGates.length} pending</span>}
+                </div>
+                <div className="hq-card-actions">
                   <div className="hq-avatar-row">
-                    {crewPreview.map((a) => (
-                      <button
-                        key={a.id}
-                        type="button"
-                        className={`hq-avatar-wrap hq-avatar-btn ${a.state === "alert" ? "is-alert" : a.state === "typing" ? "is-run" : ""}`}
-                        title={`Jump to ${a.name} (${a.model}) in ${suite.repo}`}
-                        aria-label={`Jump to ${a.name} in ${suite.repo}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onEnterSuite(suiteTarget, a.id);
-                        }}
-                        onContextMenu={(e) => {
+                    {crewPreview.map(a => (
+                      <button key={a.id} type="button"
+                        className={`hq-avatar-btn ${a.state === "alert" ? "is-alert" : ""}`}
+                        title={`${a.name} · ${a.model}`} aria-label={`Jump to ${a.name} in ${suite.repo}`}
+                        onClick={e => { e.stopPropagation(); onEnterSuite(suiteTarget, a.id); }}
+                        onContextMenu={e => {
                           if (!onContextAgent) return;
                           e.preventDefault();
                           e.stopPropagation();
                           onContextAgent(e, a);
-                        }}
-                      >
+                        }}>
                         <AgentPortrait appearance={a.appearance} size={28} isLight={isLight} />
                       </button>
                     ))}
-                    {overflow > 0 && <span className="mono mute" style={{ fontSize: 10 }}>+{overflow}</span>}
+                    {overflow > 0 && <span className="mono mute">+{overflow}</span>}
                   </div>
-                  <span className="mono mute" style={{ fontSize: 10 }}>
-                    {suite.runningCount}/{suite.crewCount} running
-                    {suite.gatedCount > 0 ? ` · ${suite.gatedCount} gated` : ""}
-                    {` · ${suite.openTasks} task${suite.openTasks === 1 ? "" : "s"}`}
-                  </span>
-                </div>
-                <div className="hq-suite-actions">
-                  {onTogglePinFloor && (
-                    <button
-                      type="button"
-                      className="rfs-btn rfs-btn-outline hq-suite-act-btn"
-                      aria-pressed={isPinned}
-                      style={isPinned ? { borderColor: "var(--rfs-beacon)", color: "var(--rfs-beacon-ink)" } : undefined}
-                      title={isPinned ? `Unpin ${suite.displayName}` : `Pin ${suite.displayName} to top`}
-                      aria-label={isPinned ? `Unpin floor ${suite.displayName}` : `Pin floor ${suite.displayName}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onTogglePinFloor(suiteTarget);
-                      }}
-                    >
-                      {isPinned ? "Pinned" : "Pin"}
-                    </button>
-                  )}
-                  {onArchiveFloor && (
-                    <button
-                      type="button"
-                      className="rfs-btn rfs-btn-outline hq-suite-act-btn"
-                      title={`Archive / settle ${suite.displayName} (keeps threads & files)`}
-                      aria-label={`Archive floor ${suite.displayName}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onArchiveFloor(suiteTarget);
-                      }}
-                    >
-                      Archive
-                    </button>
-                  )}
-                  {onDeleteFloor && (
-                    <button
-                      type="button"
-                      className="rfs-btn rfs-btn-outline hq-suite-act-btn is-danger"
-                      title={`Delete floor ${suite.displayName}...`}
-                      aria-label={`Delete floor ${suite.displayName}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteFloor(suiteTarget, suite.displayName);
-                      }}
-                    >
-                      Delete
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="hq-enter-cta hq-enter-btn row"
-                    style={{ gap: 4 }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onEnterSuite(suiteTarget);
-                    }}
-                  >
-                    <span>Enter Suite</span>
-                    <UiIcon name="arrow-right" size={12} />
+                  <button type="button" className="hq-enter-btn" aria-label={`Open floor for ${suite.displayName}`}
+                    onClick={e => { e.stopPropagation(); onEnterSuite(suiteTarget); }}>
+                    Open floor <Glyph name="arrow-right" size={16} />
                   </button>
                 </div>
               </div>
@@ -487,10 +356,10 @@ export function BuildingDirectoryView({
           <div className="row" style={{ justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div className="row" style={{ gap: 6 }}>
               <span className="rfs-badge b-steel">
-                <span className="k">[archived]</span> SETTLED FLOORS ({archivedFloors.length})
+                <span className="k">[archived]</span> Project floors ({archivedFloors.length})
               </span>
               <span className="mono mute" style={{ fontSize: 10 }}>
-                Threads &amp; files are kept — restore any floor whenever you need it.
+                Restore a floor to reopen its threads. Archiving keeps your files.
               </span>
             </div>
             {suites.length > 0 && (

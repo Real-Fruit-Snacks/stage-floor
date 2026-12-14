@@ -7,3 +7,27 @@ release-artifacts/
 *.local
 .DS_Store
 Thumbs.db
+
+# Local instructions and working files
+AGENTS.md
+AGENTS.override.md
+.codex/
+.env
+.env.*
+*.keystore
+*.jks
+*.p12
+*.pem
+keystore.properties
+local.properties
+*.db
+*.db-shm
+*.db-wal
+*.log
+test-results/
+playwright-report/
+__pycache__/
+*.pyc
+.venv/
+.vscode/
+.idea/

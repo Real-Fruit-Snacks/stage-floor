@@ -874,7 +874,7 @@ export class MockTransport implements StageTransport {
       threadId,
       tabId: "tab-sandbox-1",
       url: "http://127.0.0.1:4173",
-      title: "Stage-Floor Local Preview (Sandbox)",
+      title: "Stage Floor preview · Sandbox",
       status: "ready",
       viewport: "desktop",
       width: 1440,

@@ -273,6 +273,8 @@ export function loadPersistedWorkspace(storage?: StorageLike | null): PersistedW
             ...rawSettings,
             // Coerce string fields defensively so hostile/corrupt persisted shapes never crash render
             lastConnectedUrl: typeof rawSettings.lastConnectedUrl === "string" ? rawSettings.lastConnectedUrl : undefined,
+            offlineStartup: rawSettings.offlineStartup === true,
+            syncHive: typeof rawSettings.syncHive === "boolean" ? rawSettings.syncHive : undefined,
             hiveUrl: typeof rawSettings.hiveUrl === "string" ? rawSettings.hiveUrl : undefined,
             // Migrate legacy untouched v1 workspaces from "supervised" to hands-off "full-access" once
             defaultPermissionMode:

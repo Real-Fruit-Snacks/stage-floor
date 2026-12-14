@@ -1,33 +1,41 @@
-# stage-floor
+# Stage Floor
 
-2D pixel-art studio floor and agent console for T3 Code
+Manage T3 Code agents in a pixel art studio
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/cover-dark.svg">
-  <img alt="stage-floor data pipeline cover: T3 Code Effect-RPC v2 WebSocket streams threads, PTYs, and plans into the 2D studio floor and local Hive MCP, rendering a 6+6 bay floor and operator console across Web, Windows, and Android" src="docs/assets/cover-light.svg" width="100%">
+  <img alt="Stage Floor. A pixel art robot in orange headphones works by a mountain lake at sunrise." src="docs/assets/cover-light.svg" width="100%">
 </picture>
 
+[Take the tour](https://real-fruit-snacks.github.io/stage-floor/#surfaces) · [Windows installers](https://github.com/Real-Fruit-Snacks/stage-floor/releases/latest) · [Android v1.0.1](https://github.com/Real-Fruit-Snacks/stage-floor/releases/tag/v1.0.1)
+
+## Try the sandbox
+
+With Git, Node.js 22.18+ and pnpm 9+ installed, run these commands in a terminal.
+
 ```sh
-pnpm install
-pnpm studio
+git clone https://github.com/Real-Fruit-Snacks/stage-floor.git
+cd stage-floor
+pnpm install --frozen-lockfile
+pnpm dev --open
 ```
 
-- **Thin local-first client:** Connects over WebSocket (`/ws`) to a local or private-mesh `t3code` server using Effect-RPC v2 and bearer-to-ticket auth. `t3code` retains ownership of all PTYs, worktrees, and provider credentials; zero telemetry leaves your machine.
-- **2D studio floor + multi-repo directory:** Renders a `16x16` pixel-art studio per repository (`60x34` A* pathfinding, recessed architectural windows, custom character builder, hover Baseball Cards, 6 bullpen + 6 War-Room bays with auto-overflow wings) alongside a live Building Directory HQ and Classic Split layout.
-- **Native T3 Code agent workflow:** Full Thread Timeline with structured `todo_list` checklists, `proposed_plan` cards (`Approve & Implement Plan`), interactive `user_input_request` cards, `/` skill & `@file` workspace autocomplete, mid-thread model/thinking/supervision switching, Git Diffs with checkpoints, `@xterm/xterm` Terminal Deck, and Unified Approval Inbox.
-- **Shared Hive MCP & Director routing:** Ships with `stagefloor-hive` (local SQLite FTS5 blackboard + Kanban over Stdio MCP and localhost HTTP API) for Claude Code, Codex CLI, Gemini, and OpenCode, plus role-tier 429 failover and local cron/MCP breakers.
-- **Similar to:** T3 Code's web interface or an agent mission-control dashboard, adding a visual multi-repo studio floor, local SQLite Hive MCP, and desktop/Android packaging.
-- **Platforms:** Web/PWA (desktop & mobile), Windows x64 installers (`.exe` & `.msi`), and Android ARM64 APK (`.apk`) on [Releases](https://github.com/Real-Fruit-Snacks/stage-floor/releases/latest).
+The sandbox uses sample projects. Choose **Sandbox** in the header to pair your own T3 Code server.
+The signed Android build still uses the earlier interface.
 
-## Documentation
+## Inside the studio
 
-- [Project Page](https://real-fruit-snacks.github.io/stage-floor/)
-- [Usage, Pairing, Shortcuts & Mobile PWA](docs/USAGE.md)
-- [Architecture, Effect-RPC v2 & Hive MCP](docs/ARCHITECTURE.md)
-- [Development, Testing & Tauri Builds](docs/DEVELOPMENT.md)
-- [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
-- [Issues](https://github.com/Real-Fruit-Snacks/stage-floor/issues): questions and bug reports
+- Open a project floor and select an agent to follow its thread.
+- Review proposed changes, questions and commands in one inbox.
+- Create a character for each agent and switch between Studio and Split views.
+- Share tasks and notes across local tools with the optional SQLite Hive.
+
+## Guides
+
+[Setup and shortcuts](docs/USAGE.md) · [Architecture](docs/ARCHITECTURE.md) · [Development](docs/DEVELOPMENT.md)
+
+[Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Report an issue](https://github.com/Real-Fruit-Snacks/stage-floor/issues)
 
 ## License
 
-Free to use, modify, and share under the [MIT License](LICENSE).
+[MIT](LICENSE)

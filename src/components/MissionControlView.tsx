@@ -235,7 +235,7 @@ export function MissionControlView({
     <div className="mc-shell" data-testid="mission-control-view">
       <div className="mc-toolbar">
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-          <strong className="mono" style={{ letterSpacing: "0.06em" }}>MISSION CONTROL WALL</strong>
+          <strong className="mono" style={{ letterSpacing: "0.06em" }}>Mission control</strong>
           <span className="rfs-badge b-beacon">
             <span className="k">[live]</span> {effectiveTileIds.length} streams
           </span>
@@ -260,9 +260,9 @@ export function MissionControlView({
           <div className="rfs-seg" role="tablist" aria-label="Mission Control layout">
             {(
               [
-                ["split", "Wall + Firehose"],
+                ["split", "Wall and activity"],
                 ["wall", "2x2 Wall"],
-                ["firehose", "Firehose Only"]
+                ["firehose", "Activity only"]
               ] as const
             ).map(([k, label]) => (
               <button
@@ -297,7 +297,7 @@ export function MissionControlView({
                       <AgentPortrait appearance={ag.appearance} size={24} isLight={isLight} />
                       <span
                         className={`mono ${ag.state === "alert" ? "t-warn" : ag.state === "typing" ? "t-beacon" : "t-steel"}`}
-                        style={{ fontSize: 10, flexShrink: 0 }}
+                        style={{ fontSize: 11, flexShrink: 0 }}
                       >
                         [{ag.state === "alert" ? "gate" : ag.state === "typing" ? "run" : ag.state === "sleeping" ? "zzz" : "idle"}]
                       </span>
@@ -376,7 +376,7 @@ export function MissionControlView({
                   >
                     <input
                       className="rfs-input"
-                      style={{ flex: 1, minHeight: 28, fontSize: 12 }}
+                      style={{ flex: 1, minHeight: "var(--studio-control)", fontSize: 12 }}
                       value={draft}
                       onChange={(e) => setTileDrafts((prev) => ({ ...prev, [ag.id]: e.target.value }))}
                       placeholder={ag.state === "typing" ? `Steer ${ag.name}...` : `Message ${ag.name}...`}
@@ -393,13 +393,13 @@ export function MissionControlView({
         )}
 
         {layoutMode !== "wall" && (
-          <aside className="mc-firehose" aria-label="Floor Firehose live event stream" data-testid="floor-firehose">
+          <aside className="mc-firehose" aria-label="Live floor activity" data-testid="floor-firehose">
             <div className="mc-firehose-head">
               <div className="row" style={{ justifyContent: "space-between", width: "100%" }}>
                 <strong className="mono" style={{ fontSize: 11, letterSpacing: "0.06em" }}>
-                  FLOOR FIREHOSE ({firehoseItems.length})
+                  Floor activity ({firehoseItems.length})
                 </strong>
-                <span className="mono mute" style={{ fontSize: 10 }}>real-time across all bays</span>
+                <span className="mono mute" style={{ fontSize: 11 }}>All seats</span>
               </div>
               <div className="row" style={{ gap: 4, flexWrap: "wrap" }}>
                 {(["all", "gate", "tool", "turn", "error"] as const).map((f) => (
@@ -415,7 +415,7 @@ export function MissionControlView({
               </div>
               <input
                 className="rfs-input"
-                style={{ width: "100%", minHeight: 28, fontSize: 12 }}
+                style={{ width: "100%", minHeight: "var(--studio-control)", fontSize: 12 }}
                 value={firehoseSearch}
                 onChange={(e) => setFirehoseSearch(e.target.value)}
                 placeholder="Filter by agent, repo, or tool..."
@@ -449,12 +449,12 @@ export function MissionControlView({
                           <span className="k">{item.kind}</span>
                         </span>
                         <strong style={{ fontSize: 11.5 }}>{item.agentName}</strong>
-                        <span className="mono mute" style={{ fontSize: 10 }}>{item.repo}</span>
+                        <span className="mono mute" style={{ fontSize: 11 }}>{item.repo}</span>
                         {item.hostLabel && (
-                          <span className="mono mute" style={{ fontSize: 10 }}>@{item.hostLabel}</span>
+                          <span className="mono mute" style={{ fontSize: 11 }}>@{item.hostLabel}</span>
                         )}
                       </div>
-                      <span className="mono mute" style={{ fontSize: 10 }}>{item.time}</span>
+                      <span className="mono mute" style={{ fontSize: 11 }}>{item.time}</span>
                     </div>
                     <div className="mc-fh-summary">{item.summary}</div>
                     <div className="row" style={{ gap: 5, marginTop: 4 }}>

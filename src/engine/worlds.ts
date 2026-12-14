@@ -334,28 +334,51 @@ export function drawArchitecturalWindow(
     ctx.fillRect(c2 + 2, wy + 7, 5, 1);
   }
 
-  // Layered distant architectural skyline along lower 5px of glass (y=26..30)
-  const skyFar = sky.isNight
-    ? "#0D1829"
-    : p.light
-      ? "rgba(42,74,106,0.22)"
-      : "rgba(14,24,40,0.44)";
-  const skyNear = sky.isNight
-    ? "#08101C"
-    : p.light
-      ? "rgba(28,54,82,0.34)"
-      : "rgba(9,16,28,0.62)";
-  const heights = [3, 5, 4, 5, 3, 5, 4, 5, 3, 4, 5, 3];
-  for (let bx = 0, bi = 0; bx < ww; bx += 5, bi++) {
-    const bw = Math.min(5, ww - bx);
-    const bh = heights[(bi + index * 3) % heights.length];
-    ctx.fillStyle = bi % 2 === 0 ? skyFar : skyNear;
-    ctx.fillRect(wx + bx, wy + wh - bh, bw, bh);
-    if (sky.isNight && bh >= 5 && bw >= 4) {
-      // Sparse distant lit office tower windows
-      ctx.fillStyle = (bi + index) % 3 === 0 ? "rgba(240,170,76,0.75)" : "rgba(116,184,232,0.56)";
-      ctx.fillRect(wx + bx + 1, wy + wh - bh + 1, 1, 1);
-      ctx.fillRect(wx + bx + 3, wy + wh - bh + 3, 1, 1);
+  // The three studio windows look across the same alpine lake. Leave the
+  // night crescent above the ridge and the middle mullion clear of the sun.
+  if (kind === "studio") {
+    if (!sky.isNight && index === 1) {
+      ctx.fillStyle = "#FFD080";
+      ctx.fillRect(wx + 26, wy + 6, 4, 1);
+      ctx.fillRect(wx + 25, wy + 7, 6, 1);
+      ctx.fillStyle = "#FF9752";
+      ctx.fillRect(wx + 24, wy + 8, 8, 2);
+      ctx.fillStyle = "#F06E2B";
+      ctx.fillRect(wx + 25, wy + 11, 6, 1);
+    }
+    const ridge = [3, 4, 6, 7, 5, 4, 3, 4, 5, 3, 2, 2, 1, 1, 2, 3, 4, 6, 5, 4, 6, 7, 5, 4, 3, 4];
+    for (let dx = 0; dx < ww; dx++) {
+      const u = index * 8 + dx * 8 / ww;
+      const j = Math.floor(u);
+      const h = Math.round(ridge[j] + (ridge[j + 1] - ridge[j]) * (u - j));
+      const top = wy + wh - h;
+      ctx.fillStyle = sky.isNight ? "#1F4164" : p.light ? "#6799BC" : "#355E84";
+      ctx.fillRect(wx + dx, top, 1, h);
+      if (h >= 5 && ridge[j] < ridge[j + 1]) {
+        ctx.fillStyle = sky.isNight ? "#527598" : "#E1F1FA";
+        ctx.fillRect(wx + dx, top, 1, 1);
+      }
+      ctx.fillStyle = sky.isNight ? "#09152B" : "#173653";
+      if (h > 1) ctx.fillRect(wx + dx, top + 1, 1, h - 1);
+    }
+    if (index === 1) {
+      ctx.fillStyle = sky.isNight ? "#88B8D7" : "#FFB869";
+      ctx.fillRect(wx + 26, wy + 13, 5, 1);
+      ctx.fillRect(wx + 25, wy + 15, 3, 1);
+    }
+  } else {
+    // A few distant office lights beyond the racks.
+    const heights = [3, 5, 4, 5, 3, 5, 4, 5, 3, 4, 5, 3];
+    for (let bx = 0, bi = 0; bx < ww; bx += 5, bi++) {
+      const bw = Math.min(5, ww - bx);
+      const bh = heights[(bi + index * 3) % heights.length];
+      ctx.fillStyle = sky.isNight ? (bi % 2 ? "#08101C" : "#0D1829") : (bi % 2 ? "#264761" : "#396080");
+      ctx.fillRect(wx + bx, wy + wh - bh, bw, bh);
+      if (sky.isNight && bh >= 5 && bw >= 4) {
+        ctx.fillStyle = (bi + index) % 3 === 0 ? "#F0AA4C" : "#74B8E8";
+        ctx.fillRect(wx + bx + 1, wy + wh - bh + 1, 1, 1);
+        ctx.fillRect(wx + bx + 3, wy + wh - bh + 3, 1, 1);
+      }
     }
   }
 
@@ -1273,12 +1296,18 @@ export function drawStaticRoomBase(
   ctx.fillStyle = INK; ctx.fillRect(61, 15, 26, 14);
   ctx.fillStyle = p.light ? "#4E5868" : "#2D3340"; ctx.fillRect(62, 16, 24, 12);
   ctx.fillStyle = "#E8EDF3"; ctx.fillRect(63, 17, 22, 10); // gallery mat
-  const ag = ctx.createLinearGradient(65, 19, 83, 25);
-  ag.addColorStop(0, "#18496B");
-  ag.addColorStop(0.55, "#4E7894");
-  ag.addColorStop(1, "#F06E2B");
-  ctx.fillStyle = ag; ctx.fillRect(65, 19, 18, 6);
-  ctx.fillStyle = "rgba(255,255,255,0.22)"; ctx.fillRect(66, 19, 5, 1);
+  // Eight rows of Afterglow, aligned to the same pixel grid as the room.
+  ctx.fillStyle = "#16395B"; ctx.fillRect(64, 18, 20, 8);
+  ctx.fillStyle = "#FFCF7F"; ctx.fillRect(73, 18, 4, 1);
+  ctx.fillStyle = "#FF914F"; ctx.fillRect(72, 19, 6, 2);
+  ctx.fillStyle = "#F06E2B"; ctx.fillRect(73, 22, 4, 1);
+  const slopes = [4, 3, 5, 6, 5, 4, 3, 4, 3, 2, 1, 1, 2, 3, 4, 5, 4, 3, 4, 5];
+  slopes.forEach((height, x) => {
+    ctx.fillStyle = "#74B8E8"; ctx.fillRect(64 + x, 26 - height, 1, 1);
+    ctx.fillStyle = "#071325"; ctx.fillRect(64 + x, 27 - height, 1, height - 1);
+  });
+  ctx.fillStyle = "#FFD181"; ctx.fillRect(74, 24, 2, 1);
+  ctx.fillStyle = "#F06E2B"; ctx.fillRect(73, 25, 4, 1);
 
   // Architectural wall clock housing (centered at 103, 21)
   ctx.fillStyle = p.ao; ctx.fillRect(99, 26, 10, 2);

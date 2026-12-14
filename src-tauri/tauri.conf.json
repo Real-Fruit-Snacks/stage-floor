@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Stage-Floor",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "identifier": "tools.rfs.stagefloor",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Stage-Floor — Real-Fruit-Snacks",
+        "title": "Stage Floor",
         "width": 1440,
         "height": 900,
         "minWidth": 900,
@@ -30,6 +30,21 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "copyright": "Copyright (c) 2026 Real-Fruit-Snacks",
+    "homepage": "https://real-fruit-snacks.github.io/stage-floor/",
+    "shortDescription": "Manage T3 Code agents in a pixel art studio",
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "sidebarImage": "installer/sidebar.bmp",
+        "headerImage": "installer/header.bmp"
+      },
+      "wix": {
+        "bannerPath": "installer/banner.bmp",
+        "dialogImagePath": "installer/welcome.bmp"
+      }
+    },
     "resources": {
       "../server/hive-mcp/*.mjs": "server/hive-mcp/"
     },

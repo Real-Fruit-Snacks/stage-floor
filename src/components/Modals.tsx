@@ -60,7 +60,10 @@ export function DestructiveDialog({
   useEffect(() => {
     const dlg = ref.current;
     if (!dlg) return;
-    if (request && !dlg.open) dlg.showModal();
+    if (request && !dlg.open) {
+      dlg.showModal();
+      dlg.querySelector("button")?.focus();
+    }
     if (!request && dlg.open) dlg.close();
   }, [request]);
 
@@ -68,6 +71,8 @@ export function DestructiveDialog({
     <dialog
       ref={ref}
       className="rfs-dialog is-destructive"
+      aria-labelledby="confirm-title"
+      aria-describedby="confirm-body"
       onPointerDown={(e) => dismissOnBackdropPointerDown(e, onClose)}
       onCancel={(e) => {
         e.preventDefault();
@@ -80,8 +85,8 @@ export function DestructiveDialog({
           <span className="rfs-badge b-fail" style={{ justifySelf: "start" }}>
             <span className="k">[!]</span> destructive action
           </span>
-          <h2 className="rfs-dialog-title">{request.title}</h2>
-          <p className="mute" style={{ margin: 0 }}>{request.body}</p>
+          <h2 className="rfs-dialog-title" id="confirm-title">{request.title}</h2>
+          <p id="confirm-body" className="mute" style={{ margin: 0 }}>{request.body}</p>
           <div className="rfs-dialog-actions">
             <button className="rfs-btn rfs-btn-outline" type="button" autoFocus onClick={onClose}>
               Cancel
@@ -145,6 +150,7 @@ export function RenameFloorModal({
     <dialog
       ref={ref}
       className="rfs-dialog"
+      aria-label="Rename floor"
       style={{ width: "min(440px, calc(100vw - 28px))" }}
       onPointerDown={(e) => dismissOnBackdropPointerDown(e, onCancel)}
       onCancel={(e) => {
@@ -162,7 +168,7 @@ export function RenameFloorModal({
           }}
         >
           <div className="row" style={{ justifyContent: "space-between", gap: 8 }}>
-            <h2 className="rfs-dialog-title">RENAME FLOOR</h2>
+            <h2 className="rfs-dialog-title">Rename floor</h2>
             <span className="rfs-badge" style={{ borderColor: req.accent ?? "var(--rfs-beacon)" }}>
               <span className="k" style={{ color: req.accent ?? "var(--rfs-beacon)" }}>[{req.floorLabel}]</span> {req.defaultName}
             </span>
@@ -315,6 +321,7 @@ export function CommandPalette({
     <dialog
       ref={ref}
       className="rfs-dialog"
+      aria-label="Commands"
       style={{ width: "min(520px, calc(100vw - 28px))" }}
       onPointerDown={(e) => dismissOnBackdropPointerDown(e, onClose)}
       onCancel={(e) => {
@@ -327,6 +334,7 @@ export function CommandPalette({
         <input
           className="rfs-input"
           style={{ width: "100%" }}
+          aria-label="Find commands and threads"
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
@@ -348,8 +356,8 @@ export function CommandPalette({
           }}
           placeholder={
             onSearchServerThreads
-              ? "Type a command, thread, or search all server history..."
-              : "Type a command, thread, world, or layout..."
+              ? "Search commands and server history…"
+              : "Find a command or thread…"
           }
           autoFocus
         />
@@ -783,7 +791,7 @@ export function NewAgentModal({
             ctxPct: 4,
             uptime: "1m",
             shipped: "0 commits",
-            bio: `Spawned on ${repo} (${wt.trim() || "wt/new-task"}) via Stage-Floor.`,
+            bio: `Working on ${repo} (${wt.trim() || "wt/new-task"}) in Stage Floor.`,
             perk: `Think: ${activeThinking}`,
             state: "typing",
             bubble: "initialized",
@@ -803,7 +811,7 @@ export function NewAgentModal({
       >
         <div className="char-builder-head">
           <div className="row" style={{ gap: 8, minWidth: 0 }}>
-            <h2 id="char-builder-title" className="rfs-dialog-title" style={{ fontSize: 19 }}>CHARACTER &amp; THREAD BUILDER</h2>
+            <h2 id="char-builder-title" className="rfs-dialog-title" style={{ fontSize: 19 }}>Create a character and thread</h2>
           </div>
           <div className="row" style={{ gap: 6 }}>
             <span className={`rfs-badge ${isLiveConnected ? "b-ok" : "b-steel"}`}>
@@ -832,7 +840,7 @@ export function NewAgentModal({
                   </div>
                   <div className="char-hero-meta">
                     <div className="row" style={{ gap: 5 }}>
-                      <span className="rfs-badge" style={{ borderColor: activeSuiteTheme.inkVar, fontSize: 10, padding: "0 5px" }}>
+                      <span className="rfs-badge" style={{ borderColor: activeSuiteTheme.inkVar, fontSize: 11, padding: "0 5px" }}>
                         <span className="k" style={{ color: activeSuiteTheme.inkVar }}>[{activeSuiteTheme.floorLabel}]</span>{" "}
                         {activeFloorName}
                       </span>
@@ -1022,7 +1030,7 @@ export function NewAgentModal({
                     <button
                       type="button"
                       className="rfs-btn rfs-btn-outline"
-                      style={{ height: 22, padding: "0 8px", fontSize: 10 }}
+                      style={{ height: 22, padding: "0 8px", fontSize: 11 }}
                       onClick={() => setAddingProject((v) => !v)}
                     >
                       {addingProject ? "Use Existing Project" : "+ Add Folder"}
@@ -1080,7 +1088,7 @@ export function NewAgentModal({
                         }}
                       >
                         <div className="row" style={{ justifyContent: "space-between", gap: 6, flexWrap: "wrap" }}>
-                          <span className="mono mute" style={{ fontSize: 10, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          <span className="mono mute" style={{ fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                             {browseRes?.parentPath || workspaceRoot || "Host filesystem"}
                           </span>
                           <div className="row" style={{ gap: 4 }}>
@@ -1088,7 +1096,7 @@ export function NewAgentModal({
                               <button
                                 type="button"
                                 className="rfs-btn rfs-btn-outline"
-                                style={{ height: 22, padding: "0 7px", fontSize: 10 }}
+                                style={{ height: 22, padding: "0 7px", fontSize: 11 }}
                                 onClick={async () => {
                                   const seq = ++browseSeqRef.current;
                                   const up = computeParentBrowsePath(browseRes.parentPath);
@@ -1106,7 +1114,7 @@ export function NewAgentModal({
                               <button
                                 type="button"
                                 className="rfs-btn rfs-btn-steel"
-                                style={{ height: 22, padding: "0 7px", fontSize: 10 }}
+                                style={{ height: 22, padding: "0 7px", fontSize: 11 }}
                                 onClick={() => {
                                   setWorkspaceRoot(browseRes.parentPath);
                                   setBrowseOpen(false);
@@ -1153,7 +1161,7 @@ export function NewAgentModal({
                                 <button
                                   type="button"
                                   className="rfs-btn rfs-btn-outline"
-                                  style={{ height: 26, padding: "0 7px", fontSize: 10, flexShrink: 0 }}
+                                  style={{ height: 26, padding: "0 7px", fontSize: 11, flexShrink: 0 }}
                                   onClick={() => {
                                     setWorkspaceRoot(ent.fullPath);
                                     setBrowseOpen(false);
@@ -1167,7 +1175,7 @@ export function NewAgentModal({
                         )}
                       </div>
                     )}
-                    <span className="mono mute" style={{ fontSize: 10 }}>
+                    <span className="mono mute" style={{ fontSize: 11 }}>
                       {workspaceRoot.trim()
                         ? `Registers T3 Code project "${deriveFolderName(workspaceRoot) || "workspace"}" via projects.mutate`
                         : "No T3 Code project selected — paste a path or tap Browse... to pick a folder on the host."}
@@ -1200,7 +1208,7 @@ export function NewAgentModal({
 
               <div style={{ display: "grid", gap: 4 }}>
                 <label htmlFor="new-agent-provider" className="mono mute" style={{ fontSize: 11 }}>
-                  PROVIDER ({isLiveConnected ? "T3CODE LIVE" : "SANDBOX"})
+                  PROVIDER ({isLiveConnected ? "T3 CODE LIVE" : "SANDBOX"})
                 </label>
                 <RfsSelect
                   id="new-agent-provider"
@@ -1301,7 +1309,7 @@ export function NewAgentModal({
                 <label className={`char-gear-card ${useWorktree ? "is-on" : ""}`} style={{ padding: "7px 10px" }}>
                   <div style={{ display: "grid", gap: 2 }}>
                     <span style={{ fontSize: 11, fontWeight: 600 }}>Isolated Git Worktree</span>
-                    <span className="mono mute" style={{ fontSize: 10 }}>
+                    <span className="mono mute" style={{ fontSize: 11 }}>
                       Creates a clean parallel worktree via orchestration.launchThread
                     </span>
                   </div>
@@ -1341,8 +1349,8 @@ export function NewAgentModal({
 
               <div className="char-builder-note">
                 {isLiveConnected
-                  ? "Custom studio look is saved locally for this thread and applied automatically on your Studio Floor."
-                  : "Seats automatically at the first open Bullpen desk (slots 1–6) or Conference War-Room seat (slots 7–12)."}
+                  ? "This device remembers the character you choose for this thread."
+                  : "New characters take the first free desk, then a seat at the meeting table. Each wing holds twelve."}
               </div>
             </section>
           </div>
@@ -1366,7 +1374,7 @@ export function NewAgentModal({
 }
 
 /* --------------------------------------------------------------------------
-   4. CONNECT TO T3CODE SERVER MODAL (LOCAL + REMOTE NETBIRD / TAILSCALE)
+   4. Connect to T3 Code MODAL (LOCAL + REMOTE NETBIRD / TAILSCALE)
    -------------------------------------------------------------------------- */
 export function ConnectModal({
   open,
@@ -1430,16 +1438,17 @@ export function ConnectModal({
 
   const applyPastedOrScanned = (val: string, source: "paste" | "qr"): boolean => {
     const res = validatePairingCapture(val, source);
+    setToken("");
+    setProbing(false);
+    setProbe(null);
+    probeSeqRef.current++;
     if (!res.ok) {
-      if (res.error) setQrStatus(res.error);
-      if (res.derivedWsUrl) setUrl(res.derivedWsUrl);
+      setQrStatus(res.error || "[!] Check the pairing link and try again.");
       return false;
     }
     if (res.token) setToken(res.token);
-    if (res.derivedWsUrl) {
-      setUrl(res.derivedWsUrl);
-      void runProbe(res.derivedWsUrl);
-    }
+    // Let the user confirm the destination before contacting a new server.
+    if (res.derivedWsUrl) setUrl(res.derivedWsUrl);
     return true;
   };
 
@@ -1449,11 +1458,11 @@ export function ConnectModal({
     setQrStatus(null);
     const BarcodeDet = (window as unknown as { BarcodeDetector?: new (opts?: { formats?: string[] }) => { detect: (src: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>> } }).BarcodeDetector;
     if (!navigator.mediaDevices?.getUserMedia) {
-      setQrStatus("Camera access is unavailable on this browser — use Paste instead.");
+      setQrStatus("[!] The camera is unavailable. Paste a pairing link instead.");
       return;
     }
     if (!BarcodeDet) {
-      setQrStatus("Native QR BarcodeDetector is unavailable here — copy the pairing link and tap Paste.");
+      setQrStatus("[!] This browser can’t scan QR codes. Paste a pairing link instead.");
       return;
     }
     const gen = ++scanGenRef.current;
@@ -1468,7 +1477,7 @@ export function ConnectModal({
       streamRef.current = stream;
       setQrStarting(false);
       setQrOpen(true);
-      setQrStatus("Point camera at T3 Code's Remote Access pairing QR code...");
+      setQrStatus("[i] Point the camera at the pairing code in T3 Code.");
       const detector = new BarcodeDet({ formats: ["qr_code"] });
       window.requestAnimationFrame(() => {
         if (scanGenRef.current !== gen || !videoRef.current) return;
@@ -1487,7 +1496,7 @@ export function ConnectModal({
             const ok = applyPastedOrScanned(hit.rawValue, "qr");
             if (ok) {
               stopQrScanner();
-              setQrStatus("[ok] QR pairing link captured — tap Connect Live.");
+              setQrStatus("[ok] Pairing link captured. Choose Connect to continue.");
             }
           }
         } catch {
@@ -1501,11 +1510,11 @@ export function ConnectModal({
       stopQrScanner();
       const name = err instanceof Error ? err.name : "";
       if (name === "NotFoundError" || name === "DevicesNotFoundError") {
-        setQrStatus("No camera found on this device — use Paste Link instead.");
+        setQrStatus("[!] No camera found. Paste a pairing link instead.");
       } else if (name === "NotAllowedError" || name === "PermissionDeniedError") {
-        setQrStatus("Camera permission denied — grant camera access or tap Paste Link.");
+        setQrStatus("[!] Camera access denied. Paste a pairing link instead.");
       } else {
-        setQrStatus(`Could not start QR camera (${name || "unsupported"}) — use Paste Link instead.`);
+        setQrStatus(`[!] The camera didn’t start (${name || "unsupported"}). Paste a pairing link instead.`);
       }
     }
   };
@@ -1526,9 +1535,15 @@ export function ConnectModal({
       setUrl(defaultUrl);
       setQrStatus(null);
       if (!dlg.open) dlg.showModal();
-      void runProbe(defaultUrl);
+      setToken("");
+      setProbing(false);
+      setProbe(null);
+      probeSeqRef.current++;
     } else {
       stopQrScanner();
+      setToken("");
+      setProbe(null);
+      probeSeqRef.current++;
       if (dlg.open) dlg.close();
     }
     return () => stopQrScanner();
@@ -1537,7 +1552,8 @@ export function ConnectModal({
   return (
     <dialog
       ref={ref}
-      className="rfs-dialog"
+      className="rfs-dialog connection-dialog"
+      aria-label="Connect to T3 Code"
       onPointerDown={(e) => dismissOnBackdropPointerDown(e, onClose)}
       onCancel={(e) => {
         e.preventDefault();
@@ -1556,22 +1572,13 @@ export function ConnectModal({
         }}
       >
         <div className="row" style={{ justifyContent: "space-between", gap: 6, flexWrap: "wrap" }}>
-          <span className="rfs-badge b-steel" style={{ minWidth: 0, flexShrink: 1 }}>
-            <span className="k">[rpc]</span> Effect-RPC v2 · /ws
-          </span>
-          <button
-            type="button"
-            className="rfs-btn rfs-btn-outline rfs-btn-sm"
-            onClick={() => void runProbe(url.trim())}
-          >
-            {probing ? "Probing..." : "Probe"}
-          </button>
+          <h2 className="rfs-dialog-title">Connect to T3 Code</h2>
+          <button type="button" className="rfs-btn rfs-btn-outline" onClick={onClose}>Close</button>
         </div>
-        <h2 className="rfs-dialog-title">CONNECT TO T3CODE SERVER</h2>
 
         {profiles.filter((p) => p.id !== "demo").length > 0 && (
           <div style={{ display: "grid", gap: 5 }}>
-            <span className="mono mute" style={{ fontSize: 10 }}>SAVED HOSTS</span>
+            <span className="mono mute" style={{ fontSize: 11 }}>Saved servers</span>
             <div className="row" style={{ gap: 6 }}>
               {profiles
                 .filter((p) => p.id !== "demo")
@@ -1582,8 +1589,12 @@ export function ConnectModal({
                     className={`rfs-btn ${activeProfileId === p.id ? "rfs-btn-steel" : "rfs-btn-outline"}`}
                     style={{ padding: "3px 8px", fontSize: 11 }}
                     onClick={() => {
+                      stopQrScanner();
+                      setQrStatus(null);
+                      setToken("");
                       setUrl(p.url);
-                      void runProbe(p.url);
+                      setProbe(null);
+                      if (!p.token) void runProbe(p.url);
                       if (p.token && onSelectProfile) {
                         onSelectProfile(p);
                         onClose();
@@ -1606,72 +1617,98 @@ export function ConnectModal({
             }}
           >
             <div className="row" style={{ gap: 6 }}>
-              <span className={`rfs-badge ${probe.reachable ? "b-ok" : "b-warn"}`} style={{ fontSize: 10, padding: "0 5px" }}>
+              <span className={`rfs-badge ${probe.reachable ? "b-ok" : "b-warn"}`} style={{ fontSize: 11, padding: "0 5px" }}>
                 <span className="k">{probe.reachable ? "[live]" : "[offline]"}</span>{" "}
                 {probe.reachable ? (probe.label ?? "T3 Code") : "Unreachable"}
               </span>
-              <span className="mono mute" style={{ fontSize: 10 }}>
+              <span className="mono mute" style={{ fontSize: 11 }}>
                 {probe.reachable
                   ? `v${probe.serverVersion ?? "?"} · proto ${probe.protocolVersion ?? 2} · ${probe.requiresAuth ? "pairing/token required" : "open"}`
-                  : "Check T3 Code is running on this host/port"}
+                  : "Check the address and make sure T3 Code is running."}
               </span>
             </div>
           </div>
         )}
 
         <p className="mute" style={{ margin: 0, fontSize: 12 }}>
-          Paste a <strong>Pairing Link / Code</strong> from T3 Code (Settings -&gt; Remote Access / Pair Device) or a saved Bearer token. Exchanged via <code>/oauth/token</code> and <code>/api/auth/websocket-ticket/rpc</code>.
+          In T3 Code, open <strong>Settings → Remote Access → Pair Device</strong>. Paste the link or code below. Paired sessions are saved on this device.
         </p>
         <label className="mono mute" style={{ fontSize: 11 }}>
-          SERVER WEBSOCKET URL
-          <input className="rfs-input" style={{ width: "100%", marginTop: 4 }} value={url} onChange={(e) => setUrl(e.target.value)} required />
+          WebSocket address
+          <input id="connect-url" className="rfs-input" style={{ width: "100%", marginTop: 4 }} value={url} onChange={(e) => {
+            stopQrScanner();
+            setQrStatus(null);
+            setUrl(e.target.value);
+            setToken("");
+            setProbe(null);
+            setProbing(false);
+            probeSeqRef.current++;
+          }} required />
         </label>
+        <button type="button" className="rfs-btn rfs-btn-sm" style={{ justifySelf: "start" }}
+          disabled={!url.trim() || probing} onClick={() => void runProbe(url.trim())}>
+          {probing ? "Checking…" : "Check server"}
+        </button>
         <div style={{ display: "grid", gap: 4 }}>
           <div className="row" style={{ justifyContent: "space-between", gap: 6, flexWrap: "wrap" }}>
             <label htmlFor="connect-token-input" className="mono mute" style={{ fontSize: 11 }}>
-              PAIRING LINK / CODE OR BEARER TOKEN
+              Pairing link, code or token
             </label>
             <div className="row" style={{ gap: 5 }}>
               <button
                 type="button"
                 className="rfs-btn rfs-btn-outline"
-                style={{ height: 24, padding: "0 8px", fontSize: 10 }}
+                style={{ height: 24, padding: "0 8px", fontSize: 11 }}
                 onClick={async () => {
+                  stopQrScanner();
+                  const request = scanGenRef.current;
                   try {
                     const clip = await navigator.clipboard.readText();
+                    if (!openRef.current || scanGenRef.current !== request) return;
                     if (clip.trim()) {
                       if (applyPastedOrScanned(clip, "paste")) {
-                        setQrStatus("[ok] pasted pairing link from clipboard");
+                        setQrStatus("[ok] Pasted. Check the address before connecting.");
                       }
                     } else {
-                      setQrStatus("Clipboard is empty.");
+                      setQrStatus("[!] The clipboard is empty.");
                     }
                   } catch {
-                    setQrStatus("Clipboard read blocked — paste directly into the field below.");
+                    if (!openRef.current || scanGenRef.current !== request) return;
+                    setQrStatus("[!] Clipboard access denied. Paste directly into the field below.");
                   }
                 }}
               >
-                Paste Link
+                Paste link
               </button>
               <button
                 type="button"
                 className="rfs-btn rfs-btn-outline"
                 disabled={qrStarting}
-                style={{ height: 24, padding: "0 8px", fontSize: 10 }}
-                onClick={() => (qrOpen ? stopQrScanner() : void startQrScanner())}
+                style={{ height: 24, padding: "0 8px", fontSize: 11 }}
+                onClick={() => {
+                  if (!qrOpen) return void startQrScanner();
+                  stopQrScanner();
+                  setQrStatus(null);
+                }}
               >
-                {qrStarting ? "Starting..." : qrOpen ? "Stop Camera" : "Scan QR"}
+                {qrStarting ? "Starting…" : qrOpen ? "Stop camera" : "Scan QR"}
               </button>
             </div>
           </div>
           <input
             id="connect-token-input"
+            autoComplete="off"
             className="rfs-input"
             type="password"
             style={{ width: "100%" }}
             value={token}
             onChange={(e) => {
               const val = e.target.value;
+              stopQrScanner();
+              setQrStatus(null);
+              setProbe(null);
+              setProbing(false);
+              probeSeqRef.current++;
               setToken(val);
               const parsed = extractPairingInput(val);
               if (parsed.derivedWsUrl) setUrl(parsed.derivedWsUrl);
@@ -1684,24 +1721,24 @@ export function ConnectModal({
             </div>
           )}
           {qrStatus && (
-            <span className="mono mute" style={{ fontSize: 10 }}>{qrStatus}</span>
+            <span role="status" className="pairing-status" data-ok={qrStatus.startsWith("[ok]")}>{qrStatus}</span>
           )}
         </div>
         {connectedHosts.filter((h) => !h.primary).length > 0 && (
           <div style={{ display: "grid", gap: 5 }}>
-            <span className="mono mute" style={{ fontSize: 10, letterSpacing: "0.06em" }}>
-              MOUNTED FLEET MESH HOSTS
+            <span className="mono mute" style={{ fontSize: 11, letterSpacing: "0.06em" }}>
+              Other connected servers
             </span>
             <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
               {connectedHosts
                 .filter((h) => !h.primary)
                 .map((h) => (
                   <div key={h.id} className="fleet-host-pill">
-                    <span className={`mono ${h.status === "connected" ? "t-ok" : "t-warn"}`} style={{ fontSize: 10 }}>
+                    <span className={`mono ${h.status === "connected" ? "t-ok" : "t-warn"}`} style={{ fontSize: 11 }}>
                       [{h.status === "connected" ? "ok" : "!"}]
                     </span>
-                    <span className="mono" style={{ fontSize: 11 }}>{h.label}</span>
-                    <span className="mono mute" style={{ fontSize: 10 }}>{h.agentCount}b</span>
+                    <span className="mono host-label" title={h.label}>{h.label}</span>
+                    <span className="mono mute" style={{ fontSize: 11 }}>{h.agentCount} {h.agentCount === 1 ? "agent" : "agents"}</span>
                     {onDisconnectHost && (
                       <button
                         type="button"
@@ -1709,7 +1746,7 @@ export function ConnectModal({
                         aria-label={`Disconnect ${h.label}`}
                         onClick={() => onDisconnectHost(h.id)}
                       >
-                        x
+                        <UiIcon name="close" size={16} />
                       </button>
                     )}
                   </div>
@@ -1718,7 +1755,7 @@ export function ConnectModal({
           </div>
         )}
 
-        <div className="rfs-dialog-actions" style={{ flexWrap: "wrap" }}>
+        <div className="rfs-dialog-actions">
           <button
             className="rfs-btn rfs-btn-outline"
             type="button"
@@ -1755,11 +1792,11 @@ export function ConnectModal({
                 onClose();
               }}
             >
-              + Mount to Fleet Mesh
+              Add second server
             </button>
           )}
           <button className="rfs-btn rfs-btn-horizon" type="submit">
-            <span>Connect Primary</span>
+            <span>Connect</span>
             <UiIcon name="arrow-right" size={12} />
           </button>
         </div>

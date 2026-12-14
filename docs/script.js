@@ -1,221 +1,216 @@
 (() => {
-  const meta = document.querySelector('meta[name="color-scheme"]');
-  const themeColor = document.querySelector('meta[name="theme-color"]');
-  const themeBtn = document.getElementById("theme-toggle");
+'use strict';
 
-  /* 1. Explicit Dark Default (LX 263) with Opt-In Light Toggle (LX 512) + Cross-Tab Sync */
-  const syncThemeUi = () => {
-    if (!meta || !themeBtn) return;
-    const isLight = meta.content === "light";
-    themeBtn.setAttribute("aria-pressed", String(isLight));
-    themeBtn.textContent = isLight ? "LX 512 Light" : "LX 263 Dark";
-    if (themeColor) themeColor.content = isLight ? "#f5f7f9" : "#050507";
-  };
+const $ = selector => document.querySelector(selector);
+const root = document.documentElement;
+const themeButton = $('#theme');
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
-  const applyTheme = (next, persist) => {
-    if (!meta) return;
-    const commit = () => {
-      meta.content = next;
-      if (persist) {
-        try {
-          if (next === "dark") {
-            localStorage.removeItem("rfs-theme");
-            localStorage.removeItem("color-scheme");
-          } else {
-            localStorage.setItem("rfs-theme", "light");
-            localStorage.setItem("color-scheme", "light");
-          }
-        } catch {}
-      }
-      syncThemeUi();
-    };
-    if (document.startViewTransition) {
-      document.startViewTransition(commit);
-    } else {
-      commit();
+// Browsers can stop scrolling as soon as the button edge comes into view.
+const pageScroll = $('#page-scroll');
+pageScroll.addEventListener('focusin', ({ target }) => {
+  requestAnimationFrame(() => {
+    if (target !== document.activeElement || !target.matches(':focus-visible')) return;
+    const box = target.getBoundingClientRect();
+    const panel = pageScroll.getBoundingClientRect();
+    const gap = 12;
+    if (box.height + 2 * gap > pageScroll.clientHeight) return;
+    const above = Math.floor(box.top - panel.top - gap);
+    const below = Math.ceil(box.bottom - panel.bottom + gap);
+    if (above < 0 || below > 0) {
+      pageScroll.scrollBy({ top: above < 0 ? above : below, behavior: 'instant' });
     }
-  };
+  });
+});
 
-  if (themeBtn && meta) {
-    themeBtn.addEventListener("click", () => {
-      const next = meta.content === "light" ? "dark" : "light";
-      applyTheme(next, true);
-    });
-    window.addEventListener("storage", (ev) => {
-      if (ev.key === "rfs-theme" || ev.key === "color-scheme") {
-        const next = ev.newValue === "light" ? "light" : "dark";
-        applyTheme(next, false);
-      }
-    });
-    syncThemeUi();
+function setTheme(name) {
+  // Switch foreground and background together, including in the transition snapshot.
+  root.classList.add('theme-change');
+  root.dataset.theme = name;
+  $('[name=color-scheme]').content = name;
+  $('[name=theme-color]').content = name === 'light' ? '#F5F7F9' : '#050507';
+  themeButton.ariaLabel = themeButton.title = name === 'light' ? 'Use dark theme' : 'Use light theme';
+  root.getBoundingClientRect();
+  root.classList.remove('theme-change');
+}
+themeButton.addEventListener('click', async () => {
+  const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  try {
+    localStorage.setItem('rfs-theme', next);
+    localStorage.setItem('color-scheme', next);
+  } catch {}
+  if (reduced.matches || !document.startViewTransition) return setTheme(next);
+  const rect = themeButton.getBoundingClientRect();
+  const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+  const radius = Math.ceil(Math.hypot(Math.max(x, innerWidth-x), Math.max(y, innerHeight-y)));
+  const transition = document.startViewTransition(() => setTheme(next));
+  try {
+    await transition.ready;
+    root.animate({clipPath: [0,radius].map(r => `circle(${r}px at ${x}px ${y}px)`)},
+      {duration: 440, easing: 'ease-out', pseudoElement: '::view-transition-new(root)'});
+  } catch { /* A second click can supersede the transition. */ }
+});
+window.addEventListener('storage', e => {
+  if (['rfs-theme','color-scheme'].includes(e.key) && ['light','dark'].includes(e.newValue)
+      && root.dataset.theme !== e.newValue) setTheme(e.newValue);
+});
+
+
+const all = selector => [...document.querySelectorAll(selector)];
+function press(group, button) {
+  for (const choice of all(group)) choice.setAttribute('aria-pressed', String(choice === button));
+}
+
+setTheme(root.dataset.theme);
+
+const copyButton = $('#copy');
+const copyStatus = $('#rfs-toast');
+let copyTimer;
+let copyRequest = 0;
+
+function setCopyLabel(label, icon) {
+  copyButton.querySelector('span').textContent = label;
+  copyButton.querySelector('use').setAttribute('href', 'assets/rfs-icons.svg#rfs-i-' + icon);
+}
+function resetCopy() {
+  copyRequest++;
+  clearTimeout(copyTimer);
+  setCopyLabel('Copy command', 'copy');
+  copyButton.classList.remove('is-copied');
+  copyStatus.className = 'visually-hidden';
+  copyStatus.textContent = '';
+}
+copyButton.addEventListener('click', async () => {
+  resetCopy();
+  // A permission prompt can outlive the selected example.
+  const request = copyRequest;
+  const source = $('#command');
+  try {
+    await navigator.clipboard.writeText(source.textContent);
+  } catch {
+    if (request !== copyRequest) return;
+    window.getSelection().selectAllChildren(source);
+    setCopyLabel('Copy manually', 'alert-triangle');
+    copyStatus.className = 'rfs-toast is-warn';
+    copyStatus.textContent = '[!] Clipboard access unavailable. Copy the selected command using your browser.';
+    copyTimer = setTimeout(resetCopy, 6500);
+    return;
   }
+  if (request !== copyRequest) return;
+  setCopyLabel('Copied', 'check-circle');
+  copyButton.classList.add('is-copied');
+  copyStatus.textContent = '[ok] Command copied.';
+  copyTimer = setTimeout(resetCopy, 3000);
+});
 
-  /* 2. Interactive Studio Proof Gallery */
-  const stageTabs = Array.from(document.querySelectorAll("[data-stage-tab]"));
-  const stagePanels = Array.from(document.querySelectorAll("[data-stage-panel]"));
-  const stageCaption = document.getElementById("stage-caption-text");
-
-  const activateStage = (key) => {
-    stageTabs.forEach((btn) => {
-      const on = btn.getAttribute("data-stage-tab") === key;
-      btn.setAttribute("aria-selected", String(on));
-      btn.tabIndex = on ? 0 : -1;
-    });
-    stagePanels.forEach((panel) => {
-      const on = panel.getAttribute("data-stage-panel") === key;
-      panel.hidden = !on;
-      if (on && stageCaption) {
-        stageCaption.textContent = panel.getAttribute("data-caption") || "";
-      }
-    });
+// Keep screenshots as ordinary links when JavaScript or dialog support is unavailable.
+function bindChoices(selector, activate) {
+  const buttons = all(selector);
+  const choose = button => {
+    press(selector, button);
+    activate(button);
   };
-
-  stageTabs.forEach((btn, idx) => {
-    btn.addEventListener("click", () => activateStage(btn.getAttribute("data-stage-tab")));
-    btn.addEventListener("keydown", (ev) => {
-      let nextIdx = -1;
-      if (ev.key === "ArrowRight") nextIdx = (idx + 1) % stageTabs.length;
-      else if (ev.key === "ArrowLeft") nextIdx = (idx - 1 + stageTabs.length) % stageTabs.length;
-      else if (ev.key === "Home") nextIdx = 0;
-      else if (ev.key === "End") nextIdx = stageTabs.length - 1;
-      if (nextIdx === -1) return;
-      ev.preventDefault();
-      stageTabs[nextIdx].focus();
-      activateStage(stageTabs[nextIdx].getAttribute("data-stage-tab"));
+  buttons.forEach((button, i) => {
+    button.addEventListener('click', () => choose(button));
+    button.addEventListener('keydown', event => {
+      const keys = {Home: 0, End: buttons.length - 1, ArrowRight: i + 1,
+        ArrowLeft: i - 1, ArrowUp: i - 1, ArrowDown: i + 1};
+      if (event.altKey || event.ctrlKey || event.metaKey || !Object.hasOwn(keys, event.key)) return;
+      event.preventDefault();
+      const next = buttons[(buttons.length + keys[event.key]) % buttons.length];
+      next.focus();
+      choose(next);
     });
   });
+  choose(buttons[0]);
+}
 
-  /* 3. Interactive Topology Pipeline Inspector */
-  const TOPO_SPECS = {
-    server: {
-      badge: "[in] Effect-RPC v2 · /ws",
-      badgeClass: "b-steel",
-      title: "T3 Code Host (Local or Private Mesh)",
-      copy: "Your existing t3code server stays the single source of truth for git worktrees, live PTYs, provider tokens, skills, and scheduled automations.",
-      items: [
-        "Auth: POST bearer exchange -> short-lived wsTicket (fail-closed)",
-        "Catalog: server.getConfig, server.getUsageSummary, tools.list",
-        "Streams: orchestration.subscribeShell, orchestration.subscribeThread, terminal.attach",
-        "Commands: thread.create, message.dispatch (sourcePlanRef), runtime-request.respond",
-        "Workspace: projects.searchEntries (@file mentions), review.getDiffPreview"
-      ]
-    },
-    client: {
-      badge: "[stage-floor] Thin Studio Client",
-      badgeClass: "b-beacon",
-      title: "2D Studio Floor & Operator Console",
-      copy: "Renders every active repository as a live 16x16 pixel-art studio floor with A* pathfinding while exposing Thread Timeline, Plan Mode, Ask-Question cards, @xterm/xterm PTYs, and Git Diffs.",
-      items: [
-        "Floor Engine: 480x272 virtual canvas (60x34 A* grid of 8x8 px cells), 6 bullpen + 6 War-Room bays, auto wings (13+)",
-        "Native UX: user_input_request cards, todo_list, proposed_plan approval, /skill + @file",
-        "Layouts: Full 2D Studio + Building Directory HQ + Classic Split + 390px mobile PWA",
-        "Targets: Web browser, Windows x64 Tauri v2 installers (.exe & .msi), Android ARM64 APK",
-        "Privacy: Zero telemetry, zero external font CDNs, localStorage preferences only"
-      ]
-    },
-    hive: {
-      badge: "[out] SQLite WAL + FTS5",
-      badgeClass: "b-ok",
-      title: "stagefloor-hive Local MCP & HTTP API",
-      copy: "Shared local blackboard memory and Kanban board backed by Node built-in SQLite FTS5 so Claude Code, Codex CLI, Gemini, and OpenCode share context without a cloud service.",
-      items: [
-        "Database: ~/.stage-floor/hive.db (WAL journal + FTS5 full-text search)",
-        "Stdio MCP (15 tools): pin_fact, search_facts, list_facts, list_tasks, create_task, claim_task, advance_task, edit_task, delete_task, post_handoff, read_inbox, ack_handoff, report_status, record_cron_run, get_recent_runs",
-        "HTTP API: 127.0.0.1:3774 loopback-only with Host allowlist & explicit CORS origins",
-        "Guards: Content-Type: application/json (415) + Origin/Host checks, UTF-8 validation, 1 MiB body limit",
-        "Setup: Built-in copyable JSON/TOML snippets for 4 agent CLIs via pnpm hive:configs"
-      ]
-    }
-  };
+bindChoices('[data-stage-tab]', button => {
+  for (const panel of all('.surface')) panel.hidden = panel.id !== button.getAttribute('aria-controls');
+});
 
-  const topoBtns = Array.from(document.querySelectorAll("[data-topo-node]"));
-  const topoSvgNodes = Array.from(document.querySelectorAll("[data-topo-svg]"));
-  const topoBadge = document.getElementById("topo-badge");
-  const topoTitle = document.getElementById("topo-title");
-  const topoCopy = document.getElementById("topo-copy");
-  const topoList = document.getElementById("topo-list");
+const diagram = $('.topo-svg');
+const info = $('#node-info');
+const nodes = {
+  server: [info.querySelector('h3').textContent, info.querySelector('p').textContent, info.querySelector('code').textContent],
+  client: ['Stage Floor client',
+    'The studio shows project activity, diffs and approvals. Preferences stay on this device. You can return to the sandbox from the connection menu.',
+    'http://127.0.0.1:5174'],
+  hive: ['Local Hive',
+    'Share tasks, notes and handoffs across tools on the same machine. The optional Hive service uses SQLite and exposes 15 MCP tools.',
+    '~/.stage-floor/hive.db']
+};
+bindChoices('[data-topo]', button => {
+  const key = button.dataset.topo;
+  for (const node of diagram.querySelectorAll('[data-topo-svg]')) {
+    node.classList.toggle('selected', key === node.dataset.topoSvg);
+  }
+  [info.querySelector('h3').textContent, info.querySelector('p').textContent,
+    info.querySelector('code').textContent] = nodes[key];
+});
+diagram.addEventListener('click', event => {
+  const region = event.target.closest('[data-topo-svg]');
+  if (region) document.querySelector('[data-topo="' + region.dataset.topoSvg + '"]').click();
+});
 
-  const selectTopo = (id) => {
-    const spec = TOPO_SPECS[id];
-    if (!spec) return;
-    topoBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.getAttribute("data-topo-node") === id)));
-    topoSvgNodes.forEach((g) => g.classList.toggle("is-active", g.getAttribute("data-topo-svg") === id));
-    if (topoBadge) {
-      topoBadge.className = `rfs-badge ${spec.badgeClass}`;
-      const [tag, ...rest] = spec.badge.split(" ");
-      const kSpan = document.createElement("span");
-      kSpan.className = "k";
-      kSpan.textContent = tag;
-      topoBadge.replaceChildren(kSpan, document.createTextNode(` ${rest.join(" ")}`));
-    }
-    if (topoTitle) topoTitle.textContent = spec.title;
-    if (topoCopy) topoCopy.textContent = spec.copy;
-    if (topoList) {
-      const nodes = spec.items.map((line) => {
-        const li = document.createElement("li");
-        li.textContent = line;
-        return li;
-      });
-      topoList.replaceChildren(...nodes);
-    }
-  };
+const viewer = $('#viewer');
+const picture = $('#full-image');
+const pan = $('#image-pan');
+const zoom = $('#zoom');
+function magnify(on) {
+  zoom.setAttribute('aria-pressed', String(on));
+  zoom.textContent = on ? 'Fit image' : 'Zoom in';
+  pan.classList.toggle('zoomed', on);
+  pan.scrollTo(0, 0);
+}
+function themedImage(link) {
+  return link.querySelector('.only-' + root.dataset.theme);
+}
+function updateImages() {
+  for (const link of all('.screenshot')) {
+    link.href = themedImage(link).src;
+    if (viewer.open && !link.closest('figure').hidden) picture.src = link.href;
+  }
+}
+updateImages();
+new MutationObserver(updateImages).observe(root, {attributes: true, attributeFilter: ['data-theme']});
 
-  topoBtns.forEach((btn) => {
-    btn.addEventListener("click", () => selectTopo(btn.getAttribute("data-topo-node")));
+for (const link of all('.screenshot')) {
+  link.addEventListener('click', event => {
+    if (!viewer.showModal || event.ctrlKey || event.shiftKey || event.metaKey || event.altKey) return;
+    event.preventDefault();
+    const source = themedImage(link);
+    $('#viewer-title').textContent = link.closest('figure').querySelector('h3').textContent;
+    picture.src = source.src;
+    picture.alt = source.alt;
+    magnify(false);
+    viewer.showModal();
   });
-  topoSvgNodes.forEach((node) => {
-    node.addEventListener("click", () => selectTopo(node.getAttribute("data-topo-svg")));
-    node.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        selectTopo(node.getAttribute("data-topo-svg"));
-      }
-    });
-  });
+}
+$('#close').addEventListener('click', () => viewer.close());
+viewer.addEventListener('click', event => {
+  if (event.target !== viewer) return;
+  const box = viewer.getBoundingClientRect();
+  if (event.clientX < box.left || event.clientX > box.right ||
+      event.clientY < box.top || event.clientY > box.bottom) viewer.close();
+});
+zoom.addEventListener('click', () => {
+  magnify(!pan.classList.contains('zoomed'));
+  pan.focus({preventScroll: true});
+});
 
-  /* 4. Surface Matrix Filter Tabs */
-  const filterBtns = Array.from(document.querySelectorAll("[data-surface-filter]"));
-  const surfaceCards = Array.from(document.querySelectorAll("[data-surface-cat]"));
-
-  filterBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const target = btn.getAttribute("data-surface-filter");
-      filterBtns.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
-      surfaceCards.forEach((card) => {
-        const cat = card.getAttribute("data-surface-cat");
-        card.hidden = target !== "all" && cat !== target;
-      });
-    });
-  });
-
-  /* 5. Copy Code Cards with Non-Blocking Toast */
-  const toastStack = document.getElementById("rfs-toast-stack");
-  const showToast = (msg, isWarn = false) => {
-    if (!toastStack) return;
-    try { if (!toastStack.matches(":popover-open")) toastStack.showPopover(); } catch {}
-    const el = document.createElement("div");
-    el.className = isWarn ? "rfs-toast is-warn" : "rfs-toast is-ok";
-    el.setAttribute("role", "status");
-    el.textContent = msg;
-    toastStack.replaceChildren(el);
-    window.setTimeout(() => {
-      el.remove();
-      try { if (!toastStack.childElementCount) toastStack.hidePopover(); } catch {}
-    }, 2400);
-  };
-
-  document.querySelectorAll("[data-copy-target]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const id = btn.getAttribute("data-copy-target");
-      const target = id ? document.getElementById(id) : null;
-      if (!target) return;
-      const text = target.textContent.trim();
-      try {
-        await navigator.clipboard.writeText(text);
-        showToast("[ok] Copied command to clipboard.");
-      } catch {
-        showToast("[!] Clipboard unavailable — select text to copy.", true);
-      }
-    });
-  });
+// Touch and keyboard use the browser's native scrolling. Allow mouse dragging as well.
+let drag;
+pan.addEventListener('pointerdown', event => {
+  if (event.pointerType !== 'mouse' || event.button !== 0 || !pan.classList.contains('zoomed')) return;
+  if (event.target !== picture) return;
+  event.preventDefault();
+  pan.setPointerCapture(event.pointerId);
+  drag = {x: event.clientX + pan.scrollLeft, y: event.clientY + pan.scrollTop};
+});
+pan.addEventListener('pointermove', event => {
+  if (drag && pan.hasPointerCapture(event.pointerId)) pan.scrollTo(drag.x - event.clientX, drag.y - event.clientY);
+});
+pan.addEventListener('lostpointercapture', () => { drag = null; });
+root.classList.add('ready');
 })();

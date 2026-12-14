@@ -57,7 +57,7 @@ export function renderAnnotatedPreviewPng(opts: {
   ctx.fillRect(0, 0, cw, 3);
   ctx.fillStyle = opts.isLight ? "#121417" : "#F2F3F7";
   ctx.font = '700 13px "Azeret Mono", Consolas, monospace';
-  ctx.fillText(`STAGE-FLOOR REGION OVERLAY · ${opts.viewport.toUpperCase()} (${opts.width}x${opts.height})`, 14, 27);
+  ctx.fillText(`STAGE FLOOR · REGION · ${opts.viewport.toUpperCase()} (${opts.width}x${opts.height})`, 14, 27);
   ctx.fillStyle = opts.isLight ? "#475569" : "#8FA4BC";
   ctx.font = '500 11px "Azeret Mono", Consolas, monospace';
   ctx.fillText(opts.url.slice(0, 62), 520, 27, cw - 534);
@@ -367,7 +367,7 @@ export function LivePreviewView({
           >
             <input
               className="rfs-input mono"
-              style={{ flex: 1, minWidth: 0, minHeight: 30, fontSize: 12 }}
+              style={{ flex: 1, minWidth: 0, minHeight: "var(--studio-control)", fontSize: 12 }}
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
               placeholder="http://127.0.0.1:4173"
@@ -451,7 +451,7 @@ export function LivePreviewView({
           <div className="row" style={{ gap: 6, flex: "1 1 220px", minWidth: 0, flexWrap: "wrap" }}>
             <input
               className="rfs-input"
-              style={{ flex: "1 1 160px", minWidth: 0, minHeight: 30, fontSize: 12 }}
+              style={{ flex: "1 1 160px", minWidth: 0, minHeight: "var(--studio-control)", fontSize: 12 }}
               value={note}
               onChange={(e) => setNote(e.target.value)}
               placeholder="Describe change for marked region..."
@@ -478,10 +478,10 @@ export function LivePreviewView({
           }}
         >
           <div className="preview-device-chrome">
-            <span className="mono" style={{ fontSize: 10 }}>
+            <span className="mono" style={{ fontSize: 11 }}>
               {vpDims.label} · {activeSession?.status ?? "ready"}
             </span>
-            <span className="mono mute" style={{ fontSize: 10, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            <span className="mono mute" style={{ fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {activeUrl}
             </span>
           </div>

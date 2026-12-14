@@ -3,6 +3,18 @@ import type { AgentState, DvrEvent, DvrEventKind, DvrSessionSummary, FloorAgent 
 export const DVR_LOCAL_STORAGE_KEY = "stagefloor.dvr.events.v1";
 const MAX_LOCAL_EVENTS = 600;
 
+// The timeline is sorted. Events that share a timestamp occupy a single stop.
+export function sessionStops(events: readonly DvrEvent[], position: number) {
+  let activeIdx = -1;
+  let previous: DvrEvent | undefined;
+  for (const event of events) {
+    if (event.ts > position) break;
+    if (event.ts < position) previous = event;
+    activeIdx++;
+  }
+  return { activeIdx, active: events[activeIdx], previous, next: events[activeIdx + 1] };
+}
+
 export interface ReconstructedAgentState {
   state: AgentState;
   bubble: string;
@@ -126,16 +138,16 @@ export function exportDvrPostMortemMarkdown(
   };
 
   const lines: string[] = [
-    `# Stage-Floor Session Post-Mortem: ${session.title}`,
+    `# Stage Floor session review · ${session.title}`,
     "",
-    `- **Session ID:** \`${session.id}\``,
-    `- **Repository / Suite:** \`${session.repo}\``,
-    `- **Started (UTC):** ${started}`,
-    `- **Duration:** ${durationSec}s (${sorted.length} recorded events)`,
-    `- **Crew Involved:** ${agents.length > 0 ? agents.join(", ") : "None recorded"}`,
-    `- **Telemetry Totals:** ${counts.turns} turns · ${counts.tools} tool actions · ${counts.gates} approval gates · ${counts.checkpoints} checkpoints · ${counts.swarm} swarm dispatches`,
+    `- **Session ID** \`${session.id}\``,
+    `- **Repository** \`${session.repo}\``,
+    `- **Started (UTC)** ${started}`,
+    `- **Duration** ${durationSec}s (${sorted.length} recorded events)`,
+    `- **Agents** ${agents.length > 0 ? agents.join(", ") : "None recorded"}`,
+    `- **Activity** ${counts.turns} turns · ${counts.tools} tool actions · ${counts.gates} approval gates · ${counts.checkpoints} checkpoints · ${counts.swarm} swarm dispatches`,
     "",
-    "## Chronological Timeline",
+    "## Timeline",
     "",
     "| Time (UTC) | Agent | Kind | Summary |",
     "| :--- | :--- | :--- | :--- |"

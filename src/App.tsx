@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { StudioHeader } from "./components/StudioHeader";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   AgentAppearance,
   AgentDiffSnapshot,
@@ -83,13 +85,14 @@ import {
   hiveRecordCronRun,
   hiveRecordDvrEvent,
   hiveSaveProjectRules,
-  normalizeHiveUrl,
   searchHiveFacts,
   setActiveHiveUrl,
   type HiveCliConfig,
   type HiveCronRun,
   type HiveHandoff
 } from "./transport/hive-client";
+import { copyText } from "./engine/clipboard";
+import { hiveEndpoint, localDefaults, reconnectEnabled, startupProfile } from "./engine/startup";
 import { playStudioTone } from "./engine/audio";
 import { sendOperatorNotification } from "./engine/notify";
 import { useLongPressController } from "./engine/touch";
@@ -130,6 +133,7 @@ import { useVoiceDictation } from "./engine/voice";
 import { resolveGlobalShortcut } from "./engine/shortcuts";
 import {
   buildRepoDirectorySummaries,
+  isStudioStaff,
   filterVisibleStudioInbox,
   getRepoSuiteTheme,
   HQ_FLOOR_KEY,
@@ -155,7 +159,6 @@ import { InteractiveQuestionCard } from "./components/QuestionAndPlanCards";
 import { RfsCodeBlock } from "./components/RfsCodeBlock";
 import { NavIcon, UiIcon } from "./components/NavIcon";
 import { SettingsView } from "./components/SettingsView";
-import { TerminalDeck } from "./components/TerminalDeck";
 import { DiffViewer, ThreadTimelineView } from "./components/ThreadAndDiffViews";
 import { LiveTranscript } from "./components/LiveTranscript";
 import { QuickPromptBar } from "./components/QuickPromptBar";
@@ -178,6 +181,8 @@ import {
   type RenameFloorRequest
 } from "./components/Modals";
 
+const TerminalDeck = lazy(() => import("./components/TerminalDeck").then(({ TerminalDeck }) => ({ default: TerminalDeck })));
+
 type PageId = StudioPageId;
 type LayoutMode = "studio" | "split";
 
@@ -199,7 +204,7 @@ export default function App() {
 
   const [theme, setTheme] = useState<"dark" | "light">(() => {
     try {
-      return localStorage.getItem("rfs-theme") === "light" ? "light" : "dark";
+      return (localStorage.getItem("rfs-theme") || localStorage.getItem("color-scheme")) === "light" ? "light" : "dark";
     } catch {
       return "dark";
     }
@@ -209,6 +214,7 @@ export default function App() {
   const [settings, setSettings] = useState<StudioSettings>(() => initialSaved?.settings ?? DEFAULT_SETTINGS);
   const [layout, setLayout] = useState<LayoutMode>("studio");
   const [page, setPage] = useState<PageId>("floor");
+  const [removedSandboxFloors, setRemovedSandboxFloors] = useState<string[]>([]);
   const [activeRepo, setActiveRepo] = useState<string | "all">("all");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => typeof window !== "undefined" && window.innerWidth <= 960 && window.innerWidth > 720
@@ -255,12 +261,28 @@ export default function App() {
   const [liveProjects, setLiveProjects] = useState<StudioProjectSummary[]>([]);
   const [automations, setAutomations] = useState<AutomationItem[]>(() => initialSaved?.automations ?? INITIAL_AUTOMATIONS);
   const [liveAutomations, setLiveAutomations] = useState<AutomationItem[] | null>(null);
-  const [hiveOnline, setHiveOnline] = useState(false);
+  const localLauncher = import.meta.env.VITE_STAGEFLOOR_LOCAL_SESSION === "1" &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+  const launcherPorts = localLauncher ? {
+    t3Port: Number(import.meta.env.VITE_STAGEFLOOR_T3_PORT),
+    hivePort: Number(import.meta.env.VITE_STAGEFLOOR_HIVE_PORT)
+  } : null;
+  const [servicesReady, setServicesReady] = useState(false);
+  const [syncedHive, setSyncedHive] = useState<string | null>(null);
+  const [hiveRefresh, setHiveRefresh] = useState(0);
   const [hiveDbPath, setHiveDbPath] = useState<string | undefined>(undefined);
   const [hiveHandoffs, setHiveHandoffs] = useState<HiveHandoff[]>([]);
   const [hiveCronRuns, setHiveCronRuns] = useState<HiveCronRun[]>([]);
   const [hiveCliConfigs, setHiveCliConfigs] = useState<HiveCliConfig[]>(DEFAULT_CLI_CONFIGS);
   const [desktopBackends, setDesktopBackends] = useState<DesktopBackendStatus | null>(null);
+  const localSettings = useMemo(
+    () => localDefaults(settings, desktopBackends?.isDesktop ? desktopBackends : launcherPorts),
+    [settings, desktopBackends, localLauncher]
+  );
+  const activeHiveUrl = servicesReady
+    ? hiveEndpoint(localSettings, localLauncher || !!desktopBackends?.hiveRunning)
+    : null;
+  const hiveOnline = !!activeHiveUrl && syncedHive === activeHiveUrl;
 
   const [composerText, setComposerText] = useState("");
   const [composerCursor, setComposerCursor] = useState(0);
@@ -269,6 +291,17 @@ export default function App() {
   const [composerDrag, setComposerDrag] = useState(false);
   const [composerFocused, setComposerFocused] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const drawerRef = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const drawer = drawerRef.current;
+    if (!mobileDrawerOpen || !drawer) return;
+    const opener = document.activeElement;
+    drawer.showModal();
+    return () => {
+      drawer.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, [mobileDrawerOpen]);
   const [composerWt, setComposerWt] = useState(() => initialSaved?.settings?.defaultWorktreeIsolated ?? true);
   const [floorChatOpen, setFloorChatOpen] = useState(false);
   const [splitTab, setSplitTab] = useState<"chat" | "pty" | "family" | "diff" | "inbox">("chat");
@@ -286,7 +319,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [ticker, setTicker] = useState<{ time: string; text: string }>({
     time: new Date().toTimeString().slice(0, 5),
-    text: "Studio floor online · 7 bays active across 2 projects"
+    text: "Sandbox ready"
   });
 
   // Moonshot #1: Autonomous Director Swarm state
@@ -318,6 +351,7 @@ export default function App() {
   const hiveOnlineRef = useRef(hiveOnline);
   hiveOnlineRef.current = hiveOnline;
   const [dvrOpen, setDvrOpen] = useState(false);
+  const replayRequest = useRef(0);
   const [dvrReplayMode, setDvrReplayMode] = useState(false);
   const [dvrCursorTs, setDvrCursorTs] = useState<number>(() => Date.now());
   const hiveDvrSupportedRef = useRef(false);
@@ -359,8 +393,9 @@ export default function App() {
   // Auto-collapse sidebar into icon rail on tablet widths (721..960px) unless manually toggled
   useEffect(() => {
     const onResize = () => {
-      if (sidebarUserToggledRef.current) return;
       const w = window.innerWidth;
+      if (w > 720) setMobileDrawerOpen(false);
+      if (sidebarUserToggledRef.current) return;
       setSidebarCollapsed(w <= 960 && w > 720);
     };
     window.addEventListener("resize", onResize, { passive: true });
@@ -435,18 +470,34 @@ export default function App() {
     toastTimer.current = window.setTimeout(() => setToast(null), 2600);
   };
 
-  // Sync theme to document root + meta tags
+  const changeTheme = (next: "dark" | "light") => {
+    if (next === theme) return;
+    if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setTheme(next);
+      return;
+    }
+    const button = document.querySelector(".topbar-theme")?.getBoundingClientRect();
+    const x = button?.width ? button.x + button.width / 2 : innerWidth - 28;
+    const y = button?.height ? button.y + button.height / 2 : 28;
+    const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    const transition = document.startViewTransition(() => flushSync(() => setTheme(next)));
+    void transition.ready.then(() => {
+      document.documentElement.animate(
+        { clipPath: [0, radius + 2].map(r => `circle(${r}px at ${x}px ${y}px)`) },
+        { duration: 440, easing: "cubic-bezier(.22,.7,.24,1)", pseudoElement: "::view-transition-new(root)" }
+      );
+    }).catch(() => { /* A later theme change can replace an unfinished reveal. */ });
+  };
+
   useEffect(() => {
-    document.documentElement.setAttribute("data-rfs-theme", theme);
-    const meta = document.querySelector('meta[name="color-scheme"]');
-    if (meta) meta.setAttribute("content", theme);
-    const tc = document.querySelector('meta[name="theme-color"]');
-    if (tc) tc.setAttribute("content", theme === "light" ? "#eef2f6" : "#050507");
+    document.documentElement.dataset.rfsTheme = theme;
+    document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", theme);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "light" ? "#F5F7F9" : "#050507");
     try {
-      if (theme === "dark") localStorage.removeItem("rfs-theme");
-      else localStorage.setItem("rfs-theme", "light");
+      localStorage.setItem("rfs-theme", theme);
     } catch {
-      // Ignore storage failures
+      // Keep the current choice in memory when storage is unavailable.
     }
   }, [theme]);
 
@@ -562,7 +613,7 @@ export default function App() {
           document.hidden
         ) {
           void sendOperatorNotification(
-            `Stage-Floor Done: ${nextAgent.name}`,
+            `Stage Floor · Finished · ${nextAgent.name}`,
             `${nextAgent.repo} · ${nextAgent.bubble || "turn finished"}`,
             true
           );
@@ -584,7 +635,7 @@ export default function App() {
           if (gate.status === "pending" && !notifiedGateIdsRef.current.has(gate.id)) {
             rememberNotifiedId(notifiedGateIdsRef.current, gate.id);
             void sendOperatorNotification(
-              `Stage-Floor Gate: ${gate.agentName}`,
+              `Stage Floor · Review requested by ${gate.agentName}`,
               `${gate.title} — $ ${gate.command}`,
               desktopGateNotificationsRef.current,
               { gateId: gate.id, agentId: gate.agentId }
@@ -610,7 +661,7 @@ export default function App() {
             rememberNotifiedId(notifiedQuestionIdsRef.current, ev.question.id);
             const firstPrompt = ev.question.questions[0]?.question || "Waiting for your answer";
             void sendOperatorNotification(
-              `Stage-Floor Question: ${ev.question.agentName}`,
+              `Stage Floor · Question from ${ev.question.agentName}`,
               firstPrompt,
               desktopGateNotificationsRef.current
             );
@@ -773,7 +824,7 @@ export default function App() {
         if (desktopGateNotificationsRef.current && !notifiedGateIdsRef.current.has(ev.gate.id)) {
           rememberNotifiedId(notifiedGateIdsRef.current, ev.gate.id);
           void sendOperatorNotification(
-            `Stage-Floor Gate: ${ev.gate.agentName}`,
+            `Stage Floor · Review requested by ${ev.gate.agentName}`,
             `${ev.gate.title} — $ ${ev.gate.command}`,
             true,
             { gateId: ev.gate.id, agentId: ev.gate.agentId }
@@ -789,7 +840,7 @@ export default function App() {
             rememberNotifiedId(notifiedQuestionIdsRef.current, ev.request.id);
             const firstPrompt = ev.request.questions[0]?.question || "Waiting for your answer";
             void sendOperatorNotification(
-              `Stage-Floor Question: ${ev.request.agentName}`,
+              `Stage Floor · Question from ${ev.request.agentName}`,
               firstPrompt,
               true,
               { agentId: ev.request.agentId }
@@ -832,38 +883,27 @@ export default function App() {
     const unsub = wireTransport(new MockTransport());
     transportRef.current.connect("demo://local").catch(() => {});
 
-    // Silently auto-connect to last paired server (or local T3 Code :3773) if reachable & authorized
-    const savedSettings = initialSaved?.settings ?? DEFAULT_SETTINGS;
-    if (savedSettings.autoConnectLastServer !== false) {
-      const profiles = savedSettings.serverProfiles ?? DEFAULT_SETTINGS.serverProfiles;
-      const candidates: Array<{ id: string; url: string; token?: string }> = [];
-      if (savedSettings.lastConnectedUrl) {
-        const match = profiles.find((p) => p.url === savedSettings.lastConnectedUrl);
-        candidates.push({
-          id: match?.id ?? "custom",
-          url: savedSettings.lastConnectedUrl,
-          token: match?.token
-        });
+    // The browser demo starts without probing loopback or any external host.
+    void (async () => {
+      const saved = initialSaved?.settings ?? DEFAULT_SETTINGS;
+      let native = await getDesktopBackendStatus();
+      if (cancelled) return;
+      if (native?.isDesktop && reconnectEnabled(saved) && !userSwitchedTransportRef.current) {
+        native = await ensureDesktopBackends(false) ?? native;
+        if (cancelled) return;
       }
-      const localProf = profiles.find(
-        (p) => p.id === "local" || p.url.includes("127.0.0.1") || p.url.includes("localhost")
-      );
-      if (localProf && !candidates.some((c) => c.url === localProf.url)) {
-        candidates.push({ id: localProf.id, url: localProf.url, token: localProf.token });
-      }
-
-      void (async () => {
-        for (const cand of candidates) {
-          if (cancelled || userSwitchedTransportRef.current) return;
-          const probe = await probeT3Server(cand.url);
-          if (cancelled || userSwitchedTransportRef.current || !probe.reachable) continue;
-          if (probe.requiresAuth && !cand.token) continue;
-          setActiveProfile(cand.id);
-          await connectLiveServer(cand.url, cand.token, true);
-          return;
-        }
-      })();
-    }
+      if (native) setDesktopBackends(native);
+      setServicesReady(true);
+      const defaults = localDefaults(saved, native?.isDesktop ? native : launcherPorts);
+      const local = defaults.serverProfiles.find(entry => entry.id === "local");
+      if (local && !userSwitchedTransportRef.current) setLastServerUrl(local.url);
+      const profile = startupProfile(defaults, localLauncher || !!native?.isDesktop);
+      if (!profile || userSwitchedTransportRef.current) return;
+      const probe = await probeT3Server(profile.url);
+      if (cancelled || userSwitchedTransportRef.current || !probe.reachable || (probe.requiresAuth && !profile.token)) return;
+      setActiveProfile(profile.id);
+      await connectLiveServer(profile.url, profile.token, true);
+    })();
 
     return () => {
       cancelled = true;
@@ -881,21 +921,25 @@ export default function App() {
     wireTransport(live);
     try {
       await live.connect(url, token);
-      setSettings((prev) => ({ ...prev, lastConnectedUrl: url }));
-      const matched = settings.serverProfiles.find((p) => p.url === url);
+      if (transportRef.current !== live) return;
+      setSettings((prev) => ({ ...prev, lastConnectedUrl: url, offlineStartup: false }));
+      const matched = localSettings.serverProfiles.find((p) => p.url === url);
       if (matched) setActiveProfile(matched.id);
       if (!silent) showToast(`[ok] connected to t3code at ${url}`);
     } catch {
-      if (!silent) showToast(`[x] could not reach ${url} — check t3code server or stay in Sandbox`);
+      if (transportRef.current === live && !silent) showToast(`[x] could not reach ${url} — check t3code server or stay in Sandbox`);
     }
   };
 
   const switchToDemo = () => {
     userSwitchedTransportRef.current = true;
     setActiveProfile("demo");
+    fleetRef.current?.disconnectAll();
+    setSettings(prev => ({ ...prev, offlineStartup: true, syncHive: false }));
     const mock = new MockTransport();
     wireTransport(mock);
     mock.connect("demo://local").catch(() => {});
+    setRemovedSandboxFloors([]);
     setAgents(INITIAL_AGENTS);
     setGates(INITIAL_GATES);
     setQuestions(INITIAL_QUESTIONS);
@@ -913,75 +957,79 @@ export default function App() {
     setLiveAutomations(null);
     setSelectedId(null);
     setActiveRepo("all");
-    showToast("[ok] switched to Offline Sandbox");
+    showToast("[ok] Using the offline sandbox.");
   };
 
-  const activeHiveUrl = useMemo(() => normalizeHiveUrl(settings.hiveUrl), [settings.hiveUrl]);
-
-  useEffect(() => {
-    setActiveHiveUrl(activeHiveUrl);
-  }, [activeHiveUrl]);
-
-  const syncFromHive = async (silent = true, urlOverride?: string) => {
-    const targetUrl = normalizeHiveUrl(urlOverride ?? activeHiveUrl);
-    const snap = await fetchHiveSnapshot(targetUrl);
-    if (!snap) {
-      setHiveOnline(false);
-      if (!silent) showToast(`[!] stagefloor-hive HTTP API not reachable at ${targetUrl} (run \`pnpm hive:http\`)`);
-      return false;
-    }
-    setHiveOnline(true);
-    setHiveDbPath(snap.dbPath);
-    if (connStatusRef.current === "connected" || snap.facts.length > 0) {
-      setFacts(snap.facts);
-    }
-    if (connStatusRef.current === "connected" || snap.tasks.length > 0) {
-      setTasks(snap.tasks);
-    }
-    if (snap.projectRules && Object.keys(snap.projectRules).length > 0) {
-      setProjectRules((prev) => ({ ...prev, ...snap.projectRules }));
-    }
-    if (snap.dvrSupported) {
-      hiveDvrSupportedRef.current = true;
-      if (Array.isArray(snap.dvrSessions)) setDvrSessions(snap.dvrSessions);
-    } else {
-      hiveDvrSupportedRef.current = false;
-    }
-    setHiveHandoffs(snap.handoffs);
-    setHiveCronRuns(snap.cronRuns);
-    const cfgs = await fetchHiveConfigs(targetUrl);
-    if (cfgs?.configs?.length) setHiveCliConfigs(cfgs.configs);
-    if (!silent) showToast(`[ok] synced with SQLite FTS5 Hive (${snap.facts.length} facts · ${snap.tasks.length} tasks)`);
-    return true;
+  const requestHiveSync = () => {
+    setSettings(prev => ({ ...prev, syncHive: true }));
+    setHiveRefresh(n => n + 1);
   };
 
   useEffect(() => {
+    // Keep one subscription per confirmed endpoint. Invalidate pending
+    // responses before changing URL, disconnecting or returning to Sandbox.
+    setSyncedHive(null);
+    setHiveDbPath(undefined);
+    hiveDvrSupportedRef.current = false;
+    setDvrSessions([]);
+    setHiveCliConfigs(DEFAULT_CLI_CONFIGS);
+    if (!activeHiveUrl) return;
+    const targetUrl = setActiveHiveUrl(activeHiveUrl);
     let es: EventSource | null = null;
     let alive = true;
-    void syncFromHive(true, activeHiveUrl).then((ok) => {
-      if (!ok || !alive || typeof EventSource === "undefined") return;
-      es = new EventSource(`${activeHiveUrl}/api/hive/events`);
-      es.onmessage = () => {
-        void syncFromHive(true, activeHiveUrl);
-      };
-    });
+    let sequence = 0;
+
+    const sync = async (notify: boolean) => {
+      const request = ++sequence;
+      const snap = await fetchHiveSnapshot(targetUrl);
+      if (!alive || sequence !== request) return;
+      if (!snap) {
+        setSyncedHive(null);
+        if (notify) showToast(`[!] Hive is unavailable at ${targetUrl}. Check the address and start Hive.`);
+        return;
+      }
+      setSyncedHive(targetUrl);
+      setHiveDbPath(snap.dbPath);
+      if (connStatusRef.current === "connected" || snap.facts.length > 0) {
+        setFacts(snap.facts);
+      }
+      if (connStatusRef.current === "connected" || snap.tasks.length > 0) {
+        setTasks(snap.tasks);
+      }
+      if (snap.projectRules && Object.keys(snap.projectRules).length > 0) {
+        setProjectRules((prev) => ({ ...prev, ...snap.projectRules }));
+      }
+      if (snap.dvrSupported) {
+        hiveDvrSupportedRef.current = true;
+        if (Array.isArray(snap.dvrSessions)) setDvrSessions(snap.dvrSessions);
+      } else {
+        hiveDvrSupportedRef.current = false;
+      }
+      setHiveHandoffs(snap.handoffs);
+      setHiveCronRuns(snap.cronRuns);
+      if (notify) showToast(`[ok] Synced ${snap.facts.length} facts and ${snap.tasks.length} tasks from Hive.`);
+      if (!es && typeof EventSource !== "undefined") {
+        es = new EventSource(`${targetUrl}/api/hive/events`);
+        es.onmessage = () => { void sync(false); };
+      }
+      const cfgs = await fetchHiveConfigs(targetUrl);
+      if (alive && sequence === request && cfgs?.configs?.length) setHiveCliConfigs(cfgs.configs);
+    };
+
+    void sync(hiveRefresh > 0);
     return () => {
       alive = false;
       es?.close();
     };
-  }, [activeHiveUrl]);
+  }, [activeHiveUrl, hiveRefresh]);
 
   // Desktop Tauri v2 bridge: headless backend supervisor status updates
   useEffect(() => {
     let cleanup: (() => void) | undefined;
-    void getDesktopBackendStatus().then((st) => {
-      if (st) setDesktopBackends(st);
-    });
     let disposed = false;
     void listenDesktopEvents({
       onBackendsUpdated: (st) => {
         setDesktopBackends(st);
-        if (st.hiveRunning) void syncFromHive(true);
       }
     }).then((unlisten) => {
       if (disposed) {
@@ -1052,7 +1100,7 @@ export default function App() {
         if (raw.request.status === "pending" && desktopGateNotificationsRef.current && !notifiedQuestionIdsRef.current.has(raw.request.id)) {
           rememberNotifiedId(notifiedQuestionIdsRef.current, raw.request.id);
           void sendOperatorNotification(
-            `Stage-Floor Question (${snap.event?.hostLabel ?? "Mesh"}): ${raw.request.agentName}`,
+            `Stage Floor · Question · ${snap.event?.hostLabel ?? "Server"} · ${raw.request.agentName}`,
             raw.request.questions[0]?.question || "Waiting for your answer",
             true,
             { agentId: raw.request.agentId }
@@ -1072,7 +1120,7 @@ export default function App() {
         if (desktopGateNotificationsRef.current && !notifiedGateIdsRef.current.has(raw.gate.id)) {
           rememberNotifiedId(notifiedGateIdsRef.current, raw.gate.id);
           void sendOperatorNotification(
-            `Stage-Floor Gate (${snap.event?.hostLabel ?? "Mesh"}): ${raw.gate.agentName}`,
+            `Stage Floor · Review · ${snap.event?.hostLabel ?? "Server"} · ${raw.gate.agentName}`,
             `${raw.gate.title} — $ ${raw.gate.command}`,
             true,
             { gateId: raw.gate.id, agentId: raw.gate.agentId }
@@ -1203,7 +1251,7 @@ export default function App() {
   const connectedHosts: HostConnectionInfo[] = useMemo(() => {
     const primaryLabel =
       connStatus === "connected"
-        ? (settings.serverProfiles.find((p) => p.id === activeProfile && p.id !== "demo")?.label ??
+        ? (localSettings.serverProfiles.find((p) => p.id === activeProfile && p.id !== "demo")?.label ??
           lastServerUrl.replace(/^wss?:\/\//, "").replace(/\/ws$/, ""))
         : "Local Sandbox";
     const primaryHost: HostConnectionInfo = {
@@ -1217,7 +1265,7 @@ export default function App() {
       primary: true
     };
     return [primaryHost, ...fleetHosts];
-  }, [connStatus, connDetail, activeProfile, lastServerUrl, settings.serverProfiles, agents.length, liveProjects.length, fleetHosts]);
+  }, [connStatus, connDetail, activeProfile, lastServerUrl, localSettings.serverProfiles, agents.length, liveProjects.length, fleetHosts]);
 
   // Automatically subscribe to live t3code thread history & streaming events when viewing Thread Timeline, Split chat, or Floor Live Chat drawer
   const inspectingThread =
@@ -1304,12 +1352,19 @@ export default function App() {
     showToast("[ok] saved quick prompt template");
   }, []);
 
-  const handleRemovePromptTemplate = useCallback((index: number) => {
-    setSettings((prev) => {
-      const cur = prev.promptTemplates ?? DEFAULT_PROMPT_TEMPLATES;
-      return { ...prev, promptTemplates: cur.filter((_, i) => i !== index) };
+  const handleRemovePromptTemplate = (index: number) => {
+    const prompt = (settings.promptTemplates ?? DEFAULT_PROMPT_TEMPLATES)[index];
+    if (!prompt) return;
+    setDestructive({
+      title: "Remove this quick prompt?",
+      body: prompt,
+      confirmLabel: "Remove prompt",
+      onConfirm: () => setSettings(prev => ({
+        ...prev,
+        promptTemplates: (prev.promptTemplates ?? DEFAULT_PROMPT_TEMPLATES).filter((_, i) => i !== index)
+      }))
     });
-  }, []);
+  };
 
   const composerVoice = useVoiceDictation({
     onTranscript: (spoken) => {
@@ -1763,7 +1818,7 @@ export default function App() {
       dispatchMode?: "auto" | "queue" | "steer";
     }
   ): Promise<boolean> => {
-    // Synthetic Director (ORCH-01) is local to Stage-Floor; never dispatch an invalid thread ID to a live T3 Code server
+    // Synthetic Director (ORCH-01) is local to Stage Floor; never dispatch an invalid thread ID to a live T3 Code server
     if (agentId === "ORCH-01" && transportRef.current.mode === "t3code") {
       const nowOp = new Date().toTimeString().slice(0, 8);
       setTurns((prev) => [
@@ -1926,6 +1981,8 @@ export default function App() {
         Boolean(renameFloorReq);
 
       const action = resolveGlobalShortcut({
+        repeat: e.repeat,
+        isComposing: e.isComposing,
         key: e.key,
         code: e.code,
         ctrlKey: e.ctrlKey,
@@ -1963,8 +2020,9 @@ export default function App() {
     if (connStatus === "connected" && liveProjects.length > 0) {
       return [...new Set(liveProjects.filter((p) => !p.archivedAt).map((p) => p.title).filter(Boolean))];
     }
-    return [...new Set(visibleAgents.filter((a) => a.id !== "ORCH-01" || !archivedRepoSet.has(a.repo)).map((a) => a.repo))];
-  }, [connStatus, liveProjects, visibleAgents, archivedRepoSet]);
+    return [...new Set(visibleAgents.filter(a => !isStudioStaff(a) ||
+      (!archivedRepoSet.has(a.repo) && !removedSandboxFloors.includes(a.repo))).map(a => a.repo))];
+  }, [connStatus, liveProjects, visibleAgents, archivedRepoSet, removedSandboxFloors]);
 
   const prioritizedAgents = useMemo(() => {
     const rank = (a: FloorAgent) =>
@@ -2017,7 +2075,8 @@ export default function App() {
       visibleGates,
       activeTasks,
       settings.floorDisplayNames,
-      hasLiveProjects ? allProjects : undefined
+      hasLiveProjects ? allProjects : undefined,
+      connStatus === "demo" ? removedSandboxFloors : []
     ).filter((s) => (hasLiveProjects ? !s.projectId || !archivedRepoSet.has(s.projectId) : !archivedRepoSet.has(s.repo)));
     const ordered =
       pinnedRepoSet.size === 0
@@ -2028,7 +2087,7 @@ export default function App() {
           );
     // Always re-index floor themes (F2, F3, ...) after archive filtering and pin sorting
     return ordered.map((s, idx) => ({ ...s, theme: getRepoSuiteTheme(s.repo, idx) }));
-  }, [connStatus, allProjects, fleetProjects.length, visibleAgents, visibleGates, tasks, settings.floorDisplayNames, archivedRepoSet, pinnedRepoSet]);
+  }, [connStatus, allProjects, fleetProjects.length, visibleAgents, visibleGates, tasks, settings.floorDisplayNames, archivedRepoSet, pinnedRepoSet, removedSandboxFloors]);
 
   const paletteActions: PaletteAction[] = useMemo(
     () => [
@@ -2042,42 +2101,42 @@ export default function App() {
           hint: "Agent",
           run: () => setSelectedId(a.id)
         })),
-      { id: "p-floor", tag: "[view]", label: "Go to 2D Studio Floor", hint: "Nav", run: () => { setLayout("studio"); setPage("floor"); } },
-      { id: "p-wall", tag: "[wall]", label: "Open Mission Control 2x2 Wall & Firehose", hint: "Nav", run: () => { setLayout("studio"); setPage("wall"); } },
-      { id: "p-thread", tag: "[view]", label: "Open Structured Thread Timeline", hint: "Nav", run: () => { setLayout("studio"); setPage("thread"); } },
-      { id: "p-preview", tag: "[preview]", label: "Open Live App Preview & Click-to-Annotate", hint: "Nav", run: () => { setLayout("studio"); setPage("preview"); } },
-      { id: "p-designer", tag: "[design]", label: "Open Studio Floor & Crew Wardrobe Designer", hint: "Modal", run: () => setDesignerOpen(true) },
-      { id: "p-dvr", tag: "[dvr]", label: dvrOpen ? "Hide Time-Travel Session DVR" : "Open Time-Travel Session DVR & Replay", hint: "DVR", run: () => { setLayout("studio"); setPage("floor"); setDvrOpen((v) => !v); } },
-      { id: "p-pty", tag: "[view]", label: "Open Multi-Terminal Deck (@xterm)", hint: "Nav", run: () => { setLayout("studio"); setPage("pty"); } },
-      { id: "p-diffs", tag: "[view]", label: "Open Git & Diffs Viewer", hint: "Nav", run: () => { setLayout("studio"); setPage("diffs"); } },
-      { id: "p-inbox", tag: "[gate]", label: `Open Approval Inbox (${pendingCount} pending)`, hint: "Nav", run: () => { setLayout("studio"); setPage("inbox"); } },
-      { id: "p-routing", tag: "[orch]", label: "Open Director Model Routing & 429 Failover", hint: "Nav", run: () => { setLayout("studio"); setPage("routing"); } },
-      { id: "p-tasks", tag: "[view]", label: "Open Tasks Kanban", hint: "Nav", run: () => { setLayout("studio"); setPage("tasks"); } },
-      { id: "p-memory", tag: "[view]", label: "Open Hive Memory & Project Instructions", hint: "Nav", run: () => { setLayout("studio"); setPage("memory"); } },
-      { id: "p-mcp", tag: "[view]", label: "Open MCP Servers & Cron Automations", hint: "Nav", run: () => { setLayout("studio"); setPage("mcp"); } },
-      { id: "p-settings", tag: "[view]", label: "Open Studio Settings & Saved Servers", hint: "Nav", run: () => { setLayout("studio"); setPage("settings"); } },
-      { id: "p-suite-hq", tag: "[suite]", label: `Open F1 ${resolveFloorDisplayName(HQ_FLOOR_KEY, settings.floorDisplayNames)} (All Repos)`, hint: activeRepo === "all" ? "Active" : "F1 HQ", run: () => { setActiveRepo("all"); setPage("floor"); } },
+      { id: "p-floor", tag: "[view]", label: "Open the studio floor", hint: "Nav", run: () => { setLayout("studio"); setPage("floor"); } },
+      { id: "p-wall", tag: "[wall]", label: "Open Mission control and floor activity", hint: "Nav", run: () => { setLayout("studio"); setPage("wall"); } },
+      { id: "p-thread", tag: "[view]", label: "Open the thread timeline", hint: "Nav", run: () => { setLayout("studio"); setPage("thread"); } },
+      { id: "p-preview", tag: "[preview]", label: "Open live preview", hint: "Nav", run: () => { setLayout("studio"); setPage("preview"); } },
+      { id: "p-designer", tag: "[design]", label: "Edit the floor and crew in Designer", hint: "Modal", run: () => setDesignerOpen(true) },
+      { id: "p-dvr", tag: "[dvr]", label: dvrOpen ? "Hide session replay" : "Open session replay", hint: "DVR", run: () => { setLayout("studio"); setPage("floor"); setDvrOpen((v) => !v); } },
+      { id: "p-pty", tag: "[view]", label: "Open terminals", hint: "Nav", run: () => { setLayout("studio"); setPage("pty"); } },
+      { id: "p-diffs", tag: "[view]", label: "Review Git changes and diffs", hint: "Nav", run: () => { setLayout("studio"); setPage("diffs"); } },
+      { id: "p-inbox", tag: "[gate]", label: `Open approvals (${pendingCount} pending)`, hint: "Nav", run: () => { setLayout("studio"); setPage("inbox"); } },
+      { id: "p-routing", tag: "[orch]", label: "Set up model routing and fallbacks", hint: "Nav", run: () => { setLayout("studio"); setPage("routing"); } },
+      { id: "p-tasks", tag: "[view]", label: "Open the task board", hint: "Nav", run: () => { setLayout("studio"); setPage("tasks"); } },
+      { id: "p-memory", tag: "[view]", label: "Open Hive memory and project instructions", hint: "Nav", run: () => { setLayout("studio"); setPage("memory"); } },
+      { id: "p-mcp", tag: "[view]", label: "Open MCP servers and schedules", hint: "Nav", run: () => { setLayout("studio"); setPage("mcp"); } },
+      { id: "p-settings", tag: "[view]", label: "Open settings and saved servers", hint: "Nav", run: () => { setLayout("studio"); setPage("settings"); } },
+      { id: "p-suite-hq", tag: "[suite]", label: `Open F1 ${resolveFloorDisplayName(HQ_FLOOR_KEY, settings.floorDisplayNames)} · All projects`, hint: activeRepo === "all" ? "Active" : "F1 HQ", run: () => { setActiveRepo("all"); setPage("floor"); } },
       ...repoSuites.map((s) => ({
         id: `suite-${s.suiteKey}`,
         tag: `[${s.theme.floorLabel}]`,
-        label: `Enter Repo Suite: ${s.displayName}`,
+        label: `Open floor · ${s.displayName}`,
         hint: activeRepo === s.suiteKey || activeRepo === s.repo ? "Active" : s.theme.floorLabel,
         run: () => enterRepoSuite(s.suiteKey)
       })),
-      { id: "p-spawn", tag: "[new]", label: "Spawn New Agent & Worktree...", hint: "Agent", run: () => setNewAgentOpen(true) },
+      { id: "p-spawn", tag: "[new]", label: "Spawn an agent and choose a worktree", hint: "Agent", run: () => setNewAgentOpen(true) },
       ...WORLDS.map((w) => ({
         id: `world-${w.id}`,
         tag: "[world]",
-        label: `Switch Studio World: ${w.name}`,
+        label: `Change studio · ${w.name}`,
         hint: worldId === w.id ? "Active" : "World",
         run: () => { setLayout("studio"); setPage("floor"); setWorldId(w.id); }
       })),
-      { id: "p-split", tag: "[layout]", label: `Switch to ${layout === "studio" ? "Classic Split" : "Studio"} layout`, hint: "Layout", run: () => setLayout((l) => (l === "studio" ? "split" : "studio")) },
-      { id: "p-theme", tag: "[theme]", label: `Switch to ${isLight ? "LX 263 Dark" : "LX 512 Light"}`, hint: "Theme", run: () => setTheme((t) => (t === "light" ? "dark" : "light")) },
-      { id: "p-dir-kanban", tag: "[orch]", label: "Director: Triage & Auto-Assign Queued Kanban", hint: "Kanban", run: () => { setSelectedId("ORCH-01"); void sendAgentTurn("ORCH-01", "triage kanban", { stayOnPage: true }); } },
-      { id: "p-dir-sitrep", tag: "[orch]", label: "Director: Run Full Studio Sitrep & Standup", hint: "Floor", run: () => { setSelectedId("ORCH-01"); void sendAgentTurn("ORCH-01", "studio status standup", { stayOnPage: true }); } },
-      { id: "p-sound", tag: "[audio]", label: soundOn ? "Mute Studio Sound Cues" : "Enable Studio Sound Cues", hint: "Audio", run: () => setSoundOn((s) => !s) },
-      { id: "p-connect", tag: "[rpc]", label: "Connect to Live t3code Server (/ws)", hint: "Server", run: () => setConnectOpen(true) }
+      { id: "p-split", tag: "[layout]", label: `Switch to ${layout === "studio" ? "Split" : "Studio"} layout`, hint: "Layout", run: () => setLayout((l) => (l === "studio" ? "split" : "studio")) },
+      { id: "p-theme", tag: "[theme]", label: `Switch to ${isLight ? "dark theme" : "light theme"}`, hint: "Theme", run: () => changeTheme(isLight ? "dark" : "light") },
+      { id: "p-dir-kanban", tag: "[orch]", label: "Have the Director assign queued tasks", hint: "Kanban", run: () => { setSelectedId("ORCH-01"); void sendAgentTurn("ORCH-01", "triage kanban", { stayOnPage: true }); } },
+      { id: "p-dir-sitrep", tag: "[orch]", label: "Ask the Director for a studio update", hint: "Floor", run: () => { setSelectedId("ORCH-01"); void sendAgentTurn("ORCH-01", "studio status standup", { stayOnPage: true }); } },
+      { id: "p-sound", tag: "[audio]", label: soundOn ? "Mute studio sounds" : "Enable studio sounds", hint: "Audio", run: () => setSoundOn((s) => !s) },
+      { id: "p-connect", tag: "[rpc]", label: "Connect to a T3 Code server", hint: "Server", run: () => setConnectOpen(true) }
     ],
     [prioritizedAgents, repoSuites, pendingCount, layout, isLight, soundOn, worldId, activeRepo, settings.floorDisplayNames]
   );
@@ -2376,30 +2435,40 @@ export default function App() {
     const { isLive, transport: targetTransport } = resolveProjectTransport(idOrRepo, matchedProj);
     const targetKey = isLive ? (matchedProj?.id ?? idOrRepo) : (matchedProj?.title ?? idOrRepo);
     const repoTitle = matchedProj?.title ?? idOrRepo;
+    if (!isLive && (matchedProj || targetTransport !== transportRef.current || connStatusRef.current !== "demo")) {
+      return showToast("[!] Reconnect to the project before deleting it.");
+    }
     const threadCount = isLive
       ? (matchedProj?.threadCount ?? allAgents.filter((a) => a.projectId === matchedProj?.id).length)
-      : agents.filter((a) => a.id !== "ORCH-01" && a.repo === repoTitle).length;
+      : agents.filter((a) => !isStudioStaff(a) && a.repo === repoTitle).length;
     const pathNote = matchedProj?.workspaceRoot ? ` (${matchedProj.workspaceRoot})` : "";
     setDestructive({
-      title: `DELETE FLOOR "${displayName.toUpperCase()}"?`,
+      title: `Delete “${displayName}”?`,
       body: isLive
-        ? `Permanently deletes "${displayName}"${pathNote} and ALL ${threadCount} thread${threadCount === 1 ? "" : "s"} & conversation history in this project from your T3 Code server. Your local repository files on disk are NOT deleted — you can re-add the folder later via + Spawn.`
-        : `Removes demo floor "${displayName}" and its ${threadCount} local sandbox bay${threadCount === 1 ? "" : "s"} from this session.`,
-      confirmLabel: "Delete Floor",
+        ? `This permanently deletes the project${pathNote} and all its threads from T3 Code. You’ll lose the conversation history for ${threadCount} thread${threadCount === 1 ? "" : "s"}. Files on disk stay in place.`
+        : `This removes the sandbox floor and ${threadCount} agent${threadCount === 1 ? "" : "s"} from this session. Board tasks and shared Hive data stay in place.`,
+      confirmLabel: "Delete floor",
       onConfirm: () => {
-        if (isLive && targetTransport.deleteProject) {
+        if (isLive) {
+          const current = resolveProjectTransport(targetKey, matchedProj);
+          if (current.transport !== targetTransport || !current.isLive || !targetTransport.deleteProject ||
+            (!current.isSecondary && connStatusRef.current !== "connected")) {
+            return showToast("[!] The connection changed. Reopen the project before deleting it.");
+          }
           void targetTransport.deleteProject(targetKey, true).then((ok) => {
-            if (ok) {
-              setActiveRepo((cur) => (cur === targetKey || cur === repoTitle ? "all" : cur));
-            }
-          });
+            if (!ok) return showToast("[!] T3 Code did not confirm deletion. Check the project list.");
+            setActiveRepo((cur) => (cur === targetKey || cur === repoTitle ? "all" : cur));
+          }).catch(() => showToast("[x] Could not delete the project. Check the connection."));
           return;
         }
-        const removedIds = new Set(agents.filter((a) => a.id !== "ORCH-01" && a.repo === repoTitle).map((a) => a.id));
-        setAgents((prev) => prev.filter((a) => a.id === "ORCH-01" || a.repo !== repoTitle));
+        if (targetTransport !== transportRef.current || connStatusRef.current !== "demo") {
+          return showToast("[!] Reopen the floor from the sandbox to delete it.");
+        }
+        const removedIds = new Set(agents.filter((a) => !isStudioStaff(a) && a.repo === repoTitle).map((a) => a.id));
+        setRemovedSandboxFloors(prev => [...new Set([...prev, repoTitle])]);
+        setAgents(prev => prev.filter(a => isStudioStaff(a) || a.repo !== repoTitle));
         setGates((prev) => prev.filter((g) => !removedIds.has(g.agentId)));
         setQuestions((prev) => prev.filter((q) => !removedIds.has(q.agentId)));
-        setTasks((prev) => prev.filter((t) => t.repo !== repoTitle));
         setSelectedId((cur) => (cur && removedIds.has(cur) ? null : cur));
         setSettings((prev) => ({
           ...prev,
@@ -2412,10 +2481,51 @@ export default function App() {
     });
   };
 
-  const saveFloorDisplayName = (repoKey: string, nextName: string) => {
+  const requestRemoval = (kind: "task" | "fact" | "schedule", id: string) => {
+    const liveSchedule = kind === "schedule" && connStatus === "connected";
+    const item = kind === "task" ? tasks.find(t => t.id === id)?.title
+      : kind === "fact" ? facts.find(f => f.id === id)?.text
+      : (liveSchedule ? liveAutomations : automations)?.find(a => a.id === id)?.name;
+    const target = kind === "schedule" ? (liveSchedule ? "T3 Code" : null) : (hiveOnline ? "Hive" : null);
+    const server = transportRef.current;
+    setDestructive({
+      title: `Delete this ${kind}?`,
+      body: `Remove “${item ?? id}” from ${target ?? "this workspace"}. This can’t be undone.`,
+      confirmLabel: `Delete ${kind}`,
+      onConfirm: async () => {
+        try {
+          if (kind === "schedule") {
+            if (liveSchedule) {
+              if (server !== transportRef.current || !await server.deleteScheduledTask?.(id)) throw new Error();
+              setLiveAutomations(prev => prev?.filter(a => a.id !== id) ?? null);
+            } else setAutomations(prev => prev.filter(a => a.id !== id));
+          } else {
+            const remove = kind === "task" ? hiveDeleteTask : hiveDeleteFact;
+            if (target && (!activeHiveUrl || !await remove(id, activeHiveUrl))) throw new Error();
+            if (kind === "task") setTasks(prev => prev.filter(t => t.id !== id));
+            else setFacts(prev => prev.filter(f => f.id !== id));
+          }
+          showToast(`[ok] Deleted ${kind}.`);
+        } catch {
+          showToast(`[x] Couldn’t delete the ${kind}. Check your connection to ${target} and try again.`);
+        }
+      }
+    });
+  };
+
+  const saveFloorDisplayName = (repoKey: string, nextName: string, confirmed = false) => {
     const clean = nextName.trim();
     const matchedSuite = repoSuites.find((s) => s.suiteKey === repoKey || s.projectId === repoKey || s.repo === repoKey);
-    const defaultName = repoKey === HQ_FLOOR_KEY ? "Building Directory HQ" : (matchedSuite?.repo ?? repoKey);
+    const defaultName = repoKey === HQ_FLOOR_KEY ? "Project floors" : (matchedSuite?.repo ?? repoKey);
+    if (!confirmed && (!clean || clean === defaultName) && settings.floorDisplayNames?.[repoKey]) {
+      setDestructive({
+        title: "Reset the floor name?",
+        body: `The floor will be called “${defaultName}” on this device. Your repository name stays the same.`,
+        confirmLabel: "Reset name",
+        onConfirm: () => saveFloorDisplayName(repoKey, "", true)
+      });
+      return;
+    }
     setSettings((prev) => {
       const nextMap = { ...(prev.floorDisplayNames ?? {}) };
       if (!clean || clean === defaultName) {
@@ -2464,12 +2574,20 @@ export default function App() {
     [settings.skyMode, worldId, skyHour]
   );
 
+  // A hidden replay must never override the visible live floor.
+  useEffect(() => {
+    replayRequest.current++;
+    setViewedDvrSessionId(null);
+    setViewedDvrEvents([]);
+    setDvrReplayMode(false);
+  }, [activeHiveUrl, dvrOpen]);
+
   const activeDvrSessionId = viewedDvrSessionId ?? liveDvrSessionId;
   const activeDvrEvents = viewedDvrSessionId ? viewedDvrEvents : dvrEvents;
 
   const dvrReplayFrame = useMemo(
-    () => (dvrReplayMode ? reconstructFloorStateAt(activeDvrEvents, dvrCursorTs, visibleAgents) : null),
-    [dvrReplayMode, activeDvrEvents, dvrCursorTs, visibleAgents]
+    () => (dvrOpen && dvrReplayMode ? reconstructFloorStateAt(activeDvrEvents, dvrCursorTs, visibleAgents) : null),
+    [dvrOpen, dvrReplayMode, activeDvrEvents, dvrCursorTs, visibleAgents]
   );
 
   const activeLayoutKey = activeRepoTitle === "all" ? (repos[0] || "stage-floor") : activeRepoTitle;
@@ -2521,11 +2639,13 @@ export default function App() {
   };
 
   const resetDemoWorkspace = () => {
+    switchToDemo();
     clearPersistedWorkspace();
-    setSettings(DEFAULT_SETTINGS);
+    setSettings({ ...DEFAULT_SETTINGS, syncHive: false, offlineStartup: true });
     setWorldId(DEFAULT_SETTINGS.defaultWorldId);
     setSoundOn(DEFAULT_SETTINGS.soundCuesEnabled);
     setComposerWt(DEFAULT_SETTINGS.defaultWorktreeIsolated);
+    setRemovedSandboxFloors([]);
     setAgents(INITIAL_AGENTS);
     setSelectedId(null);
     setActiveRepo("all");
@@ -2666,12 +2786,12 @@ export default function App() {
         },
         {
           id: "ctx-rename-hq",
-          label: "Rename Floor...",
+          label: "Rename floor…",
           onSelect: () =>
             setRenameFloorReq({
               repoKey: HQ_FLOOR_KEY,
               floorLabel: "F1",
-              defaultName: "Building Directory HQ",
+              defaultName: "Project floors",
               currentName: hqDisplayName,
               accent: "var(--rfs-steel-ink)"
             })
@@ -2680,7 +2800,7 @@ export default function App() {
           ? [
               {
                 id: "ctx-reset-hq",
-                label: "Reset Floor Name",
+                label: "Reset floor name",
                 onSelect: () => saveFloorDisplayName(HQ_FLOOR_KEY, "")
               }
             ]
@@ -2704,7 +2824,7 @@ export default function App() {
       items: [
         {
           id: "ctx-enter-suite",
-          label: `Enter ${label} Suite`,
+          label: `Open ${label} floor`,
           icon: "arrow-right",
           onSelect: () => enterRepoSuite(repo)
         },
@@ -2720,7 +2840,7 @@ export default function App() {
           : []),
         {
           id: "ctx-rename-floor",
-          label: "Rename Floor...",
+          label: "Rename floor…",
           onSelect: () =>
             setRenameFloorReq({
               repoKey: repo,
@@ -2734,14 +2854,14 @@ export default function App() {
           ? [
               {
                 id: "ctx-reset-floor",
-                label: "Reset Floor Name",
+                label: "Reset floor name",
                 onSelect: () => saveFloorDisplayName(repo, "")
               }
             ]
           : []),
         {
           id: "ctx-suite-kanban",
-          label: "Open Suite Kanban",
+          label: "View project tasks",
           onSelect: () => {
             setActiveRepo(repo);
             setLayout("studio");
@@ -2751,25 +2871,25 @@ export default function App() {
         { type: "separator" },
         {
           id: "ctx-spawn-here",
-          label: "Spawn New Agent...",
+          label: "New agent…",
           icon: "plus",
           onSelect: () => setNewAgentOpen(true)
         },
         { type: "separator" },
         {
           id: "ctx-pin-floor",
-          label: isPinned ? "Unpin Floor" : "Pin Floor to Top",
+          label: isPinned ? "Unpin floor" : "Pin floor to top",
           checked: isPinned,
           onSelect: () => void handleTogglePinFloor(repo)
         },
         {
           id: "ctx-archive-floor",
-          label: "Archive / Settle Floor",
+          label: "Archive floor",
           onSelect: () => void handleArchiveFloor(repo, true)
         },
         {
           id: "ctx-delete-floor",
-          label: "Delete Floor...",
+          label: "Delete floor…",
           danger: true,
           onSelect: () => handleRequestDeleteFloor(repo, displayName)
         }
@@ -2788,7 +2908,7 @@ export default function App() {
     setCtxMenu({
       x: e.clientX,
       y: e.clientY,
-      header: onCanvas && activeRepo !== "all" ? `${activeSuite?.theme.floorLabel ?? "SUITE"} · ${activeDisplay}` : "STAGE-FLOOR",
+      header: onCanvas && activeRepo !== "all" ? `${activeSuite?.theme.floorLabel ?? "SUITE"} · ${activeDisplay}` : "STAGE FLOOR",
       items: [
         ...(activeRepo !== "all"
           ? [
@@ -2803,7 +2923,7 @@ export default function App() {
               },
               {
                 id: "ctx-rename-active",
-                label: "Rename Floor...",
+                label: "Rename floor…",
                 onSelect: () =>
                   setRenameFloorReq({
                     repoKey: activeSuite?.suiteKey ?? activeRepo,
@@ -2826,7 +2946,7 @@ export default function App() {
           : []),
         {
           id: "ctx-spawn",
-          label: "Spawn New Agent...",
+          label: "New agent…",
           icon: "plus",
           onSelect: () => setNewAgentOpen(true)
         },
@@ -2854,6 +2974,59 @@ export default function App() {
     });
   };
 
+  const sessionControls = dvrOpen && (
+    <SessionDvrBar
+      sessions={[
+        ...(dvrSessions.some((s) => s.id === liveDvrSessionId)
+          ? []
+          : [{ id: liveDvrSessionId, title: "Current session", repo: activeRepoTitle, startedAt: dvrEvents[0]?.ts ?? Date.now(), endedAt: null, eventCount: dvrEvents.length }]),
+        ...dvrSessions
+      ]}
+      activeSessionId={activeDvrSessionId}
+      events={activeDvrEvents}
+      recording={dvrRecording}
+      replayMode={dvrReplayMode}
+      cursorTs={dvrCursorTs}
+      onToggleRecording={() => setDvrRecording((r) => !r)}
+      onSelectSession={(id) => {
+        const request = ++replayRequest.current;
+        if (id === liveDvrSessionId) {
+          setViewedDvrSessionId(null);
+          setViewedDvrEvents([]);
+          setDvrReplayMode(false);
+          return;
+        }
+        if (!hiveOnline || !activeHiveUrl) {
+          showToast("[!] Connect Hive to open a saved session.");
+          return;
+        }
+        void hiveGetDvrEvents(id, activeHiveUrl).then(list => {
+          if (request !== replayRequest.current) return;
+          if (!Array.isArray(list) || !list.length) {
+            showToast(list ? "[i] No recorded events in this session." : "[!] The session could not be loaded.");
+            return;
+          }
+          setViewedDvrSessionId(id);
+          setViewedDvrEvents(list);
+          setDvrCursorTs(list[0].ts);
+          setDvrReplayMode(true);
+        });
+      }}
+      onToggleReplayMode={(next) => {
+        setDvrReplayMode(next);
+        if (!next) {
+          replayRequest.current++;
+          setViewedDvrSessionId(null);
+          setViewedDvrEvents([]);
+          setDvrCursorTs(Date.now());
+        }
+      }}
+      onSeekTs={setDvrCursorTs}
+      onJumpToAgent={(aid) => setSelectedId(aid)}
+      onToast={showToast}
+    />
+  );
+
   return (
     <div
       className="rfs-app-shell"
@@ -2864,96 +3037,27 @@ export default function App() {
         openWorkspaceContextMenu(e, false);
       }}
     >
-      {/* APP-SHELL TOP TELEMETRY BAR ([dwg] rfs-05) */}
-      <header className="rfs-shell-header">
-        <div className="topbar-inner">
-          <div className="row topbar-brand-row">
-            <img src="./icon.svg" alt="" width={24} height={24} style={{ display: "block", flexShrink: 0 }} />
-            <strong className="topbar-wordmark">
-              STAGE-FLOOR
-            </strong>
-            <button
-              className="rfs-btn topbar-conn-btn"
-              type="button"
-              title="Switch or pair T3 Code server"
-              onClick={() => setConnectOpen(true)}
-            >
-              <span
-                className={
-                  connStatus === "connected"
-                    ? "t-ok mono"
-                    : connStatus === "disconnected"
-                      ? "t-fail mono"
-                      : connStatus === "connecting"
-                        ? "t-warn mono"
-                        : "t-steel mono"
-                }
-              >
-                {connStatus === "connected"
-                  ? "[live]"
-                  : connStatus === "connecting"
-                    ? "[sync]"
-                    : "[offline]"}
-              </span>
-              <span className="topbar-conn-label">
-                {connStatus === "connected"
-                  ? (settings.serverProfiles.find((p) => p.id === activeProfile && p.id !== "demo")?.label ??
-                    lastServerUrl.replace(/^wss?:\/\//, "").replace(/\/ws$/, ""))
-                  : connStatus === "connecting"
-                    ? "Connecting..."
-                    : connStatus === "disconnected"
-                      ? "Reconnect"
-                      : "Sandbox"}
-              </span>
-            </button>
-          </div>
-
-          <div className="row topbar-actions-row">
-            <button
-              className={`rfs-btn mob-only topbar-crew-btn ${(["wall", "preview", "tasks", "diffs", "routing", "memory", "mcp"] as PageId[]).includes(page) ? "is-drawer-page" : ""}`}
-              type="button"
-              aria-expanded={mobileDrawerOpen}
-              onClick={() => setMobileDrawerOpen(true)}
-            >
-              <span>
-                {page === "wall"
-                  ? "Crew · Wall"
-                  : page === "preview"
-                    ? "Crew · Preview"
-                    : page === "tasks"
-                      ? "Crew · Kanban"
-                      : page === "diffs"
-                        ? "Crew · Diffs"
-                        : page === "routing"
-                          ? "Crew · Swarm"
-                          : page === "memory"
-                            ? "Crew · Memory"
-                            : page === "mcp"
-                              ? "Crew · MCP"
-                              : `Crew (${visibleAgents.length})`}
-              </span>
-            </button>
-            <button
-              className="rfs-btn topbar-palette-btn"
-              type="button"
-              aria-label="Open command palette"
-              title="Open command palette (Ctrl+K)"
-              onClick={() => setPaletteOpen(true)}
-            >
-              <span className="mob-hide">Ctrl+K</span>
-              <span className="mob-only">Cmd</span>
-            </button>
-            <div className="rfs-seg mob-hide" role="tablist" aria-label="Workspace layout">
-              <button className="rfs-seg-btn" role="tab" aria-selected={layout === "split"} type="button" onClick={() => setLayout("split")}>
-                Split
-              </button>
-              <button className="rfs-seg-btn" role="tab" aria-selected={layout === "studio"} type="button" onClick={() => setLayout("studio")}>
-                Studio
-              </button>
-            </div>
-          </div>
-        </div>
-      </header>
+      <StudioHeader
+        status={connStatus}
+        localSync={hiveOnline ? "Hive" : fleetHosts.some(host => host.status === "connected") ? "Fleet" : ""}
+        server={localSettings.serverProfiles.find(p => p.id === activeProfile && p.id !== "demo")?.label ??
+          lastServerUrl.replace(/^wss?:\/\//, "").split(/[/?#]/)[0]}
+        layout={layout}
+        isLight={isLight}
+        drawerOpen={mobileDrawerOpen}
+        drawerActive={!(["floor", "inbox", "thread", "pty", "settings"] as PageId[]).includes(page)}
+        home={() => {
+          setLayout("studio");
+          setPage("floor");
+          setActiveRepo("all");
+          stageMainRef.current?.scrollTo(0, 0);
+        }}
+        connect={() => setConnectOpen(true)}
+        commands={() => setPaletteOpen(true)}
+        changeLayout={setLayout}
+        toggleTheme={() => changeTheme(isLight ? "dark" : "light")}
+        openDrawer={() => setMobileDrawerOpen(true)}
+      />
 
       {/* DISCONNECTED BANNER */}
       {connStatus === "disconnected" && (
@@ -2977,12 +3081,14 @@ export default function App() {
             <aside className={`sidebar ${sidebarCollapsed ? "is-collapsed" : ""}`}>
               <div className="sb-head">
                 <div className="sb-hide">
-                  <div className="sb-title">WORKSPACE</div>
+                  <div className="sb-title">Workspace</div>
                 </div>
                 <button
                   className="rfs-btn rfs-btn-sm"
                   type="button"
                   aria-label="Toggle sidebar"
+                  aria-expanded={!sidebarCollapsed}
+                  title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
                   onClick={() => {
                     sidebarUserToggledRef.current = true;
                     setSidebarCollapsed((c) => !c);
@@ -2995,17 +3101,17 @@ export default function App() {
               <div className="sb-scroll">
                 {(
                   [
-                    ["floor", "2D Floor Home"],
-                    ["wall", "Mission Control"],
-                    ["thread", "Thread Timeline"],
-                    ["preview", "Live Preview"],
-                    ["pty", "Terminal Deck"],
-                    ["diffs", "Git & Diffs"],
-                    ["inbox", "Approval Inbox"],
-                    ["routing", "Director Swarm"],
-                    ["tasks", "Tasks Kanban"],
-                    ["memory", "Hive Memory"],
-                    ["mcp", "MCP & Cron"],
+                    ["floor", "Studio floor"],
+                    ["wall", "Mission control"],
+                    ["thread", "Thread timeline"],
+                    ["preview", "Live preview"],
+                    ["pty", "Terminals"],
+                    ["diffs", "Git changes"],
+                    ["inbox", "Approvals"],
+                    ["routing", "Model routing"],
+                    ["tasks", "Tasks"],
+                    ["memory", "Hive memory"],
+                    ["mcp", "MCP & schedules"],
                     ["settings", "Settings"]
                   ] as Array<[PageId, string]>
                 ).map(([pid, label]) => (
@@ -3018,7 +3124,7 @@ export default function App() {
                     aria-current={page === pid ? "page" : undefined}
                     onClick={() => setPage(pid)}
                   >
-                    <NavIcon page={pid} size={16} />
+                    <NavIcon page={pid} size={18} />
                     <span className="sb-hide">{label}</span>
                     {pid === "inbox" && pendingCount > 0 && <span className="nav-count sb-hide">{pendingCount}</span>}
                   </button>
@@ -3026,13 +3132,13 @@ export default function App() {
 
                 <div className="sb-div sb-hide">
                   <span>THREADS · {visibleAgents.length}</span>
-                  <button className="rfs-btn" type="button" style={{ padding: "1px 6px", fontSize: 10 }} onClick={() => setNewAgentOpen(true)}>
+                  <button className="rfs-btn" type="button" style={{ padding: "1px 6px", fontSize: 11 }} onClick={() => setNewAgentOpen(true)}>
                     + Spawn
                   </button>
                 </div>
                 <input
                   className="rfs-input sb-hide"
-                  style={{ margin: "3px 0 6px", padding: "5px 7px", fontSize: 11 }}
+                  aria-label="Filter agents and worktrees"
                   value={searchRoster}
                   onChange={(e) => {
                     serverSearchSeqRef.current += 1;
@@ -3040,7 +3146,7 @@ export default function App() {
                     setSearchRoster(e.target.value);
                     if (e.target.value.trim().length < 2) setServerSearchHits([]);
                   }}
-                  placeholder="Filter agents & worktrees..."
+                  placeholder="Find an agent or worktree"
                 />
                 {connStatus === "connected" && searchRoster.trim().length >= 2 && (
                   <div className="sb-hide" style={{ display: "grid", gap: 4, marginBottom: 6 }}>
@@ -3048,7 +3154,7 @@ export default function App() {
                       type="button"
                       className="rfs-btn rfs-btn-outline"
                       disabled={searchingServer}
-                      style={{ width: "100%", justifyContent: "center", fontSize: 10, height: 26 }}
+                      style={{ width: "100%", justifyContent: "center", fontSize: 11, height: 26 }}
                       onClick={async () => {
                         const qStr = searchRoster.trim();
                         const seq = ++serverSearchSeqRef.current;
@@ -3064,7 +3170,7 @@ export default function App() {
                     </button>
                     {serverSearchHits.length > 0 && (
                       <div style={{ display: "grid", gap: 3, padding: 6, borderRadius: 5, border: "1px dashed var(--rfs-line-strong)", background: "var(--rfs-code-bg)" }}>
-                        <div className="mono mute" style={{ fontSize: 10 }}>
+                        <div className="mono mute" style={{ fontSize: 11 }}>
                           SERVER HISTORY ({serverSearchHits.length})
                         </div>
                         {serverSearchHits.slice(0, 8).map((hit) => (
@@ -3079,7 +3185,7 @@ export default function App() {
                               <div style={{ fontSize: 11, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                                 {hit.title}
                               </div>
-                              <div className="mono mute" style={{ fontSize: 10, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              <div className="mono mute" style={{ fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                                 [{hit.repo}] {hit.snippet || "Open thread"}
                               </div>
                             </div>
@@ -3108,7 +3214,7 @@ export default function App() {
                     <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       F1 · {hqDisplayName}
                     </span>
-                    <span className="t-steel">{repoSuites.length} suites</span>
+                    <span className="t-steel">{repoSuites.length} {repoSuites.length === 1 ? "floor" : "floors"}</span>
                   </button>
                   {repoSuites.map((suite) => {
                     const suiteKey = suite.suiteKey;
@@ -3221,22 +3327,22 @@ export default function App() {
                                         <strong style={{ fontSize: 12 }}>
                                           {a.pinnedAt ? "[pin] " : ""}
                                           {a.relationshipToParent === "subagent" ? (
-                                            <span className="mono t-steel" style={{ fontSize: 10 }}>[sub] </span>
+                                            <span className="mono t-steel" style={{ fontSize: 11 }}>[sub] </span>
                                           ) : a.relationshipToParent === "fork" ? (
-                                            <span className="mono t-beacon" style={{ fontSize: 10 }}>[fork] </span>
+                                            <span className="mono t-beacon" style={{ fontSize: 11 }}>[fork] </span>
                                           ) : null}
                                           {a.name}
                                         </strong>
                                         <span
                                           className={`rfs-badge ${a.state === "alert" ? "b-warn" : a.state === "typing" ? "b-beacon" : "b-steel"}`}
-                                          style={{ padding: "0 4px", fontSize: 10 }}
+                                          style={{ padding: "0 4px", fontSize: 11 }}
                                         >
                                           <span className="k">
                                             [{a.state === "alert" ? "gate" : a.state === "typing" ? "run" : a.state === "sleeping" ? "zzz" : "idle"}]
                                           </span>
                                         </span>
                                       </div>
-                                      <div className="mono mute" style={{ fontSize: 10 }}>
+                                      <div className="mono mute" style={{ fontSize: 11 }}>
                                         {a.model} · {a.ctxPct}%
                                       </div>
                                       <div className="ctx-track">
@@ -3249,7 +3355,7 @@ export default function App() {
                                   <button
                                     type="button"
                                     className="rfs-btn rfs-btn-outline"
-                                    style={{ width: "100%", justifyContent: "center", margin: "4px 0 6px", fontSize: 10, height: 26 }}
+                                    style={{ width: "100%", justifyContent: "center", margin: "4px 0 6px", fontSize: 11, height: 26 }}
                                     onClick={() =>
                                       setExpandedSuiteLimits((prev) => ({
                                         ...prev,
@@ -3271,7 +3377,7 @@ export default function App() {
             </aside>
 
             {/* STUDIO MAIN CONTENT REGION */}
-            <main ref={stageMainRef} className="stage-main rfs-scroll-region">
+            <main ref={stageMainRef} className="stage-main rfs-scroll-region" data-page={page}>
               {page === "floor" && (
                 <>
                   <div className={`floor-chat-layout ${floorChatOpen ? "is-chat-open" : ""} ${dvrOpen ? "has-dvr" : ""}`}>
@@ -3299,7 +3405,6 @@ export default function App() {
                       onSelectAgent={setSelectedId}
                       onOpenInbox={() => setPage("inbox")}
                       onTogglePinFloor={(repo) => void handleTogglePinFloor(repo)}
-                      onArchiveFloor={(repo) => void handleArchiveFloor(repo, true)}
                       onRestoreFloor={(idOrRepo) => void handleArchiveFloor(idOrRepo, false)}
                       onDeleteFloor={handleRequestDeleteFloor}
                       onContextSuite={(pos, repo) => openSuiteContextMenu(pos, repo, false)}
@@ -3359,12 +3464,12 @@ export default function App() {
                                 </strong>
                                 <span
                                   className={`rfs-badge ${selectedAgent.state === "alert" ? "b-warn" : selectedAgent.state === "typing" ? "b-beacon" : "b-steel"}`}
-                                  style={{ padding: "0 4px", fontSize: 9.5 }}
+                                  style={{ padding: "0 4px", fontSize: 11 }}
                                 >
                                   <span className="k">[{selectedAgent.state === "typing" ? "live" : selectedAgent.state}]</span>
                                 </span>
                               </div>
-                              <div className="mono mute" style={{ fontSize: 10, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              <div className="mono mute" style={{ fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                                 {selectedAgent.model} · {selectedAgent.worktree}
                               </div>
                             </div>
@@ -3373,7 +3478,7 @@ export default function App() {
                             <button
                               type="button"
                               className="rfs-btn rfs-btn-outline"
-                              style={{ padding: "2px 7px", fontSize: 10.5 }}
+                              style={{ padding: "2px 7px", fontSize: 11 }}
                               onClick={() => setPage("thread")}
                             >
                               Full Thread
@@ -3428,43 +3533,7 @@ export default function App() {
                     )}
                   </div>
 
-                  {dvrOpen && (
-                    <SessionDvrBar
-                      sessions={[
-                        ...(dvrSessions.some((s) => s.id === liveDvrSessionId)
-                          ? []
-                          : [{ id: liveDvrSessionId, title: "Current Live Session", repo: activeRepoTitle, startedAt: dvrEvents[0]?.ts ?? Date.now(), endedAt: null, eventCount: dvrEvents.length }]),
-                        ...dvrSessions
-                      ]}
-                      activeSessionId={activeDvrSessionId}
-                      events={activeDvrEvents}
-                      recording={dvrRecording}
-                      replayMode={dvrReplayMode}
-                      cursorTs={dvrCursorTs}
-                      onToggleRecording={() => setDvrRecording((r) => !r)}
-                      onSelectSession={(sid) => {
-                        if (sid === liveDvrSessionId) {
-                          setViewedDvrSessionId(null);
-                          setDvrCursorTs(dvrEvents[dvrEvents.length - 1]?.ts ?? Date.now());
-                          return;
-                        }
-                        setViewedDvrSessionId(sid);
-                        setViewedDvrEvents([]);
-                        void hiveGetDvrEvents(sid).then((evs) => {
-                          const list = Array.isArray(evs) ? evs : [];
-                          setViewedDvrEvents(list);
-                          setDvrCursorTs(list[0]?.ts ?? Date.now());
-                        });
-                      }}
-                      onToggleReplayMode={(next) => {
-                        setDvrReplayMode(next);
-                        if (!next) setDvrCursorTs(Date.now());
-                      }}
-                      onSeekTs={setDvrCursorTs}
-                      onJumpToAgent={(aid) => setSelectedId(aid)}
-                      onToast={showToast}
-                    />
-                  )}
+                  {sessionControls}
 
                   {/* FLOATING T3CODE COMPOSER (slims to 1 line when idle with no bay selected) */}
                   {(() => {
@@ -3607,9 +3676,9 @@ export default function App() {
                               </span>
                             )}
                             <textarea
-                              ref={composerInputRef}
+                              ref={composerInputRef} aria-label={`Message ${selectedAgent.name}`}
                               className="composer-input"
-                              style={{ flex: 1, minHeight: 36 }}
+                              style={{ flex: 1, minHeight: "var(--studio-control)" }}
                               rows={1}
                               value={composerText}
                               onChange={(e) => {
@@ -3797,7 +3866,7 @@ export default function App() {
                   onSelectFamilyThread={handleOpenFamilyThread}
                   onRequestRollback={(ckpt) =>
                     setDestructive({
-                      title: `ROLLBACK TO CHECKPOINT #${ckpt.num}?`,
+                      title: `Roll back to checkpoint #${ckpt.num}?`,
                       body: `Resets ${selectedAgent.worktree} to "${ckpt.summary}". Uncommitted edits after this checkpoint will be discarded.`,
                       confirmLabel: "Rollback Checkpoint",
                       onConfirm: () => void getTransportForAgent(selectedAgent.id).rollbackCheckpoint(selectedAgent.id, ckpt.id)
@@ -3809,7 +3878,9 @@ export default function App() {
               )}
 
               {page === "pty" && (
+                <Suspense fallback={<p role="status">Loading terminals…</p>}>
                 <TerminalDeck
+                  onConfirm={setDestructive}
                   agents={visibleAgents}
                   selectedId={selectedAgent.id}
                   activeRepo={activeRepo}
@@ -3825,6 +3896,7 @@ export default function App() {
                     showToast(`[ok] attached terminal tail to ${aid} composer`);
                   }}
                 />
+                </Suspense>
               )}
 
               {page === "diffs" && (
@@ -4070,11 +4142,7 @@ export default function App() {
                       void hivePatchTask(id, { col, ...(col === 0 ? { agentId: null } : {}) });
                     }
                   }}
-                  onDeleteTask={(id) => {
-                    setTasks((prev) => prev.filter((t) => t.id !== id));
-                    if (hiveOnline) void hiveDeleteTask(id);
-                    showToast(`[ok] removed ${id}`);
-                  }}
+                  onDeleteTask={id => requestRemoval("task", id)}
                   onToggleArchiveTask={(id) => {
                     const target = tasks.find((t) => t.id === id);
                     setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, archived: !t.archived } : t)));
@@ -4163,11 +4231,7 @@ export default function App() {
                           label: "Delete Task",
                           icon: "close" as const,
                           danger: true,
-                          onSelect: () => {
-                            setTasks((prev) => prev.filter((t) => t.id !== task.id));
-                            if (hiveOnline) void hiveDeleteTask(task.id);
-                            showToast(`[ok] removed ${task.id}`);
-                          }
+                          onSelect: () => requestRemoval("task", task.id)
                         }
                       ]
                     });
@@ -4194,11 +4258,7 @@ export default function App() {
                     }
                     showToast(`[ok] pinned fact (${repo === "all" ? "global" : repo})`);
                   }}
-                  onDeleteFact={(id) => {
-                    setFacts((prev) => prev.filter((f) => f.id !== id));
-                    if (hiveOnline) void hiveDeleteFact(id);
-                    showToast(`[ok] removed fact ${id}`);
-                  }}
+                  onDeleteFact={id => requestRemoval("fact", id)}
                   onSearchFacts={(q) => searchHiveFacts(q)}
                   onPostHandoff={(toAgent, summary, repo) => {
                     const localItem: HiveHandoff = {
@@ -4242,8 +4302,7 @@ export default function App() {
                           id: "hf-copy",
                           label: "Copy Fact",
                           onSelect: () => {
-                            void navigator.clipboard?.writeText(fact.text);
-                            showToast("[ok] copied fact to clipboard");
+                            void copyText(fact.text, showToast);
                           }
                         },
                         {
@@ -4261,16 +4320,12 @@ export default function App() {
                           label: "Delete Fact",
                           icon: "close",
                           danger: true,
-                          onSelect: () => {
-                            setFacts((prev) => prev.filter((f) => f.id !== fact.id));
-                            if (hiveOnline) void hiveDeleteFact(fact.id);
-                            showToast(`[ok] removed fact ${fact.id}`);
-                          }
+                          onSelect: () => requestRemoval("fact", fact.id)
                         }
                       ]
                     });
                   }}
-                  onRefreshHive={() => void syncFromHive(false)}
+                  onRefreshHive={requestHiveSync}
                   onToast={showToast}
                 />
               )}
@@ -4350,15 +4405,7 @@ export default function App() {
                       showToast(`[ok] triggered ${a.name} -> ${a.route}`);
                     }
                   }}
-                  onDeleteAutomation={(id) => {
-                    if (connStatus === "connected" && transportRef.current.deleteScheduledTask) {
-                      setLiveAutomations((prev) => (prev ? prev.filter((a) => a.id !== id) : prev));
-                      void transportRef.current.deleteScheduledTask(id);
-                    } else {
-                      setAutomations((prev) => prev.filter((a) => a.id !== id));
-                      showToast(`[ok] removed scheduled task ${id}`);
-                    }
-                  }}
+                  onDeleteAutomation={id => requestRemoval("schedule", id)}
                   onToast={showToast}
                 />
               )}
@@ -4366,6 +4413,7 @@ export default function App() {
               {page === "settings" && (
                 <SettingsView
                   settings={settings}
+                  localSettings={localSettings}
                   repos={repos}
                   providers={providers}
                   isLight={isLight}
@@ -4373,34 +4421,37 @@ export default function App() {
                   connStatus={connStatus}
                   desktopBackends={desktopBackends}
                   hiveOnline={hiveOnline}
-                  onSyncHive={() => void syncFromHive(false)}
+                  onSyncHive={requestHiveSync}
+                  hiveEnabled={!!activeHiveUrl}
+                  onConfirm={setDestructive}
                   onEnsureDesktopBackends={(lan) => {
                     void ensureDesktopBackends(lan).then((st) => {
-                      if (!st) return;
+                      if (!st) return showToast("[x] Could not check desktop services.");
                       setDesktopBackends(st);
-                      if (st.hiveRunning) void syncFromHive(true);
-                      showToast(`[ok] backends checked — t3code (${st.t3Source}), hive (${st.hiveSource})`);
+                      const state = (up: boolean) => up ? "running" : "unavailable";
+                      showToast(`${st.t3Running && st.hiveRunning ? "[ok]" : "[!]"} T3 Code ${state(st.t3Running)} · Hive ${state(st.hiveRunning)}`);
                     });
                   }}
                   onStopManagedBackends={() => {
                     void stopManagedDesktopBackends().then((st) => {
-                      if (st) setDesktopBackends(st);
-                      showToast("[ok] stopped managed headless child servers");
+                      if (!st) return showToast("[x] Could not stop desktop services.");
+                      setDesktopBackends(st);
+                      showToast("[ok] Stopped services started by Stage Floor.");
                     });
                   }}
                   onUpdateSettings={(next) => {
-                    setSettings(next);
+                    setSettings(next.hiveUrl === settings.hiveUrl ? next : { ...next, syncHive: false });
                     setSoundOn(next.soundCuesEnabled);
                     setWorldId(next.defaultWorldId);
                     setComposerWt(next.defaultWorktreeIsolated);
                   }}
-                  onToggleTheme={(nextLight) => setTheme(nextLight ? "light" : "dark")}
+                  onToggleTheme={(nextLight) => changeTheme(nextLight ? "light" : "dark")}
                   onConnectProfile={(prof) => handleSelectProfile(prof)}
                   onRequestResetWorkspace={() =>
                     setDestructive({
-                      title: "RESET LOCAL WORKSPACE STATE?",
-                      body: "Clears persisted Kanban tasks, Hive Memory facts, custom server profiles, spawned bays, and Settings back to studio defaults.",
-                      confirmLabel: "Reset Workspace",
+                      title: "Reset the local workspace?",
+                      body: "This clears local tasks, notes, agents, profiles and preferences. The studio disconnects from your servers and returns to the offline sandbox.",
+                      confirmLabel: "Reset workspace",
                       onConfirm: resetDemoWorkspace
                     })
                   }
@@ -4410,7 +4461,7 @@ export default function App() {
           </>
         ) : (
           /* CLASSIC SPLIT LAYOUT (63% Floor + Bottom Agent Strip | 37% Command Center) */
-          <section className="split-shell" aria-label="Classic Split Layout">
+          <section className="split-shell" aria-label="Split layout">
             <div className="split-left">
               {activeRepo === "all" ? (
                 <BuildingDirectoryView
@@ -4437,7 +4488,6 @@ export default function App() {
                     setPage("inbox");
                   }}
                   onTogglePinFloor={(idOrRepo) => void handleTogglePinFloor(idOrRepo)}
-                  onArchiveFloor={(idOrRepo) => void handleArchiveFloor(idOrRepo, true)}
                   onRestoreFloor={(idOrRepo) => void handleArchiveFloor(idOrRepo, false)}
                   onDeleteFloor={handleRequestDeleteFloor}
                   onContextSuite={(e, repo) => openSuiteContextMenu(e, repo, false)}
@@ -4487,6 +4537,7 @@ export default function App() {
                   onContextFloor={(e) => openWorkspaceContextMenu(e, true)}
                 />
               )}
+              {sessionControls}
               <div className="agent-strip">
                 {prioritizedAgents.slice(0, 24).map((a) => {
                   const lit = Math.max(1, Math.round(a.ctxPct / 10));
@@ -4518,7 +4569,7 @@ export default function App() {
                         <span
                           className="mono"
                           style={{
-                            fontSize: 9,
+                            fontSize: 11,
                             fontWeight: 700,
                             color: aTheme.inkVar,
                             overflow: "hidden",
@@ -4529,7 +4580,7 @@ export default function App() {
                           [{aTheme.floorLabel}] {aFloorName}
                         </span>
                         {isActiveTarget && (
-                          <span className="mono" style={{ fontSize: 9, color: isExplicit ? "var(--rfs-beacon)" : "var(--rfs-steel-ink)", flexShrink: 0 }}>
+                          <span className="mono" style={{ fontSize: 11, color: isExplicit ? "var(--rfs-beacon)" : "var(--rfs-steel-ink)", flexShrink: 0 }}>
                             {isExplicit ? "[target]" : "[default]"}
                           </span>
                         )}
@@ -4539,13 +4590,13 @@ export default function App() {
                         <div style={{ minWidth: 0, overflow: "hidden" }}>
                           <strong style={{ fontSize: 12, display: "block", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                             {a.relationshipToParent === "subagent" ? (
-                              <span className="mono t-steel" style={{ fontSize: 10 }}>[sub] </span>
+                              <span className="mono t-steel" style={{ fontSize: 11 }}>[sub] </span>
                             ) : a.relationshipToParent === "fork" ? (
-                              <span className="mono t-beacon" style={{ fontSize: 10 }}>[fork] </span>
+                              <span className="mono t-beacon" style={{ fontSize: 11 }}>[fork] </span>
                             ) : null}
                             {a.name}
                           </strong>
-                          <div className="mono mute" style={{ fontSize: 10, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{a.model} · {a.uptime}</div>
+                          <div className="mono mute" style={{ fontSize: 11, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{a.model} · {a.uptime}</div>
                         </div>
                       </div>
                       <div className="seg-10">
@@ -4591,7 +4642,7 @@ export default function App() {
                       <button
                         type="button"
                         className="rfs-badge"
-                        style={{ borderColor: selTheme.inkVar, cursor: "pointer", padding: "0 6px", fontSize: 10 }}
+                        style={{ borderColor: selTheme.inkVar, cursor: "pointer", padding: "0 6px", fontSize: 11 }}
                         title={selSuite ? `Jump to ${selTheme.floorLabel} · ${selFloorName}` : `${hqDisplayName}`}
                         onClick={() => {
                           if (selSuite) enterRepoSuite(selSuite.suiteKey, selectedAgent.id);
@@ -4608,7 +4659,7 @@ export default function App() {
                         onChange={(id) => setSelectedId(id)}
                       />
                     </div>
-                    <div className="mono mute" style={{ fontSize: 10, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    <div className="mono mute" style={{ fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {selectedAgent.worktree} · {selectedAgent.model}{selectedAgent.thinkingLevel ? ` · think:${selectedAgent.thinkingLevel}` : ""}
                     </div>
                   </div>
@@ -4619,7 +4670,7 @@ export default function App() {
                   style={{ padding: "3px 8px" }}
                   onClick={() =>
                     setDestructive({
-                      title: `TERMINATE ${formatShortAgentId(selectedAgent.id)}?`,
+                      title: `Stop ${formatShortAgentId(selectedAgent.id)}?`,
                       body: `Sends SIGTERM to ${selectedAgent.name}'s active PTY in ${selectedAgent.worktree}. Uncommitted files remain on disk.`,
                       confirmLabel: "Terminate Bay",
                       onConfirm: () => {
@@ -4792,7 +4843,7 @@ export default function App() {
                           <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 4 }}>
                             <div className="row" style={{ gap: 5, flexWrap: "wrap" }}>
                               {gateTheme && gateLabel && (
-                                <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: gateTheme.inkVar }}>
+                                <span className="rfs-badge" style={{ fontSize: 11, padding: "0 5px", borderColor: gateTheme.inkVar }}>
                                   <span className="k" style={{ color: gateTheme.inkVar }}>[{gateTheme.floorLabel}]</span> {gateLabel}
                                 </span>
                               )}
@@ -4801,7 +4852,7 @@ export default function App() {
                             <span className={g.status === "pending" ? "t-warn" : g.status === "approved" ? "t-ok" : "t-fail"}>[{g.status}]</span>
                           </div>
                           <div style={{ fontSize: 12 }}>{g.title}</div>
-                          <div className="mute" style={{ fontSize: 10 }}>Worktree: {g.worktree} · Scope: {g.scope}</div>
+                          <div className="mute" style={{ fontSize: 11 }}>Worktree: {g.worktree} · Scope: {g.scope}</div>
                           <RfsCodeBlock code={`$ ${g.command}`} lang="shell" inline style={{ fontSize: 11, padding: "5px 8px" }} />
                           {g.status === "pending" && (
                             <div className="row">
@@ -4857,8 +4908,8 @@ export default function App() {
                 />
                 <div className="row" style={{ justifyContent: "space-between", gap: 6, fontSize: 11 }}>
                   <div className="row" style={{ gap: 5, minWidth: 0 }}>
-                    <span className="mono mute" style={{ fontSize: 10 }}>Target</span>
-                    <span className="rfs-badge" style={{ borderColor: selTheme.inkVar, fontSize: 10, padding: "0 5px" }}>
+                    <span className="mono mute" style={{ fontSize: 11 }}>Target</span>
+                    <span className="rfs-badge" style={{ borderColor: selTheme.inkVar, fontSize: 11, padding: "0 5px" }}>
                       <span className="k" style={{ color: selTheme.inkVar }}>[{selTheme.floorLabel}]</span> {selFloorName}
                     </span>
                     <strong style={{ fontSize: 11 }}>
@@ -4866,7 +4917,7 @@ export default function App() {
                       {selectedId === null ? " (default)" : ""}
                     </strong>
                   </div>
-                  <span className="mono mute" style={{ fontSize: 10 }}>{selectedAgent.worktree}</span>
+                  <span className="mono mute" style={{ fontSize: 11 }}>{selectedAgent.worktree}</span>
                 </div>
                 <QuickPromptBar
                   compact
@@ -4887,7 +4938,7 @@ export default function App() {
                   onRemove={(id) => setComposerAtts((prev) => prev.filter((a) => a.id !== id))}
                 />
                 <textarea
-                  ref={composerInputRef}
+                  ref={composerInputRef} aria-label={`Message ${selectedAgent.name}`}
                   className="rfs-input"
                   rows={2}
                   value={composerText}
@@ -4988,16 +5039,16 @@ export default function App() {
             <button
               type="button"
               className="rfs-btn"
-              style={{ padding: "0 6px", height: 18, fontSize: 10, borderColor: "var(--rfs-warn)", color: "var(--rfs-warn)" }}
+              style={{ padding: "3px 7px", fontSize: 11, borderColor: "var(--rfs-warn)", color: "var(--rfs-warn)" }}
               onClick={() => {
                 setLayout("studio");
                 setPage("inbox");
               }}
             >
-              [!] {pendingCount} pending gate{pendingCount > 1 ? "s" : ""}
+              [!] {pendingCount} request{pendingCount > 1 ? "s" : ""}
             </button>
           ) : (
-            <span className="t-ok">[ok] 0 gates</span>
+            <span className="t-ok">[ok] No requests</span>
           )}
         </div>
       </footer>
@@ -5022,9 +5073,9 @@ export default function App() {
         {(
           [
             ["floor", "Floor"],
-            ["inbox", `Inbox (${pendingCount})`],
+            ["inbox", "Inbox"],
             ["thread", "Thread"],
-            ["pty", "PTY"],
+            ["pty", "Terminal"],
             ["settings", "Settings"]
           ] as Array<[PageId, string]>
         ).map(([pid, lbl]) => (
@@ -5037,34 +5088,46 @@ export default function App() {
               setPage(pid);
             }}
           >
-            {lbl}
+            <NavIcon page={pid} size={19} />
+            <span>{lbl}</span>
+            {pid === "inbox" && pendingCount > 0 && <span className="mobile-count">{pendingCount}</span>}
           </button>
         ))}
       </nav>
 
       {/* MOBILE SLIDE-OVER ROSTER & PAGES DRAWER (<= 720px) */}
       {mobileDrawerOpen && (
-        <div
-          className="mob-drawer-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Crew Roster & Navigation"
-          tabIndex={-1}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.stopPropagation();
-              setMobileDrawerOpen(false);
+        <dialog
+          ref={drawerRef}
+          className="rfs-dialog mob-drawer-backdrop"
+          aria-label="Crew and navigation"
+          onKeyDown={(event) => {
+            if (event.key !== "Tab" || ctxMenu) return;
+            const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>(".mob-drawer button:not([disabled])");
+            const first = buttons[0];
+            const last = buttons[buttons.length - 1];
+            const from = event.shiftKey ? first : last;
+            const to = event.shiftKey ? last : first;
+            if (from && document.activeElement === from) {
+              event.preventDefault();
+              to.focus();
             }
           }}
-          onClick={() => setMobileDrawerOpen(false)}
+          onCancel={(e) => {
+            e.preventDefault();
+            if (ctxMenu) setCtxMenu(null);
+            else setMobileDrawerOpen(false);
+          }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMobileDrawerOpen(false);
+          }}
         >
           <aside className="mob-drawer" onClick={(e) => e.stopPropagation()}>
             <div className="sb-head">
-              <div className="sb-title">CREW &amp; SUITES</div>
+              <div className="sb-title">Crew and navigation</div>
               <button
                 className="rfs-btn rfs-btn-outline"
                 type="button"
-                autoFocus
                 style={{ padding: "3px 8px", fontSize: 11 }}
                 onClick={() => setMobileDrawerOpen(false)}
               >
@@ -5072,16 +5135,16 @@ export default function App() {
               </button>
             </div>
             <div className="sb-scroll">
-              <div className="row mob-drawer-pages" style={{ gap: 6, flexWrap: "wrap", padding: "4px 2px 10px" }}>
+              <div className="mob-drawer-pages">
                 {(
                   [
-                    ["wall", "Wall"],
+                    ["wall", "Mission control"],
                     ["preview", "Preview"],
-                    ["tasks", "Kanban"],
-                    ["diffs", "Diffs"],
-                    ["routing", "Swarm"],
+                    ["tasks", "Tasks"],
+                    ["diffs", "Git changes"],
+                    ["routing", "Model routing"],
                     ["memory", "Memory"],
-                    ["mcp", "MCP & Cron"]
+                    ["mcp", "MCP & schedules"]
                   ] as Array<[PageId, string]>
                 ).map(([pid, lbl]) => (
                   <button
@@ -5095,7 +5158,7 @@ export default function App() {
                       setMobileDrawerOpen(false);
                     }}
                   >
-                    {lbl}
+                    <NavIcon page={pid} size={17} />{lbl}
                   </button>
                 ))}
               </div>
@@ -5127,7 +5190,7 @@ export default function App() {
                 }}
               >
                 <span>F1 · {hqDisplayName}</span>
-                <span className="t-steel">{repoSuites.length} suites</span>
+                <span className="t-steel">{repoSuites.length} {repoSuites.length === 1 ? "floor" : "floors"}</span>
               </button>
               {repoSuites.map((suite) => (
                 <div key={suite.suiteKey} style={{ marginTop: 4 }}>
@@ -5147,7 +5210,7 @@ export default function App() {
                   >
                     <span>{suite.theme.floorLabel} · {suite.displayName} ({suite.crewCount})</span>
                     {suite.pendingGates.length > 0 ? (
-                      <span className="t-warn mono" style={{ fontSize: 10 }}>
+                      <span className="t-warn mono" style={{ fontSize: 11 }}>
                         [!] {suite.pendingGates.length}
                       </span>
                     ) : (
@@ -5182,17 +5245,17 @@ export default function App() {
                               {a.pinnedAt ? "[pin] " : ""}
                               {a.name}
                             </strong>
-                            <span className="mono mute" style={{ fontSize: 10 }}>
+                            <span className="mono mute" style={{ fontSize: 11 }}>
                               [{a.state === "alert" ? "gate" : a.state === "typing" ? "run" : a.state === "sleeping" ? "zzz" : "idle"}]
                             </span>
                           </div>
-                          <div className="mono mute" style={{ fontSize: 10 }}>{a.model} · {a.worktree}</div>
+                          <div className="mono mute" style={{ fontSize: 11 }}>{a.model} · {a.worktree}</div>
                         </div>
                       </button>
                     );
                   })}
                   {suite.agents.length > 12 && (
-                    <div className="mono mute" style={{ fontSize: 10, padding: "4px 8px" }}>
+                    <div className="mono mute" style={{ fontSize: 11, padding: "4px 8px" }}>
                       +{suite.agents.length - 12} more in {suite.displayName} (enter suite or filter)
                     </div>
                   )}
@@ -5220,14 +5283,14 @@ export default function App() {
                         <div style={{ fontSize: 12, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                           {af.displayName}
                         </div>
-                        <div className="mono mute" style={{ fontSize: 10 }}>
+                        <div className="mono mute" style={{ fontSize: 11 }}>
                           {af.threadCount} thread{af.threadCount === 1 ? "" : "s"} kept
                         </div>
                       </div>
                       <button
                         type="button"
                         className="rfs-btn rfs-btn-outline"
-                        style={{ padding: "2px 8px", fontSize: 10, flexShrink: 0 }}
+                        style={{ padding: "2px 8px", fontSize: 11, flexShrink: 0 }}
                         onClick={() => void handleArchiveFloor(af.id, false)}
                       >
                         Restore
@@ -5238,7 +5301,8 @@ export default function App() {
               )}
             </div>
           </aside>
-        </div>
+          <RfsContextMenu menu={ctxMenu} onClose={() => setCtxMenu(null)} />
+        </dialog>
       )}
 
       {/* MODALS */}
@@ -5313,7 +5377,7 @@ export default function App() {
       <ConnectModal
         open={connectOpen}
         defaultUrl={lastServerUrl}
-        profiles={settings.serverProfiles}
+        profiles={localSettings.serverProfiles}
         activeProfileId={activeProfile}
         connectedHosts={connectedHosts}
         onSelectProfile={handleSelectProfile}
@@ -5331,6 +5395,7 @@ export default function App() {
         onUseDemo={switchToDemo}
       />
       <StudioDesignerModal
+        onConfirm={setDestructive}
         open={designerOpen}
         isLight={isLight}
         agents={visibleAgents}
@@ -5405,10 +5470,10 @@ export default function App() {
         onCancel={() => setRenameFloorReq(null)}
         onSave={saveFloorDisplayName}
       />
-      <RfsContextMenu menu={ctxMenu} onClose={() => setCtxMenu(null)} />
+      {!mobileDrawerOpen && <RfsContextMenu menu={ctxMenu} onClose={() => setCtxMenu(null)} />}
 
       {toast && (
-        <div className="rfs-toast" role="status" aria-live="polite">
+        <div className={`rfs-toast ${toast.startsWith("[x]") ? "is-fail" : toast.startsWith("[!]") ? "is-warn" : toast.startsWith("[ok]") ? "is-ok" : "is-info"}`} role="status" aria-live="polite">
           {toast}
         </div>
       )}

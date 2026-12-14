@@ -75,7 +75,7 @@ export function QuickPromptBar({
             className="rfs-input"
             style={{ flex: 1, minWidth: 120, height: 26, fontSize: 11 }}
             value={draft}
-            placeholder="New quick prompt..."
+            aria-label="New quick prompt" placeholder="New quick prompt..."
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
@@ -96,7 +96,7 @@ export function QuickPromptBar({
           <button
             type="button"
             className="rfs-btn rfs-btn-steel"
-            style={{ padding: "2px 8px", fontSize: 10.5, height: 26 }}
+            style={{ padding: "2px 8px", fontSize: 11, height: 26 }}
             onClick={() => {
               const clean = draft.trim();
               if (clean) {
@@ -111,7 +111,7 @@ export function QuickPromptBar({
           <button
             type="button"
             className="rfs-btn rfs-btn-outline"
-            style={{ padding: "2px 7px", fontSize: 10.5, height: 26 }}
+            style={{ padding: "2px 7px", fontSize: 11, height: 26 }}
             onClick={() => {
               setAdding(false);
               setDraft("");

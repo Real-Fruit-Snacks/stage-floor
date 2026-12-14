@@ -451,8 +451,10 @@ export function createHiveHttpServer(
   return {
     server,
     listen() {
-      return new Promise((resolve) => {
+      return new Promise((resolve, reject) => {
+        server.once("error", reject);
         server.listen(port, host, () => {
+          server.off("error", reject);
           const addr = server.address();
           const actualPort = typeof addr === "object" && addr ? addr.port : port;
           resolve({ host, port: actualPort, url: `http://${host}:${actualPort}` });

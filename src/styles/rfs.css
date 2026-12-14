@@ -1,127 +1,44 @@
-/* ==========================================================================
-   Real-Fruit-Snacks — Cyclorama Dawn v2.5.0 Core Tokens & Hardware Primitives
-   LX 263 Beacon Horizon (Dark Default, #050507) · LX 512 Alabaster Day (Light Opt-In)
-   Strict neutral matte darks · Cartesian `in oklab` gradients · Zero CDN fonts
-   ========================================================================== */
+/* Studio controls extend the same palette and self-hosted fonts as the website. */
+@import "../../docs/assets/rfs-fonts.css";
+@import "../../docs/assets/rfs.css";
+@import "../../docs/assets/rfs-components.css" layer(controls);
 
 :root {
-  --rfs-font-display: "Big Shoulders Stencil", "Bahnschrift Condensed", "Arial Narrow", "Impact", sans-serif;
-  --rfs-font-sans: "Albert Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --rfs-font-mono: "Azeret Mono", "Cascadia Mono", "Consolas", ui-monospace, monospace;
-
-  --rfs-ease: cubic-bezier(0.16, 1, 0.3, 1);
-  --rfs-ease-detent: linear(0, 0.35 12%, 0.78 28%, 1.015 48%, 1.035 58%, 1.01 76%, 1);
-  --rfs-dur-fast: 150ms;
-  --rfs-dur-base: 240ms;
-  --rfs-dur-detent: 340ms;
-
-  /* LX 263 Beacon Horizon (Dark Default) */
-  --rfs-bg: #050507;
-  --rfs-rail: #0B0B0E;
-  --rfs-surface: #111115;
-  --rfs-surface-2: #18181E;
-  --rfs-code-bg: #08080B;
-  --rfs-line: #23232B;
-  --rfs-line-strong: #393946;
-  --rfs-text: #F2F3F7;
-  --rfs-mute: #9B9DA8;
-  --rfs-subtle: #828594;
-
-  /* Repo Suite High-Contrast Ink Poles (Dark) */
-  --rfs-suite-0: #F06E2B;
+  --rfs-surface-2: var(--rfs-raised);
+  --rfs-subtle: #A2A8B4;
+  --rfs-steel-wash: color-mix(in oklab, var(--rfs-steel) 26%, var(--rfs-surface));
+  --rfs-beacon-fill: #AD3D0A;
+  --rfs-beacon-wash: color-mix(in oklab, var(--rfs-beacon) 13%, var(--rfs-surface));
+  --rfs-ok: var(--rfs-signal);
+  --rfs-warn: var(--rfs-accent);
+  --rfs-fail: var(--rfs-fault);
+  --rfs-fail-fill: var(--rfs-fault-fill);
+  --rfs-ok-wash: color-mix(in oklab, var(--rfs-signal) 12%, var(--rfs-surface));
+  --rfs-warn-wash: color-mix(in oklab, var(--rfs-accent) 12%, var(--rfs-surface));
+  --rfs-fail-wash: color-mix(in oklab, var(--rfs-fault) 12%, var(--rfs-surface));
+  --rfs-syn-punc: var(--rfs-mute);
+  --rfs-suite-0: #FF9254;
   --rfs-suite-1: #3DDC97;
   --rfs-suite-2: #74B8E8;
   --rfs-suite-3: #FFC247;
   --rfs-suite-4: #FF6B7A;
-
-  /* Chromatic Poles */
-  --rfs-steel: #1F547A;
-  --rfs-steel-fill: #18496B;
-  --rfs-steel-ink: #74B8E8;
-  --rfs-steel-wash: rgba(31, 84, 122, 0.22);
-
-  --rfs-beacon: #F06E2B;
-  --rfs-beacon-fill: #B8420B;
-  --rfs-beacon-ink: #FF9254;
-  --rfs-beacon-wash: rgba(240, 110, 43, 0.18);
-
-  /* Semantic Status (always paired with words) */
-  --rfs-ok: #3DDC97;
-  --rfs-ok-wash: rgba(61, 220, 151, 0.14);
-  --rfs-warn: #FFC247;
-  --rfs-warn-wash: rgba(255, 194, 71, 0.15);
-  --rfs-fail: #FF5C6C;
-  --rfs-fail-fill: #C92438;
-  --rfs-fail-wash: rgba(255, 92, 108, 0.16);
-
-  /* Data Viz Series */
-  --rfs-viz-1: #74B8E8;
-  --rfs-viz-2: #FF9254;
-  --rfs-viz-3: #3DDC97;
-  --rfs-viz-4: #FFC247;
-  --rfs-viz-5: #FF5C6C;
-  --rfs-viz-6: #B3B5C0;
-
-  /* Cyclorama Dawn Syntax Highlighting Tokens (WCAG AA calibrated in both modes) */
-  --rfs-syn-kw: var(--rfs-steel-ink);
-  --rfs-syn-fn: var(--rfs-beacon-ink);
-  --rfs-syn-str: var(--rfs-warn);
-  --rfs-syn-num: var(--rfs-ok);
-  --rfs-syn-com: var(--rfs-mute);
-  --rfs-syn-add: var(--rfs-ok);
-  --rfs-syn-del: var(--rfs-fail);
-  --rfs-syn-punc: var(--rfs-subtle);
-
-  /* Strictly Cartesian `in oklab` Gradients */
-  --rfs-horizon-rule: linear-gradient(90deg in oklab, #1F547A 0%, #F06E2B 100%);
-  --rfs-horizon-btn: linear-gradient(135deg in oklab, #18496B 0%, #B8420B 100%);
-  --rfs-stage-mat: #0E0E12;
-  --rfs-canvas-bezel: #393946;
+  --rfs-stage-mat: #0C1016;
+  --rfs-canvas-bezel: #343C47;
   --rfs-canvas-bg: #050507;
-  --rfs-shadow-pop: 0 20px 56px rgba(0, 0, 0, 0.72);
-  --rfs-shadow-card: 0 2px 10px rgba(0, 0, 0, 0.34);
+  --rfs-shadow-pop: 0 20px 56px rgba(0, 0, 0, 0.52);
+  --rfs-shadow-card: 0 2px 10px rgba(0, 0, 0, 0.14);
+  --studio-control: 34px;
 }
 
 html[data-rfs-theme="light"] {
-  --rfs-bg: #EEF2F6;
-  --rfs-rail: #F9FBFD;
-  --rfs-surface: #FFFFFF;
-  --rfs-surface-2: #E8EEF4;
-  --rfs-code-bg: #F2F5F9;
-  --rfs-line: #CFD8E3;
-  --rfs-line-strong: #9AA8B8;
-  --rfs-text: #121417;
-  --rfs-mute: #434C59;
-  --rfs-subtle: #5D6777;
-
-  /* Repo Suite High-Contrast Ink Poles (LX 512 Light, all >= 5.8:1 on #FFF & #F2F5F9) */
+  --rfs-subtle: #515D6D;
   --rfs-suite-0: #9A3708;
   --rfs-suite-1: #0B6B44;
   --rfs-suite-2: #155787;
   --rfs-suite-3: #855300;
   --rfs-suite-4: #A61D33;
-
-  --rfs-steel-ink: #164669;
-  --rfs-steel-wash: rgba(31, 84, 122, 0.12);
-  --rfs-beacon-fill: #C84D12;
-  --rfs-beacon-ink: #AD3D0A;
-  --rfs-beacon-wash: rgba(240, 110, 43, 0.13);
-
-  --rfs-ok: #127247;
-  --rfs-ok-wash: rgba(18, 114, 71, 0.12);
-  --rfs-warn: #885800;
-  --rfs-warn-wash: rgba(136, 88, 0, 0.12);
-  --rfs-fail: #B91C2E;
-  --rfs-fail-fill: #B91C2E;
-  --rfs-fail-wash: rgba(185, 28, 46, 0.12);
-
-  --rfs-viz-1: #164669;
-  --rfs-viz-2: #AD3D0A;
-  --rfs-viz-3: #127247;
-  --rfs-viz-4: #885800;
-  --rfs-viz-5: #B91C2E;
-  --rfs-viz-6: #474D59;
-
+  --rfs-beacon-fill: #A43808;
+  --rfs-steel-wash: color-mix(in oklab, var(--rfs-steel) 10%, var(--rfs-surface));
   --rfs-stage-mat: #E9EFF5;
   --rfs-canvas-bezel: #B8C5D4;
   --rfs-canvas-bg: #DCE3EC;
@@ -140,7 +57,7 @@ html, body, #root {
   background: var(--rfs-bg);
   color: var(--rfs-text);
   font-family: var(--rfs-font-sans);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
 }
@@ -171,21 +88,18 @@ html, body, #root {
 }
 
 .rfs-shell-header {
-  flex: 0 0 auto;
-  min-height: 48px;
+  flex: none;
+  position: relative;
   background: var(--rfs-rail);
   border-bottom: 1px solid var(--rfs-line);
-  position: relative;
   z-index: 30;
 }
-.rfs-shell-header::after {
-  content: "";
-  position: absolute;
-  inset-inline: 0;
-  bottom: -1px;
-  height: 2px;
-  background: var(--rfs-horizon-rule);
-}
+:where(button, input, textarea, select) { font: inherit; }
+input, textarea { min-width: 0; }
+input::placeholder, textarea::placeholder { color: var(--rfs-mute); opacity: 1; }
+button { touch-action: manipulation; }
+:where(button, a, input, textarea, [tabindex]):focus-visible { outline: 2px solid var(--rfs-focus); outline-offset: 2px; }
+:where(button, a, input, textarea, [tabindex]) { scroll-margin-block: 10px; }
 
 .rfs-scroll-region {
   flex: 1 1 auto;
@@ -234,41 +148,50 @@ html, body, #root {
   flex-shrink: 0;
 }
 
-/* Hardware Detent Buttons */
+/* Compact controls on the desktop. Larger touch targets on small screens. */
 .rfs-btn {
-  appearance: none;
+  min-block-size: var(--studio-control);
+  min-inline-size: 30px;
+  max-inline-size: 100%;
+  height: auto;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  letter-spacing: 0;
+  color: var(--rfs-text);
   border: 1px solid var(--rfs-line-strong);
   background: var(--rfs-surface);
-  color: var(--rfs-text);
-  font-family: var(--rfs-font-sans);
-  font-size: 12px;
-  font-weight: 600;
-  padding: 5px 10px;
-  border-radius: 5px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  white-space: nowrap;
-  transition: background var(--rfs-dur-fast) var(--rfs-ease), border-color var(--rfs-dur-fast) var(--rfs-ease), transform var(--rfs-dur-detent) var(--rfs-ease-detent);
+  border-radius: var(--rfs-radius-sm);
 }
-.rfs-btn:hover:not(:disabled) { background: var(--rfs-surface-2); border-color: var(--rfs-steel-ink); }
-.rfs-btn:active:not(:disabled) { transform: translateY(1px); }
-.rfs-btn:disabled,
-.rfs-btn-horizon:disabled,
-.rfs-btn-steel:disabled,
-.rfs-btn-beacon:disabled,
-.rfs-btn-fault:disabled,
-.rfs-btn-primary:disabled {
+.rfs-btn:not(:disabled):hover { background: var(--rfs-raised); border-color: var(--rfs-steel-ink); }
+.rfs-btn:not(:disabled):active { transform: translateY(1px); }
+.rfs-btn:is(.rfs-btn-primary, .rfs-btn-horizon, .rfs-btn-beacon) {
+  background: var(--rfs-beacon);
+  border-color: var(--rfs-beacon);
+  color: #100D09;
+  font-weight: 750;
+}
+.rfs-btn.rfs-btn-horizon::before { content: none; }
+.rfs-btn:is(.rfs-btn-primary, .rfs-btn-horizon, .rfs-btn-beacon):not(:disabled):hover {
+  background: #FF9254;
+  border-color: #FF9254;
+  color: #100D09;
+}
+.rfs-btn.rfs-btn-steel { background: var(--rfs-steel-fill); color: #fff; border-color: var(--rfs-steel); }
+.rfs-btn.rfs-btn-steel:not(:disabled):hover { background: var(--rfs-steel); color: #fff; }
+.rfs-btn.rfs-btn-fault { background: var(--rfs-fault-fill); color: #fff; border-color: var(--rfs-fault-fill); }
+.rfs-btn.rfs-btn-fault:not(:disabled):hover { background: var(--rfs-fault-fill-hover); color: #fff; }
+.rfs-btn.rfs-btn-outline { background: transparent; }
+.rfs-btn.rfs-btn:disabled {
   opacity: 1;
   background: var(--rfs-surface-2);
-  border: 1px dashed var(--rfs-line-strong);
   color: var(--rfs-mute);
+  border: 1px dashed var(--rfs-line-strong);
+  cursor: not-allowed;
   box-shadow: none;
   filter: none;
-  transform: none;
-  cursor: not-allowed;
 }
 .rfs-btn:focus-visible,
 .rfs-seg-btn:focus-visible,
@@ -284,7 +207,7 @@ html, body, #root {
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid var(--rfs-beacon);
+  outline: 2px solid var(--rfs-focus);
   outline-offset: 2px;
 }
 
@@ -296,14 +219,6 @@ textarea:focus-visible {
     scroll-behavior: auto !important;
   }
 }
-.rfs-btn-horizon { background: var(--rfs-horizon-btn); border-color: rgba(255,255,255,0.18); color: #FFFFFF; }
-.rfs-btn-horizon:hover:not(:disabled) { filter: brightness(1.08); background: var(--rfs-horizon-btn); }
-.rfs-btn-steel { background: var(--rfs-steel-fill); border-color: var(--rfs-steel); color: #FFFFFF; }
-.rfs-btn-steel:hover:not(:disabled) { filter: brightness(1.1); background: var(--rfs-steel-fill); }
-.rfs-btn-beacon { background: var(--rfs-beacon-fill); border-color: var(--rfs-beacon); color: #FFFFFF; }
-.rfs-btn-fault { background: var(--rfs-fail-fill); border-color: var(--rfs-fail-fill); color: #FFFFFF; }
-.rfs-btn-outline { background: transparent; }
-
 .rfs-seg {
   display: inline-flex;
   align-items: center;
@@ -316,6 +231,7 @@ textarea:focus-visible {
   gap: 2px;
 }
 .rfs-seg-btn {
+  min-block-size: 30px;
   appearance: none;
   border: 1px solid transparent;
   background: transparent;
@@ -344,13 +260,16 @@ html[data-rfs-theme="light"] .rfs-seg-btn[aria-pressed="true"] {
 }
 
 .rfs-input {
+  width: auto;
+  min-block-size: var(--studio-control);
+  max-width: 100%;
   background: var(--rfs-code-bg);
   color: var(--rfs-text);
   border: 1px solid var(--rfs-line-strong);
   border-radius: 5px;
   padding: 6px 9px;
   font-family: var(--rfs-font-mono);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 /* In-App Cyclorama Dawn Custom Select (Zero Native OS Popup) */
@@ -362,6 +281,7 @@ html[data-rfs-theme="light"] .rfs-seg-btn[aria-pressed="true"] {
   vertical-align: middle;
 }
 .rfs-select-trigger {
+  min-block-size: var(--studio-control);
   width: 100%;
   min-width: 0;
   appearance: none;
@@ -375,7 +295,7 @@ html[data-rfs-theme="light"] .rfs-seg-btn[aria-pressed="true"] {
   border-radius: 5px;
   padding: 6px 9px;
   font-family: var(--rfs-font-mono);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.25;
   text-align: left;
   cursor: pointer;
@@ -452,7 +372,7 @@ html[data-rfs-theme="light"] .rfs-select-menu {
   text-align: left;
   cursor: pointer;
   font-family: var(--rfs-font-mono);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.25;
 }
 .rfs-select-opt.is-active,
@@ -524,7 +444,7 @@ html[data-rfs-theme="light"] .rfs-ctx-menu {
   margin-bottom: 2px;
   border-bottom: 1px solid var(--rfs-line);
   font-family: var(--rfs-font-mono);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.05em;
   color: var(--rfs-mute);
@@ -545,7 +465,7 @@ html[data-rfs-theme="light"] .rfs-ctx-menu {
   color: var(--rfs-text);
   padding: 6px 8px;
   font-family: var(--rfs-font-sans);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   display: flex;
   align-items: center;
@@ -588,36 +508,54 @@ html[data-rfs-theme="light"] .rfs-ctx-menu {
 }
 .rfs-ctx-hint {
   font-family: var(--rfs-font-mono);
-  font-size: 10px;
+  font-size: 11px;
   color: var(--rfs-subtle);
   flex: 0 0 auto;
 }
 
-/* Hardware Breaker Switch */
+/* Keep the track compact within the full hit area. */
 .rfs-switch {
   appearance: none;
-  width: 40px;
-  height: 22px;
-  background: var(--rfs-surface-2);
-  border: 1px solid var(--rfs-line-strong);
-  border-radius: 4px;
+  margin: 0;
+  padding: 0;
+  width: 46px;
+  height: var(--studio-control);
+  border: 0;
+  background: transparent;
   position: relative;
   cursor: pointer;
-  flex-shrink: 0;
+  flex: none;
+}
+.rfs-switch::before, .rfs-switch:checked::before {
+  content: "";
+  position: absolute;
+  inset: 50% 0 auto;
+  width: 46px;
+  height: 26px;
+  transform: translateY(-50%);
+  border-radius: 6px;
+  background: var(--rfs-surface-2);
+  border: 1px solid var(--rfs-line-strong);
 }
 .rfs-switch::after {
   content: "";
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 2px;
+  top: calc(50% - 9px);
+  left: 4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  border: 0;
+  transform: none;
   background: var(--rfs-mute);
   transition: transform var(--rfs-dur-detent) var(--rfs-ease-detent), background var(--rfs-dur-fast) var(--rfs-ease);
 }
-.rfs-switch:checked { background: var(--rfs-steel-wash); border-color: var(--rfs-steel-ink); }
-.rfs-switch:checked::after { transform: translateX(18px); background: var(--rfs-beacon); }
+.rfs-switch:checked::before { background: var(--rfs-steel-wash); border-color: var(--rfs-steel-ink); }
+.rfs-switch:checked::after { transform: translateX(20px); background: var(--rfs-beacon-ink); }
+@media (forced-colors: active) {
+  .rfs-switch::before, .rfs-switch:checked::before { border: 1px solid ButtonText; }
+  .rfs-switch::after, .rfs-switch:checked::after { forced-color-adjust: none; background: ButtonText; }
+}
 
 /* 20-Cell Patch-Bay LED Ladder */
 .rfs-led-ladder {
@@ -639,6 +577,7 @@ html[data-rfs-theme="light"] .rfs-ctx-menu {
 
 /* Branded Native Dialog (Zero window.alert / confirm / prompt) */
 dialog.rfs-dialog {
+  grid-template-columns: minmax(0, 1fr);
   padding: 0;
   border: 1px solid var(--rfs-line-strong);
   border-radius: 8px;
@@ -662,13 +601,26 @@ dialog.rfs-dialog.is-destructive .rfs-dialog-bar { background: var(--rfs-fail-fi
 .rfs-dialog-body { padding: 18px; display: grid; gap: 12px; }
 .rfs-dialog-title {
   margin: 0;
-  font-family: var(--rfs-font-display);
-  font-weight: 800;
-  font-size: 22px;
-  letter-spacing: 0.055em;
-  text-transform: uppercase;
+  font: 740 21px/1.2 var(--rfs-font-sans);
+  text-transform: none;
+  letter-spacing: -.025em;
+  overflow-wrap: anywhere;
 }
-.rfs-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.rfs-dialog-body > * { min-width: 0; }
+.rfs-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+
+dialog.connection-dialog { width: min(530px, calc(100vw - 28px)); }
+.connection-dialog .rfs-btn { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+.connection-dialog .fleet-host-pill { max-width: 100%; }
+.connection-dialog .host-label { min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+.connection-dialog .pairing-status { font-size: 13px; color: var(--rfs-text); margin-top: 4px; }
+.connection-dialog .pairing-status[data-ok="true"] { color: var(--rfs-signal); }
+@media (max-width: 520px) {
+  .connection-dialog .rfs-dialog-body { padding: 14px; }
+  .connection-dialog .rfs-dialog-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .connection-dialog .rfs-dialog-actions .rfs-btn { width: 100%; line-height: 1.25; padding: 6px; }
+  .connection-dialog .rfs-dialog-actions [type="submit"] { grid-column: 1 / -1; }
+}
 
 /* Cyclorama Dawn Syntax Highlighting & Themed Code Blocks */
 .rfs-tok-kw   { color: var(--rfs-syn-kw); font-weight: 600; }
@@ -680,6 +632,9 @@ dialog.rfs-dialog.is-destructive .rfs-dialog-bar { background: var(--rfs-fail-fi
 .rfs-tok-del  { color: var(--rfs-syn-del); }
 .rfs-tok-punc { color: var(--rfs-syn-punc); }
 
+.rfs-code-head-meta { font-size: 11px; text-transform: uppercase; }
+.rfs-code-card > .rfs-code-pre { border: none; border-radius: 0; }
+.rfs-code-pre:focus-visible { outline: 2px solid var(--rfs-steel-ink); outline-offset: -2px; }
 .rfs-code-pre {
   margin: 0;
   min-width: 0;
@@ -713,7 +668,7 @@ dialog.rfs-dialog.is-destructive .rfs-dialog-bar { background: var(--rfs-fail-fi
   background: var(--rfs-code-bg);
   color: var(--rfs-text);
   font-family: var(--rfs-font-mono);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;

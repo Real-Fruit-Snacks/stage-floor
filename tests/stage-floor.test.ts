@@ -1,6 +1,8 @@
+import { hiveEndpoint, localDefaults, reconnectEnabled, startupProfile, validHiveAddress } from "../src/engine/startup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { spawnSync } from "node:child_process";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -42,6 +44,7 @@ import {
 } from "../src/engine/director-swarm.ts";
 import {
   buildDemoDvrEvents,
+  sessionStops,
   exportDvrPostMortemMarkdown,
   reconstructFloorStateAt
 } from "../src/engine/dvr.ts";
@@ -102,6 +105,7 @@ import { DEFAULT_HIVE_URL, getActiveHiveUrl, normalizeHiveUrl, setActiveHiveUrl 
 import { createLongPressController } from "../src/engine/touch.ts";
 import { requestOperatorNotificationPermission, sendOperatorNotification } from "../src/engine/notify.ts";
 import { prepareAndroid } from "../scripts/prepare-android.mjs";
+import { stagePublic, writeWorker } from "../scripts/web-assets.mjs";
 import {
   buildT3WebSocketUrl,
   buildUsageSummaryPayload,
@@ -244,6 +248,8 @@ test("Vertical partition walls close the Conference Room gap and stay inside out
 test("Global keyboard shortcuts block Alt+Enter, 1-9, and modal-stacking Ctrl+K/Ctrl+Shift+Space behind dialogs", () => {
   const base = { key: "Enter", code: "Enter", ctrlKey: false, metaKey: false, altKey: true, shiftKey: false, inEditable: false, modalOpen: false };
   assert.deepEqual(resolveGlobalShortcut(base), { type: "approve-top-gate" });
+  assert.equal(resolveGlobalShortcut({ ...base, repeat: true }), null);
+  assert.equal(resolveGlobalShortcut({ ...base, isComposing: true }), null);
   assert.equal(resolveGlobalShortcut({ ...base, inEditable: true }), null, "Alt+Enter must not approve inside inputs");
   assert.equal(resolveGlobalShortcut({ ...base, modalOpen: true }), null, "Alt+Enter must not approve while dialog/popover is open");
   assert.deepEqual(resolveGlobalShortcut({ ...base, key: "2", code: "Digit2", altKey: false }), { type: "focus-bay", index: 1 });
@@ -1163,8 +1169,10 @@ test("Vacant bullpen desks exist and real CSS/canvas contrast tokens meet WCAG A
 
   const beaconFillMatches = [...rfsCss.matchAll(/--rfs-beacon-fill:\s*(#[0-9A-Fa-f]{6})/g)];
   assert.ok(beaconFillMatches.length >= 2, "rfs.css must define --rfs-beacon-fill for both dark and light themes");
-  const horizonEndMatch = rfsCss.match(/--rfs-horizon-btn:[^;]+(#[0-9A-Fa-f]{6})\s*100%/);
-  assert.ok(horizonEndMatch, "rfs.css must define --rfs-horizon-btn 100% stop");
+  const sharedCss = fs.readFileSync(path.resolve("docs/assets/rfs.css"), "utf8");
+  const beacon = sharedCss.match(/--rfs-beacon:\s*(#[0-9A-Fa-f]{6})/);
+  const primary = [...rfsCss.matchAll(/\.rfs-btn:is\(\.rfs-btn-primary,[^{]+\{[^}]*background:\s*([^;]+);[^}]*color:\s*(#[0-9A-Fa-f]{6});/g)];
+  assert.ok(beacon && primary.length === 2, "Check primary button colors in both default and hover states");
   const nameplateInkMatch = canvasTsx.match(/dc\.fillStyle\s*=\s*isSelected\s*\|\|\s*isAlert\s*\?\s*"(#[0-9A-Fa-f]{6})"/);
   assert.ok(nameplateInkMatch, "StudioFloorCanvas.tsx must define selected/alert nameplate ink color");
 
@@ -1181,7 +1189,10 @@ test("Vacant bullpen desks exist and real CSS/canvas contrast tokens meet WCAG A
   for (const m of beaconFillMatches) {
     assert.ok(ratio("#FFFFFF", m[1]) >= 4.5, `--rfs-beacon-fill (${m[1]}) must meet AA >= 4.5:1`);
   }
-  assert.ok(ratio("#FFFFFF", horizonEndMatch[1]) >= 4.5, `--rfs-horizon-btn 100% stop (${horizonEndMatch[1]}) must meet AA >= 4.5:1`);
+  for (const [, fill, label] of primary) {
+    const bg = fill === "var(--rfs-beacon)" ? beacon[1] : fill;
+    assert.ok(ratio(label, bg) >= 4.5, `Primary label ${label} must meet AA on ${bg}`);
+  }
   assert.ok(ratio(nameplateInkMatch[1], "#F06E2B") >= 4.5, `Selected nameplate ink (${nameplateInkMatch[1]}) on #F06E2B must meet AA >= 4.5:1`);
   assert.ok(ratio(nameplateInkMatch[1], "#FFC247") >= 4.5, `Alert nameplate ink (${nameplateInkMatch[1]}) on #FFC247 must meet AA >= 4.5:1`);
 });
@@ -1300,6 +1311,12 @@ test("Building Directory groups repo suites with distinct themes, live gates, el
   assert.ok(summaries[0].pendingGates.length >= 1, "stage-floor must attribute pending Verifier gate");
   assert.ok(summaries[0].openTasks >= 1, "stage-floor must count open Kanban tasks");
 
+  const remaining = INITIAL_AGENTS.filter(a => a.repo !== "stage-floor" || a.id === "ORCH-01" || a.id === "FRONT-01");
+  const afterRemoval = buildRepoDirectorySummaries(remaining, [], INITIAL_TASKS, {}, undefined, ["stage-floor"]);
+  assert.deepEqual(afterRemoval.map(s => s.repo), ["t3-mcp-hive"], "HQ staff and tasks cannot recreate a deleted sandbox floor");
+  assert.equal(buildRepoDirectorySummaries(INITIAL_AGENTS, [], [], {}, undefined, ["stage-floor"]).length, 2,
+    "Adding an agent can reopen a removed sandbox floor");
+
   // Scales cleanly to additional repos (F4, F5, ...)
   const t4 = getRepoSuiteTheme("rfs-themes", 2);
   const t5 = getRepoSuiteTheme("netbird-ops", 3);
@@ -1315,7 +1332,7 @@ test("Building Directory groups repo suites with distinct themes, live gates, el
   assert.equal(renamedSummaries[0].displayName, "Core Studio");
   assert.equal(renamedSummaries[1].displayName, "t3-mcp-hive");
   assert.equal(resolveFloorDisplayName(HQ_FLOOR_KEY, { [HQ_FLOOR_KEY]: "Main Lobby" }), "Main Lobby");
-  assert.equal(resolveFloorDisplayName(HQ_FLOOR_KEY, {}), "Building Directory HQ");
+  assert.equal(resolveFloorDisplayName(HQ_FLOOR_KEY, {}), "Project floors");
 
   // Elevator Bay hitbox accurately targets bottom-right brushed-steel doors/mat
   assert.equal(isPointInElevator(398, 244), true, "Center of elevator landing mat must hit Elevator Bay");
@@ -3015,8 +3032,13 @@ test("Repo, Pages, manifest, icon parity, MCP version, strict UTF-8, and CI work
 
   // 3. Cover, docs, manifest, icon byte-parity, and .gitattributes LF enforcement
   const coverToml = fs.readFileSync(path.join(root, "docs", "assets", "cover.toml"), "utf8");
-  assert.equal(coverToml.includes("7 bays"), false, "cover.toml must not contradict 6+6 bays with 7 bays");
-  assert.ok(coverToml.includes("15 MCP tools"));
+  assert.ok(coverToml.includes(`description = "${pkg.description}"`));
+  assert.match(coverToml, /kind = "art"/);
+  for (const mode of ["light", "dark"]) {
+    const svg = fs.readFileSync(path.join(root, "docs", "assets", `cover-${mode}.svg`), "utf8");
+    assert.ok(svg.includes("sf-glass") && svg.includes("Stage Floor"));
+    assert.equal(svg.includes("7 bays"), false);
+  }
 
   const usageMd = fs.readFileSync(path.join(root, "docs", "USAGE.md"), "utf8");
   assert.equal(/\bseamless/i.test(usageMd), false, "docs/USAGE.md must avoid banned marketing word 'seamless'");
@@ -3029,11 +3051,29 @@ test("Repo, Pages, manifest, icon parity, MCP version, strict UTF-8, and CI work
   assert.equal(pubManifest.icons.some((ic) => ic.purpose === "any maskable"), false);
   assert.ok(pubManifest.icons.some((ic) => ic.src.includes("icon-maskable-512.png") && ic.purpose === "maskable"));
 
-  assert.equal(
-    fs.readFileSync(path.join(root, "public", "icon-512.png")).equals(fs.readFileSync(path.join(root, "docs", "icon-512.png"))),
-    true,
-    "public/icon-512.png must match docs/icon-512.png byte-for-byte"
-  );
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "studio-icons-"));
+  try {
+    stagePublic(temp);
+    for (const name of fs.readdirSync(temp)) {
+      const source = path.join(root, name === "manifest.webmanifest" ? "public" : name === "rfs-icons.svg" ? "docs/assets" : "docs", name);
+      assert.deepEqual(fs.readFileSync(path.join(temp, name)), fs.readFileSync(source), name);
+    }
+    assert.equal(fs.readdirSync(temp).length, 11);
+    fs.mkdirSync(path.join(temp, "assets"));
+    fs.writeFileSync(path.join(temp, "index.html"), "<h1>Stage Floor</h1>");
+    for (const file of ["client.js", "terminal.js", "display.woff2", "layout.css", "draft.txt"]) {
+      fs.writeFileSync(path.join(temp, "assets", file), file);
+    }
+    const first = writeWorker(temp);
+    assert.equal(first.files.length, 16);
+    assert.ok(first.files.includes("assets/terminal.js") && first.files.includes("assets/display.woff2"));
+    assert.ok(!first.files.includes("assets/draft.txt"));
+    assert.deepEqual(writeWorker(temp), first, "offline manifest is stable for the same files");
+    fs.writeFileSync(path.join(temp, "icon.svg"), "new icon");
+    assert.notEqual(writeWorker(temp).revision, first.revision, "icons invalidate the old cache");
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
   assert.ok(fs.readFileSync(path.join(root, ".gitattributes"), "utf8").includes("eol=lf"));
 
   // 4. Pages mobile card table, interactive SVG nodes, skip link, og:image:alt, and full-bleed footer outside <main>
@@ -4279,7 +4319,8 @@ test("prepare-android.mjs patches manifests accurately (never false-positives), 
   const appSrc = fs.readFileSync(path.resolve("src/App.tsx"), "utf8");
   assert.ok(appSrc.includes("handleSearchServerThreads = useCallback"), "App memoizes CommandPalette search callback");
   assert.ok(appSrc.includes("prevAgentStatesRef"), "App computes turn-done notifications outside setAgents updater");
-  assert.ok(appSrc.includes("ALL ${threadCount} thread"), "Delete Floor confirmation warns about deleting all threads");
+  assert.ok(appSrc.includes("all its threads from T3 Code") && appSrc.includes("conversation history for ${threadCount} thread")
+    && appSrc.includes("Files on disk stay in place"), "Delete floor warns about all threads and explains what stays on disk");
   assert.ok(appSrc.includes("filterVisibleStudioInbox("), "App delegates inbox archive filtering to filterVisibleStudioInbox");
   assert.ok(appSrc.includes("visibleQuestions\n                      .filter"), "Classic Split inbox uses visibleQuestions");
   assert.ok(appSrc.includes("{visibleGates.map"), "Classic Split inbox uses visibleGates");
@@ -5578,8 +5619,8 @@ test("Moonshot #4: Session DVR SQLite + HTTP API + state reconstruction + Markdo
       assert.equal(endFrame.agentOverrides["CODEX-B"].state, "alert");
 
       const md = exportDvrPostMortemMarkdown(sess, buildDemoDvrEvents("dvr-t1", 1000));
-      assert.match(md, /Stage-Floor Session Post-Mortem: Release Sprint/);
-      assert.match(md, /Chronological Timeline/);
+      assert.match(md, /Stage Floor session review · Release Sprint/);
+      assert.match(md, /## Timeline/);
     } finally {
       await httpSrv.close();
     }
@@ -6079,9 +6120,11 @@ test("Session DVR hardening: out-of-range timestamps, newest-500 retrieval, Mark
     y: BULLPEN_SAFE_BOUNDS.maxY
   });
 
-  // 5. Every var(--rfs-*) referenced in app.css must be defined in rfs.css (prevents undefined --rfs-surface-1!)
-  const rfsCss = fs.readFileSync(path.resolve("src/styles/rfs.css"), "utf8");
-  const appCss = fs.readFileSync(path.resolve("src/styles/app.css"), "utf8");
+  // Include the vendored brand tokens consumed by the studio.
+  const rfsCss = ["src/styles/rfs.css", "docs/assets/rfs.css", "docs/assets/rfs-components.css"]
+    .map(file => fs.readFileSync(path.resolve(file), "utf8")).join("\n");
+  const appCss = ["src/styles/app.css", "src/styles/directory.css", "src/styles/rfs.css"]
+    .map(file => fs.readFileSync(path.resolve(file), "utf8")).join("\n");
   const definedVars = new Set([...rfsCss.matchAll(/(--rfs-[a-z0-9-]+)\s*:/gi)].map((m) => m[1]));
   const usedVars = new Set([...appCss.matchAll(/var\(\s*(--rfs-[a-z0-9-]+)\s*\)/gi)].map((m) => m[1]));
   const undefinedVars = [...usedVars].filter((v) => !definedVars.has(v));
@@ -6341,17 +6384,129 @@ test("Cyclorama Dawn brand CSS invariants: WCAG AA >= 4.5:1 disabled contrast, 4
     const [l1, l2] = [relLum(fg), relLum(bg)].sort((a, b) => b - a);
     return (l1 + 0.05) / (l2 + 0.05);
   };
-  const darkBlock = rfsCss.slice(rfsCss.indexOf(":root {"), rfsCss.indexOf('html[data-rfs-theme="light"]'));
-  const lightBlock = rfsCss.slice(rfsCss.indexOf('html[data-rfs-theme="light"]'), rfsCss.indexOf("*, *::before"));
+  const shared = fs.readFileSync(path.resolve("docs/assets/rfs.css"), "utf8");
+  assert.match(rfsCss, /@import "\.\.\/\.\.\/docs\/assets\/rfs\.css"/);
+  assert.match(rfsCss, /--rfs-surface-2:\s*var\(--rfs-raised\)/);
+  assert.match(rfsCss, /\.rfs-btn\.rfs-btn:disabled\s*\{[^}]*background:\s*var\(--rfs-surface-2\);[^}]*color:\s*var\(--rfs-mute\)/);
   const pickHex = (blk: string, name: string) => blk.match(new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`))?.[1] ?? "";
 
-  const darkRatio = contrast(pickHex(darkBlock, "--rfs-mute"), pickHex(darkBlock, "--rfs-surface-2"));
-  const lightRatio = contrast(pickHex(lightBlock, "--rfs-mute"), pickHex(lightBlock, "--rfs-surface-2"));
+  const darkRatio = contrast(pickHex(shared, "--rfs-mute-dark"), pickHex(shared, "--rfs-raised-dark"));
+  const lightRatio = contrast(pickHex(shared, "--rfs-mute-light"), pickHex(shared, "--rfs-raised-light"));
   assert.ok(darkRatio >= 4.5, `Dark disabled contrast must be >= 4.5:1 (got ${darkRatio.toFixed(2)}:1)`);
   assert.ok(lightRatio >= 4.5, `Light disabled contrast must be >= 4.5:1 (got ${lightRatio.toFixed(2)}:1)`);
 
-  // 4. Base .rfs-btn-sm rule must appear BEFORE @media (max-width: 900px) so touch min-height is never clobbered
-  const baseBtnSmIdx = appCss.indexOf(".rfs-btn-sm {\n  height: 26px;");
-  const mediaTouchIdx = appCss.indexOf("@media (max-width: 900px)");
-  assert.ok(baseBtnSmIdx > 0 && mediaTouchIdx > baseBtnSmIdx, "Base .rfs-btn-sm must precede @media (max-width: 900px) touch override");
+  // The base rule precedes the coarse-pointer override. Every button size
+  // inherits the same 44px touch target, even in the collapsible sidebar.
+  const baseBtnSmIdx = appCss.indexOf(".rfs-btn-sm {");
+  const mediaTouchIdx = appCss.indexOf("@media (max-width: 960px), (pointer: coarse)");
+  assert.ok(baseBtnSmIdx > 0 && mediaTouchIdx > baseBtnSmIdx);
+  const touch = appCss.slice(mediaTouchIdx);
+  assert.match(touch, /--studio-control:\s*44px/);
+  assert.match(touch, /\.rfs-btn,[^{]+\{[^}]*min-block-size:\s*var\(--studio-control\)/);
+});
+
+test("Web sandbox stays offline until paired and reconnect never switches hosts", () => {
+  for (const url of ["", "127.0.0.1:3774", "https://example.org/studio/"]) {
+    assert.equal(validHiveAddress(url), true, url);
+  }
+  for (const hiveUrl of ["ws://example.org", "https://", "http://127.0.0.1:78000", "https://user@example.org", "example.org?token=demo", "example.org#token"]) {
+    assert.equal(validHiveAddress(hiveUrl), false, hiveUrl);
+    assert.equal(hiveEndpoint({ ...DEFAULT_SETTINGS, hiveUrl, syncHive: true }, true), null);
+  }
+  assert.equal(reconnectEnabled(DEFAULT_SETTINGS), true);
+  assert.equal(reconnectEnabled({ ...DEFAULT_SETTINGS, offlineStartup: true }), false);
+  assert.equal(hiveEndpoint({ ...DEFAULT_SETTINGS, autoConnectLastServer: false }, true), null);
+  assert.equal(startupProfile(DEFAULT_SETTINGS, false), undefined);
+  assert.equal(hiveEndpoint(DEFAULT_SETTINGS, false), null);
+  assert.equal(startupProfile(DEFAULT_SETTINGS, true)?.id, "local");
+  assert.equal(hiveEndpoint(DEFAULT_SETTINGS, true), "http://127.0.0.1:3774");
+  const paired = { id: "studio", url: "wss://studio.example/ws", label: "Studio", token: "fixture" };
+  const settings = { ...DEFAULT_SETTINGS, lastConnectedUrl: paired.url, serverProfiles: [...DEFAULT_SETTINGS.serverProfiles, paired] };
+  assert.deepEqual(startupProfile(settings, false), paired);
+  assert.equal(startupProfile({ ...settings, autoConnectLastServer: false }, true), undefined);
+  assert.equal(startupProfile({ ...settings, offlineStartup: true }, true), undefined);
+  assert.equal(startupProfile({ ...settings, lastConnectedUrl: "demo://local" }, true), undefined);
+  const hive = { ...settings, hiveUrl: "https://hive.example/" };
+  assert.equal(hiveEndpoint(hive, false), null);
+  assert.equal(hiveEndpoint({ ...hive, syncHive: true }, false), "https://hive.example");
+  assert.equal(hiveEndpoint({ ...hive, syncHive: false }, true), null);
+});
+
+test("Local launchers use their actual ports and leave explicit addresses and pairing tokens alone", () => {
+  const ports = { t3Port: 4123, hivePort: 4124 };
+  const local = localDefaults(DEFAULT_SETTINGS, ports);
+  assert.equal(startupProfile(local, true)?.url, "ws://127.0.0.1:4123/ws");
+  assert.equal(hiveEndpoint(local, true), "http://127.0.0.1:4124");
+  assert.equal(startupProfile(DEFAULT_SETTINGS, true)?.url, "ws://127.0.0.1:3773/ws");
+  const paired = { ...DEFAULT_SETTINGS.serverProfiles[1]!, token: "fixture-only" };
+  const user = localDefaults({ ...DEFAULT_SETTINGS, serverProfiles: [paired], hiveUrl: "https://hive.example/" }, ports);
+  assert.deepEqual(startupProfile(user, true), paired);
+  assert.equal(hiveEndpoint(user, true), "https://hive.example");
+  const invalid = localDefaults(DEFAULT_SETTINGS, { t3Port: NaN, hivePort: 65536 });
+  assert.equal(hiveEndpoint(invalid, true), "http://127.0.0.1:3774");
+  assert.equal(startupProfile(invalid, true)?.url, "ws://127.0.0.1:3773/ws");
+});
+
+test("Launcher help and invalid settings leave services and user data alone", () => {
+  const root = path.resolve(import.meta.dirname, "..");
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "stage-floor-help-"));
+  const db = path.join(temp, "hive.db");
+  const run = (script: string, args: string[], extra = {}) => spawnSync(process.execPath, [script, ...args], {
+    cwd: root, encoding: "utf8", windowsHide: true, timeout: 8000,
+    env: { ...process.env, STAGEFLOOR_HIVE_DB: db, NO_COLOR: "1", ...extra }
+  });
+  const studio = "scripts/launch-studio.mjs";
+  const hive = "server/hive-mcp/index.mjs";
+  try {
+    for (const script of [studio, hive]) {
+      const help = run(script, ["--help"]);
+      assert.equal(help.status, 0, help.stderr);
+      assert.match(help.stdout, /^\[i\] Usage/);
+      assert.ok(!help.stdout.includes("\x1b"));
+      const usage = run(script, ["--unknown"]);
+      assert.equal(usage.status, 2, usage.stderr);
+      assert.match(usage.stderr, /^\[x\]/m);
+    }
+    assert.equal(run(hive, ["--stdio", "--http"]).status, 2);
+    assert.equal(run(hive, ["--http"], { STAGEFLOOR_HIVE_PORT: "98765" }).status, 2);
+    assert.equal(run(studio, [], { T3CODE_PORT: "bad" }).status, 2);
+    assert.equal(run(studio, [], { T3CODE_PORT: "8000", STAGEFLOOR_UI_PORT: "8000" }).status, 2);
+    const snippets = run(hive, ["--print-configs"]);
+    assert.equal(snippets.status, 0);
+    assert.equal(snippets.stdout.match(/^\[i\]/gm)?.length, 4);
+    assert.equal(fs.existsSync(db), false);
+  } finally {
+    fs.rmSync(temp, { force: true, recursive: true });
+  }
+});
+
+test("Hive reports an occupied port to its caller instead of crashing the launcher", async () => {
+  const db = openHiveDb(":memory:");
+  const first = createHiveHttpServer(db, { entryScriptPath: "index.mjs", port: 0 });
+  try {
+    const { port } = await first.listen();
+    const second = createHiveHttpServer(db, { entryScriptPath: "index.mjs", port });
+    try {
+      await assert.rejects(second.listen(), { code: "EADDRINUSE" });
+      assert.equal(first.server.listening, true);
+    } finally {
+      await second.close();
+    }
+  } finally {
+    await first.close();
+    db.close();
+  }
+});
+
+test("Replay stays in bounds for short sessions and simultaneous events", () => {
+  const sample = buildDemoDvrEvents("review", 1000)[0];
+  const events = [3000, 3000, 3240].map((ts, index) => ({ ...sample, ts, id: String(index) }));
+  assert.equal(sessionStops([], 0).activeIdx, -1);
+  assert.equal(sessionStops(events, 2999).active, undefined);
+  assert.equal(sessionStops(events, 3000).active.id, "1");
+  assert.equal(sessionStops(events, 3000).previous, undefined);
+  assert.equal(sessionStops(events, 3000).next.ts, 3240);
+  assert.equal(sessionStops(events, 3170).previous?.ts, 3000);
+  assert.equal(sessionStops(events, 3240).previous?.ts, 3000);
+  assert.equal(sessionStops(events, 4000).next, undefined);
 });

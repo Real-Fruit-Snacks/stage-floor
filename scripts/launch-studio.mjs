@@ -12,11 +12,32 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const lanMode = process.argv.includes("--lan");
-const T3_PORT = Number(process.env.T3CODE_PORT) || 3773;
-const HIVE_PORT = Number(process.env.STAGEFLOOR_HIVE_PORT) || 3774;
-const UI_PORT = Number(process.env.STAGEFLOOR_UI_PORT) || 5174;
-const children = [];
+const args = process.argv.slice(2).filter(flag => flag !== "--");
+const usage = "Usage: pnpm studio [--lan]";
+if (args.includes("--help") || args.includes("-h")) {
+  console.log(`[i] ${usage}\nStart Stage Floor and local Hive. Use an installed T3 Code server when available.\n--lan makes the studio and a new T3 Code server reachable from the network.`);
+  process.exit(0);
+}
+if (args.some(flag => flag !== "--lan")) {
+  console.error(`[x] ${usage}`);
+  process.exit(2);
+}
+const lanMode = args.includes("--lan");
+function portValue(key, fallback) {
+  const input = process.env[key] || String(fallback);
+  if (!/^\d+$/.test(input) || +input < 1 || +input > 65535) {
+    console.error(`[x] ${key} must be a port between 1 and 65535.`);
+    process.exit(2);
+  }
+  return Number(input);
+}
+const T3_PORT = portValue("T3CODE_PORT", 3773);
+const HIVE_PORT = portValue("STAGEFLOOR_HIVE_PORT", 3774);
+const UI_PORT = portValue("STAGEFLOOR_UI_PORT", 5174);
+if (new Set([T3_PORT, HIVE_PORT, UI_PORT]).size !== 3) {
+  console.error("[x] Choose different ports for T3 Code, Hive and Stage Floor.");
+  process.exit(2);
+}
 
 function isPortOpen(port) {
   return new Promise((resolve) => {
@@ -94,28 +115,42 @@ function findInstalledT3() {
 }
 
 async function main() {
-  const cleanup = () => {
-    for (const c of children) {
-      try {
-        c.kill();
-      } catch {
-        /* ignore */
-      }
+  const children = new Set();
+  let closing = false;
+  const finish = code => {
+    if (closing) return;
+    closing = true;
+    process.exitCode = code;
+    for (const child of children) {
+      if (child.exitCode === null && !child.killed) child.kill();
     }
   };
-  process.on("SIGINT", () => {
-    cleanup();
-    process.exit(0);
-  });
-  process.on("SIGTERM", () => {
-    cleanup();
-    process.exit(0);
-  });
+  const watch = (name, child, required = true) => {
+    children.add(child);
+    child.once("error", err => {
+      children.delete(child);
+      if (closing) return;
+      console.error(`${required ? "[x]" : "[!]"} Could not start ${name}. ${err.message}`);
+      if (required) finish(1);
+    });
+    child.once("exit", code => {
+      children.delete(child);
+      if (closing) return;
+      if (code !== 0) console.error(`${required ? "[x]" : "[!]"} ${name} stopped unexpectedly.`);
+      if (required) finish(code === 0 ? 0 : 1);
+    });
+  };
+  process.once("SIGINT", () => finish(0));
+  process.once("SIGTERM", () => finish(0));
+  console.log("[i] Stage Floor");
+  if (lanMode) console.warn("[!] Network access is on. Only use this on a trusted network.");
 
   try {
     // 1. Headless T3 Code (:3773 or $T3CODE_PORT)
-    if (await isPortOpen(T3_PORT)) {
-      console.log(`[studio] T3 Code already listening on :${T3_PORT} (attaching)`);
+    const existingT3 = await isPortOpen(T3_PORT);
+    if (closing) return;
+    if (existingT3) {
+      console.log(`[i] Port ${T3_PORT} is in use. Skipping T3 Code startup.`);
     } else {
       const t3 = findInstalledT3();
       if (t3) {
@@ -128,43 +163,56 @@ async function main() {
           windowsHide: true,
           shell: needsShell
         });
-        children.push(child);
-        console.log(`[studio] launched headless T3 Code on :${T3_PORT}${lanMode ? " (--lan)" : ""}`);
+        watch("T3 Code", child, false);
+        console.log(`[i] Starting T3 Code on port ${T3_PORT}${lanMode ? " (--lan)" : ""}`);
       } else {
-        console.log("[studio] T3 Code not found (set T3CODE_INSTALL_DIR or install T3 Code) — continuing in Sandbox / remote mode");
+        console.log("[i] T3 Code is unavailable. Use the sandbox or pair a remote server.");
       }
     }
 
     // 2. stagefloor-hive SQLite FTS5 HTTP API (:3774 or $STAGEFLOOR_HIVE_PORT)
-    if (await isPortOpen(HIVE_PORT)) {
-      console.log(`[studio] stagefloor-hive already listening on :${HIVE_PORT}`);
+    const existingHive = await isPortOpen(HIVE_PORT);
+    if (closing) return;
+    if (existingHive) {
+      console.log(`[i] Port ${HIVE_PORT} is in use. Skipping Hive startup.`);
     } else {
       const hiveChild = spawn(process.execPath, [path.join(rootDir, "server", "hive-mcp", "index.mjs"), "--http"], {
         env: { ...process.env, STAGEFLOOR_HIVE_PORT: String(HIVE_PORT) },
         stdio: "inherit",
         windowsHide: true
       });
-      children.push(hiveChild);
+      watch("Hive", hiveChild);
     }
 
     // 3. Vite UI (:5174 or $STAGEFLOOR_UI_PORT)
-    if (await isPortOpen(UI_PORT)) {
-      console.log(`[studio] Stage-Floor UI already running at http://127.0.0.1:${UI_PORT}/`);
+    const existingUi = await isPortOpen(UI_PORT);
+    if (closing) return;
+    if (existingUi) {
+      console.log(`[!] Port ${UI_PORT} is in use. Check http://127.0.0.1:${UI_PORT}/ or set STAGEFLOOR_UI_PORT.`);
     } else {
+      // Start Vite directly so shutdown reaches it, including on Windows.
       const viteChild = spawn(
-        process.platform === "win32" ? "pnpm.cmd" : "pnpm",
-        ["dev", "--port", String(UI_PORT), ...(lanMode ? ["--host", "0.0.0.0"] : [])],
+        process.execPath,
+        [path.join(rootDir, "node_modules", "vite", "bin", "vite.js"),
+          "--host", lanMode ? "0.0.0.0" : "127.0.0.1", "--port", String(UI_PORT), "--strictPort"],
         {
           cwd: rootDir,
+          env: {
+            ...process.env,
+            ...(!process.stdout.isTTY || "NO_COLOR" in process.env ? { NO_COLOR: "1", FORCE_COLOR: undefined } : {}),
+            VITE_STAGEFLOOR_LOCAL_SESSION: "1",
+            VITE_STAGEFLOOR_T3_PORT: String(T3_PORT),
+            VITE_STAGEFLOOR_HIVE_PORT: String(HIVE_PORT)
+          },
           stdio: "inherit",
-          shell: process.platform === "win32"
+          windowsHide: true
         }
       );
-      children.push(viteChild);
+      watch("Stage Floor", viteChild);
     }
   } catch (err) {
-    cleanup();
-    throw err;
+    console.error(`[x] Could not start Stage Floor. ${err.message}`);
+    finish(1);
   }
 }
 

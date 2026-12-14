@@ -8,6 +8,8 @@ export interface ShortcutContext {
   inEditable: boolean;
   modalOpen: boolean;
   paletteOpen?: boolean;
+  repeat?: boolean;
+  isComposing?: boolean;
 }
 
 export type ShortcutAction =
@@ -18,6 +20,8 @@ export type ShortcutAction =
 
 /** Pure global keyboard shortcut resolver (tested directly to prevent approval/tab-switch/modal-stacking regressions). */
 export function resolveGlobalShortcut(ctx: ShortcutContext): ShortcutAction {
+  // A held key must never approve the next request or toggle the palette twice.
+  if (ctx.repeat || ctx.isComposing) return null;
   if ((ctx.ctrlKey || ctx.metaKey) && ctx.key.toLowerCase() === "k") {
     if (ctx.modalOpen && !ctx.paletteOpen) return null;
     return { type: "palette" };

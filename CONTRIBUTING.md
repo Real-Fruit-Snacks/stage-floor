@@ -1,21 +1,20 @@
-# Contributing
+# Contributing to Stage Floor
 
-Bug reports, protocol fixes, and small focused pull requests are welcome.
+For a bug report, include your app version, platform, theme, steps and expected result. A small example using the sandbox is often enough. Remove private data from screenshots and logs. Use [private reporting](SECURITY.md) for security concerns.
 
-## Development Setup
+## Before opening a pull request
+
+Use Node.js 22.18+ and pnpm 9+. See the [build guide](docs/DEVELOPMENT.md) for native prerequisites.
 
 ```sh
-pnpm install
+pnpm install --frozen-lockfile
 pnpm typecheck
 pnpm test
 pnpm build
 ```
 
-See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for Tauri desktop and Android build requirements.
-
-## Guidelines
-
-- Keep `stage-floor` a thin, local-first client: never embed cloud telemetry, external font CDNs, or personal hostnames/IPs in source defaults.
-- Add or update unit tests in `tests/stage-floor.test.ts` when changing pathfinding, transport protocol codecs, persistence, or Hive MCP handlers.
-- Preserve both `LX 263` dark default and `LX 512` light opt-in contrast (`>= 4.5:1` WCAG AA) across desktop (`1440x900`) and mobile (`390x844`) layouts.
-- Keep commit messages factual and concise.
+- Keep changes focused. Add a regression test for fixes to state, rendering, shortcuts, transport or Hive.
+- Use the sandbox and temporary databases. Never commit local instructions, credentials, databases, signing keys, recordings or build output.
+- Check desktop and phone layouts, dark and light themes, keyboard navigation and reduced motion. Keep body text contrast at least 4.5 to 1.
+- Bundle fonts and artwork locally. Keep real server addresses out of source defaults.
+- If you change a user workflow, update the [guide](docs/USAGE.md) and both themes of any affected tour screenshots.

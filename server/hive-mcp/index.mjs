@@ -6,29 +6,56 @@ import { buildCliRegistrationConfigs, handleMcpMessage } from "./mcp-protocol.mj
 import { createHiveHttpServer } from "./http-api.mjs";
 
 const entryScriptPath = fileURLToPath(import.meta.url);
-const args = process.argv.slice(2);
+const args = process.argv.slice(2).filter(arg => arg !== "--");
+const modes = ["--http", "--stdio", "--print-configs"];
+const usage = "Usage: node server/hive-mcp/index.mjs [--http | --stdio | --print-configs]";
+if (args.includes("-h") || args.includes("--help")) {
+  console.log(`[i] ${usage}\nThe default is MCP over standard input and output. Use --http for local sync or --print-configs for setup snippets.`);
+  process.exit(0);
+}
+if (args.length > 1 || args.length && !modes.includes(args[0])) {
+  console.error(`[x] ${usage}`);
+  process.exit(2);
+}
 const modeHttp = args.includes("--http");
 const modeConfigs = args.includes("--print-configs");
 const dbPath = resolveDefaultDbPath();
+const rawPort = process.env.STAGEFLOOR_HIVE_PORT || "3774";
+if (modeHttp && (!/^\d+$/.test(rawPort) || +rawPort > 65535)) {
+  console.error("[x] STAGEFLOOR_HIVE_PORT must be an integer from 0 to 65535.");
+  process.exit(2);
+}
 
 if (modeConfigs) {
   const configs = buildCliRegistrationConfigs(entryScriptPath, dbPath);
   for (const cfg of configs) {
-    console.log(`\n=== ${cfg.label} (${cfg.file}) ===`);
+    console.log(`\n[i] ${cfg.label} · ${cfg.file}`);
     console.log(cfg.snippet);
   }
   process.exit(0);
 }
 
-const hive = openHiveDb(dbPath);
+let hive;
+try {
+  hive = openHiveDb(dbPath);
+} catch (err) {
+  console.error(`[x] Could not open the Hive database. ${err.message}`);
+  process.exit(1);
+}
 
 if (modeHttp) {
-  const port = Number(process.env.STAGEFLOOR_HIVE_PORT || 3774);
+  const port = Number(rawPort);
   const host = process.env.STAGEFLOOR_HIVE_HOST || "127.0.0.1";
   const srv = createHiveHttpServer(hive, { entryScriptPath, host, port });
-  srv.listen().then(({ url }) => {
-    process.stderr.write(`[stagefloor-hive] HTTP API listening at ${url} (SQLite FTS5 WAL: ${dbPath})\n`);
-  });
+  try {
+    const { url } = await srv.listen();
+    process.stderr.write(`[ok] Hive is listening at ${url}\n[i] Database · ${dbPath}\n`);
+  } catch (err) {
+    console.error(`[x] Could not start Hive. ${err.message}`);
+    await srv.close();
+    hive.close();
+    process.exit(1);
+  }
   const shutdown = async () => {
     await srv.close();
     hive.close();

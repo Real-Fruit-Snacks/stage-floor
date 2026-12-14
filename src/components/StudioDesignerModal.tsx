@@ -1,3 +1,4 @@
+import type { DestructiveRequest } from "./Modals";
 import { useEffect, useRef, useState } from "react";
 import { DESKS, VH, VW } from "../engine/collision";
 import {
@@ -64,6 +65,7 @@ export function StudioDesignerModal({
   skyMode,
   currentLayout,
   onSaveAppearance,
+  onConfirm,
   onResetAppearance,
   onSaveFloorLayout,
   onChangeSkyMode,
@@ -77,6 +79,7 @@ export function StudioDesignerModal({
   skyMode: SkyMode;
   currentLayout?: FloorLayoutOverride;
   onSaveAppearance: (agentId: string, appearance: AgentAppearance) => void;
+  onConfirm: (request: DestructiveRequest) => void;
   onResetAppearance: (agentId: string) => AgentAppearance | void;
   onSaveFloorLayout: (repo: string, layout: FloorLayoutOverride | null) => void;
   onChangeSkyMode: (mode: SkyMode) => void;
@@ -136,6 +139,7 @@ export function StudioDesignerModal({
     <dialog
       ref={dlgRef}
       className="rfs-dialog"
+      aria-label="Studio designer"
       style={{ width: "min(680px, calc(100vw - 24px))" }}
       data-testid="studio-designer-modal"
       onCancel={(e) => {
@@ -147,7 +151,7 @@ export function StudioDesignerModal({
       <div className="rfs-dialog-body" style={{ gap: 12 }}>
         <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
           <div>
-            <h2 className="rfs-dialog-title">STUDIO FLOOR &amp; CREW DESIGNER</h2>
+            <h2 className="rfs-dialog-title">Studio designer</h2>
             <span className="mono mute" style={{ fontSize: 11 }}>
               Customize pixel-art crew wardrobes, reposition bullpen bays, and set real-time sky lighting
             </span>
@@ -187,7 +191,7 @@ export function StudioDesignerModal({
               <div className="designer-portrait-stage">
                 <AgentPortrait appearance={draftApp} size={96} isLight={isLight} />
                 <strong className="mono" style={{ fontSize: 12 }}>{activeAgent.name}</strong>
-                <span className="mono mute" style={{ fontSize: 10 }}>{activeAgent.worktree}</span>
+                <span className="mono mute" style={{ fontSize: 11 }}>{activeAgent.worktree}</span>
               </div>
               <div className="row" style={{ gap: 6, flexWrap: "wrap", justifyContent: "center" }}>
                 <label className="row" style={{ gap: 5, fontSize: 11, cursor: "pointer" }}>
@@ -213,7 +217,7 @@ export function StudioDesignerModal({
 
             <div style={{ display: "grid", gap: 10 }}>
               <div>
-                <div className="mono mute" style={{ fontSize: 10, marginBottom: 4 }}>HAIR STYLE</div>
+                <div className="mono mute" style={{ fontSize: 11, marginBottom: 4 }}>HAIR STYLE</div>
                 <div className="row" style={{ gap: 5, flexWrap: "wrap" }}>
                   {HAIR_STYLES.map((hs) => (
                     <button
@@ -229,7 +233,7 @@ export function StudioDesignerModal({
               </div>
 
               <div>
-                <div className="mono mute" style={{ fontSize: 10, marginBottom: 5 }}>
+                <div className="mono mute" style={{ fontSize: 11, marginBottom: 5 }}>
                   HAIR COLOR · {HAIR_SWATCHES.find((sw) => sw.base.toLowerCase() === draftApp.hair.toLowerCase())?.name ?? "Custom"}
                 </div>
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
@@ -249,7 +253,7 @@ export function StudioDesignerModal({
               </div>
 
               <div>
-                <div className="mono mute" style={{ fontSize: 10, marginBottom: 5 }}>
+                <div className="mono mute" style={{ fontSize: 11, marginBottom: 5 }}>
                   SKIN TONE · {SKIN_SWATCHES.find((sw) => sw.base.toLowerCase() === draftApp.skin.toLowerCase())?.name ?? "Custom"}
                 </div>
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
@@ -269,7 +273,7 @@ export function StudioDesignerModal({
               </div>
 
               <div>
-                <div className="mono mute" style={{ fontSize: 10, marginBottom: 5 }}>
+                <div className="mono mute" style={{ fontSize: 11, marginBottom: 5 }}>
                   STUDIO UNIFORM · {SHIRT_SWATCHES.find((sw) => sw.base.toLowerCase() === draftApp.shirt.toLowerCase())?.name ?? "Custom"}
                 </div>
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
@@ -300,10 +304,15 @@ export function StudioDesignerModal({
                 <button
                   type="button"
                   className="rfs-btn rfs-btn-outline"
-                  onClick={() => {
-                    const restored = onResetAppearance(activeAgent.id);
-                    if (restored) setDraftApp({ ...restored });
-                  }}
+                  onClick={() => onConfirm({
+                    title: "Reset this character?",
+                    body: `Restore the default clothes, hair and colors for ${activeAgent.name}.`,
+                    confirmLabel: "Reset appearance",
+                    onConfirm: () => {
+                      const restored = onResetAppearance(activeAgent.id);
+                      if (restored) setDraftApp({ ...restored });
+                    }
+                  })}
                 >
                   Reset Look
                 </button>
@@ -331,7 +340,7 @@ export function StudioDesignerModal({
           <div style={{ display: "grid", gap: 10 }}>
             <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
               <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-                <span className="mono mute" style={{ fontSize: 10 }}>SKY CLOCK:</span>
+                <span className="mono mute" style={{ fontSize: 11 }}>SKY CLOCK:</span>
                 {(
                   [
                     ["auto", "Auto (Local Clock)"],
@@ -354,7 +363,7 @@ export function StudioDesignerModal({
             </div>
 
             <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-              <span className="mono mute" style={{ fontSize: 10 }}>PRESETS ({activeRepo}):</span>
+              <span className="mono mute" style={{ fontSize: 11 }}>PRESETS ({activeRepo}):</span>
               {FLOOR_LAYOUT_PRESETS.map((preset) => (
                 <button
                   key={preset.id}
@@ -426,10 +435,15 @@ export function StudioDesignerModal({
               <button
                 type="button"
                 className="rfs-btn rfs-btn-outline"
-                onClick={() => {
-                  onSaveFloorLayout(activeRepo, null);
-                  onClose();
-                }}
+                onClick={() => onConfirm({
+                  title: "Reset the floor layout?",
+                  body: `Return the desks in ${activeRepo} to their original positions.`,
+                  confirmLabel: "Reset layout",
+                  onConfirm: () => {
+                    onSaveFloorLayout(activeRepo, null);
+                    onClose();
+                  }
+                })}
               >
                 Reset Suite Layout
               </button>

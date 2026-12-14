@@ -1,16 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Stage Floor">
   <defs>
-    <linearGradient id="sf-wash" x1="0" y1="1" x2="1" y2="0">
-      <stop offset="0%" stop-color="#1F547A" stop-opacity="0.9"/>
-      <stop offset="100%" stop-color="#F06E2B" stop-opacity="0.78"/>
+    <linearGradient id="app-ico-cyc-rise" x2="0%" y2="100%">
+      <stop offset="0" stop-color="#050507" />
+      <stop offset=".52" stop-color="#050507" />
+      <stop offset="1" stop-color="#245D85" stop-opacity=".24" />
     </linearGradient>
   </defs>
-  <rect x="0" y="0" width="64" height="64" rx="14" fill="#050507"/>
-  <rect x="0" y="0" width="64" height="64" rx="14" fill="url(#sf-wash)" opacity="0.78"/>
-  <rect x="1" y="1" width="62" height="62" rx="13" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="2"/>
-  <rect x="13" y="14" width="16" height="14" rx="2" fill="none" stroke="#FFFFFF" stroke-width="3.2"/>
-  <rect x="35" y="14" width="16" height="14" rx="2" fill="none" stroke="#FFFFFF" stroke-width="3.2"/>
-  <rect x="13" y="36" width="16" height="14" rx="2" fill="none" stroke="#FFFFFF" stroke-width="3.2"/>
-  <rect x="35" y="36" width="16" height="14" rx="2" fill="#F06E2B" stroke="#FFFFFF" stroke-width="3.2"/>
-  <path d="M29 21H35M21 28V36M43 28V36M29 43H35" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="square"/>
+  <rect width="64" height="64" rx="14" fill="#050507" />
+  <rect width="64" height="64" rx="14" fill="url(#app-ico-cyc-rise)" opacity=".72" />
+  <rect x=".625" y=".625" width="62.75" height="62.75" rx="13.375" fill="none" stroke="#374653" stroke-width="1.25" />
+  <g id="studio-headset">
+    <path fill="#F06E2B" d="M12 34V19h4v-5h5v-4h22v4h5v5h4v15h-4V23h-4v-5h-4v-3H24v3h-4v5h-4v11Z"/>
+    <path fill="#FFAE6B" d="M21 10h22v3H21Z"/>
+    <path fill="#F5F7F9" d="M24 19h16v4h4v5h4v16h-4v4H20v-4h-4V28h4v-5h4Z"/>
+    <path fill="#74B8E8" d="M16 38h4v5h24v-5h4v6h-4v4H20v-4h-4Z"/>
+    <path fill="#0D2B43" d="M24 26h16v2h4v10h-4v2H24v-2h-4V28h4Z"/>
+    <path fill="#87D3FF" d="M25 30h5v7h-5zm9 0h5v7h-5Z"/>
+    <path fill="#F06E2B" d="M10 28h7v14h-7zm37 0h7v14h-7Z"/>
+    <path fill="#FFAE6B" d="M10 28h7v4h-7zm37 0h7v4h-7Z"/>
+    <path fill="#F06E2B" d="M48 40h4v8h-4v4H36v-4h8v-4h4Z"/>
+    <path fill="#FF9254" d="M30 48h10v6H30Z"/>
+  </g>
 </svg>

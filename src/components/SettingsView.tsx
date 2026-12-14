@@ -1,3 +1,5 @@
+import { validHiveAddress } from "../engine/startup";
+import type { DestructiveRequest } from "./Modals";
 import { useState } from "react";
 import type {
   ConnectionStatus,
@@ -15,6 +17,7 @@ import { UiIcon } from "./NavIcon";
 
 interface Props {
   settings: StudioSettings;
+  localSettings: StudioSettings;
   repos: string[];
   providers: ProviderQuota[];
   isLight: boolean;
@@ -24,6 +27,8 @@ interface Props {
   onEnsureDesktopBackends?: (lanMode: boolean) => void;
   onStopManagedBackends?: () => void;
   hiveOnline?: boolean;
+  hiveEnabled: boolean;
+  onConfirm: (request: DestructiveRequest) => void;
   onSyncHive?: () => void;
   onUpdateSettings: (next: StudioSettings) => void;
   onToggleTheme: (nextLight: boolean) => void;
@@ -40,6 +45,7 @@ const WORLD_OPTS: Array<{ id: WorldId; name: string }> = [
 
 export function SettingsView({
   settings,
+  localSettings,
   repos,
   providers,
   isLight,
@@ -49,14 +55,18 @@ export function SettingsView({
   onEnsureDesktopBackends,
   onStopManagedBackends,
   hiveOnline = false,
+  hiveEnabled,
+  onConfirm,
   onSyncHive,
   onUpdateSettings,
   onToggleTheme,
   onConnectProfile,
   onRequestResetWorkspace
 }: Props) {
+  const validHive = validHiveAddress(settings.hiveUrl);
   const [newLabel, setNewLabel] = useState("");
   const [newUrl, setNewUrl] = useState("");
+  const [profileStatus, setProfileStatus] = useState("");
   const [newToken, setNewToken] = useState("");
   const [probeState, setProbeState] = useState<Record<string, { status: "checking" | "up" | "down"; detail?: string }>>({});
 
@@ -65,7 +75,11 @@ export function SettingsView({
     const label = newLabel.trim();
     const parsedCred = extractPairingInput(newToken);
     const url = (newUrl.trim() || parsedCred.derivedWsUrl || "").trim();
-    if (!label || !url) return;
+    if (!label || !url) return setProfileStatus("[!] Enter a name and a server address.");
+    if (!/^wss?:\/\//i.test(url) || !URL.canParse(url)) return setProfileStatus("[!] Enter a WebSocket URL starting with ws:// or wss://.");
+    if (parsedCred.derivedWsUrl && url !== parsedCred.derivedWsUrl) return setProfileStatus("[!] The link and server must use the same address.");
+    if (localSettings.serverProfiles.some(p => p.url === url)) return setProfileStatus("[!] This server is already in your list. Choose it to connect.");
+    setProfileStatus(`[ok] Saved ${label}. Choose Use to connect.`);
     const prof: ServerProfile = {
       id: `srv-${Date.now().toString(36)}`,
       label,
@@ -100,8 +114,8 @@ export function SettingsView({
       {desktopBackends?.isDesktop && (
         <section className="rfs-card" style={{ marginBottom: 14 }}>
           <div className="rfs-card-head">
-            <h2 className="rfs-card-title">DESKTOP HEADLESS BACKENDS (TAURI V2)</h2>
-            <span className="rfs-badge b-ok"><span className="k">[tray]</span> Desktop native shell</span>
+            <h2 className="rfs-card-title">Desktop services</h2>
+            <span className="rfs-badge b-ok"><span className="k">[tray]</span> System tray</span>
           </div>
           <div className="rfs-card-body" style={{ display: "grid", gap: 10 }}>
             <div className="two-col">
@@ -119,22 +133,33 @@ export function SettingsView({
                 <div>
                   <div className="row" style={{ gap: 6 }}>
                     <span className={`rfs-badge ${desktopBackends.hiveRunning ? "b-ok" : "b-warn"}`}>
-                      <span className="k">[{desktopBackends.hiveRunning ? "up" : "down"}]</span> stagefloor-hive :{desktopBackends.hivePort}
+                      <span className="k">[{desktopBackends.hiveRunning ? "up" : "down"}]</span> Hive :{desktopBackends.hivePort}
                     </span>
                     <span className="mono mute" style={{ fontSize: 11 }}>{desktopBackends.hiveSource}</span>
                   </div>
                 </div>
               </div>
             </div>
-            <div className="row" style={{ gap: 8 }}>
+            <p className="mute" style={{ margin: 0 }}>Local services stay on this device. Stopping them leaves services you started separately running.</p>
+            <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
               <button type="button" className="rfs-btn rfs-btn-steel" onClick={() => onEnsureDesktopBackends?.(false)}>
-                Ensure Headless (Loopback)
+                Start local services
               </button>
-              <button type="button" className="rfs-btn rfs-btn-outline" onClick={() => onEnsureDesktopBackends?.(true)}>
-                Ensure Headless (--lan / VPN)
+              <button type="button" className="rfs-btn rfs-btn-outline" disabled={desktopBackends.t3Running} onClick={() => onConfirm({
+                title: "Allow network access to T3 Code?",
+                body: "Other devices on your network may be able to connect. Use this only on a trusted network.",
+                confirmLabel: "Start on network",
+                onConfirm: () => onEnsureDesktopBackends?.(true)
+              })}>
+                Start T3 Code on network…
               </button>
-              <button type="button" className="rfs-btn rfs-btn-outline" onClick={() => onStopManagedBackends?.()}>
-                Stop Managed Children
+              <button type="button" className="rfs-btn rfs-btn-outline" disabled={![desktopBackends.t3Source, desktopBackends.hiveSource].some(source => source.startsWith("managed"))} onClick={() => onConfirm({
+                title: "Stop local services?",
+                body: "This disconnects sessions using T3 Code or Hive started by Stage Floor. Save work in those sessions first.",
+                confirmLabel: "Stop services",
+                onConfirm: () => onStopManagedBackends?.()
+              })}>
+                Stop services…
               </button>
             </div>
           </div>
@@ -144,16 +169,16 @@ export function SettingsView({
         {/* Saved Server Profiles */}
         <section className="rfs-card">
           <div className="rfs-card-head">
-            <h2 className="rfs-card-title">SERVER PROFILES (/WS)</h2>
+            <h2 className="rfs-card-title">Server profiles</h2>
             <span className="rfs-badge b-steel">
-              <span className="k">[persisted]</span> localStorage
+              <span className="k">[local]</span> This device
             </span>
           </div>
           <div className="rfs-card-body" style={{ display: "grid", gap: 10 }}>
             <div style={{ display: "grid", gap: 6 }}>
-              {settings.serverProfiles.map((p) => {
+              {localSettings.serverProfiles.map((p) => {
                 const isActive =
-                  p.id === activeProfileId ||
+                  (p.id === "demo" ? connStatus === "demo" && !hiveEnabled : p.id === activeProfileId && connStatus !== "demo") ||
                   (p.id !== "demo" && connStatus === "connected" && settings.lastConnectedUrl === p.url);
                 const probe = probeState[p.id];
                 return (
@@ -166,19 +191,19 @@ export function SettingsView({
                       <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                         <span style={{ fontWeight: 600, fontSize: 13 }}>{p.label}</span>
                         {isActive && (
-                          <span className={`rfs-badge ${connStatus === "connected" ? "b-ok" : "b-beacon"}`} style={{ fontSize: 10, padding: "0 5px" }}>
+                          <span className={`rfs-badge ${connStatus === "connected" ? "b-ok" : "b-beacon"}`} style={{ fontSize: 11, padding: "0 5px" }}>
                             <span className="k">[{connStatus === "connected" && p.id !== "demo" ? "live" : "active"}]</span>
                           </span>
                         )}
                         {p.token && (
-                          <span className="rfs-badge b-steel" style={{ fontSize: 10, padding: "0 5px" }}>
+                          <span className="rfs-badge b-steel" style={{ fontSize: 11, padding: "0 5px" }}>
                             <span className="k">[paired]</span>
                           </span>
                         )}
                         {probe && (
                           <span
                             className={`rfs-badge ${probe.status === "up" ? "b-ok" : probe.status === "down" ? "b-fail" : "b-steel"}`}
-                            style={{ fontSize: 10, padding: "0 5px" }}
+                            style={{ fontSize: 11, padding: "0 5px" }}
                           >
                             <span className="k">[{probe.status}]</span> {probe.detail ?? "..."}
                           </span>
@@ -201,9 +226,10 @@ export function SettingsView({
                         type="button"
                         className="rfs-btn rfs-btn-steel"
                         style={{ padding: "3px 8px", fontSize: 11 }}
+                        disabled={p.id === "demo" && isActive}
                         onClick={() => onConnectProfile(p)}
                       >
-                        {isActive ? "Reconnect" : "Use"}
+                        {isActive ? (p.id === "demo" ? "Selected" : "Reconnect") : "Use"}
                       </button>
                       {p.id !== "demo" && (
                         <button
@@ -212,12 +238,16 @@ export function SettingsView({
                           style={{ padding: "3px 6px", fontSize: 11 }}
                           aria-label={`Remove profile ${p.label}`}
                           title={`Remove ${p.label}`}
-                          onClick={() =>
-                            onUpdateSettings({
+                          onClick={() => onConfirm({
+                            title: `Remove ${p.label}?`,
+                            body: "This removes the profile and its saved pairing details from this device. A running session stays connected.",
+                            confirmLabel: "Remove profile",
+                            onConfirm: () => onUpdateSettings({
                               ...settings,
+                              lastConnectedUrl: settings.lastConnectedUrl === p.url ? undefined : settings.lastConnectedUrl,
                               serverProfiles: settings.serverProfiles.filter((x) => x.id !== p.id)
                             })
-                          }
+                          })}
                         >
                           <UiIcon name="close" size={11} />
                         </button>
@@ -229,15 +259,19 @@ export function SettingsView({
             </div>
 
             <form onSubmit={addProfile} style={{ display: "grid", gap: 7, paddingTop: 6, borderTop: "1px solid var(--rfs-line)" }}>
-              <span className="mono mute" style={{ fontSize: 11 }}>Add remote T3 Code / LAN / VPN host profile</span>
+              <h3 className="server-heading">Add a T3 Code server</h3>
+              <label htmlFor="new-host-name">Name</label>
               <input
                 className="rfs-input"
+                id="new-host-name" required
                 value={newLabel}
                 onChange={(e) => setNewLabel(e.target.value)}
-                placeholder="Label (e.g. [lan] Studio Workstation · 100.64.0.10)"
+                placeholder="Studio workstation"
               />
+              <label htmlFor="new-host-token">Pairing link or token (optional)</label>
               <input
                 className="rfs-input"
+                id="new-host-token"
                 type="password"
                 autoComplete="off"
                 value={newToken}
@@ -249,21 +283,25 @@ export function SettingsView({
                     setNewUrl(parsed.derivedWsUrl);
                   }
                 }}
-                placeholder="Optional pairing link or bearer token"
+                aria-describedby="profile-hint"
               />
+              <small className="mute" id="profile-hint">Pairing details are stored on this device.</small>
+              <label htmlFor="new-host-url">WebSocket address</label>
               <div className="row">
                 <input
                   className="rfs-input"
-                  style={{ flex: 1 }}
+                  id="new-host-url" required
+                  style={{ flex: "1 1 210px" }}
                   value={newUrl}
                   onChange={(e) => setNewUrl(e.target.value)}
                   placeholder="ws://100.64.0.10:3773/ws"
                 />
                 <button className="rfs-btn rfs-btn-horizon" type="submit">
                   <UiIcon name="plus" size={12} />
-                  <span>Save Host</span>
+                  <span>Save server</span>
                 </button>
               </div>
+              <span role="status" className={profileStatus.startsWith("[!]") ? "t-warn" : "t-ok"}>{profileStatus}</span>
             </form>
           </div>
         </section>
@@ -271,7 +309,7 @@ export function SettingsView({
         {/* Studio Defaults & Per-Repo Models */}
         <section className="rfs-card">
           <div className="rfs-card-head">
-            <h2 className="rfs-card-title">STUDIO DEFAULTS &amp; REPO MODELS</h2>
+            <h2 className="rfs-card-title">Studio defaults</h2>
             <span className="rfs-badge b-steel">
               <span className="k">[studio]</span> local preferences
             </span>
@@ -326,15 +364,15 @@ export function SettingsView({
 
             <div className="breaker-row">
               <div>
-                <div style={{ fontWeight: 600, fontSize: 13 }}>Auto-Connect Saved Server on Launch</div>
-                <div className="mute" style={{ fontSize: 11 }}>Silently reconnects to your last paired T3 Code host when reachable</div>
+                <div style={{ fontWeight: 600, fontSize: 13 }}>Reconnect on launch</div>
+                <div className="mute" style={{ fontSize: 11 }}>Use the last T3 Code server when available. {desktopBackends?.isDesktop ? "Turn this off to keep local services from starting automatically." : "Choosing the offline sandbox pauses reconnect."}</div>
               </div>
               <input
                 type="checkbox"
                 className="rfs-switch"
                 aria-label="Auto-connect saved server on launch"
-                checked={settings.autoConnectLastServer !== false}
-                onChange={(e) => onUpdateSettings({ ...settings, autoConnectLastServer: e.target.checked })}
+                checked={settings.autoConnectLastServer !== false && !settings.offlineStartup}
+                onChange={(e) => onUpdateSettings({ ...settings, autoConnectLastServer: e.target.checked, offlineStartup: !e.target.checked })}
               />
             </div>
 
@@ -355,7 +393,7 @@ export function SettingsView({
             <div style={{ display: "grid", gap: 6, paddingTop: 6, borderTop: "1px solid var(--rfs-line)" }}>
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <span className="mono mute" style={{ fontSize: 11 }}>PER-REPO DEFAULT PROVIDER</span>
-                <span className="mono mute" style={{ fontSize: 10 }}>pre-selected in + Spawn</span>
+                <span className="mono mute" style={{ fontSize: 11 }}>pre-selected in + Spawn</span>
               </div>
               {repos.map((repo, idx) => {
                 const theme = getRepoSuiteTheme(repo, idx);
@@ -389,7 +427,7 @@ export function SettingsView({
         {/* Audio & Notifications */}
         <section className="rfs-card">
           <div className="rfs-card-head">
-            <h2 className="rfs-card-title">AUDIO &amp; NOTIFICATIONS</h2>
+            <h2 className="rfs-card-title">Sound and notifications</h2>
             <span className="rfs-badge b-steel">
               <span className="k">[alerts]</span> local
             </span>
@@ -431,7 +469,7 @@ export function SettingsView({
         {/* Local Persistence & Reset */}
         <section className="rfs-card">
           <div className="rfs-card-head">
-            <h2 className="rfs-card-title">LOCAL PERSISTENCE &amp; RESET</h2>
+            <h2 className="rfs-card-title">Storage and sync</h2>
             <span className="rfs-badge b-ok">
               <span className="k">[ok]</span> auto-saved
             </span>
@@ -439,34 +477,44 @@ export function SettingsView({
           <div className="rfs-card-body" style={{ display: "grid", gap: 10 }}>
             <div style={{ display: "grid", gap: 5 }}>
               <div className="row" style={{ justifyContent: "space-between", gap: 6 }}>
-                <span className="mono mute" style={{ fontSize: 11 }}>STAGEFLOOR-HIVE API URL</span>
-                <span className={`rfs-badge ${hiveOnline ? "b-ok" : "b-steel"}`} style={{ fontSize: 10, padding: "0 5px" }}>
+                <label htmlFor="hive-api-url">Hive server address</label>
+                <span className={`rfs-badge ${hiveOnline ? "b-ok" : "b-steel"}`} style={{ fontSize: 11, padding: "0 5px" }}>
                   <span className="k">[{hiveOnline ? "live" : "offline"}]</span>
                 </span>
               </div>
-              <div className="row" style={{ gap: 6 }}>
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                 <input
                   className="rfs-input"
-                  style={{ flex: 1 }}
-                  aria-label="stagefloor-hive HTTP API URL"
+                  style={{ flex: "1 1 190px", minWidth: 0 }}
+                  id="hive-api-url"
+                  aria-describedby="hive-address-hint"
+                  aria-invalid={!validHive}
+                  autoCapitalize="none" autoComplete="off" spellCheck={false}
+                  aria-label="Hive server address"
                   value={settings.hiveUrl ?? ""}
                   onChange={(e) => onUpdateSettings({ ...settings, hiveUrl: e.target.value })}
-                  placeholder="http://127.0.0.1:3774 (blank = local default)"
+                  placeholder={localSettings.hiveUrl || "http://127.0.0.1:3774"}
                 />
+                {hiveEnabled && <button type="button" className="rfs-btn" onClick={() => onUpdateSettings({ ...settings, syncHive: false })}>Disconnect</button>}
                 {onSyncHive && (
-                  <button type="button" className="rfs-btn rfs-btn-outline" onClick={onSyncHive}>
+                  <button type="button" className="rfs-btn rfs-btn-outline" disabled={!validHive} onClick={onSyncHive}>
                     Sync
                   </button>
                 )}
               </div>
+              <span id="hive-address-hint" className={validHive ? "mute" : "t-warn"}>
+                {validHive
+                  ? `Sync keeps tasks and notes up to date. Leave this blank for local Hive on port ${desktopBackends?.isDesktop ? desktopBackends.hivePort : 3774}.`
+                  : "[!] Enter an HTTP or HTTPS address without a login, query or fragment."}
+              </span>
             </div>
-            <p className="mute" style={{ margin: 0, fontSize: 12, lineHeight: 1.5 }}>
-              Kanban cards, Hive Memory facts &amp; project rules, spawned crew bays, routing tiers, and saved server profiles are persisted automatically to local storage (<code className="mono">stage-floor:workspace:v1</code>).
+            <p className="mute" style={{ margin: 0, fontSize: 13, lineHeight: 1.5 }}>
+              This device keeps your tasks, notes, model choices and server profiles. A reset clears the local workspace. Data stored on your servers stays there.
             </p>
             <div className="row" style={{ justifyContent: "space-between", paddingTop: 6, borderTop: "1px solid var(--rfs-line)" }}>
-              <span className="mono mute" style={{ fontSize: 11 }}>Zero telemetry · 100% local state</span>
+              <span className="mono mute" style={{ fontSize: 11 }}>Local workspace</span>
               <button className="rfs-btn rfs-btn-fault" type="button" onClick={onRequestResetWorkspace}>
-                Reset Local State...
+                Reset workspace…
               </button>
             </div>
           </div>

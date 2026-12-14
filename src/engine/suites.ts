@@ -18,13 +18,17 @@ export interface SuiteVisualTheme {
 
 export const HQ_FLOOR_KEY = "__hq__";
 
+export function isStudioStaff(agent: Pick<FloorAgent, "id">) {
+  return agent.id === "ORCH-01" || agent.id === "FRONT-01";
+}
+
 export function resolveFloorDisplayName(
   repo: string,
   floorDisplayNames?: Record<string, string>
 ): string {
   const custom = floorDisplayNames?.[repo]?.trim();
   if (custom) return custom;
-  return repo === HQ_FLOOR_KEY ? "Building Directory HQ" : repo;
+  return repo === HQ_FLOOR_KEY ? "Project floors" : repo;
 }
 
 export interface RepoSuiteSummary {
@@ -150,7 +154,8 @@ export function buildRepoDirectorySummaries(
   gates: ApprovalGate[],
   tasks: KanbanTask[],
   floorDisplayNames?: Record<string, string>,
-  liveProjects?: StudioProjectSummary[]
+  liveProjects?: StudioProjectSummary[],
+  removedSandboxFloors: readonly string[] = []
 ): RepoSuiteSummary[] {
   const sortAgentsPinnedFirst = (list: FloorAgent[]): FloorAgent[] =>
     [...list].sort((a, b) => (a.pinnedAt ? 0 : 1) - (b.pinnedAt ? 0 : 1));
@@ -248,12 +253,15 @@ export function buildRepoDirectorySummaries(
     return suites;
   }
 
+  // The Director and Reception remain available at HQ. Neither a staff
+  // assignment nor a task should recreate a floor removed this session.
   const repoOrder: string[] = [];
   agents.forEach((a) => {
+    if (isStudioStaff(a) && removedSandboxFloors.includes(a.repo)) return;
     if (!repoOrder.includes(a.repo)) repoOrder.push(a.repo);
   });
   tasks.forEach((t) => {
-    if (!t.archived && t.repo && !repoOrder.includes(t.repo)) repoOrder.push(t.repo);
+    if (!t.archived && t.repo && !removedSandboxFloors.includes(t.repo) && !repoOrder.includes(t.repo)) repoOrder.push(t.repo);
   });
 
   return repoOrder.map((repo, idx) => {

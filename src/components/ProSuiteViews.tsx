@@ -22,6 +22,7 @@ import type { HostConnectionInfo } from "../transport/types";
 import { getRepoSuiteTheme } from "../engine/suites";
 import { InteractiveQuestionCard } from "./QuestionAndPlanCards";
 import { PocketTriageDeck } from "./PocketTriageDeck";
+import { copyText } from "../engine/clipboard";
 import { RfsCodeBlock } from "./RfsCodeBlock";
 import { UiIcon } from "./NavIcon";
 import { RfsSelect } from "./RfsSelect";
@@ -332,7 +333,7 @@ export function DirectorRoutingView({
         <section className="rfs-card" data-testid="director-swarm-card">
           <div className="rfs-card-head">
             <div className="row">
-              <h2 className="rfs-card-title">AUTONOMOUS DIRECTOR SWARM (ORCH-01)</h2>
+              <h2 className="rfs-card-title">Director assignments</h2>
               <span className="rfs-badge b-beacon">
                 <span className="k">[swarm]</span> {isLiveConnected ? "live worktrees" : "sandbox simulation"}
               </span>
@@ -478,7 +479,7 @@ export function DirectorRoutingView({
       <section className="rfs-card">
         <div className="rfs-card-head">
           <div className="row">
-            <h2 className="rfs-card-title">PROVIDERS &amp; ROLLING SOFT BUDGETS</h2>
+            <h2 className="rfs-card-title">Provider usage and limits</h2>
             <span className="rfs-badge b-steel">
               <span className="k">{isLiveConnected ? "[live]" : "[sandbox]"}</span> 5h rolling ledger + 429 cooldown
             </span>
@@ -572,7 +573,7 @@ export function DirectorRoutingView({
       <div className="two-col">
         <section className="rfs-card">
           <div className="rfs-card-head">
-            <h2 className="rfs-card-title">ROLE TIERS, MODELS &amp; THINKING</h2>
+            <h2 className="rfs-card-title">Models by role</h2>
           </div>
           <div className="rfs-card-body" style={{ display: "grid", gap: 10 }}>
             {tiers.map((t) => {
@@ -673,7 +674,7 @@ export function DirectorRoutingView({
 
         <section className="rfs-card">
           <div className="rfs-card-head">
-            <h2 className="rfs-card-title">ACTIVE BAYS · MODEL &amp; THINKING</h2>
+            <h2 className="rfs-card-title">Models by agent</h2>
             <button className="rfs-btn rfs-btn-horizon" type="button" onClick={applyTierPoliciesToBays}>
               <span>Apply Tier Policies</span>
               <UiIcon name="arrow-right" size={12} />
@@ -962,7 +963,7 @@ export function TasksKanbanView({
           style={{ flex: 1, minWidth: 200 }}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder={`Add task to ${draftRepo}...`}
+          aria-label={`Add a task to ${draftRepo}`} placeholder={`Add task to ${draftRepo}...`}
         />
         <button className="rfs-btn rfs-btn-horizon" type="submit">
           <UiIcon name="plus" size={12} />
@@ -1061,14 +1062,14 @@ export function TasksKanbanView({
                           <button
                             type="button"
                             className={`rfs-badge ${prioBadge(t.priority)}`}
-                            style={{ cursor: "pointer", fontSize: 10, padding: "0 5px" }}
+                            style={{ cursor: "pointer", fontSize: 11, padding: "0 5px" }}
                             title="Click to cycle priority (p0 / p1 / p2)"
                             onClick={() => onCyclePriority(t.id)}
                           >
                             <span className="k">[{t.priority ?? "p1"}]</span>
                           </button>
                           {repoTheme && taskRepo && (
-                            <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: repoTheme.inkVar }}>
+                            <span className="rfs-badge" style={{ fontSize: 11, padding: "0 5px", borderColor: repoTheme.inkVar }}>
                               <span className="k" style={{ color: repoTheme.inkVar }}>[{repoTheme.floorLabel}]</span> {taskRepo}
                             </span>
                           )}
@@ -1096,7 +1097,7 @@ export function TasksKanbanView({
                           <input
                             className="rfs-input"
                             style={{ flex: 1, padding: "4px 6px", fontSize: 12 }}
-                            value={editDraft}
+                            aria-label={`Edit task ${t.id}`} value={editDraft}
                             autoFocus
                             onChange={(e) => setEditDraft(e.target.value)}
                             onKeyDown={(e) => {
@@ -1125,7 +1126,7 @@ export function TasksKanbanView({
                               <button
                                 className="rfs-btn rfs-btn-outline"
                                 type="button"
-                                style={{ padding: "2px 6px", fontSize: 10 }}
+                                style={{ padding: "2px 6px", fontSize: 11 }}
                                 title={`Open ${owner.name}'s Thread Timeline`}
                                 onClick={() => onJumpToThread(owner.id)}
                               >
@@ -1134,7 +1135,7 @@ export function TasksKanbanView({
                               <button
                                 className="rfs-btn rfs-btn-outline"
                                 type="button"
-                                style={{ padding: "2px 6px", fontSize: 10 }}
+                                style={{ padding: "2px 6px", fontSize: 11 }}
                                 title={`Inspect ${owner.name}'s Git Diffs`}
                                 onClick={() => onJumpToDiff(owner.id)}
                               >
@@ -1148,7 +1149,7 @@ export function TasksKanbanView({
                             <button
                               className="rfs-btn rfs-btn-outline"
                               type="button"
-                              style={{ padding: "2px 6px", fontSize: 10 }}
+                              style={{ padding: "2px 6px", fontSize: 11 }}
                               aria-label={`Move ${t.id} back`}
                               onClick={() => onMoveTaskToCol(t.id, (c.col - 1) as 0 | 1)}
                             >
@@ -1179,7 +1180,7 @@ export function TasksKanbanView({
                           <button
                             className="rfs-btn rfs-btn-outline"
                             type="button"
-                            style={{ padding: "2px 6px", fontSize: 10 }}
+                            style={{ padding: "2px 6px", fontSize: 11 }}
                             aria-label={`Edit ${t.id}`}
                             onClick={startEdit}
                           >
@@ -1188,7 +1189,7 @@ export function TasksKanbanView({
                           <button
                             className="rfs-btn rfs-btn-outline"
                             type="button"
-                            style={{ padding: "3px 5px", fontSize: 10 }}
+                            style={{ padding: "3px 5px", fontSize: 11 }}
                             aria-label={`Delete ${t.id}`}
                             onClick={() => onDeleteTask(t.id)}
                           >
@@ -1370,7 +1371,7 @@ export function HiveMemoryView({
       <div style={{ display: "grid", gap: 12 }}>
         <div className="rfs-card">
           <div className="rfs-card-head">
-            <h2 className="rfs-card-title">HIVE BLACKBOARD (SQLITE FTS5)</h2>
+            <h2 className="rfs-card-title">Shared facts</h2>
             <div className="row" style={{ gap: 6 }}>
               <span className={`rfs-badge ${hiveOnline ? "b-ok" : "b-steel"}`}>
                 <span className="k">{hiveOnline ? "[sqlite-fts5]" : "[local]"}</span>{" "}
@@ -1417,7 +1418,7 @@ export function HiveMemoryView({
                   );
                 })}
               </div>
-              <span className="mono mute" style={{ fontSize: 10 }}>
+              <span className="mono mute" style={{ fontSize: 11 }}>
                 {hiveOnline ? `WAL: ${hiveDbPath ?? "~/.stage-floor/hive.db"}` : "Browser storage"}
               </span>
             </div>
@@ -1426,7 +1427,7 @@ export function HiveMemoryView({
               className="rfs-input"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={hiveOnline ? "SQLite FTS5 search across all threads..." : "Search shared facts across t3code threads..."}
+              aria-label="Search shared facts" placeholder={hiveOnline ? "SQLite FTS5 search across all threads..." : "Search shared facts across t3code threads..."}
             />
             <form
               className="row"
@@ -1452,7 +1453,7 @@ export function HiveMemoryView({
                 ]}
                 onChange={setPinRepo}
               />
-              <input className="rfs-input" style={{ flex: 1, minWidth: 160 }} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Pin new shared fact..." />
+              <input className="rfs-input" style={{ flex: 1, minWidth: 160 }} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="New shared fact" placeholder="Pin new shared fact..." />
               <button className="rfs-btn rfs-btn-steel" type="submit">Pin Fact</button>
             </form>
             <div style={{ display: "grid", gap: 7 }}>
@@ -1474,15 +1475,15 @@ export function HiveMemoryView({
                     <div style={{ display: "grid", gap: 4, minWidth: 0 }}>
                       <div className="row" style={{ gap: 5, flexWrap: "wrap" }}>
                         {theme && f.repo ? (
-                          <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: theme.inkVar }}>
+                          <span className="rfs-badge" style={{ fontSize: 11, padding: "0 5px", borderColor: theme.inkVar }}>
                             <span className="k" style={{ color: theme.inkVar }}>[{theme.floorLabel}]</span> {f.repo}
                           </span>
                         ) : (
-                          <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px" }}>
+                          <span className="rfs-badge" style={{ fontSize: 11, padding: "0 5px" }}>
                             <span className="k t-steel">[global]</span>
                           </span>
                         )}
-                        <span className="rfs-badge b-steel" style={{ fontSize: 10, padding: "0 5px" }}>
+                        <span className="rfs-badge b-steel" style={{ fontSize: 11, padding: "0 5px" }}>
                           <span className="k">[{f.author}]</span> {f.timestamp}
                         </span>
                       </div>
@@ -1511,7 +1512,7 @@ export function HiveMemoryView({
         {/* Cross-Agent Handoffs & Briefs */}
         <div className="rfs-card">
           <div className="rfs-card-head">
-            <h2 className="rfs-card-title">CROSS-AGENT HANDOFFS &amp; BRIEFS</h2>
+            <h2 className="rfs-card-title">Handoffs between agents</h2>
             <span className="rfs-badge b-beacon">
               <span className="k">[inbox]</span> {handoffs.filter((h) => h.status === "unread").length} unread
             </span>
@@ -1542,7 +1543,7 @@ export function HiveMemoryView({
                   style={{ flex: 1, minWidth: 160 }}
                   value={handoffText}
                   onChange={(e) => setHandoffText(e.target.value)}
-                  placeholder="Post handoff note or review brief..."
+                  aria-label="Handoff note" placeholder="Post handoff note or review brief..."
                 />
                 <button className="rfs-btn rfs-btn-steel" type="submit">Post</button>
               </form>
@@ -1560,14 +1561,14 @@ export function HiveMemoryView({
                     <div style={{ minWidth: 0 }}>
                       <div className="row" style={{ gap: 5, flexWrap: "wrap" }}>
                         {theme && (
-                          <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: theme.inkVar }}>
+                          <span className="rfs-badge" style={{ fontSize: 11, padding: "0 5px", borderColor: theme.inkVar }}>
                             <span className="k" style={{ color: theme.inkVar }}>[{theme.floorLabel}]</span> {h.repo}
                           </span>
                         )}
                         <span className={`rfs-badge ${h.status === "unread" ? "b-beacon" : "b-steel"}`}>
                           <span className="k">[{h.kind}]</span> {h.fromAgent} -&gt; {h.toAgent}
                         </span>
-                        <span className="mono mute" style={{ fontSize: 10 }}>{h.timestamp}</span>
+                        <span className="mono mute" style={{ fontSize: 11 }}>{h.timestamp}</span>
                       </div>
                       <div style={{ marginTop: 4, fontSize: 12 }}>{h.summary}</div>
                     </div>
@@ -1593,7 +1594,7 @@ export function HiveMemoryView({
       <div className="rfs-card">
         <div className="rfs-card-head" style={{ flexWrap: "wrap", gap: 8 }}>
           <div className="row" style={{ gap: 6 }}>
-            <h2 className="rfs-card-title">PROJECT RULES &amp; BRIEF</h2>
+            <h2 className="rfs-card-title">Project instructions</h2>
             {allRepos.length > 0 && (
               <RfsSelect
                 compact
@@ -1635,10 +1636,7 @@ export function HiveMemoryView({
                 <button
                   type="button"
                   className="rfs-btn rfs-btn-outline"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(compiledBrief);
-                    onToast?.(`[ok] copied ${rulesRepo} Context Brief (${briefFacts.length} facts · ${briefTasks.length} tasks)`);
-                  }}
+                  onClick={() => void copyText(compiledBrief, onToast)}
                 >
                   Copy Brief
                 </button>
@@ -1670,10 +1668,7 @@ export function HiveMemoryView({
                 <button
                   type="button"
                   className="rfs-btn rfs-btn-steel"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(compiledBrief);
-                    onToast?.(`[ok] copied ${rulesRepo} Context Brief to clipboard`);
-                  }}
+                  onClick={() => void copyText(compiledBrief, onToast)}
                 >
                   Copy Context Brief
                 </button>
@@ -1691,6 +1686,7 @@ export function HiveMemoryView({
             </div>
             <RfsCodeBlock
               code={compiledBrief}
+              showCopy={false}
               lang="markdown"
               style={{ fontSize: 12, maxHeight: 420, overflowY: "auto" }}
             />
@@ -1756,7 +1752,7 @@ export function McpAndAutomationsView({
         <div className="rfs-card">
           <div className="rfs-card-head" style={{ flexWrap: "wrap", gap: 6 }}>
             <div className="row" style={{ gap: 6 }}>
-              <h2 className="rfs-card-title">MCP SERVERS &amp; SKILLS</h2>
+              <h2 className="rfs-card-title">MCP servers and skills</h2>
               <span className={`rfs-badge ${isLiveConnected ? "b-ok" : "b-steel"}`}>
                 <span className="k">{isLiveConnected ? "[tools.list]" : "[hive]"}</span>{" "}
                 {isLiveConnected ? `${mcpCount} MCP · ${skillCount} skills` : hiveOnline ? "stagefloor-hive online" : "sandbox"}
@@ -1793,7 +1789,7 @@ export function McpAndAutomationsView({
                           <span className={`rfs-badge ${m.enabled ? "b-ok" : "b-steel"}`}>
                             <span className="k">[mcp]</span> {m.name}
                           </span>
-                          <span className="mono mute" style={{ fontSize: 10 }}>{m.definedBy}</span>
+                          <span className="mono mute" style={{ fontSize: 11 }}>{m.definedBy}</span>
                         </div>
                         {m.summary && <div className="mute" style={{ fontSize: 12, marginTop: 3 }}>{m.summary}</div>}
                       </div>
@@ -1816,7 +1812,7 @@ export function McpAndAutomationsView({
                           <span className="k">[skill]</span> {s.name}
                         </span>
                         {s.providers.length > 0 && (
-                          <span className="mono mute" style={{ fontSize: 10 }}>{s.providers.join(", ")}</span>
+                          <span className="mono mute" style={{ fontSize: 11 }}>{s.providers.join(", ")}</span>
                         )}
                       </div>
                       {s.description && <div className="mute" style={{ fontSize: 12, marginTop: 3 }}>{s.description}</div>}
@@ -1861,7 +1857,7 @@ export function McpAndAutomationsView({
         {currentCfg && (
           <div className="rfs-card">
             <div className="rfs-card-head">
-              <h2 className="rfs-card-title">REGISTER STAGEFLOOR-HIVE MCP</h2>
+              <h2 className="rfs-card-title">Connect a client to Hive</h2>
               <span className={`rfs-badge ${hiveOnline ? "b-ok" : "b-steel"}`}>
                 <span className="k">[stdio]</span> {hiveOnline ? "resolved path" : "template"}
               </span>
@@ -1889,18 +1885,14 @@ export function McpAndAutomationsView({
                   type="button"
                   className="rfs-btn rfs-btn-steel"
                   style={{ padding: "3px 8px", fontSize: 11 }}
-                  onClick={() => {
-                    if (navigator.clipboard?.writeText) {
-                      void navigator.clipboard.writeText(currentCfg.snippet);
-                      onToast?.(`[ok] copied ${currentCfg.label} MCP snippet (${currentCfg.file})`);
-                    }
-                  }}
+                  onClick={() => void copyText(currentCfg.snippet, onToast)}
                 >
                   Copy Snippet
                 </button>
               </div>
               <RfsCodeBlock
                 code={currentCfg.snippet}
+                showCopy={false}
                 lang="auto"
                 hint={currentCfg.file}
                 style={{ fontSize: 11 }}
@@ -1914,7 +1906,7 @@ export function McpAndAutomationsView({
         <div className="rfs-card">
           <div className="rfs-card-head" style={{ flexWrap: "wrap", gap: 6 }}>
             <div className="row" style={{ gap: 6 }}>
-              <h2 className="rfs-card-title">SCHEDULED TASKS &amp; CRON</h2>
+              <h2 className="rfs-card-title">Scheduled tasks</h2>
               <span className={`rfs-badge ${isLiveConnected ? "b-ok" : "b-steel"}`}>
                 <span className="k">[scheduledTasks]</span> {isLiveConnected ? "t3code live" : "sandbox"}
               </span>
@@ -1970,7 +1962,7 @@ export function McpAndAutomationsView({
                     style={{ flex: 1, minWidth: 160 }}
                     value={newTitle}
                     onChange={(e) => setNewTitle(e.target.value)}
-                    placeholder="Task name (e.g. nightly-brand-audit)"
+                    aria-label="Schedule name" placeholder="Task name (e.g. nightly-brand-audit)"
                     required
                   />
                   {repos.length > 0 && (
@@ -2003,7 +1995,7 @@ export function McpAndAutomationsView({
                       style={{ width: 82 }}
                       value={newTimeOfDay}
                       onChange={(e) => setNewTimeOfDay(e.target.value)}
-                      placeholder="09:00"
+                      aria-label="Run time" placeholder="09:00"
                       pattern="^([01]?[0-9]|2[0-3]):[0-5][0-9]$"
                     />
                   )}
@@ -2013,7 +2005,7 @@ export function McpAndAutomationsView({
                   rows={2}
                   value={newPrompt}
                   onChange={(e) => setNewPrompt(e.target.value)}
-                  placeholder="Prompt to execute on schedule..."
+                  aria-label="Scheduled prompt" placeholder="Prompt to execute on schedule..."
                   required
                 />
                 <div className="row" style={{ justifyContent: "flex-end" }}>
@@ -2036,14 +2028,14 @@ export function McpAndAutomationsView({
                     <div style={{ flex: "1 1 190px", minWidth: 0, display: "grid", gap: 3 }}>
                       <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                         {theme && a.repo && (
-                          <span className="rfs-badge" style={{ fontSize: 10, padding: "0 5px", borderColor: theme.inkVar }}>
+                          <span className="rfs-badge" style={{ fontSize: 11, padding: "0 5px", borderColor: theme.inkVar }}>
                             <span className="k" style={{ color: theme.inkVar }}>[{theme.floorLabel}]</span> {a.repo}
                           </span>
                         )}
                         <span className="rfs-badge b-steel"><span className="k">[cron]</span> {a.name}</span>
                         <span className="mono t-beacon" style={{ fontSize: 11 }}>{a.trigger}</span>
                         {a.lastRunStatus && a.lastRunStatus !== "never" && (
-                          <span className={`rfs-badge ${a.lastRunStatus === "failed" ? "b-fail" : a.lastRunStatus === "running" ? "b-beacon" : "b-ok"}`} style={{ fontSize: 10, padding: "0 5px" }}>
+                          <span className={`rfs-badge ${a.lastRunStatus === "failed" ? "b-fail" : a.lastRunStatus === "running" ? "b-beacon" : "b-ok"}`} style={{ fontSize: 11, padding: "0 5px" }}>
                             <span className="k">[{a.lastRunStatus}]</span>
                           </span>
                         )}
@@ -2093,7 +2085,7 @@ export function McpAndAutomationsView({
 
         <div className="rfs-card">
           <div className="rfs-card-head">
-            <h2 className="rfs-card-title">RECENT CRON RUN LOGS</h2>
+            <h2 className="rfs-card-title">Recent runs</h2>
             <span className="rfs-badge b-steel"><span className="k">[log]</span> {cronRuns.length} runs</span>
           </div>
           <div className="rfs-card-body" style={{ display: "grid", gap: 7 }}>
@@ -2109,7 +2101,7 @@ export function McpAndAutomationsView({
                       <span className={`rfs-badge ${r.outcome === "ok" ? "b-ok" : r.outcome === "warn" ? "b-warn" : "b-fail"}`}>
                         <span className="k">[{r.outcome}]</span> {r.name}
                       </span>
-                      <span className="mono mute" style={{ fontSize: 10 }}>{r.ranAt} · {r.route}</span>
+                      <span className="mono mute" style={{ fontSize: 11 }}>{r.ranAt} · {r.route}</span>
                     </div>
                     <div className="mute" style={{ fontSize: 12, marginTop: 3 }}>{r.summary}</div>
                   </div>

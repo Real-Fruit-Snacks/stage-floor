@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Idempotent Android release preparation hook for Stage-Floor.
+ * Idempotent Android release preparation hook for Stage Floor.
  * Runs before `tauri android build` to ensure:
  * 1. `usesCleartextTraffic = "true"` in build.gradle.kts so Android release APKs can pair
  *    and connect to local/LAN/WireGuard/NetBird/Tailscale `http://` & `ws://` T3 Code servers.
@@ -34,10 +34,10 @@ export function prepareAndroid({
     if (patched !== src) {
       fs.writeFileSync(gradlePath, patched, "utf8");
       result.gradlePatched = true;
-      log("[prepare-android] enabled usesCleartextTraffic=true in build.gradle.kts");
+      log("[ok] Enabled HTTP and WebSocket connections in the Android build.");
     }
   } else {
-    log(`[prepare-android] warning: ${gradlePath} not found (run \`tauri android init\` first)`);
+    log(`[!] ${gradlePath} not found (run \`tauri android init\` first)`);
   }
 
   if (result.manifestExists) {
@@ -71,10 +71,10 @@ export function prepareAndroid({
     if (src !== orig) {
       fs.writeFileSync(manifestPath, src, "utf8");
       result.manifestPatched = true;
-      log(`[prepare-android] ensured ${result.addedEntries.join(", ")} in AndroidManifest.xml`);
+      log(`[ok] Added ${result.addedEntries.join(", ")} in AndroidManifest.xml`);
     }
   } else {
-    log(`[prepare-android] warning: ${manifestPath} not found (run \`tauri android init\` first)`);
+    log(`[!] ${manifestPath} not found (run \`tauri android init\` first)`);
   }
 
   return result;
@@ -82,4 +82,5 @@ export function prepareAndroid({
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   prepareAndroid();
+  await import("./patch-android-gen.mjs");
 }

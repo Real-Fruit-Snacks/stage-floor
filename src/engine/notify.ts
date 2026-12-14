@@ -47,14 +47,14 @@ export async function sendOperatorNotification(
     }
     if ("Notification" in window && Notification.permission === "granted") {
       try {
-        new Notification(title, { body });
+        new Notification(title, { body, icon: "./icon-192.png" });
         return true;
       } catch {
         // Mobile Chrome/Vanadium throws on direct `new Notification()`; use active SW registration if present (never hang if none)
         if (typeof navigator !== "undefined" && typeof navigator.serviceWorker?.getRegistration === "function") {
           const reg = await navigator.serviceWorker.getRegistration();
           if (typeof reg?.showNotification === "function") {
-            await reg.showNotification(title, { body });
+            await reg.showNotification(title, { body, icon: "./icon-192.png" });
             return true;
           }
         }

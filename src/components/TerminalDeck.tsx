@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { DestructiveRequest } from "./Modals";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -8,6 +9,7 @@ import { getRepoSuiteTheme } from "../engine/suites";
 import { RfsSelect, type RfsSelectOption } from "./RfsSelect";
 
 interface Props {
+  onConfirm: (request: DestructiveRequest) => void;
   agents: FloorAgent[];
   selectedId: string;
   activeRepo: string | "all";
@@ -20,6 +22,7 @@ interface Props {
 }
 
 function XtermPane({
+  onConfirm,
   agent,
   repoIndex,
   paneLabel,
@@ -29,6 +32,7 @@ function XtermPane({
   onSendCommand,
   onFeedToThread
 }: {
+  onConfirm: Props["onConfirm"];
   agent: FloorAgent;
   repoIndex: number;
   paneLabel: string;
@@ -206,7 +210,12 @@ function XtermPane({
           <button
             className="rfs-btn rfs-btn-outline"
             type="button"
-            onClick={() => termRef.current?.clear()}
+            onClick={() => onConfirm({
+              title: "Clear the terminal?",
+              body: `Clear the visible lines for ${agent.name}. Running commands will continue.`,
+              confirmLabel: "Clear terminal",
+              onConfirm: () => termRef.current?.clear()
+            })}
           >
             Clear
           </button>
@@ -249,7 +258,7 @@ function XtermPane({
           style={{ flex: 1, minWidth: 0, border: 0, padding: "4px 6px" }}
           value={cmd}
           onChange={(e) => setCmd(e.target.value)}
-          placeholder={`Write to ${agent.name} PTY...`}
+          aria-label={`Terminal command for ${agent.name}`} placeholder={`Write to ${agent.name} PTY...`}
         />
         <button className="rfs-btn rfs-btn-steel" type="submit" style={{ flexShrink: 0 }}>
           Run
@@ -260,6 +269,7 @@ function XtermPane({
 }
 
 export function TerminalDeck({
+  onConfirm,
   agents,
   selectedId,
   activeRepo,
@@ -398,6 +408,7 @@ export function TerminalDeck({
 
       <div className={showSplit ? "two-col" : undefined} style={{ minWidth: 0, maxWidth: "100%" }}>
         <XtermPane
+          onConfirm={onConfirm}
           key={primary.id}
           agent={primary}
           repoIndex={repoIndexMap.get(primary.repo) ?? 0}
@@ -413,6 +424,7 @@ export function TerminalDeck({
         />
         {showSplit && secondary && (
           <XtermPane
+            onConfirm={onConfirm}
             key={secondary.id}
             agent={secondary}
             repoIndex={repoIndexMap.get(secondary.repo) ?? 0}

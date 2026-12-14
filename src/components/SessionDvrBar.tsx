@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
-import { exportDvrPostMortemMarkdown } from "../engine/dvr";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { exportDvrPostMortemMarkdown, sessionStops } from "../engine/dvr";
 import type { DvrEvent, DvrSessionSummary } from "../transport/types";
+import { Glyph } from "./NavIcon";
 import { RfsSelect } from "./RfsSelect";
 
 export function SessionDvrBar({
@@ -34,218 +35,145 @@ export function SessionDvrBar({
   const [speed, setSpeed] = useState<1 | 4 | 16>(4);
 
   const sorted = useMemo(() => [...events].sort((a, b) => a.ts - b.ts), [events]);
-  const minTs = sorted[0]?.ts ?? Date.now() - 1000;
-  const maxTs = sorted[sorted.length - 1]?.ts ?? Date.now();
-  const span = Math.max(1000, maxTs - minTs);
+  const minTs = sorted[0]?.ts ?? 0;
+  const maxTs = sorted.at(-1)?.ts ?? minTs;
+  const span = Math.max(1, maxTs - minTs);
+  const position = replayMode ? Math.max(minTs, Math.min(cursorTs, maxTs)) : maxTs;
+  const current = useRef(position);
+  current.current = position;
 
-  // Playback timer
+  // Use the clock, so changing frame rate never changes the duration.
   useEffect(() => {
-    if (!replayMode || !playing || sorted.length < 2) return;
-    const interval = window.setInterval(() => {
-      onSeekTs(
-        cursorTs + 250 * speed >= maxTs ? maxTs : cursorTs + 250 * speed
-      );
-    }, 250);
-    return () => window.clearInterval(interval);
-  }, [replayMode, playing, speed, cursorTs, maxTs, sorted.length, onSeekTs]);
+    if (!playing || !replayMode || maxTs <= minTs) return;
+    const start = performance.now();
+    const from = current.current;
+    const id = window.setInterval(() => {
+      const next = Math.min(maxTs, from + Math.round((performance.now() - start) * speed));
+      onSeekTs(next);
+      if (next === maxTs) setPlaying(false);
+    }, 50);
+    return () => window.clearInterval(id);
+  }, [maxTs, minTs, onSeekTs, playing, replayMode, speed]);
 
   useEffect(() => {
-    if (playing && cursorTs >= maxTs) {
-      setPlaying(false);
-    }
-  }, [playing, cursorTs, maxTs]);
+    if (!replayMode || maxTs <= minTs) setPlaying(false);
+  }, [replayMode, maxTs, minTs]);
 
-  const activeIdx = useMemo(() => {
-    let idx = -1;
-    for (let i = 0; i < sorted.length; i++) {
-      if (sorted[i].ts <= cursorTs) idx = i;
-      else break;
-    }
-    return idx;
-  }, [sorted, cursorTs]);
+  const { activeIdx, active, previous, next } = sessionStops(sorted, position);
+  const readout = active
+    ? `${new Date(active.ts).toTimeString().slice(0, 8)} · #${activeIdx + 1}/${sorted.length}`
+    : "No recorded events";
+  const seek = (ts: number) => {
+    setPlaying(false);
+    if (!replayMode) onToggleReplayMode(true);
+    onSeekTs(ts);
+  };
 
-  const activeEvent = activeIdx >= 0 ? sorted[activeIdx] : sorted[0] ?? null;
-
-  const handleExportPostMortem = () => {
-    const sess = sessions.find((s) => s.id === activeSessionId) ?? {
-      id: activeSessionId,
-      title: "Studio Session",
-      repo: sorted[0]?.repo || "stage-floor",
-      startedAt: minTs,
-      endedAt: maxTs
+  const exportSession = () => {
+    const session = sessions.find(s => s.id === activeSessionId) ?? {
+      id: activeSessionId, title: "Studio session", repo: sorted[0]?.repo || "stage-floor",
+      startedAt: minTs, endedAt: maxTs
     };
-    const md = exportDvrPostMortemMarkdown(sess, sorted);
+    const md = exportDvrPostMortemMarkdown(session, sorted);
     try {
-      const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `stage-floor-${sess.id}-postmortem.md`;
-      a.click();
-      URL.revokeObjectURL(url);
-      onToast(`[ok] exported DVR post-mortem (${sorted.length} events)`);
+      const url = URL.createObjectURL(new Blob([md], { type: "text/markdown;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `stage-floor-${session.id.replace(/[^a-zA-Z0-9_.-]/g, "-")}-review.md`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      onToast(`[ok] Started a Markdown download with ${sorted.length} events.`);
     } catch {
-      onToast("[!] could not trigger download");
+      onToast("[!] The download didn’t start. Check your browser’s download settings.");
     }
   };
 
   return (
-    <section className={`dvr-bar ${replayMode ? "is-replaying" : ""}`} data-testid="session-dvr-bar" aria-label="Time-Travel Session DVR">
+    <section className={`dvr-bar ${replayMode ? "is-replaying" : ""}`} data-testid="session-dvr-bar" aria-label="Session replay">
       <div className="dvr-top">
-        <div className="row" style={{ gap: 7, flexWrap: "wrap" }}>
-          <button
-            type="button"
-            className={`rfs-btn rfs-btn-sm ${replayMode ? "rfs-btn-steel" : recording ? "rfs-btn-primary" : ""}`}
-            onClick={onToggleRecording}
-            disabled={replayMode}
-            title={replayMode ? "Recording paused visually during Replay Mode" : recording ? "Pause DVR recording" : "Resume DVR recording"}
-          >
-            {replayMode ? "[REPLAY]" : recording ? "[REC] Live" : "[PAUSED]"}
+        <div className="row">
+          <span className="mono dvr-mode">{replayMode ? "[REPLAY]" : "[LIVE]"}</span>
+          <button type="button" className="rfs-btn rfs-btn-sm dvr-record" onClick={onToggleRecording}
+            aria-pressed={recording} title="Record live events">
+            {recording ? "Recording on" : "Recording off"}
           </button>
-          <span className="mono" style={{ fontSize: 11, fontWeight: 600 }}>
-            SESSION DVR · {sorted.length} events
-          </span>
           {sessions.length > 1 && (
-            <RfsSelect
-              ariaLabel="Select recorded DVR session"
-              value={activeSessionId}
-              options={sessions.map((s) => ({
-                value: s.id,
-                label: s.title,
-                hint: `${s.eventCount} ev`
-              }))}
-              onChange={(sid) => {
-                setPlaying(false);
-                onSelectSession(sid);
-              }}
-              style={{ minWidth: 155 }}
+            <RfsSelect ariaLabel="Recorded session" value={activeSessionId}
+              options={sessions.map(s => ({ value: s.id, label: s.title, hint: `${s.eventCount} events` }))}
+              onChange={id => { setPlaying(false); onSelectSession(id); }}
+              style={{ minWidth: 0, maxWidth: "100%" }}
             />
           )}
         </div>
-
-        <div className="row" style={{ gap: 5, flexWrap: "wrap" }}>
-          <button
-            type="button"
-            className={`rfs-btn rfs-btn-sm ${replayMode ? "rfs-btn-primary" : ""}`}
+        <div className="row dvr-actions">
+          <button type="button" className="rfs-btn rfs-btn-sm rfs-btn-primary"
+            disabled={!replayMode && !sorted.length}
             onClick={() => {
-              const next = !replayMode;
               setPlaying(false);
-              onToggleReplayMode(next);
-              if (next && sorted.length > 0) onSeekTs(sorted[0].ts);
-            }}
-          >
-            {replayMode ? "Exit Replay -> Live" : "Enter Replay Mode"}
+              onToggleReplayMode(!replayMode);
+              if (!replayMode) onSeekTs(minTs);
+            }}>
+            {replayMode ? "Live" : "Start replay"}
           </button>
-
-          {replayMode && (
-            <>
-              <button
-                type="button"
-                className="rfs-btn rfs-btn-sm"
-                onClick={() => {
-                  if (cursorTs >= maxTs) onSeekTs(minTs);
-                  setPlaying((p) => !p);
-                }}
-              >
-                {playing ? "Pause" : "Play"}
-              </button>
-              <button
-                type="button"
-                className="rfs-btn rfs-btn-sm"
-                disabled={activeIdx <= 0}
-                onClick={() => {
-                  setPlaying(false);
-                  const prev = sorted[Math.max(0, activeIdx - 1)];
-                  if (prev) onSeekTs(prev.ts);
-                }}
-              >
-                Prev
-              </button>
-              <button
-                type="button"
-                className="rfs-btn rfs-btn-sm"
-                disabled={activeIdx >= sorted.length - 1}
-                onClick={() => {
-                  setPlaying(false);
-                  const next = sorted[Math.min(sorted.length - 1, activeIdx + 1)];
-                  if (next) onSeekTs(next.ts);
-                }}
-              >
-                Next
-              </button>
-              <div className="rfs-seg" role="group" aria-label="Replay speed">
-                {([1, 4, 16] as const).map((sp) => (
-                  <button
-                    key={sp}
-                    type="button"
-                    aria-pressed={speed === sp}
-                    className={`rfs-seg-btn ${speed === sp ? "on" : ""}`}
-                    onClick={() => setSpeed(sp)}
-                  >
-                    {sp}x
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-
-          <button type="button" className="rfs-btn rfs-btn-sm rfs-btn-outline" onClick={handleExportPostMortem}>
-            Export Post-Mortem (.md)
-          </button>
+          <button type="button" className="rfs-btn rfs-btn-sm rfs-btn-outline"
+            onClick={exportSession} disabled={!sorted.length}>Export Markdown</button>
         </div>
       </div>
-
-      <div className="dvr-track-wrap">
-        <div className="dvr-markers" aria-hidden="true">
-          {sorted.map((ev) => {
-            const pct = Math.max(0, Math.min(100, ((ev.ts - minTs) / span) * 100));
-            return (
-              <span
-                key={ev.id}
-                className={`dvr-marker tone-${ev.tone ?? "neutral"}`}
-                style={{ left: `${pct}%` }}
-                title={`${ev.agentName}: ${ev.summary}`}
-              />
-            );
-          })}
-        </div>
-        <input
-          type="range"
-          className="dvr-scrubber"
-          min={minTs}
-          max={maxTs}
-          value={Math.max(minTs, Math.min(maxTs, replayMode ? cursorTs : maxTs))}
-          onChange={(e) => {
-            if (!replayMode) onToggleReplayMode(true);
-            setPlaying(false);
-            onSeekTs(Number(e.target.value));
-          }}
-          aria-label="Session DVR timeline scrubber"
-        />
-      </div>
-
-      {activeEvent && (
-        <div className="dvr-readout">
-          <div className="row" style={{ gap: 6, minWidth: 0, flex: 1 }}>
-            <span className={`rfs-badge ${activeEvent.tone === "beacon" ? "b-beacon" : activeEvent.tone === "warn" ? "b-warn" : activeEvent.tone === "bad" ? "b-fail" : activeEvent.tone === "ok" ? "b-ok" : "b-steel"}`}>
-              <span className="k">[{activeEvent.kind}]</span> {activeEvent.agentName}
-            </span>
-            <span className="mono" style={{ fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {activeEvent.summary}
-            </span>
+      {replayMode && (
+        <div className="dvr-top dvr-playback">
+          <div className="row">
+            <button type="button" className="rfs-btn rfs-btn-sm" disabled={!previous}
+              onClick={() => previous && seek(previous.ts)}>Previous</button>
+            <button type="button" className="rfs-btn rfs-btn-sm dvr-play" disabled={maxTs <= minTs}
+              onClick={() => {
+                if (position === maxTs) onSeekTs(minTs);
+                setPlaying(p => !p);
+              }}>
+              <Glyph name={playing ? "pause" : "play"} size={16} />{playing ? "Pause" : "Play"}
+            </button>
+            <button type="button" className="rfs-btn rfs-btn-sm" disabled={!next}
+              onClick={() => next && seek(next.ts)}>Next</button>
           </div>
-          <div className="row" style={{ gap: 6, flexShrink: 0 }}>
-            <span className="mono mute" style={{ fontSize: 10 }}>
-              {new Date(activeEvent.ts).toTimeString().slice(0, 8)} · #{Math.max(1, activeIdx + 1)}/{sorted.length}
-            </span>
-            {onJumpToAgent && (
-              <button type="button" className="rfs-btn rfs-btn-sm" onClick={() => onJumpToAgent(activeEvent.agentId)}>
-                Focus
-              </button>
-            )}
+          <div className="rfs-seg" role="group" aria-label="Replay speed">
+            {([1, 4, 16] as const).map(rate => (
+              <button key={rate} type="button" aria-pressed={speed === rate}
+                className={`rfs-seg-btn ${speed === rate ? "on" : ""}`}
+                onClick={() => setSpeed(rate)}>{rate}x</button>
+            ))}
           </div>
         </div>
       )}
+      <div className="dvr-track-wrap">
+        <div className="dvr-markers" aria-hidden="true">
+          {sorted.map(ev => (
+            <span key={ev.id} className={`dvr-marker tone-${ev.tone ?? "neutral"}`}
+              style={{ left: `${((ev.ts - minTs) / span) * 100}%` }} />
+          ))}
+        </div>
+        <input type="range" className="dvr-scrubber" min={minTs} max={maxTs} value={position}
+          disabled={maxTs <= minTs} step="1" onChange={e => seek(Number(e.target.value))}
+          aria-label="Session timeline" aria-valuetext={readout}
+          onKeyDown={e => {
+            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+            e.preventDefault();
+            const target = e.key === "ArrowLeft" ? previous : next;
+            if (target) seek(target.ts);
+          }} />
+      </div>
+      <div className="dvr-readout">
+        <span className="mono mute">{readout}</span>
+        {active && (
+          <>
+            <strong>{active.agentName}</strong>
+            <span className="dvr-summary">{active.summary}</span>
+            {onJumpToAgent && (
+              <button type="button" className="rfs-btn rfs-btn-sm" onClick={() => onJumpToAgent(active.agentId)}>
+                Focus
+              </button>
+            )}
+          </>
+        )}
+      </div>
     </section>
   );
 }

@@ -1,9 +1,9 @@
 {
-  "name": "stage-floor — Real-Fruit-Snacks",
-  "short_name": "stage-floor",
-  "description": "2D pixel-art studio floor and agent console for T3 Code",
+  "name": "Stage Floor guide",
+  "short_name": "Stage Floor",
+  "description": "Manage T3 Code agents in a pixel art studio",
   "start_url": "./",
-  "display": "standalone",
+  "display": "browser",
   "background_color": "#050507",
   "theme_color": "#050507",
   "icons": [

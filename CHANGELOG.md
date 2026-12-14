@@ -2,6 +2,16 @@
 
 All notable changes to `stage-floor` are documented in this file.
 
+## 1.1.0 (2026-12-14)
+
+- Redesigned the studio, project directory and mobile navigation around the headset character. Updated browser, Windows and Android artwork, the installer and the public guide.
+- Improved keyboard focus, touch targets, reduced motion, theme contrast and confirmation dialogs. Holding an approval shortcut now acts only once.
+- Fixed the replay panel in Split view and on phones. Timeline markers and playback now use the same clock.
+- Fixed a deleted sandbox floor returning through a staff assignment. Tasks and shared notes stay intact.
+- Made pairing and Hive sync explicit. Changing a server address discards outdated results. Choosing the sandbox pauses reconnect.
+- Cached the production app and terminal for offline use. Split the terminal from the initial download.
+- Added launcher help, port validation and clearer errors for local services.
+
 ## 1.0.1 (2026-12-11)
 
 ### Reliability, Security & Multi-Host Hardening

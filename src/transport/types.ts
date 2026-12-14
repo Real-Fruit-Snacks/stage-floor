@@ -350,6 +350,8 @@ export interface StudioSettings {
   supervisionDefaultV2?: boolean;
   autoConnectLastServer?: boolean;
   lastConnectedUrl?: string;
+  offlineStartup?: boolean;
+  syncHive?: boolean;
   hiveUrl?: string;
   defaultWorktreeIsolated: boolean;
   defaultWorldId: WorldId;

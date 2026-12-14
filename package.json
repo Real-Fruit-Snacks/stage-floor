@@ -1,8 +1,8 @@
 {
   "name": "stage-floor",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "private": true,
-  "description": "2D pixel-art studio floor and agent console for T3 Code",
+  "description": "Manage T3 Code agents in a pixel art studio",
   "license": "MIT",
   "type": "module",
   "engines": {

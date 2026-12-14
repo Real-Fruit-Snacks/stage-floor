@@ -1,55 +1,79 @@
-# Usage Guide
+# Using Stage Floor
 
-`stage-floor` runs in Sandbox mode out of the box with interactive demo agents, and switches cleanly to any local or private-mesh `t3code` server once paired.
+[Studio tour](https://real-fruit-snacks.github.io/stage-floor/#surfaces) · [Downloads](https://real-fruit-snacks.github.io/stage-floor/#install) · [Build from source](DEVELOPMENT.md)
 
-## Quick Start
+## Choose a starting point
 
-### Desktop / Web Studio
+**Windows x64** — On the [release page](https://github.com/Real-Fruit-Snacks/stage-floor/releases/latest), choose the EXE installer or the MSI. Compare the SHA-256 hash with `SHA256SUMS.txt` from that release. The app runs from the system tray. Use **Show Stage Floor** to bring it back or **Quit Stage Floor** to exit.
+
+**Android ARM64** — The [signed v1.0.1 APK](https://github.com/Real-Fruit-Snacks/stage-floor/releases/download/v1.0.1/Stage-Floor_1.0.1_android-arm64.apk) uses the earlier interface. Check it against [the v1.0.1 checksums](https://github.com/Real-Fruit-Snacks/stage-floor/releases/download/v1.0.1/SHA256SUMS.txt). Use a server address your phone can reach. On a phone, `127.0.0.1` points to the phone itself.
+
+**Web** — In a checkout of this repository, install Node.js 22.18+ and pnpm 9+. Then run the following.
+
 ```sh
-pnpm install
-pnpm studio
+pnpm install --frozen-lockfile
+pnpm dev --open
 ```
-`pnpm studio` starts the `stagefloor-hive` localhost SQLite HTTP API (`127.0.0.1:3774`), the Vite web client (`127.0.0.1:5174`), and automatically attaches to or launches a local headless `t3code` daemon on `127.0.0.1:3773` if T3 Code is installed. Pass `--lan` to bind `t3code` and Vite for private-mesh devices, or configure ports/paths via `T3CODE_PORT`, `T3CODE_INSTALL_DIR`, `STAGEFLOOR_HIVE_PORT`, and `STAGEFLOOR_UI_PORT`.
 
-### Prebuilt Binaries
-Download the Windows x64 installer (`Stage-Floor_1.0.1_x64-setup.exe` or `Stage-Floor_1.0.1_x64_en-US.msi`) or Android ARM64 APK (`Stage-Floor_1.0.1_android-arm64.apk`) from [GitHub Releases](https://github.com/Real-Fruit-Snacks/stage-floor/releases/latest) and verify against `SHA256SUMS.txt`.
+The first visit opens the sandbox with sample projects. The [project page](https://real-fruit-snacks.github.io/stage-floor/) is a guide with screenshots. The app runs from your checkout or your own deployment.
 
-## Connecting a `t3code` Server
+To use the production web app offline, run `pnpm build` and serve the `dist/` folder at the site root. For a local preview use `pnpm preview --open`. Open it online once over HTTPS or localhost, then use your browser’s install command if available. The cached interface and sandbox work offline. Live threads, terminals and Hive still need a connection. The development server does not install the offline cache.
 
-1. Click the top-header connection status badge to open **CONNECT TO T3CODE SERVER** (or open **Settings → Server Profiles**).
-2. Enter your `t3code` WebSocket URL (for example `ws://127.0.0.1:3773/ws` locally or `ws://192.0.2.10:3773/ws` over a NetBird/WireGuard mesh) or paste a T3 Code pairing link/code.
-3. `stage-floor` exchanges bearer credentials for a short-lived `wsTicket`, hydrates live repositories, threads, providers, models, skills, and scheduled tasks, and strips demo placeholders automatically.
-4. Enable **Auto-Connect Saved Server on Launch** in **Settings** to reconnect silently on future launches.
+## Connect a server
 
-## Navigating Floors & Layouts
+1. In T3 Code, open **Settings → Remote Access → Pair Device**.
+2. In Stage Floor, choose **Sandbox** or the current server name in the header. Enter the WebSocket address. A local server typically uses `ws://127.0.0.1:3773/ws`. Use an encrypted connection for a remote server, for example `wss://studio.example/ws`.
+3. Paste the pairing link or code. **Scan QR** is available on supported devices. Check the destination and choose **Connect**. **Check server** tests availability without starting a session.
+4. Use **Add second server** to keep the first server connected. Open **Settings → Server profiles** to manage saved connections.
 
-- **Building Directory HQ (`F1`):** Displays every active repository as a live miniature floor cutaway with running/gated counts and clickable crew portraits.
-- **Right-click Floor Renaming:** Right-click any floor header (`F2`, `F3`, ...) in the left sidebar or Building Directory to assign a custom display name (persisted locally).
-- **Studio vs. Classic Split:** Switch between the full-stage 2D Studio + dedicated views and Classic Split (live floor directory on the left, PTY/Turns/Diff/Inbox command center on the right).
-- **Hybrid Floor Scaling:** Each repository floor seats up to 6 agents at bullpen desks plus 6 overflow seats in the War Room (`12` visible per wing). At 13+ agents, `stage-floor` opens additional navigable wings automatically and prioritizes active/gated agents first. Toggle **Hide Settled** to focus on active threads.
+Paired sessions are saved on this device. Use **Reconnect on launch** to control automatic connections. Choose **Offline Sandbox** to disconnect, pause reconnect and turn off Hive sync. Review [local storage and privacy](../SECURITY.md) before using a shared machine.
 
-## Native T3 Code Agent Workflows
+### Run local services
 
-- **Ask-User-Question (`user_input_request`):** Structured single-select, multi-select, and custom-answer cards render directly inside Thread Timeline, Approval Inbox, and Classic Split.
-- **Plan Mode (`Build | Plan`):** Toggle Plan Mode from `+ Spawn`, the 2D Floor Composer, or the Thread Timeline toolbar. Review structured `todo_list` checklists and `proposed_plan` cards, then click **Approve & Implement Plan** to transition back to Build Mode with `sourcePlanRef` attached.
-- **`/` Skills & `@file` Mentions:** Type `/` in any composer to pick live skills from `tools.list` or Studio commands (`/plan`, `/build`, `/diff`, `/terminal`, `/clear`). Type `@` to search files in the thread's workspace via `projects.searchEntries`.
-- **Mid-Thread Switching:** Change Model, Thinking effort, or Supervision mode (`full-access` hands-off, `supervised` / `auto-accept-edits`, or `approval-required` strict gate) inline without restarting the thread.
+Run `pnpm studio` in the checkout to start the web studio and local Hive. The launcher also looks for an installed T3 Code server. The Windows app can start local services when reconnect is on. Local Hive requires Node.js 22.18 or newer.
 
-## Keyboard Shortcuts
+| Service | Default address | Change the port |
+| --- | --- | --- |
+| Web studio | `http://127.0.0.1:5174` | `STAGEFLOOR_UI_PORT` |
+| T3 Code | `ws://127.0.0.1:3773/ws` | `T3CODE_PORT` |
+| Hive | `http://127.0.0.1:3774` | `STAGEFLOOR_HIVE_PORT` |
+
+An occupied port is skipped. Confirm the service before connecting. If needed, set `T3CODE_INSTALL_DIR` to the installation folder. Keep the studio on loopback unless you intend to allow network access. The optional `--lan` flag exposes the web studio and a newly started T3 Code server to the network.
+
+## Explore a project
+
+- **Project floors** — The directory is floor `F1`. Select a project to see its agents. The first six take desks and the next six use the meeting table. Larger projects add wings. Select the Stage Floor logo to go back.
+- **Characters** — Choose **Spawn**. Pick a project, appearance, model and supervision level. The character’s appearance is stored locally.
+- **Studio and Split** — Use Studio to follow a project on the canvas. Split keeps the directory beside the selected view. On a phone, use the bottom navigation and open the menu for more views.
+- **Timeline** — Start with a plan or send a task. Type `@` to find workspace files and `/` to explore available commands. Use the timeline to follow progress, then inspect the Git changes.
+- **Approvals** — Review each request in context. An answer to a question is separate from permission to run a command. You can change the thread’s supervision level, including `approval-required`, `auto-accept-edits` or `full-access` where supported.
+
+## Review a session
+
+Open a project floor and choose **Replay**. The panel shows whether live event recording is on. Choose **Start replay** to inspect earlier events. Use the slider, the left and right arrow keys or **Previous** and **Next**. Choose **Play** to advance automatically at 1×, 4× or 16× speed. **Live** returns to the latest activity.
+
+**Export Markdown** creates a session report. Review it for private details before sharing it. The panel also shows saved sessions when connected to a Hive that supports them.
+
+## Keyboard shortcuts
 
 | Shortcut | Action |
-|---|---|
-| `Ctrl+K` | Open Command Palette (switch views, floors, layouts, worlds, or themes) |
-| `Alt+Enter` | Approve top pending gate (when focus is outside an input or dialog) |
-| `1` – `9` | Focus agent bay `1`–`9` (when focus is outside an input or dialog) |
-| `Enter` / `Shift+Enter` | Send composer message / insert newline |
-| `Esc` | Close active modal, popover, or autocomplete |
-| `Ctrl+Shift+Space` | Summon / focus desktop window (Tauri desktop app) |
+| --- | --- |
+| `Ctrl+K` or `Cmd+K` | Open or close the command palette |
+| `1` to `9` | Focus a seat outside inputs, menus and dialogs |
+| `Enter` | Send a message |
+| `Shift+Enter` | Insert a new line |
+| `Alt+Enter` | Approve the first pending request outside inputs, menus and dialogs. Review it first. |
+| `Esc` | Close the current dialog, menu or suggestions |
+| `Ctrl+Shift+Space` | Show the Windows app |
 
-## Shared Hive MCP (`stagefloor-hive`)
+## Share tasks with Hive
 
-Open **MCP & Cron** in `stage-floor` to copy ready-to-paste `stagefloor-hive` Stdio MCP config blocks for **Claude Code**, **Codex CLI**, **Antigravity / Gemini**, and **OpenCode**, or run:
+In **Settings**, set **Hive server address** or leave it blank for local Hive. Choose **Sync** to share tasks and notes. Editing the address pauses sync until you confirm it. **Disconnect** stops updates without deleting the database.
+
+To connect other local tools, open **MCP & schedules** or run the following command.
 
 ```sh
 pnpm hive:configs
 ```
+
+Choose the configuration for your client. The snippets contain local paths. Keep them out of public issue reports. See [Hive and storage](ARCHITECTURE.md#local-hive) for the 15 available tools.

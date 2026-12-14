@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useMemo } from "react";
 import { isTauriDesktop, openExternalUrl } from "../engine/desktop-bridge";
 import { parseInlineMarkdown, parseMarkdownBlocks } from "../engine/markdown";
 import type { SyntaxLang } from "../engine/syntax";
@@ -67,50 +67,6 @@ function InlineRuns({ text }: { text: string }) {
   );
 }
 
-function CopyableCodeBlock({ code, lang, unclosed }: { code: string; lang: string; unclosed?: boolean }) {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      /* clipboard unavailable */
-    }
-  };
-
-  return (
-    <div className="rfs-md-codewrap">
-      <div className="rfs-md-codehead">
-        <span className="mono mute" style={{ fontSize: 10 }}>
-          {lang || "code"}
-          {unclosed ? " · streaming..." : ""}
-        </span>
-        <button
-          type="button"
-          className="rfs-btn rfs-btn-outline"
-          style={{ padding: "1px 7px", fontSize: 10, height: 22 }}
-          onClick={() => void handleCopy()}
-        >
-          {copied ? "Copied" : "Copy"}
-        </button>
-      </div>
-      <RfsCodeBlock
-        code={code}
-        lang={normalizeFenceLang(lang)}
-        style={{
-          border: 0,
-          borderLeft: 0,
-          borderRadius: 0,
-          margin: 0,
-          fontSize: 11.5
-        }}
-      />
-    </div>
-  );
-}
-
 export function RfsMarkdown({ text, streaming = false, compact = false }: Props) {
   const blocks = useMemo(() => parseMarkdownBlocks(text), [text]);
   if (blocks.length === 0) {
@@ -131,7 +87,8 @@ export function RfsMarkdown({ text, streaming = false, compact = false }: Props)
           );
         }
         if (block.type === "code") {
-          return <CopyableCodeBlock key={idx} code={block.code} lang={block.lang} unclosed={block.unclosed} />;
+          return <RfsCodeBlock key={idx} code={block.code} lang={normalizeFenceLang(block.lang)}
+            heading={`${block.lang || "Code"}${block.unclosed ? " · streaming…" : ""}`} />;
         }
         if (block.type === "blockquote") {
           return (

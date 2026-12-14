@@ -530,6 +530,14 @@ struct SavedWindowGeometry {
 
 #[cfg(desktop)]
 fn window_state_path(app: &AppHandle) -> Option<PathBuf> {
+    // Respect the current Windows profile, including an isolated roaming directory.
+    #[cfg(windows)]
+    let dir = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .map(|root| root.join(app.config().identifier.as_str()))
+        .or_else(|| app.path().app_data_dir().ok())?;
+    #[cfg(not(windows))]
     let dir = app.path().app_data_dir().ok()?;
     let _ = std::fs::create_dir_all(&dir);
     Some(dir.join("window-state.json"))
@@ -690,17 +698,21 @@ pub fn run() {
             restore_window_geometry(&handle);
 
             let summon_hotkey = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space);
-            let _ = app.global_shortcut().register(summon_hotkey);
+            let show_label = if app.global_shortcut().register(summon_hotkey).is_ok() {
+                "Show Stage Floor (Ctrl+Shift+Space)"
+            } else {
+                "Show Stage Floor"
+            };
 
-            let item_show = MenuItem::with_id(app, "show", "Show Stage-Floor (Ctrl+Shift+Space)", true, None::<&str>)?;
-            let item_backends = MenuItem::with_id(app, "backends", "Ensure Headless Backends", true, None::<&str>)?;
+            let item_show = MenuItem::with_id(app, "show", show_label, true, None::<&str>)?;
+            let item_backends = MenuItem::with_id(app, "backends", "Start local services", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
-            let item_quit = MenuItem::with_id(app, "quit", "Quit Stage-Floor", true, None::<&str>)?;
+            let item_quit = MenuItem::with_id(app, "quit", "Quit Stage Floor", true, None::<&str>)?;
             let tray_menu = Menu::with_items(app, &[&item_show, &item_backends, &sep, &item_quit])?;
 
             let mut tray_builder = TrayIconBuilder::with_id("stagefloor-tray")
                 .menu(&tray_menu)
-                .tooltip("Stage-Floor — Real-Fruit-Snacks")
+                .tooltip("Stage Floor")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => show_main_window(app),
                     "backends" => {
@@ -731,22 +743,8 @@ pub fn run() {
             }
             tray_builder.build(app)?;
 
-            let bg_handle = handle.clone();
-            std::thread::spawn(move || {
-                let managed = bg_handle.state::<ManagedBackends>();
-                let mut status = ensure_backends_inner(&bg_handle, &managed.0, false);
-                if status.hive_source == "managed" && !is_port_open(status.hive_port) {
-                    for _ in 0..8 {
-                        std::thread::sleep(Duration::from_millis(180));
-                        if is_port_open(status.hive_port) {
-                            status.hive_running = true;
-                            break;
-                        }
-                    }
-                }
-                let _ = bg_handle.emit("stagefloor://backends-updated", status);
-            });
-
+            // The webview reads the saved launch preference before starting services.
+            // Starting them here would wake both processes even in offline mode.
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -767,7 +765,7 @@ pub fn run() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("error while building Stage-Floor desktop application");
+        .expect("[x] Could not initialize Stage Floor for Windows.");
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
@@ -789,5 +787,5 @@ pub fn run() {
             open_external_url
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Stage-Floor mobile application");
+        .expect("[x] Could not run Stage Floor on Android.");
 }

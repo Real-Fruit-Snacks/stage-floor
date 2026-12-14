@@ -464,7 +464,7 @@ export function validatePairingCapture(
       error:
         source === "qr"
           ? "[!] Scanned QR does not contain a T3 Code pairing token."
-          : "[!] Pasted URL has no pairing token — paste the full /pair?token=... link or code."
+          : "[!] This link has no pairing token. Paste the full pairing link or code."
     };
   }
   if (source === "qr" && !parsed.derivedWsUrl && !parsed.isPairingCode) {
@@ -493,7 +493,7 @@ export async function exchangePairingCredentialForBearer(
       subject_token: credential.trim(),
       subject_token_type: T3_BOOTSTRAP_TOKEN_TYPE,
       requested_token_type: T3_ACCESS_TOKEN_TYPE,
-      client_label: "Stage-Floor Studio",
+      client_label: "Stage Floor",
       client_device_type: "desktop"
     });
     const res = await fetchFn(`${httpBase}/oauth/token`, {
@@ -1161,7 +1161,7 @@ function formatT3Schedule(sched?: T3ScheduledTaskRecord["schedule"]): string {
   return sched.type ?? "scheduled";
 }
 
-/** Map live T3 Code `scheduledTasks.subscribe` records into Stage-Floor AutomationItems. */
+/** Map live T3 Code `scheduledTasks.subscribe` records into Stage Floor AutomationItems. */
 export function mapT3ScheduledTasksToAutomations(
   records: T3ScheduledTaskRecord[],
   projects: Map<string, T3ProjectShell>
@@ -1271,7 +1271,7 @@ function parseIsoMs(raw?: string | null): number | undefined {
   return Number.isFinite(ms) ? ms : undefined;
 }
 
-/** Map a T3 Code Orchestration V2 thread projection (`MX`) into Stage-Floor timeline turns, git checkpoints & interactive questions. */
+/** Map a T3 Code Orchestration V2 thread projection (`MX`) into Stage Floor timeline turns, git checkpoints & interactive questions. */
 export function mapT3ThreadProjectionToTimeline(
   threadId: string,
   projection: T3ThreadProjection,

@@ -90,7 +90,7 @@ export function PocketTriageDeck({
             {topGate ? "Swipe right -> Approve · Swipe left -> Deny" : "Tap to answer agent question"}
           </span>
         </div>
-        <span className="mono mute" style={{ fontSize: 10 }}>
+        <span className="mono mute" style={{ fontSize: 11 }}>
           1 / {totalPending}
         </span>
       </div>
@@ -218,7 +218,7 @@ export function PocketDirectorBar({
   };
 
   return (
-    <div className="pocket-director-bar" data-testid="pocket-director-bar">
+    <div role="region" aria-label="Message the director" className="pocket-director-bar" data-testid="pocket-director-bar">
       <div className="row" style={{ gap: 6, width: "100%" }}>
         <button
           type="button"
@@ -226,13 +226,13 @@ export function PocketDirectorBar({
           onClick={voice.toggle}
           disabled={!voice.supported}
           title={voice.supported ? "Push-to-Talk to Director (ORCH-01)" : "Voice dictation unavailable in this browser"}
-          aria-label="Push to talk to Director"
+          aria-pressed={voice.listening} aria-label={voice.listening ? "Stop voice input" : "Mic for director"}
         >
-          {voice.listening ? "[REC] Listening..." : "PTT Director"}
+          {voice.listening ? "Stop" : "Mic"}
         </button>
         <input
           className="rfs-input"
-          style={{ flex: 1, minHeight: 30, fontSize: 12 }}
+          style={{ flex: 1, minHeight: "var(--studio-control)", fontSize: 12 }}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
@@ -241,8 +241,8 @@ export function PocketDirectorBar({
               submit();
             }
           }}
-          placeholder="Ask Director..."
-          aria-label="Pocket Director command input"
+          placeholder="Ask Director…"
+          aria-label="Ask Director"
         />
         <button type="button" className="rfs-btn rfs-btn-primary rfs-btn-sm" disabled={!draft.trim()} onClick={submit}>
           Send
@@ -252,9 +252,10 @@ export function PocketDirectorBar({
             type="button"
             className="rfs-btn rfs-btn-sm"
             style={{ borderColor: "var(--rfs-warn)", color: "var(--rfs-warn)" }}
+            aria-label={`Open ${pendingGateCount} requests`}
             onClick={onOpenInbox}
           >
-            [!{pendingGateCount}]
+            <span aria-hidden="true">[!{pendingGateCount}]</span>
           </button>
         )}
       </div>

@@ -122,7 +122,7 @@ export function ThreadFamilyTree({
                       {prefix}
                     </span>
                   )}
-                  <span className={`mono ${rel.tone}`} style={{ fontSize: 10, fontWeight: 700, flexShrink: 0 }}>
+                  <span className={`mono ${rel.tone}`} style={{ fontSize: 11, fontWeight: 700, flexShrink: 0 }}>
                     {rel.text}
                   </span>
                   <strong
@@ -138,11 +138,11 @@ export function ThreadFamilyTree({
                 </div>
                 <div className="row" style={{ gap: 4, flexShrink: 0 }}>
                   {isCurrent && (
-                    <span className="rfs-badge b-beacon" style={{ padding: "0 4px", fontSize: 9.5 }}>
+                    <span className="rfs-badge b-beacon" style={{ padding: "0 4px", fontSize: 11 }}>
                       <span className="k">[here]</span>
                     </span>
                   )}
-                  <span className={`rfs-badge ${stateBadgeClass(node)}`} style={{ padding: "0 4px", fontSize: 9.5 }}>
+                  <span className={`rfs-badge ${stateBadgeClass(node)}`} style={{ padding: "0 4px", fontSize: 11 }}>
                     <span className="k">[{stateLabel(node)}]</span>
                   </span>
                 </div>
@@ -150,7 +150,7 @@ export function ThreadFamilyTree({
               <div
                 className="mono mute"
                 style={{
-                  fontSize: 10,
+                  fontSize: 11,
                   paddingLeft: depth > 0 ? Math.min(depth * 12, 36) : 0,
                   display: "flex",
                   gap: 6,
@@ -199,7 +199,7 @@ export function ThreadFamilyTree({
     return (
       <div style={{ display: "grid", gap: 8, whiteSpace: "normal" }}>
         <div className="row" style={{ justifyContent: "space-between", gap: 6 }}>
-          <span className="mono mute" style={{ fontSize: 10.5 }}>
+          <span className="mono mute" style={{ fontSize: 11 }}>
             {rows.length} {rows.length === 1 ? "thread" : "threads"}
             {activeCount > 0 ? ` · ${activeCount} active` : ""}
           </span>
@@ -207,7 +207,7 @@ export function ThreadFamilyTree({
             <button
               type="button"
               className="rfs-btn rfs-btn-outline"
-              style={{ padding: "2px 7px", fontSize: 10.5 }}
+              style={{ padding: "2px 7px", fontSize: 11 }}
               disabled={loading}
               onClick={onRefresh}
             >
@@ -224,7 +224,7 @@ export function ThreadFamilyTree({
     <section id="rfs-thread-family" className="rfs-card" aria-label="Thread Family Tree">
       <div className="rfs-card-head">
         <div className="row" style={{ gap: 6 }}>
-          <h2 className="rfs-card-title">THREAD FAMILY</h2>
+          <h2 className="rfs-card-title">Thread family</h2>
           <span className={`rfs-badge ${activeCount > 0 ? "b-beacon" : "b-steel"}`}>
             <span className="k">[{rows.length}]</span> {activeCount > 0 ? `${activeCount} live` : "tree"}
           </span>
