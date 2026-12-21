@@ -18,7 +18,9 @@ async function snapshot(page, selectors) {
     const element = document.querySelector(selector);
     if (!element?.getClientRects().length) throw new Error("Missing element " + selector);
     const { x, y, width, height } = element.getBoundingClientRect();
-    return [x, y + (element.closest("#page-scroll")?.scrollTop || 0), width, height];
+    // Weight changes can alter text widths on another platform even when local rounding agrees.
+    return [x, y + (element.closest("#page-scroll")?.scrollTop || 0), width, height,
+      Number(getComputedStyle(element).fontWeight)];
   }), selectors);
 }
 

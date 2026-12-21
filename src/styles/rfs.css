@@ -171,7 +171,6 @@ button { touch-action: manipulation; }
   background: var(--rfs-beacon);
   border-color: var(--rfs-beacon);
   color: #100D09;
-  font-weight: 750;
 }
 .rfs-btn.rfs-btn-horizon::before { content: none; }
 .rfs-btn:is(.rfs-btn-primary, .rfs-btn-horizon, .rfs-btn-beacon):not(:disabled):hover {
