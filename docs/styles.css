@@ -17,7 +17,7 @@ img { display: block; max-width: 100%; height: auto }
 h1, h2, h3, h4, p, figure, pre { margin: 0 }
 h1, h2, h3, h4 { line-height: 1.08; text-wrap: balance }
 h1 { font: 850 clamp(4.2rem, 8vw, 7.2rem)/.99 var(--rfs-font-display); text-transform: uppercase; letter-spacing: -.023em }
-h2 { font-weight: 780; letter-spacing: -.042em; font-size: clamp(1.85rem, 4vw, 3.1rem) }
+h2 { font-weight: 780; letter-spacing: -.042em; line-height:1.18; font-size: clamp(1.85rem, 4vw, 3.1rem) }
 h3 { font-size: 1.27rem; letter-spacing: -.02em }
 code, kbd, pre { font-family: var(--rfs-font-mono); font-size: .88em }
 code { overflow-wrap: anywhere }
@@ -115,6 +115,11 @@ a.brand { font-weight:750 }
 .tour { margin-top:2rem; display:grid; align-items:start; gap:clamp(1.35rem,3.6vw,3.25rem); grid-template-columns:minmax(13rem,1fr) minmax(0,3.55fr) }
 :root:not(.ready) .tour { display:block }
 .surface-tabs { display:grid; gap:.4rem }
+.view-picker { display:none }
+#view-choice {
+  width:100%; min-width:0; min-height:44px; padding:.36rem .55rem; font:inherit; font-weight:650;
+  border:1px solid var(--rfs-line-strong); border-radius:var(--rfs-radius-sm); background:var(--rfs-surface); color:var(--rfs-text)
+}
 .surface-tabs button, .nodes button {
   display:flex; align-items:center; gap:.78rem; font-size:1rem; font-weight:675; text-align:left; line-height:1.35;
   border:1px solid var(--rfs-line); background:var(--rfs-surface); padding:.8rem 1rem; min-height:3.4rem;
@@ -130,6 +135,9 @@ a.brand { font-weight:750 }
 .surface figcaption { display:flex; align-items:start; justify-content:space-between; gap:1.45rem; margin:.16rem 0 1.5rem; min-height:3.15rem }
 .surface figcaption h3 { font-size:clamp(1.32rem,2vw,1.62rem); line-height:1.16; max-width:17ch }
 .surface figcaption p { max-width:50ch; width:62%; line-height:1.5; color:var(--rfs-mute); font-size:1rem }
+.ready .surface figcaption { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.72fr); align-items:stretch }
+.ready .surface figcaption :is(h3,p), .node-info > * { width:100%; max-width:none; min-width:0 }
+:is(figcaption, .node-info, #viewer-title) .rfs-label-slot { display:grid; align-items:start; text-align:start }
 .screenshot { position:relative; display:block; overflow:hidden; border-radius:var(--rfs-radius-md); border:1px solid var(--rfs-line-strong); cursor:zoom-in }
 .screenshot img { width:100% }
 .enlarge {
@@ -143,16 +151,21 @@ a.brand { font-weight:750 }
 @media (prefers-reduced-motion:no-preference) {
   .ready .surface:not([hidden]) { animation:appear var(--rfs-dur-base) var(--rfs-ease) }
   .enlarge { transition:opacity var(--rfs-dur-fast) }
-  @keyframes appear { from { opacity:.5; transform:translateY(4px) } }
+  @keyframes appear { from { opacity:.5 } }
 }
-dialog#viewer { width:min(calc(100vw - 2rem), 80rem); max-width:none; max-height:calc(100dvh - 2rem); overflow:hidden; grid-template-rows:auto minmax(0,1fr) }
+dialog#viewer {
+  width:min(calc(100vw - 24px),1280px); max-width:none; max-height:none;
+  height:min(calc(100dvh - 24px),calc(min(66.41vw,850px) + 4.4rem));
+  overflow:hidden; grid-template-rows:auto minmax(0,1fr); container:viewer / inline-size
+}
+dialog#viewer[open] { display:grid }
 .viewer-head { display:flex; align-items:center; gap:.7rem; padding:.75rem 1rem; border-bottom:1px solid var(--rfs-line) }
-.viewer-head h2 { margin-inline-end:auto; font-size:1.25rem; line-height:1.28; letter-spacing:-.02em }
+.viewer-head h2 { flex:1; min-width:0; font-size:1.25rem; line-height:1.28; letter-spacing:-.02em }
 .viewer-head .rfs-btn { min-width:6.25rem; flex:none; white-space:nowrap }
-#image-pan { overflow:auto; max-height:calc(100dvh - 7rem); overscroll-behavior:contain; background:var(--rfs-code-bg); scrollbar-color:var(--rfs-sb-thumb) var(--rfs-sb-track) }
+#image-pan { overflow:auto; min-width:0; min-height:0; overscroll-behavior:contain; background:var(--rfs-code-bg); scrollbar-color:var(--rfs-sb-thumb) var(--rfs-sb-track) }
 #image-pan:focus-visible { outline-offset:-3px }
-#full-image { margin-inline:auto; width:100%; max-height:inherit; object-fit:contain; user-select:none }
-#image-pan.zoomed #full-image { width:max(1280px,140%); max-width:none; max-height:none; cursor:grab }
+#full-image { margin-inline:auto; width:100%; height:100%; object-fit:contain; user-select:none }
+#image-pan.zoomed #full-image { width:max(1280px,140%); height:auto; max-width:none; max-height:none; cursor:grab }
 #image-pan.zoomed #full-image:active { cursor:grabbing }
 
 /* Reference */
@@ -203,6 +216,7 @@ td code { color:var(--rfs-steel-ink); font-size:.86rem }
   .sky .operator { object-fit:contain }
   .nodes svg { display:none }
   .surface figcaption { display:block; min-height:0 }
+  .ready .surface figcaption { grid-template-columns:minmax(0,1fr); gap:0 }
   .surface figcaption h3, .surface figcaption p { max-width:none; width:100% }
   .surface figcaption p { margin-top:.48rem }
   .keys { grid-template-columns:1fr }
@@ -273,11 +287,42 @@ td code { color:var(--rfs-steel-ink); font-size:.86rem }
   .nodes { gap:.3rem }
   .nodes button { font-size:.8rem }
 }
-@media (max-width:38rem) {
+@container (max-width:22rem) {
+  .ready .surface-tabs { display:none }
+  .ready .view-picker { display:grid; grid-template-columns:44px minmax(0,1fr) 44px; gap:.4rem; align-items:center }
+  .nodes svg { display:none }
+  .nodes button { padding-inline:2px }
+  .intro .actions { grid-template-columns:minmax(0,1fr) }
+  .rfs-code-head { flex-wrap:wrap }
+  .hint span { min-width:0 }
+}
+@container (max-width:18rem) {
+  .brand span { display:none }
+  .wrap { width:calc(100% - 24px) }
+  .header-inner { min-height:0; padding-block:8px }
+  .brand img { width:44px; height:44px }
+  .ready .view-picker { grid-template-columns:1fr 1fr }
+  .view-picker button { width:100% }
+  #view-choice { grid-row:1; grid-column:1/-1 }
+  .nodes { grid-template-columns:minmax(0,1fr) }
+  .network > div, .from-source pre { padding:.58rem }
+  .eyebrow { font-size:.65rem; letter-spacing:.03em }
+  .section h2 { font-size:1.48rem }
+  .rfs-btn { padding-inline:.55rem }
+  #copy { width:100% }
+}
+@container viewer (max-width:38rem) {
   .viewer-head { padding:.62rem; gap:.48rem }
   .viewer-head h2 { font-size:1rem; overflow-wrap:anywhere }
   .viewer-head .rfs-btn { min-width:0; padding:.4rem .6rem }
-  #image-pan { max-height:calc(100dvh - 9rem) }
+}
+@container viewer (max-width:20rem) {
+  .viewer-head { padding:8px; gap:6px; justify-content:space-between }
+  #viewer-title { position:absolute; inset:0 auto auto 0; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; white-space:nowrap }
+  #zoom { padding:.25rem .38rem; font-size:.88rem }
+}
+@media (prefers-reduced-motion:reduce) {
+  dialog#viewer, dialog#viewer::backdrop { transition:none }
 }
 @media (forced-colors:active) {
   .rfs-btn:disabled { color:GrayText; background:ButtonFace; border-color:GrayText }

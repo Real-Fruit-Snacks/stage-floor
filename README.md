@@ -3,6 +3,8 @@
 Manage T3 Code agents in a pixel art studio
 
 <picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/assets/cover-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/cover-light.png">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/cover-dark.svg">
   <img alt="Stage Floor. A pixel art robot in orange headphones works by a mountain lake at sunrise." src="docs/assets/cover-light.svg" width="100%">
 </picture>

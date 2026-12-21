@@ -1,3 +1,4 @@
+import { ActionLabel } from "./ActionLabel";
 import { useEffect, useRef, useState } from "react";
 import type {
   AgentDiffSnapshot,
@@ -23,7 +24,7 @@ import { formatShortAgentId } from "../transport/t3code-adapter";
 import { THINKING_LEVELS } from "../transport/mock-adapter";
 import { AttachButton, AttachmentTray, handleClipboardFiles } from "./AttachmentStrip";
 import { ComposerAssistPopover, useComposerAssist } from "./ComposerAssist";
-import { LiveTranscript } from "./LiveTranscript";
+import { LatestOutput, LiveTranscript } from "./LiveTranscript";
 import { QuickPromptBar } from "./QuickPromptBar";
 import { RfsCodeBlock } from "./RfsCodeBlock";
 import { PERMISSION_MODE_OPTIONS, RfsSelect } from "./RfsSelect";
@@ -298,12 +299,13 @@ export function ThreadTimelineView({
                 >
                   Find
                 </button>
-                <button className="rfs-btn" type="button" onClick={onOpenDiffs}>
-                  View Diffs
+                <button className="rfs-btn" type="button" onClick={onOpenDiffs} aria-label="View Diffs">
+                  Diffs
                 </button>
-                <button className="rfs-btn rfs-btn-outline" type="button" onClick={onInterrupt}>
-                  Interrupt Turn
+                <button className="rfs-btn rfs-btn-outline" type="button" onClick={onInterrupt} aria-label="Interrupt Turn">
+                  Interrupt
                 </button>
+                {scrollParentRef && <LatestOutput target={scrollParentRef} />}
                 {!isSyntheticStaff && onTogglePinThread && (
                   <button
                     className="rfs-btn rfs-btn-outline"
@@ -312,7 +314,7 @@ export function ThreadTimelineView({
                     style={agent.pinnedAt ? { borderColor: "var(--rfs-beacon)", color: "var(--rfs-beacon-ink)" } : undefined}
                     onClick={() => void onTogglePinThread()}
                   >
-                    {agent.pinnedAt ? "Pinned" : "Pin"}
+                    <ActionLabel labels={["Pin", "Pinned"]} current={Boolean(agent.pinnedAt)} />
                   </button>
                 )}
                 {!isSyntheticStaff && onRenameThread && (
@@ -333,7 +335,7 @@ export function ThreadTimelineView({
                     type="button"
                     onClick={() => void onToggleSettleThread()}
                   >
-                    {agent.state === "sleeping" ? "Unsettle" : "Settle"}
+                    <ActionLabel labels={["Settle", "Unsettle"]} current={agent.state === "sleeping"} />
                   </button>
                 )}
                 {!isSyntheticStaff && agent.archivedAt && onUnarchiveThread ? (
@@ -643,7 +645,9 @@ export function ThreadTimelineView({
                     }
                   }}
                   onPaste={(e) => void handleClipboardFiles(e, replyAtts.length, (items) => setReplyAtts((prev) => [...prev, ...items]), onToast)}
-                  aria-label={`Reply to ${agent.name}`} placeholder={`Reply to ${agent.name} — Enter to send, Shift+Enter for newline, / for skills, @ for files...`}
+                  aria-label={`Reply to ${agent.name}`}
+                  placeholder="Reply · Enter sends"
+                  title="Enter sends. Shift+Enter adds a line. Type / for skills or @ for files."
                 />
                 {voice.supported && (
                   <button
@@ -653,7 +657,7 @@ export function ThreadTimelineView({
                     title={voice.listening ? "Stop voice dictation" : "Dictate prompt with microphone"}
                     onClick={voice.toggle}
                   >
-                    {voice.listening ? "[rec] Stop" : "Mic"}
+                    <ActionLabel labels={["Mic", "[rec] Stop"]} current={voice.listening} />
                   </button>
                 )}
                 <AttachButton currentCount={replyAtts.length} onAdd={(items) => setReplyAtts((prev) => [...prev, ...items])} onToast={onToast} />
@@ -683,7 +687,7 @@ export function ThreadTimelineView({
                   </>
                 ) : (
                   <button className="rfs-btn rfs-btn-horizon" type="submit">
-                    <span>{activeMode === "plan" ? "Draft Plan" : "Send Turn"}</span>
+                    <span><ActionLabel labels={["Send Turn", "Draft Plan"]} current={activeMode === "plan"} /></span>
                     <UiIcon name="arrow-right" size={12} />
                   </button>
                 )}
@@ -757,7 +761,7 @@ export function ThreadTimelineView({
                             }));
                           }}
                         >
-                          {isShowingDiff ? "Hide Diff" : "Diff"}
+                          <ActionLabel labels={["Diff", "Hide Diff"]} current={isShowingDiff} />
                         </button>
                       )}
                       {c.isHead ? (
@@ -965,7 +969,7 @@ export function DiffViewer({
                   }
                 }}
               >
-                {gitBusy === "pull" ? "Pulling..." : "Pull"}
+                <ActionLabel labels={["Pull", "Pulling..."]} current={gitBusy === "pull"} />
               </button>
             )}
             {hasDiffs && (
@@ -1085,7 +1089,7 @@ export function DiffViewer({
                     style={{ padding: "2px 8px", fontSize: 11, height: 26 }}
                     disabled={gitBusy !== null}
                   >
-                    {gitBusy === "create" ? "Creating..." : "Create"}
+                    <ActionLabel labels={["Create", "Creating..."]} current={gitBusy === "create"} />
                   </button>
                   <button
                     type="button"

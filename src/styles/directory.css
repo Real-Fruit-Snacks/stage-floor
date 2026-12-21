@@ -136,7 +136,7 @@
     max-width: 100%;
     background: linear-gradient(0deg in oklab, var(--base) 1%, color-mix(in oklab, var(--base) 94%, transparent) 23%, transparent 87%),
       linear-gradient(90deg in oklab, var(--base) 31%, color-mix(in oklab, var(--base) 87%, transparent) 42%, transparent 69%),
-      var(--image) calc(74% + 90px) 37% / auto 148% no-repeat, var(--base);
+      var(--image) calc(74% + 48px) 37% / auto 148% no-repeat, var(--base);
   }
   .hq-banner-copy { max-width: 100%; }
   .hq-banner h1 { font-size: clamp(23px, 7.15cqi, 35px); white-space: nowrap; }
@@ -149,7 +149,7 @@
   .hq-project h2 { font-size: 16px; }
   .hq-mini-frame { margin-inline: 8px; }
   .hq-state { font-size: 12px; }
-  .hq-card-actions .hq-enter-btn { flex: 1; justify-content: center; white-space: nowrap; }
+  .hq-card-actions .hq-enter-btn { flex: 1 0 max-content; justify-content: center; white-space: nowrap; }
 }
 @container (max-width: 380px) {
   .hq-card-actions .hq-enter-btn { background: var(--rfs-steel-wash); }

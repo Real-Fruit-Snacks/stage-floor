@@ -1,3 +1,4 @@
+import { ActionLabel } from "./ActionLabel";
 import { useMemo } from "react";
 import { flattenThreadFamilyTree } from "../engine/family";
 import { formatShortAgentId } from "../transport/t3code-adapter";
@@ -211,7 +212,7 @@ export function ThreadFamilyTree({
               disabled={loading}
               onClick={onRefresh}
             >
-              {loading ? "Syncing..." : "Refresh"}
+              <ActionLabel labels={["Refresh", "Syncing..."]} current={Boolean(loading)} />
             </button>
           )}
         </div>
@@ -237,7 +238,7 @@ export function ThreadFamilyTree({
             disabled={loading}
             onClick={onRefresh}
           >
-            {loading ? "Syncing..." : "Refresh"}
+            <ActionLabel labels={["Refresh", "Syncing..."]} current={Boolean(loading)} />
           </button>
         )}
       </div>

@@ -1,3 +1,4 @@
+import { ActionLabel } from "./ActionLabel";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 
@@ -320,7 +321,7 @@ export function CommandPalette({
   return (
     <dialog
       ref={ref}
-      className="rfs-dialog"
+      className="rfs-dialog command-dialog"
       aria-label="Commands"
       style={{ width: "min(520px, calc(100vw - 28px))" }}
       onPointerDown={(e) => dismissOnBackdropPointerDown(e, onClose)}
@@ -362,7 +363,7 @@ export function CommandPalette({
           autoFocus
         />
       </div>
-      <div style={{ maxHeight: 320, overflowY: "auto" }}>
+      <div className="command-results">
         {combined.map((a, idx) => (
           <button
             key={a.id}
@@ -1033,7 +1034,7 @@ export function NewAgentModal({
                       style={{ height: 22, padding: "0 8px", fontSize: 11 }}
                       onClick={() => setAddingProject((v) => !v)}
                     >
-                      {addingProject ? "Use Existing Project" : "+ Add Folder"}
+                      <ActionLabel labels={["+ Add Folder", "Use Existing Project"]} current={addingProject} />
                     </button>
                   )}
                 </div>
@@ -1072,7 +1073,7 @@ export function NewAgentModal({
                             }
                           }}
                         >
-                          {browseOpen ? "Hide" : "Browse..."}
+                          <ActionLabel labels={["Browse...", "Hide"]} current={browseOpen} />
                         </button>
                       )}
                     </div>
@@ -1363,7 +1364,7 @@ export function NewAgentModal({
           <div className="row" style={{ gap: 8, marginLeft: "auto" }}>
             <button className="rfs-btn rfs-btn-outline" type="button" onClick={onClose}>Cancel</button>
             <button className="rfs-btn rfs-btn-horizon" type="submit" disabled={submitting}>
-              <span>{submitting ? "Creating..." : isLiveConnected ? "Create Live Thread" : "Spawn on Floor"}</span>
+              <span><ActionLabel labels={[isLiveConnected ? "Create Live Thread" : "Spawn on Floor", "Creating..."]} current={submitting} /></span>
               <UiIcon name="arrow-right" size={12} />
             </button>
           </div>
@@ -1608,31 +1609,23 @@ export function ConnectModal({
           </div>
         )}
 
-        {probe && (
-          <div
-            className="breaker-row"
-            style={{
-              padding: "7px 9px",
-              borderColor: probe.reachable ? "var(--rfs-ok)" : "var(--rfs-warn)"
-            }}
-          >
-            <div className="row" style={{ gap: 6 }}>
-              <span className={`rfs-badge ${probe.reachable ? "b-ok" : "b-warn"}`} style={{ fontSize: 11, padding: "0 5px" }}>
-                <span className="k">{probe.reachable ? "[live]" : "[offline]"}</span>{" "}
-                {probe.reachable ? (probe.label ?? "T3 Code") : "Unreachable"}
-              </span>
-              <span className="mono mute" style={{ fontSize: 11 }}>
+        <div className="server-summary" aria-live="polite">
+          <p inert={Boolean(probe)} className="mute" style={{ margin: 0 }}>
+            In T3 Code, open <strong>Settings → Remote Access → Pair Device</strong>. Paste the link or code below. Paired sessions are saved on this device.
+          </p>
+          {probe && (
+            <div>
+              <strong className={probe.reachable ? "t-ok" : "t-warn"}>
+                {probe.reachable ? `[live] ${probe.label ?? "T3 Code"}` : "[offline] Unreachable"}
+              </strong>
+              <div className="mute">
                 {probe.reachable
                   ? `v${probe.serverVersion ?? "?"} · proto ${probe.protocolVersion ?? 2} · ${probe.requiresAuth ? "pairing/token required" : "open"}`
                   : "Check the address and make sure T3 Code is running."}
-              </span>
+              </div>
             </div>
-          </div>
-        )}
-
-        <p className="mute" style={{ margin: 0, fontSize: 12 }}>
-          In T3 Code, open <strong>Settings → Remote Access → Pair Device</strong>. Paste the link or code below. Paired sessions are saved on this device.
-        </p>
+          )}
+        </div>
         <label className="mono mute" style={{ fontSize: 11 }}>
           WebSocket address
           <input id="connect-url" className="rfs-input" style={{ width: "100%", marginTop: 4 }} value={url} onChange={(e) => {
@@ -1647,7 +1640,7 @@ export function ConnectModal({
         </label>
         <button type="button" className="rfs-btn rfs-btn-sm" style={{ justifySelf: "start" }}
           disabled={!url.trim() || probing} onClick={() => void runProbe(url.trim())}>
-          {probing ? "Checking…" : "Check server"}
+          <ActionLabel labels={["Check server", "Checking…"]} current={probing} />
         </button>
         <div style={{ display: "grid", gap: 4 }}>
           <div className="row" style={{ justifyContent: "space-between", gap: 6, flexWrap: "wrap" }}>
@@ -1691,7 +1684,7 @@ export function ConnectModal({
                   setQrStatus(null);
                 }}
               >
-                {qrStarting ? "Starting…" : qrOpen ? "Stop camera" : "Scan QR"}
+                <ActionLabel labels={["Scan QR", "Starting…", "Stop camera"]} current={qrStarting ? 1 : qrOpen ? 2 : 0} />
               </button>
             </div>
           </div>
@@ -1713,16 +1706,16 @@ export function ConnectModal({
               const parsed = extractPairingInput(val);
               if (parsed.derivedWsUrl) setUrl(parsed.derivedWsUrl);
             }}
-            placeholder="Pairing link, code, or bearer token..."
+            placeholder="Pairing details"
           />
           {qrOpen && (
             <div style={{ border: "1px solid var(--rfs-beacon)", borderRadius: 6, overflow: "hidden", background: "#000" }}>
               <video ref={videoRef} playsInline muted style={{ width: "100%", maxHeight: 200, display: "block", objectFit: "cover" }} />
             </div>
           )}
-          {qrStatus && (
-            <span role="status" className="pairing-status" data-ok={qrStatus.startsWith("[ok]")}>{qrStatus}</span>
-          )}
+          <span role="status" className="pairing-status" data-ok={qrStatus?.startsWith("[ok]")}>
+            {qrStatus || "Check the destination before choosing Connect."}
+          </span>
         </div>
         {connectedHosts.filter((h) => !h.primary).length > 0 && (
           <div style={{ display: "grid", gap: 5 }}>

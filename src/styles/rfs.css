@@ -212,6 +212,7 @@ textarea:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  dialog.rfs-dialog, dialog.rfs-dialog::backdrop { transition: none !important; }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
@@ -613,9 +614,14 @@ dialog.connection-dialog { width: min(530px, calc(100vw - 28px)); }
 .connection-dialog .rfs-btn { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
 .connection-dialog .fleet-host-pill { max-width: 100%; }
 .connection-dialog .host-label { min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
-.connection-dialog .pairing-status { font-size: 13px; color: var(--rfs-text); margin-top: 4px; }
+.connection-dialog .pairing-status { font-size: 13px; color: var(--rfs-text); margin-top: 4px; min-height: 2lh; overflow-wrap:anywhere; }
+.connection-dialog .server-summary { display:grid; grid-template-columns:minmax(0,1fr); min-height:3lh; font-size:12px; align-items:center; }
+.connection-dialog .server-summary > * { grid-area:1 / 1; min-width:0; overflow-wrap:anywhere; }
+.connection-dialog .server-summary > [inert] { visibility:hidden; }
 .connection-dialog .pairing-status[data-ok="true"] { color: var(--rfs-signal); }
 @media (max-width: 520px) {
+  .connection-dialog .pairing-status { min-height:3lh; }
+  .connection-dialog .server-summary { min-height:5lh; }
   .connection-dialog .rfs-dialog-body { padding: 14px; }
   .connection-dialog .rfs-dialog-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .connection-dialog .rfs-dialog-actions .rfs-btn { width: 100%; line-height: 1.25; padding: 6px; }

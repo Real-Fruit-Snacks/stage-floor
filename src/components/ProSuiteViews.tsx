@@ -1,3 +1,4 @@
+import { ActionLabel } from "./ActionLabel";
 import { useEffect, useState } from "react";
 import type {
   ApprovalGate,
@@ -546,7 +547,7 @@ export function DirectorRoutingView({
                         onUpdateProviders(providers.map((x) => (x.id === p.id ? { ...x, rateLimited: !x.rateLimited } : x)))
                       }
                     >
-                      {p.rateLimited ? "Clear 429" : "Sim 429"}
+                      <ActionLabel labels={["Sim 429", "Clear 429"]} current={Boolean(p.rateLimited)} />
                     </button>
                     {!p.local && (
                       <button
@@ -1174,7 +1175,7 @@ export function TasksKanbanView({
                               style={{ padding: "2px 7px", fontSize: 11 }}
                               onClick={() => onToggleArchiveTask(t.id)}
                             >
-                              {t.archived ? "Restore" : "Archive"}
+                              <ActionLabel labels={["Archive", "Restore"]} current={Boolean(t.archived)} />
                             </button>
                           )}
                           <button
@@ -1631,7 +1632,7 @@ export function HiveMemoryView({
                   disabled={!rulesDirty}
                   onClick={() => onSaveProjectRules(rulesRepo, rulesDraft)}
                 >
-                  {rulesDirty ? "Save Rules" : "Saved"}
+                  <ActionLabel labels={["Saved", "Save Rules"]} current={rulesDirty} />
                 </button>
                 <button
                   type="button"

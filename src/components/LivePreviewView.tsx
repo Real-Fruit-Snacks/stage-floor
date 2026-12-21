@@ -1,3 +1,4 @@
+import { ActionLabel } from "./ActionLabel";
 import { useEffect, useRef, useState } from "react";
 import type {
   FloorAgent,
@@ -396,9 +397,10 @@ export function LivePreviewView({
           <button
             type="button"
             className={`rfs-btn rfs-btn-sm ${annotateMode ? "rfs-btn-primary" : ""}`}
+            aria-pressed={annotateMode}
             onClick={() => setAnnotateMode((m) => !m)}
           >
-            {annotateMode ? "Annotate: ON" : "Annotate Overlay"}
+            <ActionLabel labels={["Annotate Overlay", "Annotate: ON"]} current={annotateMode} />
           </button>
           {activeSession && activeAgent && (
             <button
@@ -419,55 +421,54 @@ export function LivePreviewView({
         </div>
       </div>
 
-      {annotateMode && (
-        <div className="preview-annotate-bar" data-testid="preview-annotate-bar">
-          <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-            <strong className="mono" style={{ fontSize: 11, color: "var(--rfs-beacon-ink)" }}>
-              ANNOTATE OVERLAY:
-            </strong>
-            <button
-              type="button"
-              className={`rfs-btn rfs-btn-sm ${drawTool === "box" ? "rfs-btn-primary" : ""}`}
-              onClick={() => setDrawTool("box")}
-            >
-              Box
-            </button>
-            <button
-              type="button"
-              className={`rfs-btn rfs-btn-sm ${drawTool === "arrow" ? "rfs-btn-primary" : ""}`}
-              onClick={() => setDrawTool("arrow")}
-            >
-              Arrow
-            </button>
-            <button
-              type="button"
-              className="rfs-btn rfs-btn-sm rfs-btn-outline"
-              disabled={shapes.length === 0}
-              onClick={() => setShapes([])}
-            >
-              Clear ({shapes.length})
-            </button>
-          </div>
-          <div className="row" style={{ gap: 6, flex: "1 1 220px", minWidth: 0, flexWrap: "wrap" }}>
-            <input
-              className="rfs-input"
-              style={{ flex: "1 1 160px", minWidth: 0, minHeight: "var(--studio-control)", fontSize: 12 }}
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Describe change for marked region..."
-              aria-label="Annotation note for agent"
-            />
-            <button
-              type="button"
-              className="rfs-btn rfs-btn-horizon rfs-btn-sm"
-              style={{ maxWidth: "100%", whiteSpace: "normal", textAlign: "center" }}
-              onClick={handleSendAnnotated}
-            >
-              Send Region Overlay to {activeAgent?.name ?? "Agent"}
-            </button>
-          </div>
+      <div className="preview-annotate-bar" data-testid="preview-annotate-bar" role="group" aria-label="Annotation tools">
+        <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className={`rfs-btn rfs-btn-sm ${annotateMode && drawTool === "box" ? "rfs-btn-primary" : ""}`}
+            aria-pressed={annotateMode && drawTool === "box"}
+            onClick={() => { setDrawTool("box"); setAnnotateMode(true); }}
+          >
+            Box
+          </button>
+          <button
+            type="button"
+            className={`rfs-btn rfs-btn-sm ${annotateMode && drawTool === "arrow" ? "rfs-btn-primary" : ""}`}
+            aria-pressed={annotateMode && drawTool === "arrow"}
+            onClick={() => { setDrawTool("arrow"); setAnnotateMode(true); }}
+          >
+            Arrow
+          </button>
+          <button
+            type="button"
+            className="rfs-btn rfs-btn-sm rfs-btn-outline"
+            disabled={shapes.length === 0}
+            onClick={() => setShapes([])}
+          >
+            Clear ({shapes.length})
+          </button>
         </div>
-      )}
+        <div className="row" style={{ gap: 6, flex: "1 1 220px", minWidth: 0, flexWrap: "wrap" }}>
+          <input
+            className="rfs-input"
+            style={{ flex: "1 1 160px", minWidth: 0, minHeight: "var(--studio-control)", fontSize: 12 }}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="Region note"
+            aria-label="Annotation note for agent"
+          />
+          <button
+            type="button"
+            className="rfs-btn rfs-btn-horizon rfs-btn-sm"
+            style={{ maxWidth: "100%", whiteSpace: "normal", textAlign: "center" }}
+            onClick={handleSendAnnotated}
+            disabled={!annotateMode || !activeAgent}
+            title={`Send a region overlay to ${activeAgent?.name ?? "the selected agent"}`}
+          >
+            Send overlay
+          </button>
+        </div>
+      </div>
 
       <div className="preview-stage">
         <div
@@ -501,11 +502,11 @@ export function LivePreviewView({
                   <span className="k">[preview.{activeSession ? "ready" : "idle"}]</span> {vpDims.label}
                 </div>
                 <p className="mute" style={{ margin: 0, maxWidth: 440, textAlign: "center", fontSize: 12.5 }}>
-                  Enter a running local dev server URL (e.g. <code>http://127.0.0.1:4173</code> or <code>http://localhost:3000</code>) and click <strong>Open</strong>, or toggle <strong>Annotate Overlay</strong> to mark UI regions and send a viewport region overlay directly to <strong>{activeAgent?.name ?? "your agent"}</strong>.
+                  Enter a local server address and choose <strong>Open</strong>. Use Box or Arrow to mark a region for <strong>{activeAgent?.name ?? "your agent"}</strong>.
                 </p>
                 <div className="row" style={{ gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
-                  <button type="button" className="rfs-btn rfs-btn-primary" onClick={() => void handleOpenUrl()}>
-                    Load {urlInput}
+                  <button type="button" className="rfs-btn rfs-btn-primary" title={urlInput} onClick={() => void handleOpenUrl()}>
+                    Load preview
                   </button>
                   <button type="button" className="rfs-btn" onClick={() => setAnnotateMode(true)}>
                     Draw UI Annotation

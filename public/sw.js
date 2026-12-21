@@ -30,6 +30,8 @@ self.addEventListener("fetch", event => {
   const request = event.request;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
+  // SVG symbols share one cached sprite. Keep query parameters intact.
+  url.hash = "";
   const entry = request.mode === "navigate" && (url.origin + url.pathname === scope || url.origin + url.pathname === index);
   // Do not persist host replies, pairing parameters, credentials or user data.
   if (!entry && !urls.has(url.href)) return;

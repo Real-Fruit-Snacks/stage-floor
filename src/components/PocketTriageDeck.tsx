@@ -1,3 +1,4 @@
+import { ActionLabel } from "./ActionLabel";
 import { useState } from "react";
 import { useVoiceDictation } from "../engine/voice";
 import type { ApprovalGate, PendingQuestionRequest } from "../transport/types";
@@ -228,7 +229,7 @@ export function PocketDirectorBar({
           title={voice.supported ? "Push-to-Talk to Director (ORCH-01)" : "Voice dictation unavailable in this browser"}
           aria-pressed={voice.listening} aria-label={voice.listening ? "Stop voice input" : "Mic for director"}
         >
-          {voice.listening ? "Stop" : "Mic"}
+          <ActionLabel labels={["Mic", "Stop"]} current={voice.listening} />
         </button>
         <input
           className="rfs-input"
@@ -241,7 +242,7 @@ export function PocketDirectorBar({
               submit();
             }
           }}
-          placeholder="Ask Director…"
+          placeholder="Ask…"
           aria-label="Ask Director"
         />
         <button type="button" className="rfs-btn rfs-btn-primary rfs-btn-sm" disabled={!draft.trim()} onClick={submit}>

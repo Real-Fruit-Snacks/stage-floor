@@ -14,6 +14,13 @@ pnpm preview --open
 
 Use `pnpm dev --open` for hot reload. The build writes the production app to `dist/`. The offline worker caches only build output. Test it over HTTPS or localhost after a successful first visit. The separate GitHub Pages guide lives in `docs/`.
 
+After a production build, run the layout checks against the guide and sandbox. They load local files in disposable browser contexts, mock clipboard responses and block external traffic.
+
+```sh
+pnpm exec playwright-core install --only-shell chromium
+pnpm test:layout
+```
+
 To run the studio with local services, use `pnpm studio`. See [server addresses and configuration](USAGE.md#run-local-services). Run `pnpm studio --help` for launcher options. Use `pnpm hive:http` for the local HTTP API, `pnpm hive:mcp` for standard input and output, or `pnpm hive:configs` for client configuration examples.
 
 ## Windows x64
@@ -48,7 +55,10 @@ To rebuild the README covers and social preview, use Python 3.11+ and the [RFS c
 
 ```sh
 python scripts/cover.py
+node scripts/installer-art.mjs
 ```
+
+The installer renderer uses the same headless Chromium as the layout tests. It draws the sidebar and header bitmaps from the cover panel, operator and product icon. It never runs the installer.
 
 For tour updates, take 1280 × 850 screenshots in a fresh sandbox with sample projects. Capture the five views in both themes. Avoid live paths, account names, pairing data and private projects.
 

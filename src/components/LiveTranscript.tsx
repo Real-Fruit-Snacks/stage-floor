@@ -1,3 +1,6 @@
+import { ActionLabel } from "./ActionLabel";
+import { CopyButton } from "./CopyButton";
+import { Glyph } from "./NavIcon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   ApprovalGate,
@@ -65,6 +68,21 @@ function formatElapsed(sec: number): string {
   return m > 0 ? `${m}:${String(rem).padStart(2, "0")}` : `${rem}s`;
 }
 
+/** Place the jump in the owning toolbar so it never hides the messages. */
+export function LatestOutput({ target }: { target: React.RefObject<HTMLElement | null> }) {
+  const label = "Jump to latest output";
+  return (
+    <button type="button" className="rfs-btn rfs-btn-outline latest-output" aria-label={label} title={label}
+      onClick={() => {
+        const element = target.current;
+        const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        element?.scrollTo({ top: element.scrollHeight, behavior: reduced ? "instant" : "smooth" });
+      }}>
+      <Glyph name="chevron-down" size={16} />
+    </button>
+  );
+}
+
 export function LiveTranscript({
   agent,
   turns,
@@ -95,8 +113,6 @@ export function LiveTranscript({
   // Track user's explicit expand/collapse overrides per tool item so streaming updates never fight clicks
   const [toolToggleOverrides, setToolToggleOverrides] = useState<Record<string, boolean>>({});
   const [loadingDetailIds, setLoadingDetailIds] = useState<Record<string, boolean>>({});
-  const [copyFailed, setCopyFailed] = useState(false);
-  const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const runFallbackStartRef = useRef<{ agentId: string; startedAtMs: number } | null>(null);
@@ -220,19 +236,6 @@ export function LiveTranscript({
     lastTurn?.activeActivity ||
     (agent.bubble && agent.bubble !== "idle" && agent.bubble !== "ready" ? agent.bubble : "Working...");
 
-  const copyTurnText = async (turn: ThreadTurn) => {
-    const content = turn.text || turn.proposedPlan?.markdown || turn.thinking || "";
-    if (!content) return;
-    try {
-      await navigator.clipboard.writeText(content);
-      setCopyFailed(false);
-    } catch {
-      setCopyFailed(true);
-    }
-    setCopiedTurnId(turn.id);
-    window.setTimeout(() => setCopiedTurnId(cur => cur === turn.id ? null : cur), 2000);
-  };
-
   const body = (
     <div className={`rfs-transcript-list ${compact ? "is-compact" : ""}`}>
       {hasMoreHistory && onLoadEarlierHistory && (
@@ -251,7 +254,7 @@ export function LiveTranscript({
               }
             }}
           >
-            {loadingEarlier ? "Loading earlier messages..." : "↑ Load earlier messages"}
+            <ActionLabel labels={["↑ Load earlier messages", "Loading earlier messages..."]} current={Boolean(loadingEarlier)} />
           </button>
         </div>
       )}
@@ -298,15 +301,7 @@ export function LiveTranscript({
                       </span>
                     )}
                     {(t.text || t.proposedPlan?.markdown) && (
-                      <button
-                        type="button"
-                        className="rfs-btn rfs-btn-outline"
-                        style={{ padding: "1px 6px", fontSize: 11, height: 22 }}
-                        title="Copy full message" aria-live="polite"
-                        onClick={() => void copyTurnText(t)}
-                      >
-                        {copiedTurnId === t.id ? (copyFailed ? "Copy failed" : "Copied") : "Copy"}
-                      </button>
+                      <CopyButton message text={t.text || t.proposedPlan?.markdown || t.thinking || ""} />
                     )}
                   </div>
                 </div>
@@ -421,7 +416,7 @@ export function LiveTranscript({
                                         }
                                       }}
                                     >
-                                      {isLoadingDetail ? "Loading..." : "Load Full Output"}
+                                      <ActionLabel labels={["Load Full Output", "Loading..."]} current={Boolean(isLoadingDetail)} />
                                     </button>
                                   )}
                                   {tool.childThreadId && onOpenSubagentThread && (
@@ -581,20 +576,7 @@ export function LiveTranscript({
   );
 
   if (externalScrollRef) {
-    return (
-      <div className="rfs-transcript-shell">
-        {body}
-        {!pinnedToBottom && (
-          <button
-            type="button"
-            className="rfs-jump-latest"
-            onClick={jumpToLatest}
-          >
-            ↓ {isLiveRunning ? "Live output" : "Jump to latest"}
-          </button>
-        )}
-      </div>
-    );
+    return <div className="rfs-transcript-shell">{body}</div>;
   }
 
   return (

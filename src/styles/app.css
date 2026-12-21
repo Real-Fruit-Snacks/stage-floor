@@ -102,6 +102,14 @@
   .studio-home { font-size: 14px; gap: 4px; }
   .studio-home img { width: 24px; height: 24px; }
 }
+@media (max-width: 520px) {
+  .topbar-brand-row { flex: 1; }
+  .studio-home { flex: 1; container: brand / inline-size; justify-content: flex-start; }
+  .topbar-conn-btn { flex-shrink: 0; max-width: 58%; }
+}
+@container brand (max-width: 95px) {
+  .studio-home strong { display: none; }
+}
 @media (pointer: coarse) {
   .touch-hide { display: none !important; }
 }
@@ -777,6 +785,11 @@
   z-index: 10;
   box-shadow: var(--rfs-shadow-card);
 }
+.thread-sticky-head .rfs-badge { flex-wrap: wrap; }
+.thread-sticky-head .rfs-badge .k { flex: none; }
+@media (max-height: 520px), (max-width: 420px) {
+  .thread-sticky-head { position: static; }
+}
 .thread-right-rail {
   position: sticky;
   top: 0;
@@ -920,6 +933,15 @@
   box-shadow: inset 0 2px 0 var(--rfs-beacon);
 }
 .mobile-nav button .rfs-nav-ico { color: currentColor; }
+.mobile-label { white-space: nowrap; }
+.mobile-nav[data-compact] .mobile-label {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+}
+.mobile-nav[data-compact] .rfs-nav-ico { width: 22px; height: 22px; }
 .mobile-count {
   position: absolute;
   top: 6px;
@@ -1725,11 +1747,10 @@ dialog.char-builder-dialog[open] {
 @keyframes rfs-caret {
   to { opacity: 0; }
 }
+.rfs-btn.latest-output { width: var(--studio-control); padding-inline: 0; flex: none; }
 .rfs-jump-latest {
-  position: sticky;
-  bottom: 8px;
+  flex: none;
   align-self: center;
-  z-index: 12;
   appearance: none;
   border: 1px solid var(--rfs-beacon);
   background: var(--rfs-rail);
@@ -2196,7 +2217,30 @@ button.rfs-badge,
   .dvr-readout button { width: 100%; }
 }
 
+/* Keep the input anchored even when the last search result disappears. */
+dialog.command-dialog[open] {
+  height: 391px;
+  grid-template-rows: 4px auto minmax(0, 1fr);
+  overflow: hidden;
+}
+.command-results { overflow-y: auto; scrollbar-gutter: stable; }
+
 /* 5. Studio Floor & Crew Wardrobe Designer */
+.designer-dialog .rfs-dialog-body { grid-template-columns: minmax(0, 1fr); }
+/* The inactive tab reserves its natural size without accepting focus or pointer input. */
+.designer-panel { grid-area: 2 / 1; }
+.designer-panel[inert] { visibility: hidden; }
+.designer-layout { display: grid; gap: 10px; align-content: space-between; }
+.designer-actions { padding-top: 12px; border-top: 1px solid var(--rfs-line); }
+.designer-actions > :first-child { margin-inline-end: auto; }
+.designer-wardrobe-grid > :last-child { align-self: stretch; align-content: space-evenly; }
+.designer-wardrobe-grid .designer-preview-col { align-self: stretch; align-content: center; }
+.designer-dialog .rfs-seg-btn { flex: 1 1 auto; }
+@media (max-width: 520px) {
+  .designer-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .designer-actions .rfs-btn { width: 100%; padding-inline: 6px; }
+  .designer-actions > :last-child { grid-column: 1 / -1; }
+}
 .designer-wardrobe-grid {
   display: grid;
   grid-template-columns: 214px minmax(0, 1fr);
@@ -2267,12 +2311,17 @@ button.rfs-badge,
   background: rgba(240, 110, 43, 0.04);
 }
 .floor-designer-room-lbl {
+  overflow-wrap: anywhere;
+  line-height: 1.15;
   font-size: 9px;
   letter-spacing: 0.06em;
   opacity: 0.78;
 }
 .floor-designer-landmark {
   position: absolute;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 9px;
   letter-spacing: 0.08em;
   opacity: 0.62;
@@ -2352,7 +2401,8 @@ button.rfs-badge,
   min-width: 0;
 }
 .preview-stage {
-  flex: 1 1 auto;
+  flex: 1 0 460px;
+  contain: size;
   display: flex;
   justify-content: center;
   align-items: stretch;
@@ -2401,11 +2451,17 @@ button.rfs-badge,
   position: absolute;
   inset: 0;
   display: grid;
-  align-content: center;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: safe center;
+  overflow: auto;
+  overflow-wrap: anywhere;
   justify-items: center;
   gap: 12px;
-  padding: 24px;
+  padding: clamp(10px, 3vw, 24px);
 }
+.preview-placeholder .rfs-badge { flex-wrap: wrap; justify-content: center; }
+.preview-placeholder .rfs-btn { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+.preview-placeholder .row { min-width: 0; }
 .preview-ann-overlay {
   position: absolute;
   inset: 0;
@@ -2433,6 +2489,8 @@ button.rfs-badge,
 }
 .pocket-triage-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 9px;
   padding: 12px;
   border-radius: 6px;
@@ -2442,6 +2500,9 @@ button.rfs-badge,
   user-select: none;
   cursor: grab;
 }
+.pocket-triage-card .row,
+.pocket-triage-card .rfs-badge { flex-wrap: wrap; min-width: 0; max-width: 100%; white-space: normal; }
+.pocket-triage-card .row > :not(button) { min-width: 0; }
 .pocket-triage-card.intent-approve {
   border-color: var(--rfs-ok);
   box-shadow: 0 0 0 2px rgba(61, 220, 151, 0.25);

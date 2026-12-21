@@ -1,3 +1,4 @@
+import { ActionLabel } from "./ActionLabel";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { exportDvrPostMortemMarkdown, sessionStops } from "../engine/dvr";
 import type { DvrEvent, DvrSessionSummary } from "../transport/types";
@@ -113,7 +114,7 @@ export function SessionDvrBar({
               onToggleReplayMode(!replayMode);
               if (!replayMode) onSeekTs(minTs);
             }}>
-            {replayMode ? "Live" : "Start replay"}
+            <ActionLabel labels={["Start replay", "Live"]} current={replayMode} />
           </button>
           <button type="button" className="rfs-btn rfs-btn-sm rfs-btn-outline"
             onClick={exportSession} disabled={!sorted.length}>Export Markdown</button>
@@ -129,7 +130,7 @@ export function SessionDvrBar({
                 if (position === maxTs) onSeekTs(minTs);
                 setPlaying(p => !p);
               }}>
-              <Glyph name={playing ? "pause" : "play"} size={16} />{playing ? "Pause" : "Play"}
+              <Glyph name={playing ? "pause" : "play"} size={16} /><ActionLabel labels={["Play", "Pause"]} current={playing} />
             </button>
             <button type="button" className="rfs-btn rfs-btn-sm" disabled={!next}
               onClick={() => next && seek(next.ts)}>Next</button>

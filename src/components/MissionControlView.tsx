@@ -1,3 +1,4 @@
+import { ActionLabel } from "./ActionLabel";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   ApprovalGate,
@@ -383,7 +384,7 @@ export function MissionControlView({
                       aria-label={`Message ${ag.name}`}
                     />
                     <button className="rfs-btn rfs-btn-primary rfs-btn-sm" type="submit" disabled={!draft.trim()}>
-                      {ag.state === "typing" ? "Steer" : "Send"}
+                      <ActionLabel labels={["Send", "Steer"]} current={ag.state === "typing"} />
                     </button>
                   </form>
                 </article>

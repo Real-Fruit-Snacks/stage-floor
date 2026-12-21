@@ -1,6 +1,6 @@
 {
   "name": "stage-floor",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "description": "Manage T3 Code agents in a pixel art studio",
   "license": "MIT",
@@ -15,6 +15,7 @@
     "preview": "vite preview --host 127.0.0.1 --port 5174",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/stage-floor.test.ts",
+    "test:layout": "node tests/layout.mjs",
     "hive:http": "node server/hive-mcp/index.mjs --http",
     "hive:mcp": "node server/hive-mcp/index.mjs --stdio",
     "hive:configs": "node server/hive-mcp/index.mjs --print-configs",
@@ -37,6 +38,7 @@
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^4.4.1",
+    "playwright-core": "1.65.2",
     "typescript": "^5.8.3",
     "vite": "^6.3.5"
   }

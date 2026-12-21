@@ -1,3 +1,4 @@
+import { ActionLabel } from "./components/ActionLabel";
 import { flushSync } from "react-dom";
 import { StudioHeader } from "./components/StudioHeader";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -160,7 +161,7 @@ import { RfsCodeBlock } from "./components/RfsCodeBlock";
 import { NavIcon, UiIcon } from "./components/NavIcon";
 import { SettingsView } from "./components/SettingsView";
 import { DiffViewer, ThreadTimelineView } from "./components/ThreadAndDiffViews";
-import { LiveTranscript } from "./components/LiveTranscript";
+import { LatestOutput, LiveTranscript } from "./components/LiveTranscript";
 import { QuickPromptBar } from "./components/QuickPromptBar";
 import { ThreadFamilyTree } from "./components/ThreadFamilyTree";
 import {
@@ -308,6 +309,25 @@ export default function App() {
   const [splitFontPx, setSplitFontPx] = useState(12);
   const stageMainRef = useRef<HTMLElement | null>(null);
   const splitBodyRef = useRef<HTMLDivElement | null>(null);
+  const mobileNavRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const nav = mobileNavRef.current;
+    if (!nav) return;
+    // A browser minimum font can enlarge text without changing the media query.
+    const labels = Array.from(nav.querySelectorAll<HTMLElement>(".mobile-label"));
+    const fit = () => {
+      const tight = labels.some(label => label.scrollWidth + 6 > label.parentElement!.clientWidth);
+      nav.toggleAttribute("data-compact", tight);
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(nav);
+    document.fonts.addEventListener("loadingdone", fit);
+    fit();
+    return () => {
+      observer.disconnect();
+      document.fonts.removeEventListener("loadingdone", fit);
+    };
+  }, []);
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [newAgentOpen, setNewAgentOpen] = useState(false);
@@ -3720,7 +3740,7 @@ export default function App() {
                               style={{ flexShrink: 0 }}
                               onClick={composerVoice.toggle}
                             >
-                              {composerVoice.listening ? "[rec]" : "Mic"}
+                              <ActionLabel labels={["Mic", "[rec]"]} current={composerVoice.listening} />
                             </button>
                           )}
                           <button
@@ -4697,7 +4717,6 @@ export default function App() {
                   </button>
                 ))}
               </div>
-              {splitTab !== "inbox" && (
                 <div className="row" style={{ justifyContent: "space-between", padding: "6px 12px", borderBottom: "1px dashed var(--rfs-line-strong)", background: "var(--rfs-code-bg)", fontFamily: "var(--rfs-font-mono)", fontSize: 11 }}>
                   <span className={connStatus === "connected" ? "t-ok" : "t-steel"}>
                     [{connStatus === "connected" ? "live" : "sandbox"}] {selectedAgent.cli}
@@ -4706,9 +4725,9 @@ export default function App() {
                     <button className="rfs-btn" type="button" style={{ padding: "1px 6px" }} aria-label="Decrease font size" onClick={() => setSplitFontPx((n) => Math.max(10, n - 1))}>-</button>
                     <span>{splitFontPx}px</span>
                     <button className="rfs-btn" type="button" style={{ padding: "1px 6px" }} aria-label="Increase font size" onClick={() => setSplitFontPx((n) => Math.min(16, n + 1))}>+</button>
+                    <LatestOutput target={splitBodyRef} />
                   </span>
                 </div>
-              )}
               <div ref={splitBodyRef} className="cc-body" style={{ fontSize: splitFontPx }}>
                 {splitTab === "pty" && selectedAgent.ptyLog.join("\n")}
                 {splitTab === "chat" && (
@@ -4963,7 +4982,8 @@ export default function App() {
                       e.currentTarget.form?.requestSubmit();
                     }
                   }}
-                  placeholder={`Message [${selTheme.floorLabel}] ${selectedAgent.name} — /skills, @files...`}
+                  placeholder="Message · Enter sends"
+                  title="Enter sends. Shift+Enter adds a line. Type / for skills or @ for files."
                 />
                 <div className="row" style={{ justifyContent: "space-between" }}>
                   <span className="mono mute" style={{ fontSize: 11 }}>ctx {selectedAgent.ctxPct}%</span>
@@ -4976,7 +4996,7 @@ export default function App() {
                         title={composerVoice.listening ? "Stop voice dictation" : "Dictate prompt with microphone"}
                         onClick={composerVoice.toggle}
                       >
-                        {composerVoice.listening ? "[rec]" : "Mic"}
+                        <ActionLabel labels={["Mic", "[rec]"]} current={composerVoice.listening} />
                       </button>
                     )}
                     <AttachButton
@@ -5069,7 +5089,7 @@ export default function App() {
       )}
 
       {/* MOBILE BOTTOM NAVIGATION (<= 720px Android PWA over NetBird) */}
-      <nav className="mobile-nav" aria-label="Mobile navigation">
+      <nav className="mobile-nav" ref={mobileNavRef} aria-label="Mobile navigation">
         {(
           [
             ["floor", "Floor"],
@@ -5083,13 +5103,14 @@ export default function App() {
             key={pid}
             type="button"
             aria-current={page === pid ? "page" : undefined}
+            title={lbl}
             onClick={() => {
               setLayout("studio");
               setPage(pid);
             }}
           >
             <NavIcon page={pid} size={19} />
-            <span>{lbl}</span>
+            <span className="mobile-label">{lbl}</span>
             {pid === "inbox" && pendingCount > 0 && <span className="mobile-count">{pendingCount}</span>}
           </button>
         ))}

@@ -64,12 +64,13 @@ function press(group, button) {
 setTheme(root.dataset.theme);
 
 const copyButton = $('#copy');
+const copyLabel = RFS.reserveLabel(copyButton.querySelector('span'), 'Copied', 'Copy manually');
 const copyStatus = $('#rfs-toast');
 let copyTimer;
 let copyRequest = 0;
 
 function setCopyLabel(label, icon) {
-  copyButton.querySelector('span').textContent = label;
+  copyLabel.textContent = label;
   copyButton.querySelector('use').setAttribute('href', 'assets/rfs-icons.svg#rfs-i-' + icon);
 }
 function resetCopy() {
@@ -125,9 +126,42 @@ function bindChoices(selector, activate) {
   choose(buttons[0]);
 }
 
+// Measure the actual alternate captions at the reader's current width and text size.
+const viewButtons = all('[data-stage-tab]');
+const choice = $('#view-choice');
+for (const button of viewButtons) {
+  choice.add(new Option(button.textContent.trim(), button.dataset.stageTab));
+}
+for (const tag of ['h3', 'p']) {
+  const fields = all('.surface figcaption ' + tag);
+  const alternatives = fields.map(field => field.textContent);
+  for (const field of fields) RFS.reserveLabel(field, ...alternatives);
+}
 bindChoices('[data-stage-tab]', button => {
   for (const panel of all('.surface')) panel.hidden = panel.id !== button.getAttribute('aria-controls');
+  choice.value = button.dataset.stageTab;
 });
+function stepView(direction) {
+  viewButtons[(choice.selectedIndex + direction + viewButtons.length) % viewButtons.length].click();
+}
+choice.addEventListener('change', () => stepView(0));
+$('#previous-view').addEventListener('click', () => stepView(-1));
+$('#next-view').addEventListener('click', () => stepView(1));
+
+// Keep keyboard focus on the same choice when text scaling swaps the controls.
+let focusedChoice;
+document.addEventListener('focusin', event => {
+  focusedChoice = event.target.closest('.surface-tabs, .view-picker');
+});
+document.addEventListener('focusout', event => {
+  if (focusedChoice?.getClientRects().length && !event.relatedTarget) focusedChoice = null;
+});
+new ResizeObserver(() => {
+  if (focusedChoice && !focusedChoice.getClientRects().length) {
+    const next = choice.getClientRects().length ? choice : viewButtons[choice.selectedIndex];
+    next.focus({preventScroll: true});
+  }
+}).observe($('.surface-tabs'));
 
 const diagram = $('.topo-svg');
 const info = $('#node-info');
@@ -140,13 +174,14 @@ const nodes = {
     'Share tasks, notes and handoffs across tools on the same machine. The optional Hive service uses SQLite and exposes 15 MCP tools.',
     '~/.stage-floor/hive.db']
 };
+const nodeFields = ['h3', 'p', 'code'].map((selector, i) =>
+  RFS.reserveLabel(info.querySelector(selector), ...Object.values(nodes).map(row => row[i])));
 bindChoices('[data-topo]', button => {
   const key = button.dataset.topo;
   for (const node of diagram.querySelectorAll('[data-topo-svg]')) {
     node.classList.toggle('selected', key === node.dataset.topoSvg);
   }
-  [info.querySelector('h3').textContent, info.querySelector('p').textContent,
-    info.querySelector('code').textContent] = nodes[key];
+  nodeFields.forEach((field, i) => { field.textContent = nodes[key][i]; });
 });
 diagram.addEventListener('click', event => {
   const region = event.target.closest('[data-topo-svg]');
@@ -157,9 +192,11 @@ const viewer = $('#viewer');
 const picture = $('#full-image');
 const pan = $('#image-pan');
 const zoom = $('#zoom');
+const zoomLabel = RFS.reserveLabel(zoom, 'Fit image');
+const viewerTitle = RFS.reserveLabel($('#viewer-title'), ...viewButtons.map(b => b.textContent.trim()));
 function magnify(on) {
   zoom.setAttribute('aria-pressed', String(on));
-  zoom.textContent = on ? 'Fit image' : 'Zoom in';
+  zoomLabel.textContent = on ? 'Fit image' : 'Zoom in';
   pan.classList.toggle('zoomed', on);
   pan.scrollTo(0, 0);
 }
@@ -180,7 +217,7 @@ for (const link of all('.screenshot')) {
     if (!viewer.showModal || event.ctrlKey || event.shiftKey || event.metaKey || event.altKey) return;
     event.preventDefault();
     const source = themedImage(link);
-    $('#viewer-title').textContent = link.closest('figure').querySelector('h3').textContent;
+    viewerTitle.textContent = choice.selectedOptions[0].textContent;
     picture.src = source.src;
     picture.alt = source.alt;
     magnify(false);

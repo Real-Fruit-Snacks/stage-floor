@@ -1,3 +1,4 @@
+import { ActionLabel } from "./ActionLabel";
 import { useState } from "react";
 import type {
   PendingQuestionRequest,
@@ -200,7 +201,7 @@ export function InteractiveQuestionCard({ request, compact = false, onSubmit, on
             }
           }}
         >
-          <span>{submitting ? "Sending..." : "Submit Answer"}</span>
+          <span><ActionLabel labels={["Submit Answer", "Sending..."]} current={submitting} /></span>
           <UiIcon name="arrow-right" size={12} />
         </button>
       </div>

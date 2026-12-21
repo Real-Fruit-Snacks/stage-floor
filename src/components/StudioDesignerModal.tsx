@@ -1,4 +1,5 @@
 import type { DestructiveRequest } from "./Modals";
+import { ActionLabel } from "./ActionLabel";
 import { useEffect, useRef, useState } from "react";
 import { DESKS, VH, VW } from "../engine/collision";
 import {
@@ -138,7 +139,7 @@ export function StudioDesignerModal({
   return (
     <dialog
       ref={dlgRef}
-      className="rfs-dialog"
+      className="rfs-dialog designer-dialog"
       aria-label="Studio designer"
       style={{ width: "min(680px, calc(100vw - 24px))" }}
       data-testid="studio-designer-modal"
@@ -153,16 +154,22 @@ export function StudioDesignerModal({
           <div>
             <h2 className="rfs-dialog-title">Studio designer</h2>
             <span className="mono mute" style={{ fontSize: 11 }}>
-              Customize pixel-art crew wardrobes, reposition bullpen bays, and set real-time sky lighting
+              Dress the crew, arrange the desks and choose the lighting.
             </span>
           </div>
-          <div className="rfs-seg" role="tablist" aria-label="Designer tabs">
+          <div className="rfs-seg" role="tablist" aria-label="Designer tabs" onKeyDown={event => {
+            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+            event.preventDefault();
+            const first = event.key === "Home" || (event.key !== "End" && tab === "layout");
+            event.currentTarget.querySelectorAll("button")[first ? 0 : 1].click();
+          }}>
             <button
               type="button"
               role="tab"
               aria-selected={tab === "wardrobe"}
+              tabIndex={tab === "wardrobe" ? 0 : -1}
               className={`rfs-seg-btn ${tab === "wardrobe" ? "on" : ""}`}
-              onClick={() => setTab("wardrobe")}
+              onClick={event => { event.currentTarget.focus(); setTab("wardrobe"); }}
             >
               Crew Wardrobe
             </button>
@@ -170,16 +177,17 @@ export function StudioDesignerModal({
               type="button"
               role="tab"
               aria-selected={tab === "layout"}
+              tabIndex={tab === "layout" ? 0 : -1}
               className={`rfs-seg-btn ${tab === "layout" ? "on" : ""}`}
-              onClick={() => setTab("layout")}
+              onClick={event => { event.currentTarget.focus(); setTab("layout"); }}
             >
               Floor Layout &amp; Sky
             </button>
           </div>
         </div>
 
-        {tab === "wardrobe" && activeAgent && draftApp && (
-          <div className="designer-wardrobe-grid">
+        {activeAgent && draftApp && (
+          <div className="designer-panel designer-wardrobe-grid" inert={tab !== "wardrobe"}>
             <div className="designer-preview-col">
               <RfsSelect
                 ariaLabel="Select crew member to style"
@@ -299,143 +307,122 @@ export function StudioDesignerModal({
                   ))}
                 </div>
               </div>
-
-              <div className="rfs-dialog-actions" style={{ justifyContent: "space-between", marginTop: 4 }}>
-                <button
-                  type="button"
-                  className="rfs-btn rfs-btn-outline"
-                  onClick={() => onConfirm({
-                    title: "Reset this character?",
-                    body: `Restore the default clothes, hair and colors for ${activeAgent.name}.`,
-                    confirmLabel: "Reset appearance",
-                    onConfirm: () => {
-                      const restored = onResetAppearance(activeAgent.id);
-                      if (restored) setDraftApp({ ...restored });
-                    }
-                  })}
-                >
-                  Reset Look
-                </button>
-                <div className="row" style={{ gap: 8 }}>
-                  <button type="button" className="rfs-btn rfs-btn-outline" onClick={onClose}>
-                    Close
-                  </button>
-                  <button
-                    type="button"
-                    className="rfs-btn rfs-btn-horizon"
-                    onClick={() => {
-                      onSaveAppearance(activeAgent.id, draftApp);
-                      onClose();
-                    }}
-                  >
-                    Save Wardrobe
-                  </button>
-                </div>
-              </div>
             </div>
           </div>
         )}
 
-        {tab === "layout" && (
-          <div style={{ display: "grid", gap: 10 }}>
-            <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
-              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-                <span className="mono mute" style={{ fontSize: 11 }}>SKY CLOCK:</span>
-                {(
-                  [
-                    ["auto", "Auto (Local Clock)"],
-                    ["studio", "Studio Day"],
-                    ["loft", "Dawn Loft"],
-                    ["bridge", "Dusk Bridge"],
-                    ["bunker", "Night Bunker"]
-                  ] as const
-                ).map(([m, label]) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className={`rfs-btn rfs-btn-sm ${skyMode === m ? "rfs-btn-primary" : ""}`}
-                    onClick={() => onChangeSkyMode(m)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
+        <div className="designer-panel designer-layout" inert={tab !== "layout"}>
+          <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
             <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-              <span className="mono mute" style={{ fontSize: 11 }}>PRESETS ({activeRepo}):</span>
-              {FLOOR_LAYOUT_PRESETS.map((preset) => (
+              <span className="mono mute" style={{ fontSize: 11 }}>SKY CLOCK:</span>
+              {(
+                [
+                  ["auto", "Auto (Local Clock)"],
+                  ["studio", "Studio Day"],
+                  ["loft", "Dawn Loft"],
+                  ["bridge", "Dusk Bridge"],
+                  ["bunker", "Night Bunker"]
+                ] as const
+              ).map(([m, label]) => (
                 <button
-                  key={preset.id}
+                  key={m}
                   type="button"
-                  className="rfs-btn rfs-btn-sm"
-                  title={preset.hint}
-                  onClick={() => setDeskPositions({ ...preset.deskPositions })}
+                  className={`rfs-btn rfs-btn-sm ${skyMode === m ? "rfs-btn-primary" : ""}`}
+                  onClick={() => onChangeSkyMode(m)}
                 >
-                  {preset.label}
+                  {label}
                 </button>
               ))}
             </div>
+          </div>
 
-            <div
-              ref={mapRef}
-              className="floor-designer-map"
-              onPointerMove={handleMapPointerMove}
-              onPointerUp={handleMapPointerUp}
-              onPointerLeave={handleMapPointerUp}
-              aria-label="Interactive bullpen desk layout editor"
-            >
-              <div className="floor-designer-room" style={{ left: "3%", top: "6%", width: "44%", height: "38%" }}>
-                <span className="mono mute floor-designer-room-lbl">DIRECTOR SUITE (ORCH-01)</span>
-              </div>
-              <div className="floor-designer-room" style={{ left: "50%", top: "6%", width: "47%", height: "38%" }}>
-                <span className="mono mute floor-designer-room-lbl">CONFERENCE WAR ROOM</span>
-              </div>
-              <div className="floor-designer-room is-utility" style={{ left: "61%", top: "51%", width: "36%", height: "34%" }}>
-                <span className="mono mute floor-designer-room-lbl">PRINTER &amp; LOUNGE</span>
-              </div>
-              <span className="mono mute floor-designer-landmark" style={{ bottom: 5, left: "50%", transform: "translateX(-50%)" }}>
-                SOUTH CORRIDOR
-              </span>
-              <div
-                className="floor-designer-safezone"
-                style={{
-                  left: `${(BULLPEN_SAFE_BOUNDS.minX / VW) * 100}%`,
-                  top: `${(BULLPEN_SAFE_BOUNDS.minY / VH) * 100}%`,
-                  width: `${((BULLPEN_SAFE_BOUNDS.maxX - BULLPEN_SAFE_BOUNDS.minX) / VW) * 100}%`,
-                  height: `${((BULLPEN_SAFE_BOUNDS.maxY - BULLPEN_SAFE_BOUNDS.minY) / VH) * 100}%`
-                }}
-              >
-                <span className="mono mute floor-designer-safezone-lbl">WALKABLE BULLPEN ZONE (DRAG BAYS)</span>
-              </div>
-              {DESKS.map((desk, i) => {
-                const pos = deskPositions[desk.id] ?? { x: desk.seatX, y: desk.seatY };
-                return (
-                  <button
-                    key={desk.id}
-                    type="button"
-                    className={`floor-designer-bay ${draggingDeskId === desk.id ? "is-dragging" : ""}`}
-                    style={{
-                      left: `${(pos.x / VW) * 100}%`,
-                      top: `${(pos.y / VH) * 100}%`
-                    }}
-                    onPointerDown={(e) => {
-                      e.currentTarget.setPointerCapture(e.pointerId);
-                      setDraggingDeskId(desk.id);
-                    }}
-                    title={`Drag Bay ${i + 1} (${pos.x}, ${pos.y})`}
-                  >
-                    B{i + 1}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="rfs-dialog-actions" style={{ justifyContent: "space-between" }}>
+          <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+            <span className="mono mute" style={{ fontSize: 11 }}>PRESETS ({activeRepo}):</span>
+            {FLOOR_LAYOUT_PRESETS.map((preset) => (
               <button
+                key={preset.id}
                 type="button"
-                className="rfs-btn rfs-btn-outline"
-                onClick={() => onConfirm({
+                className="rfs-btn rfs-btn-sm"
+                title={preset.hint}
+                onClick={() => setDeskPositions({ ...preset.deskPositions })}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          <div
+            ref={mapRef}
+            className="floor-designer-map"
+            onPointerMove={handleMapPointerMove}
+            onPointerUp={handleMapPointerUp}
+            onPointerLeave={handleMapPointerUp}
+            aria-label="Interactive bullpen desk layout editor"
+          >
+            <div className="floor-designer-room" style={{ left: "3%", top: "6%", width: "44%", height: "38%" }}>
+              <span className="mono mute floor-designer-room-lbl">Director</span>
+            </div>
+            <div className="floor-designer-room" style={{ left: "50%", top: "6%", width: "47%", height: "38%" }}>
+              <span className="mono mute floor-designer-room-lbl">Meeting</span>
+            </div>
+            <div className="floor-designer-room is-utility" style={{ left: "61%", top: "51%", width: "36%", height: "34%" }}>
+              <span className="mono mute floor-designer-room-lbl">Lounge</span>
+            </div>
+            <span className="mono mute floor-designer-landmark" style={{ bottom: 5, left: "50%", transform: "translateX(-50%)" }}>
+              SOUTH CORRIDOR
+            </span>
+            <div
+              className="floor-designer-safezone"
+              style={{
+                left: `${(BULLPEN_SAFE_BOUNDS.minX / VW) * 100}%`,
+                top: `${(BULLPEN_SAFE_BOUNDS.minY / VH) * 100}%`,
+                width: `${((BULLPEN_SAFE_BOUNDS.maxX - BULLPEN_SAFE_BOUNDS.minX) / VW) * 100}%`,
+                height: `${((BULLPEN_SAFE_BOUNDS.maxY - BULLPEN_SAFE_BOUNDS.minY) / VH) * 100}%`
+              }}
+            >
+              <span className="mono mute floor-designer-safezone-lbl">Drag desks</span>
+            </div>
+            {DESKS.map((desk, i) => {
+              const pos = deskPositions[desk.id] ?? { x: desk.seatX, y: desk.seatY };
+              return (
+                <button
+                  key={desk.id}
+                  type="button"
+                  className={`floor-designer-bay ${draggingDeskId === desk.id ? "is-dragging" : ""}`}
+                  style={{
+                    left: `${(pos.x / VW) * 100}%`,
+                    top: `${(pos.y / VH) * 100}%`
+                  }}
+                  onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    setDraggingDeskId(desk.id);
+                  }}
+                  title={`Drag Bay ${i + 1} (${pos.x}, ${pos.y})`}
+                >
+                  B{i + 1}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="rfs-dialog-actions designer-actions">
+          <button type="button" className="rfs-btn rfs-btn-outline"
+            disabled={tab === "wardrobe" && !activeAgent}
+            onClick={() => {
+              if (tab === "wardrobe") {
+                if (!activeAgent) return;
+                onConfirm({
+                  title: "Reset this character?",
+                  body: `Restore the default clothes, hair and colors for ${activeAgent.name}.`,
+                  confirmLabel: "Reset appearance",
+                  onConfirm: () => {
+                    const restored = onResetAppearance(activeAgent.id);
+                    if (restored) setDraftApp({ ...restored });
+                  }
+                });
+              } else {
+                onConfirm({
                   title: "Reset the floor layout?",
                   body: `Return the desks in ${activeRepo} to their original positions.`,
                   confirmLabel: "Reset layout",
@@ -443,28 +430,22 @@ export function StudioDesignerModal({
                     onSaveFloorLayout(activeRepo, null);
                     onClose();
                   }
-                })}
-              >
-                Reset Suite Layout
-              </button>
-              <div className="row" style={{ gap: 8 }}>
-                <button type="button" className="rfs-btn rfs-btn-outline" onClick={onClose}>
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="rfs-btn rfs-btn-horizon"
-                  onClick={() => {
-                    onSaveFloorLayout(activeRepo, { deskPositions });
-                    onClose();
-                  }}
-                >
-                  Save Floor Layout
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+                });
+              }
+            }}>
+            <ActionLabel labels={["Reset Look", "Reset Layout"]} current={tab === "layout"} />
+          </button>
+          <button type="button" className="rfs-btn rfs-btn-outline" onClick={onClose}>Cancel</button>
+          <button type="button" className="rfs-btn rfs-btn-horizon"
+            disabled={tab === "wardrobe" && (!activeAgent || !draftApp)}
+            onClick={() => {
+              if (tab === "layout") onSaveFloorLayout(activeRepo, { deskPositions });
+              else if (activeAgent && draftApp) onSaveAppearance(activeAgent.id, draftApp);
+              onClose();
+            }}>
+            <ActionLabel labels={["Save Wardrobe", "Save Layout"]} current={tab === "layout"} />
+          </button>
+        </div>
       </div>
     </dialog>
   );

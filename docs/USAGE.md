@@ -45,6 +45,8 @@ An occupied port is skipped. Confirm the service before connecting. If needed, s
 - **Project floors** — The directory is floor `F1`. Select a project to see its agents. The first six take desks and the next six use the meeting table. Larger projects add wings. Select the Stage Floor logo to go back.
 - **Characters** — Choose **Spawn**. Pick a project, appearance, model and supervision level. The character’s appearance is stored locally.
 - **Studio and Split** — Use Studio to follow a project on the canvas. Split keeps the directory beside the selected view. On a phone, use the bottom navigation and open the menu for more views.
+- **Designer** — Open a floor and choose Designer. In Crew Wardrobe, pick an agent and save its appearance. In Floor Layout & Sky, reposition desks and choose Save Layout.
+- **Live preview** — Switch between desktop, tablet and phone widths. Select Box or Arrow to mark a region. Review the target agent and note before choosing Send overlay.
 - **Timeline** — Start with a plan or send a task. Type `@` to find workspace files and `/` to explore available commands. Use the timeline to follow progress, then inspect the Git changes.
 - **Approvals** — Review each request in context. An answer to a question is separate from permission to run a command. You can change the thread’s supervision level, including `approval-required`, `auto-accept-edits` or `full-access` where supported.
 

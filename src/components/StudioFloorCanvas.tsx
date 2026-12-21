@@ -1,3 +1,4 @@
+import { ActionLabel } from "./ActionLabel";
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, forwardRef } from "react";
 import { watchCanvas } from "../engine/canvas-clock";
 import type { AgentState, ApprovalGate, FacingDir, FloorAgent, FloorLayoutOverride, WorldId } from "../transport/types";
@@ -1712,7 +1713,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
                 title="Hide sleeping/settled threads from the 2D floor (still accessible in the sidebar)"
                 onClick={() => setHideSettled((h) => !h)}
               >
-                {hideSettled ? `Show settled (+${wingLayout.hiddenSettledCount})` : `Hide settled (${wingLayout.totalSettledCount})`}
+                <ActionLabel labels={[`Hide settled (${wingLayout.totalSettledCount})`, `Show settled (+${wingLayout.totalSettledCount})`]} current={hideSettled} />
               </button>
             )}
             {otherRepoGateCount > 0 && (
@@ -1733,7 +1734,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               title="Follow the selected agent"
               onClick={() => setFocusCam((f) => !f)}
             >
-              {focusCam ? "Stop following" : "Follow"}
+              <ActionLabel labels={["Follow", "Stop following"]} current={focusCam} />
             </button>
             {onOpenDesigner && (
               <button
@@ -1765,7 +1766,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
               style={{ padding: "2px 7px", fontSize: 11 }}
               onClick={() => setMobileZoomed((z) => !z)}
             >
-              {mobileZoomed ? "1x Fit" : "1.6x Zoom"}
+              <ActionLabel labels={["1.6x Zoom", "1x Fit"]} current={mobileZoomed} />
             </button>
             {onTogglePinSuite && (
               <button
@@ -1781,7 +1782,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
                 title={suitePinned ? "Unpin this floor" : "Pin this floor to top"}
                 onClick={onTogglePinSuite}
               >
-                {suitePinned ? "Pinned" : "Pin"}
+                <ActionLabel labels={["Pin", "Pinned"]} current={Boolean(suitePinned)} />
               </button>
             )}
             {onArchiveSuite && (

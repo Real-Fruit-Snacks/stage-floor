@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'codex/**']
   pull_request:
     branches: [main]
 
@@ -43,3 +43,8 @@ jobs:
 
       - name: Production build
         run: pnpm build
+
+      - name: Verify studio and guide layout
+        run: |
+          pnpm exec playwright-core install --with-deps --only-shell chromium
+          pnpm test:layout

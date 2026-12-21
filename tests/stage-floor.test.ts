@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import http from "node:http";
+import { runInNewContext } from "node:vm";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -3090,6 +3091,31 @@ test("Repo, Pages, manifest, icon parity, MCP version, strict UTF-8, and CI work
   assert.ok(ciYml.includes("actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"));
   const pagesYml = fs.readFileSync(path.join(root, ".github", "workflows", "pages.yml"), "utf8");
   assert.ok(pagesYml.indexOf("deploy:") < pagesYml.indexOf("pages: write"), "pages: write must be scoped to deploy job");
+});
+
+test("Offline SVG symbols resolve to the cached sprite without widening the cache allowlist", async () => {
+  const scope = "https://studio.test/stage-floor/";
+  const source = fs.readFileSync(path.resolve(import.meta.dirname, "../public/sw.js"), "utf8");
+  type FetchEvent = { request: Pick<Request, "url" | "method">; respondWith: (result: Promise<string>) => void };
+  const listeners = new Map<string, (event: FetchEvent) => void>();
+  runInNewContext(source, {
+    URL,
+    revision: "test",
+    files: ["rfs-icons.svg"],
+    self: { registration: { scope }, addEventListener: listeners.set.bind(listeners) },
+    caches: { open: async () => ({ match: (key: string) => key }) }
+  });
+  const read = (asset: string) => {
+    let response: Promise<string> | undefined;
+    listeners.get("fetch")!({
+      request: { method: "GET", url: scope + asset },
+      respondWith: result => { response = result; }
+    });
+    return response;
+  };
+  assert.equal(await read("rfs-icons.svg#rfs-i-search"), scope + "rfs-icons.svg");
+  assert.equal(read("rfs-icons.svg?variant=other#rfs-i-search"), undefined);
+  assert.equal(read("other.svg#rfs-i-search"), undefined);
 });
 
 test("Live T3 Code pairing skips spurious ws-ticket 401 and server.getUsageSummary sends required day/timezone window", async () => {

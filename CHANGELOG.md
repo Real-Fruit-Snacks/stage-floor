@@ -2,6 +2,12 @@
 
 All notable changes to `stage-floor` are documented in this file.
 
+## 1.1.1 (2026-12-21)
+
+- Kept controls and captions in place when switching studio views, designer tabs and preview tools. Moved the jump to the latest output into the thread toolbar so it no longer covers messages.
+- Fixed missing toolbar and project icons when reopening the web app offline.
+- Updated the Windows installers, studio tour and README artwork. Added still covers for reduced motion and a compact view picker on small screens. Android remains on the signed v1.0.1 build.
+
 ## 1.1.0 (2026-12-14)
 
 - Redesigned the studio, project directory and mobile navigation around the headset character. Updated browser, Windows and Android artwork, the installer and the public guide.

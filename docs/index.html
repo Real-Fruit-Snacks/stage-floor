@@ -36,9 +36,9 @@
     } catch {}
   </script>
   <link rel="stylesheet" href="assets/rfs-fonts.css">
-  <link rel="stylesheet" href="assets/rfs.css?v=3.1.2">
-  <link rel="stylesheet" href="assets/rfs-components.css?v=3.1.2">
-  <link rel="stylesheet" href="styles.css?v=1.1.0">
+  <link rel="stylesheet" href="assets/rfs.css?v=3.3.2">
+  <link rel="stylesheet" href="assets/rfs-components.css?v=3.3.2">
+  <link rel="stylesheet" href="styles.css?v=1.1.1">
   <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -60,17 +60,17 @@
         "price": "0",
         "priceCurrency": "USD"
       },
-      "softwareVersion": "1.1.0"
+      "softwareVersion": "1.1.1"
     }
   </script>
-  <script defer src="assets/rfs-motion.js?v=3.1.2"></script>
-  <script defer src="script.js?v=1.1.0"></script>
+  <script defer src="assets/rfs-motion.js?v=3.3.2"></script>
+  <script defer src="script.js?v=1.1.1"></script>
 </head>
 <body class="rfs-shell">
   <a class="rfs-skip" href="#top">Skip to content</a>
   <header class="rfs-shell-header site-header">
     <div class="wrap header-inner">
-      <a class="brand" href="#top"><img src="icon.svg" alt="" width="38" height="38">Stage Floor</a>
+      <a class="brand" href="#top" aria-label="Stage Floor"><img src="icon.svg" alt="" width="38" height="38"><span>Stage Floor</span></a>
       <nav aria-label="Page">
         <a class="medium" href="#surfaces">Tour</a>
         <a class="wide" href="#shortcuts">Shortcuts</a>
@@ -85,8 +85,8 @@
     <main id="top" tabindex="-1">
       <section class="hero" aria-labelledby="product">
         <div class="sky" aria-hidden="true">
-          <img src="assets/afterglow-dark-static.png" class="only-dark" width="1600" height="800" fetchpriority="high" alt="">
-          <img src="assets/afterglow-light-static.png" class="only-light" width="1600" height="800" alt="">
+          <img src="assets/afterglow-dark-static.png?v=3.3.2" class="only-dark" width="1600" height="800" fetchpriority="high" alt="">
+          <img src="assets/afterglow-light-static.png?v=3.3.2" class="only-light" width="1600" height="800" alt="">
           <img class="operator" src="assets/operator.svg" width="976" height="448" alt="">
         </div>
         <div class="wrap hero-inner">
@@ -114,11 +114,16 @@
             <button type="button" data-stage-tab="thread" aria-controls="stage-panel-thread" aria-pressed="false"><svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="assets/rfs-icons.svg#rfs-i-file-code"></use></svg><span>Timeline</span><svg class="rfs-icon indicator" aria-hidden="true" width="20" height="20"><use href="assets/rfs-icons.svg#rfs-i-chevron-right"></use></svg></button>
             <button type="button" data-stage-tab="inbox" aria-controls="stage-panel-inbox" aria-pressed="false"><svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="assets/rfs-icons.svg#rfs-i-check-circle"></use></svg><span>Approvals</span><svg class="rfs-icon indicator" aria-hidden="true" width="20" height="20"><use href="assets/rfs-icons.svg#rfs-i-chevron-right"></use></svg></button>
           </div>
+          <div class="view-picker" role="group" aria-label="Studio views">
+            <button type="button" class="icon-button" id="previous-view" aria-label="Previous view"><svg aria-hidden="true" class="rfs-icon" width="20" height="20"><use href="assets/rfs-icons.svg#rfs-i-arrow-left"></use></svg></button>
+            <select id="view-choice" aria-label="Studio view"></select>
+            <button type="button" class="icon-button" id="next-view" aria-label="Next view"><svg aria-hidden="true" class="rfs-icon" width="20" height="20"><use href="assets/rfs-icons.svg#rfs-i-arrow-right"></use></svg></button>
+          </div>
           <div class="screens">
             <figure class="surface" id="stage-panel-hq" aria-labelledby="title-hq">
               <figcaption>
                 <h3 id="title-hq">See all your repositories</h3>
-                <p>Find the project that needs you. Each floor shows its active threads, open tasks and requests for review.</p>
+                <p>Check active threads, open tasks and review requests on each floor.</p>
               </figcaption>
               <a class="screenshot" href="assets/screens/hq-dark.webp" aria-label="Enlarge project floors screenshot">
                 <img class="only-dark" src="assets/screens/hq-dark.webp" width="1280" height="850" loading="lazy" decoding="async" alt="Two project floors with crew portraits, activity counts and three pending requests."><img class="only-light" src="assets/screens/hq-light.webp" width="1280" height="850" loading="lazy" decoding="async" alt="Two project floors with crew portraits, activity counts and three pending requests.">
@@ -128,7 +133,7 @@
             <figure class="surface" id="stage-panel-floor" aria-labelledby="title-floor">
               <figcaption>
                 <h3 id="title-floor">Follow a thread on the floor</h3>
-                <p>Select a character to see its current task. Busy projects open a new wing after the first twelve seats fill up.</p>
+                <p>Select a character to see its task. Each wing seats twelve agents.</p>
               </figcaption>
               <a class="screenshot" href="assets/screens/floor-dark.webp" aria-label="Enlarge studio screenshot">
                 <img class="only-dark" src="assets/screens/floor-dark.webp" width="1280" height="850" loading="lazy" decoding="async" alt="Pixel art office with a Verifier at work and the Director by the meeting table."><img class="only-light" src="assets/screens/floor-light.webp" width="1280" height="850" loading="lazy" decoding="async" alt="Pixel art office with a Verifier at work and the Director by the meeting table.">
@@ -138,7 +143,7 @@
             <figure class="surface" id="stage-panel-builder" aria-labelledby="title-builder">
               <figcaption>
                 <h3 id="title-builder">Give each agent a role</h3>
-                <p>Choose a project, model and level of supervision. Set the character’s appearance so you can find it again.</p>
+                <p>Choose a project, model, level of supervision and character design.</p>
               </figcaption>
               <a class="screenshot" href="assets/screens/builder-dark.webp" aria-label="Enlarge characters screenshot">
                 <img class="only-dark" src="assets/screens/builder-dark.webp" width="1280" height="850" loading="lazy" decoding="async" alt="Character builder with a portrait, clothing colors and project settings."><img class="only-light" src="assets/screens/builder-light.webp" width="1280" height="850" loading="lazy" decoding="async" alt="Character builder with a portrait, clothing colors and project settings.">
@@ -148,7 +153,7 @@
             <figure class="surface" id="stage-panel-thread" aria-labelledby="title-thread">
               <figcaption>
                 <h3 id="title-thread">Read the conversation</h3>
-                <p>Trace a change through messages, plans and commands. Switch to the diff when you want to review the files.</p>
+                <p>Trace a change through messages and commands, then review the diff.</p>
               </figcaption>
               <a class="screenshot" href="assets/screens/thread-dark.webp" aria-label="Enlarge timeline screenshot">
                 <img class="only-dark" src="assets/screens/thread-dark.webp" width="1280" height="850" loading="lazy" decoding="async" alt="A Director thread with progress, a proposed plan and a message editor."><img class="only-light" src="assets/screens/thread-light.webp" width="1280" height="850" loading="lazy" decoding="async" alt="A Director thread with progress, a proposed plan and a message editor.">
@@ -158,7 +163,7 @@
             <figure class="surface" id="stage-panel-inbox" aria-labelledby="title-inbox">
               <figcaption>
                 <h3 id="title-inbox">Decide what runs next</h3>
-                <p>Review a command, answer a question or inspect a plan. Open the original thread for context before you decide.</p>
+                <p>Check the original thread before you approve a command or a plan.</p>
               </figcaption>
               <a class="screenshot" href="assets/screens/inbox-dark.webp" aria-label="Enlarge approvals screenshot">
                 <img class="only-dark" src="assets/screens/inbox-dark.webp" width="1280" height="850" loading="lazy" decoding="async" alt="Approval inbox with a test command, a multiple-choice question and a plan."><img class="only-light" src="assets/screens/inbox-light.webp" width="1280" height="850" loading="lazy" decoding="async" alt="Approval inbox with a test command, a multiple-choice question and a plan.">
