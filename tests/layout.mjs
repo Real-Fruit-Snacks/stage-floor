@@ -108,6 +108,19 @@ async function studio(page, width) {
       assert.equal(await page.locator(action).first().getAttribute("aria-pressed"), state);
     }
   }
+  // Commands act on the current page and name the current state.
+  const command = async (query, expected) => {
+    await activate(page, ".topbar-palette-btn");
+    await search.fill(query);
+    await page.getByRole("button", { name: expected }).first().waitFor();
+    await page.keyboard.press("Enter");
+  };
+  await command("session replay", /Open session replay/);
+  await command("session replay", /Hide session replay/);
+  await command("open settings", /Open settings/);
+  await page.locator(follow).waitFor({ state: "hidden" });
+  await command("open floor", /Open floor/);
+  await page.locator(follow).waitFor();
   await activate(page, '[title^="Customize crew"]');
   const tabs = '[aria-label="Designer tabs"]';
   const sameDesigner = await stable(page, [".designer-dialog", tabs, ".designer-actions",
