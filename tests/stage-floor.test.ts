@@ -4258,6 +4258,31 @@ test("Pairing URLs preserve HTTPS/subpaths, reject bare URLs, browse Up reaches 
 // ---------------------------------------------------------------------------
 // 38. Real prepare-android.mjs execution, notify guards & UI race/sheet invariants
 // ---------------------------------------------------------------------------
+test("prepare-android.mjs also runs when it is started through a linked folder", { timeout: 120_000 }, async t => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "sf-android-link-"));
+  try {
+    const [project, link] = [path.join(temp, "project"), path.join(temp, "link")];
+    const app = path.join(project, "src-tauri/gen/android/app");
+    fs.mkdirSync(path.join(app, "src/main"), { recursive: true });
+    fs.mkdirSync(path.join(project, "scripts"));
+    fs.copyFileSync("scripts/prepare-android.mjs", path.join(project, "scripts/prepare-android.mjs"));
+    fs.writeFileSync(path.join(project, "scripts/patch-android-gen.mjs"), 'console.log("icons done");\n');
+    fs.symlinkSync(project, link, "junction");
+    for (const folder of [project, link]) {
+      fs.writeFileSync(path.join(app, "build.gradle.kts"), 'manifestPlaceholders["usesCleartextTraffic"] = "false"\n');
+      fs.writeFileSync(path.join(app, "src/main/AndroidManifest.xml"),
+        '<manifest><uses-permission android:name="android.permission.INTERNET" /><application></application></manifest>');
+      const run = await runCommand([path.join(folder, "scripts/prepare-android.mjs")], {}, t.signal, folder);
+      assert.equal(run.status, 0, run.stderr);
+      assert.match(run.stdout, /icons done/, folder);
+      assert.match(fs.readFileSync(path.join(app, "build.gradle.kts"), "utf8"), /"true"/);
+      assert.match(fs.readFileSync(path.join(app, "src/main/AndroidManifest.xml"), "utf8"), /permission\.CAMERA/);
+    }
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
 test("prepare-android.mjs patches manifests accurately (never false-positives), notify guards safely, and UI race/sheet guards are present", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "sf-android-test-"));
   try {
@@ -6485,10 +6510,10 @@ test("Local launchers use their actual ports and leave explicit addresses and pa
 });
 
 // Waits for a command to end however long a busy computer takes, or stops it once it starts a service.
-const runCommand = (args: string[], env: Record<string, string>, signal: AbortSignal) =>
+const runCommand = (args: string[], env: Record<string, string>, signal: AbortSignal, cwd = path.resolve(import.meta.dirname, "..")) =>
   new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
     const child = spawn(process.execPath, args, {
-      cwd: path.resolve(import.meta.dirname, ".."), windowsHide: true, signal, stdio: ["ignore", "pipe", "pipe"],
+      cwd, windowsHide: true, signal, stdio: ["ignore", "pipe", "pipe"],
       env: { ...process.env, NO_COLOR: "1", ...env }
     });
     const output = { stdout: "", stderr: "" };
