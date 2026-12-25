@@ -343,6 +343,8 @@ export interface KanbanTask {
   repo?: string;
   priority?: "p0" | "p1" | "p2";
   archived?: boolean;
+  /** The Hive this new task is meant for, until that Hive has it. */
+  unsentTo?: string;
 }
 
 export interface StudioSettings {
@@ -375,6 +377,8 @@ export interface BlackboardFact {
   repo?: string;
   text: string;
   timestamp: string;
+  /** The Hive this new fact is meant for, until that Hive has it. */
+  unsentTo?: string;
 }
 
 export interface McpServerItem {

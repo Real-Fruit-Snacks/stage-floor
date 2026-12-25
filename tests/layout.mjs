@@ -211,6 +211,12 @@ async function hiveState(desktop) {
     // Playwright allows every page when this header is missing.
     if (hive === "refusing") return route.fulfill({ status: 403, headers: { "access-control-allow-origin": "null" } });
     const headers = { "access-control-allow-origin": origin, "access-control-allow-headers": "content-type" };
+    if (route.request().method() === "POST") {
+      const item = route.request().postDataJSON();
+      const list = stored[url.pathname.split("/").pop()];
+      if (!list.some(({ id }) => id === item.id)) list.unshift(item);
+      return route.fulfill({ headers, status: 201, json: { task: item, fact: item } });
+    }
     if (!url.pathname.endsWith("/events")) {
       return route.fulfill({ headers, json: { dbPath: "sample.db", ...stored, handoffs: [], cronRuns: [] } });
     }
@@ -242,10 +248,16 @@ async function hiveState(desktop) {
   if (desktop) await page.evaluate(() => { window.sampleHive = { hiveRunning: false, hiveSource: "exited" }; });
   await stream.abort();
   await badge("[offline]");
-  await page.locator(".rfs-toast", { hasText: "Hive stopped answering" }).waitFor();
+  await page.locator(".rfs-toast", { hasText: "New tasks and facts are sent when it returns" }).waitFor();
   await service("[down]");
 
-  // The studio also comes back when it was reloaded meanwhile.
+  // What is added meanwhile stays on the board and reaches Hive, also after a reload.
+  await view(/Tasks/);
+  await page.getByLabel(/^Add a task/).fill("Added while Hive was down");
+  await page.keyboard.press("Enter");
+  await view(/memory/i);
+  await page.getByPlaceholder(/Pin/).fill("Pinned while Hive was down");
+  await page.keyboard.press("Enter");
   if (!desktop) {
     const refused = page.waitForEvent("requestfailed", request => request.url().endsWith("/snapshot"));
     await page.reload();
@@ -259,6 +271,11 @@ async function hiveState(desktop) {
   await view(/Settings/);
   await badge("[live]");
   await service("[up]");
+  await view(/Tasks/);
+  for (const title of ["First sample", "Added while Hive was down"]) await page.getByText(title, { exact: true }).waitFor();
+  await view(/memory/i);
+  for (const text of ["First sample note", "Pinned while Hive was down"]) await page.getByText(text).first().waitFor();
+  assert.deepEqual([stored.tasks.length, stored.facts.length], [2, 2]);
 
   // After a refusal the studio shows the reason and comes back by itself.
   await view(/Settings/);

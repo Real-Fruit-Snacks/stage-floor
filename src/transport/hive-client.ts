@@ -217,6 +217,12 @@ export async function explainHiveRefusal(
   return null;
 }
 
+/** The items Hive has, after the new ones that it still has to get. */
+export function keepUnsent<T extends { id: string; unsentTo?: string }>(local: T[], stored: T[], hiveUrl: string): T[] {
+  const known = new Set(stored.map(item => item.id));
+  return [...local.filter(item => item.unsentTo === hiveUrl && !known.has(item.id)), ...stored];
+}
+
 /**
  * Calls onUpdate when Hive data changes, and onClosed each time the connection ends or cannot be made,
  * with true when the server answered but refused it. It reconnects by itself.

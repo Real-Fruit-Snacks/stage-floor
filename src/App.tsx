@@ -81,6 +81,7 @@ import {
   hivePostHandoff,
   hiveRecordCronRun,
   hiveSaveProjectRules,
+  keepUnsent,
   searchHiveFacts,
   setActiveHiveUrl,
   subscribeHive,
@@ -277,6 +278,8 @@ export default function App() {
     ? hiveEndpoint(localSettings, localLauncher || !!desktopBackends?.hiveRunning)
     : null;
   const hiveOnline = !!activeHiveUrl && syncedHive === activeHiveUrl;
+  // Where new tasks and facts belong. In the desktop app that is local Hive even while it is down.
+  const sharedHiveUrl = hiveEndpoint(localSettings, localLauncher || !!desktopBackends?.isDesktop) ?? undefined;
 
   const [composerText, setComposerText] = useState("");
   const [composerCursor, setComposerCursor] = useState(0);
@@ -981,7 +984,7 @@ export default function App() {
         setHiveProblem(problem && `${problem.title} ${problem.fix}`);
         if (problem) showToast(`[!] ${problem.title} Settings shows what to change.`);
         else if (notify) showToast(`[!] Hive is unavailable at ${targetUrl}. Check the address and that Hive is running.`);
-        else if (dropped) showToast("[!] Hive stopped answering. Tasks and facts you add now can be lost when it returns.");
+        else if (dropped) showToast("[!] Hive stopped answering. New tasks and facts are sent when it returns. Other changes can be lost.");
         if (dropped) refreshDesktopBackends();
         follow();
         return;
@@ -992,10 +995,10 @@ export default function App() {
       setHiveProblem(null);
       setHiveDbPath(snap.dbPath);
       if (connStatusRef.current === "connected" || snap.facts.length > 0) {
-        setFacts(snap.facts);
+        setFacts(prev => keepUnsent(prev, snap.facts, targetUrl));
       }
       if (connStatusRef.current === "connected" || snap.tasks.length > 0) {
-        setTasks(snap.tasks);
+        setTasks(prev => keepUnsent(prev, snap.tasks, targetUrl));
       }
       if (snap.projectRules && Object.keys(snap.projectRules).length > 0) {
         setProjectRules((prev) => ({ ...prev, ...snap.projectRules }));
@@ -1015,6 +1018,26 @@ export default function App() {
       unsubscribe?.();
     };
   }, [activeHiveUrl, settings.hiveToken, hiveRefresh, syncHiveSessions, refreshDesktopBackends]);
+
+  // Send new tasks and facts once their Hive is there. One that fails is tried again after the next change or reconnect.
+  const sentRef = useRef(new Set<string>());
+  useEffect(() => {
+    if (!hiveOnline) return;
+    const send = <T extends { id: string; unsentTo?: string }>(
+      items: T[], create: (item: T) => Promise<unknown>, update: React.Dispatch<React.SetStateAction<T[]>>
+    ) => {
+      for (const item of items) {
+        if (item.unsentTo !== activeHiveUrl || sentRef.current.has(item.id)) continue;
+        sentRef.current.add(item.id);
+        void create(item).then(stored => {
+          if (stored) update(prev => prev.map(entry => entry.id === item.id ? { ...entry, unsentTo: undefined } : entry));
+          else sentRef.current.delete(item.id);
+        });
+      }
+    };
+    send(tasks, task => hiveCreateTask(task), setTasks);
+    send(facts, fact => hivePinFact(fact), setFacts);
+  }, [hiveOnline, activeHiveUrl, tasks, facts]);
 
   // Desktop Tauri v2 bridge: headless backend supervisor status updates
   useEffect(() => {
@@ -1871,10 +1894,10 @@ export default function App() {
             tag: eff.tag,
             agentId: eff.agentId,
             repo: activeRepoTitle === "all" ? "stage-floor" : activeRepoTitle,
-            priority: "p1"
+            priority: "p1",
+            unsentTo: sharedHiveUrl
           };
           setTasks((prev) => [newTask, ...prev]);
-          if (hiveOnline) void hiveCreateTask(newTask);
         } else if (eff.type === "move_task") {
           setTasks((prev) =>
             prev.map((t) =>
@@ -1903,16 +1926,12 @@ export default function App() {
             id: `f-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
             author: "ORCH-01",
             text: eff.text,
-            timestamp: shortTime
+            timestamp: shortTime,
+            ...(sharedHiveUrl
+              ? { repo: activeRepoTitle === "all" ? "stage-floor" : activeRepoTitle, unsentTo: sharedHiveUrl }
+              : {})
           };
           setFacts((prev) => [newFact, ...prev]);
-          if (hiveOnline) {
-            void hivePinFact({
-              author: newFact.author,
-              text: newFact.text,
-              repo: activeRepoTitle === "all" ? "stage-floor" : activeRepoTitle
-            });
-          }
         } else if (eff.type === "toggle_mcp") {
           setMcps((prev) => prev.map((m) => (m.id === eff.mcpId ? { ...m, enabled: eff.enabled } : m)));
         } else if (eff.type === "run_automation") {
@@ -4017,10 +4036,9 @@ export default function App() {
                   onAddTask={(title, priority, repo) => {
                     const id = `tsk-${tasks.length + 1}-${Date.now().toString().slice(-3)}`;
                     setTasks((prev) => [
-                      { id, col: 0, title, tag: "queued", repo, priority },
+                      { id, col: 0, title, tag: "queued", repo, priority, unsentTo: sharedHiveUrl },
                       ...prev
                     ]);
-                    if (hiveOnline) void hiveCreateTask({ id, title, repo, priority, col: 0, tag: "queued" });
                     pushTicker(`Added Kanban task [${priority}] (${repo}): "${title}"`);
                   }}
                   onEditTask={(id, title) => {
@@ -4190,10 +4208,7 @@ export default function App() {
                   onAddFact={(text, repo) => {
                     const id = `f-${Date.now()}`;
                     const timestamp = new Date().toTimeString().slice(0, 5);
-                    setFacts((prev) => [{ id, author: "OPERATOR", repo, text, timestamp }, ...prev]);
-                    if (hiveOnline) {
-                      void hivePinFact({ id, author: "OPERATOR", text, repo, timestamp });
-                    }
+                    setFacts((prev) => [{ id, author: "OPERATOR", repo, text, timestamp, unsentTo: sharedHiveUrl }, ...prev]);
                     showToast(`[ok] pinned fact (${repo === "all" ? "global" : repo})`);
                   }}
                   onDeleteFact={id => requestRemoval("fact", id)}

@@ -110,6 +110,7 @@ import {
   fetchHiveSnapshot,
   getActiveHiveUrl,
   hivePinFact,
+  keepUnsent,
   normalizeHiveUrl,
   setActiveHiveUrl,
   subscribeHive
@@ -6829,6 +6830,26 @@ test("A refused studio names the Hive setting to change and its value", async ()
     other.close();
     db.close();
   }
+});
+
+test("New tasks stay on the board until their Hive has them", () => {
+  const hive = "http://127.0.0.1:3774";
+  const local = [{ id: "new", unsentTo: hive }, { id: "arrived", unsentTo: hive }, { id: "elsewhere", unsentTo: "https://hive.example" }, { id: "old" }];
+  const stored = [{ id: "arrived" }, { id: "stored" }];
+  assert.deepEqual(keepUnsent(local, stored, hive), [{ id: "new", unsentTo: hive }, ...stored]);
+
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v); },
+    removeItem: (k: string) => { store.delete(k); }
+  };
+  savePersistedWorkspace({
+    tasks: [{ id: "new", col: 0, title: "Sample", tag: "queued", unsentTo: hive }],
+    facts: [{ id: "new", author: "OPERATOR", text: "Sample", timestamp: "10:00", unsentTo: hive }]
+  }, storage);
+  const saved = loadPersistedWorkspace(storage);
+  assert.deepEqual([saved?.tasks?.[0]?.unsentTo, saved?.facts?.[0]?.unsentTo], [hive, hive], "a reload keeps the mark");
 });
 
 test("The studio sends its Hive token to the confirmed address only", async () => {
