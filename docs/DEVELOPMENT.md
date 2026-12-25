@@ -34,6 +34,14 @@ pnpm tauri:build
 
 The EXE and MSI are in `src-tauri/target/release/bundle/nsis/` and `src-tauri/target/release/bundle/msi/`. The installer keeps the existing `Stage-Floor` product identifier for upgrades. Use `STAGEFLOOR_NODE_BIN` to point to Node.js if the desktop app cannot find it for Hive.
 
+To try an optimized app without waiting for the full release build, use the `fast` profile. It skips the installers and link-time optimization.
+
+```sh
+pnpm tauri build --no-bundle -- --profile fast
+```
+
+The program is `src-tauri/target/fast/stage-floor.exe`. It is about 1 MB larger than the released one. After a change in the Rust code, a build takes about one minute instead of six. The first build saves little time, because it compiles every dependency either way.
+
 Before opening a pull request, run the checks CI runs on Windows. They do not need `dist/` or a running dev server.
 
 ```sh
