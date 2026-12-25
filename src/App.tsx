@@ -9,8 +9,6 @@ import type {
   BlackboardFact,
   Checkpoint,
   ConnectionStatus,
-  DvrEvent,
-  DvrSessionSummary,
   FloorAgent,
   FloorLayoutOverride,
   ApprovalGate,
@@ -74,17 +72,13 @@ import {
   fetchHiveConfigs,
   fetchHiveSnapshot,
   hiveAckHandoff,
-  hiveCreateDvrSession,
   hiveCreateTask,
   hiveDeleteFact,
   hiveDeleteTask,
-  hiveGetDvrEvents,
-  hiveListDvrSessions,
   hivePatchTask,
   hivePinFact,
   hivePostHandoff,
   hiveRecordCronRun,
-  hiveRecordDvrEvent,
   hiveSaveProjectRules,
   searchHiveFacts,
   setActiveHiveUrl,
@@ -113,13 +107,7 @@ import {
   reconcileSwarmRunWithAgents,
   type SwarmRun
 } from "./engine/director-swarm";
-import {
-  buildDemoDvrEvents,
-  createSessionId,
-  loadLocalDvrEvents,
-  reconstructFloorStateAt,
-  saveLocalDvrEvents
-} from "./engine/dvr";
+import { reconstructFloorStateAt } from "./engine/dvr";
 import { applyFloorLayoutToAgents, resolveEffectiveWorldId } from "./engine/floor-layout";
 import { FleetManager } from "./transport/fleet-manager";
 import {
@@ -131,6 +119,7 @@ import {
   readFilesAsAttachments,
   savePersistedWorkspace
 } from "./engine/persistence";
+import { useSessionReplay } from "./engine/session-replay";
 import { useVoiceDictation } from "./engine/voice";
 import { resolveGlobalShortcut } from "./engine/shortcuts";
 import {
@@ -355,27 +344,8 @@ export default function App() {
   const [fleetProjects, setFleetProjects] = useState<StudioProjectSummary[]>([]);
   const [fleetGates, setFleetGates] = useState<ApprovalGate[]>([]);
   const [fleetQuestions, setFleetQuestions] = useState<PendingQuestionRequest[]>([]);
-  // Moonshot #4: Time-Travel Session DVR state (separate live recording session vs viewed historical session)
-  const [liveDvrSessionId] = useState<string>(() => createSessionId());
-  const [viewedDvrSessionId, setViewedDvrSessionId] = useState<string | null>(null);
-  const [dvrSessions, setDvrSessions] = useState<DvrSessionSummary[]>([]);
-  const [dvrEvents, setDvrEvents] = useState<DvrEvent[]>(() => {
-    const saved = loadLocalDvrEvents();
-    return saved.length > 0 ? saved : buildDemoDvrEvents("dvr-sandbox");
-  });
-  const [viewedDvrEvents, setViewedDvrEvents] = useState<DvrEvent[]>([]);
-  const [dvrRecording, setDvrRecording] = useState(true);
-  const dvrRecordingRef = useRef(true);
-  dvrRecordingRef.current = dvrRecording;
-  const liveDvrSessionIdRef = useRef(liveDvrSessionId);
-  liveDvrSessionIdRef.current = liveDvrSessionId;
-  const hiveOnlineRef = useRef(hiveOnline);
-  hiveOnlineRef.current = hiveOnline;
-  const [dvrOpen, setDvrOpen] = useState(false);
-  const replayRequest = useRef(0);
-  const [dvrReplayMode, setDvrReplayMode] = useState(false);
-  const [dvrCursorTs, setDvrCursorTs] = useState<number>(() => Date.now());
-  const hiveDvrSupportedRef = useRef(false);
+  const replay = useSessionReplay(hiveOnline, activeHiveUrl);
+  const { record: recordDvr, dropDemoEvents, syncHiveSessions } = replay;
   // Moonshot #5: Living Floor 2.0 real-time telemetry per agent + reactive wall-clock sky hour
   const [agentTelemetry, setAgentTelemetry] = useState<Record<string, AgentTelemetrySignal>>({});
   const [skyHour, setSkyHour] = useState<number>(() => new Date().getHours());
@@ -438,28 +408,6 @@ export default function App() {
   const pushTicker = (text: string) => {
     setTicker({ time: new Date().toTimeString().slice(0, 5), text });
   };
-
-  const recordDvr = useCallback(
-    (partial: Omit<DvrEvent, "id" | "sessionId" | "ts"> & { ts?: number }) => {
-      if (!dvrRecordingRef.current) return;
-      const ev: DvrEvent = {
-        id: `ev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
-        sessionId: liveDvrSessionIdRef.current,
-        ts: partial.ts ?? Date.now(),
-        ...partial
-      };
-      setDvrEvents((prev) => {
-        const curSessionOnly = prev.filter((e) => e.sessionId === liveDvrSessionIdRef.current);
-        const next = [...curSessionOnly.slice(-499), ev];
-        saveLocalDvrEvents(next);
-        return next;
-      });
-      if (hiveOnlineRef.current && hiveDvrSupportedRef.current) {
-        void hiveRecordDvrEvent(ev);
-      }
-    },
-    []
-  );
 
   const pulseAgentTelemetry = useCallback(
     (agentId: string, kind: AgentTelemetrySignal["kind"], tickerText?: string, tickerTone?: "ok" | "warn" | "fail" | "steel" | "beacon") => {
@@ -596,12 +544,7 @@ export default function App() {
         const demoFactIds = new Set(INITIAL_FACTS.map((f) => f.id));
         setTasks((prev) => (prev.length > 0 && prev.every((t) => demoTaskIds.has(t.id)) ? [] : prev));
         setFacts((prev) => (prev.length > 0 && prev.every((f) => demoFactIds.has(f.id)) ? [] : prev));
-        // Clear offline sandbox demo DVR events on Live T3 Code connect so fake events never pollute Live Firehose/Post-Mortem
-        setDvrEvents((prev) => {
-          const liveOnly = prev.filter((e) => e.sessionId !== "dvr-sandbox");
-          if (liveOnly.length !== prev.length) saveLocalDvrEvents(liveOnly);
-          return liveOnly;
-        });
+        dropDemoEvents();
         setSelectedId((prev) => (prev && merged.some((a) => a.id === prev) ? prev : null));
         setActiveRepo((prev) => (prev === "all" || liveRepos.includes(prev) || liveProjIds.has(prev) ? prev : "all"));
         pushTicker(
@@ -992,8 +935,7 @@ export default function App() {
     // responses before changing URL, disconnecting or returning to Sandbox.
     setSyncedHive(null);
     setHiveDbPath(undefined);
-    hiveDvrSupportedRef.current = false;
-    setDvrSessions([]);
+    syncHiveSessions(false, []);
     setHiveCliConfigs(DEFAULT_CLI_CONFIGS);
     if (!activeHiveUrl) return;
     const targetUrl = setActiveHiveUrl(activeHiveUrl, settings.hiveToken);
@@ -1021,12 +963,7 @@ export default function App() {
       if (snap.projectRules && Object.keys(snap.projectRules).length > 0) {
         setProjectRules((prev) => ({ ...prev, ...snap.projectRules }));
       }
-      if (snap.dvrSupported) {
-        hiveDvrSupportedRef.current = true;
-        if (Array.isArray(snap.dvrSessions)) setDvrSessions(snap.dvrSessions);
-      } else {
-        hiveDvrSupportedRef.current = false;
-      }
+      syncHiveSessions(!!snap.dvrSupported, snap.dvrSupported ? snap.dvrSessions : undefined);
       setHiveHandoffs(snap.handoffs);
       setHiveCronRuns(snap.cronRuns);
       if (notify) showToast(`[ok] Synced ${snap.facts.length} facts and ${snap.tasks.length} tasks from Hive.`);
@@ -1040,7 +977,7 @@ export default function App() {
       alive = false;
       unsubscribe?.();
     };
-  }, [activeHiveUrl, settings.hiveToken, hiveRefresh]);
+  }, [activeHiveUrl, settings.hiveToken, hiveRefresh, syncHiveSessions]);
 
   // Desktop Tauri v2 bridge: headless backend supervisor status updates
   useEffect(() => {
@@ -1154,18 +1091,6 @@ export default function App() {
       fm.disconnectAll();
     };
   }, [recordDvr]);
-
-  // Register current DVR session on Hive when DVR capability is present (zero 404s on older Hive builds)
-  useEffect(() => {
-    if (!hiveOnline || !hiveDvrSupportedRef.current) return;
-    void hiveCreateDvrSession({
-      id: liveDvrSessionIdRef.current,
-      title: `Studio ${new Date().toISOString().slice(0, 16).replace("T", " ")}`,
-      repo: "all"
-    }).then(() => hiveListDvrSessions()).then((list) => {
-      if (list) setDvrSessions(list);
-    });
-  }, [hiveOnline]);
 
   // Reactive local wall-clock timer for Sky Clock Auto mode
   useEffect(() => {
@@ -2126,7 +2051,7 @@ export default function App() {
     { id: "p-thread", tag: "[view]", label: "Open the thread timeline", hint: "Nav", run: () => { setLayout("studio"); setPage("thread"); } },
     { id: "p-preview", tag: "[preview]", label: "Open live preview", hint: "Nav", run: () => { setLayout("studio"); setPage("preview"); } },
     { id: "p-designer", tag: "[design]", label: "Edit the floor and crew in Designer", hint: "Modal", run: () => setDesignerOpen(true) },
-    { id: "p-dvr", tag: "[dvr]", label: dvrOpen ? "Hide session replay" : "Open session replay", hint: "DVR", run: () => { setLayout("studio"); setPage("floor"); setDvrOpen((v) => !v); } },
+    { id: "p-dvr", tag: "[dvr]", label: replay.open ? "Hide session replay" : "Open session replay", hint: "DVR", run: () => { setLayout("studio"); setPage("floor"); replay.toggleOpen(); } },
     { id: "p-pty", tag: "[view]", label: "Open terminals", hint: "Nav", run: () => { setLayout("studio"); setPage("pty"); } },
     { id: "p-diffs", tag: "[view]", label: "Review Git changes and diffs", hint: "Nav", run: () => { setLayout("studio"); setPage("diffs"); } },
     { id: "p-inbox", tag: "[gate]", label: `Open approvals (${pendingCount} pending)`, hint: "Nav", run: () => { setLayout("studio"); setPage("inbox"); } },
@@ -2592,20 +2517,9 @@ export default function App() {
     [settings.skyMode, worldId, skyHour]
   );
 
-  // A hidden replay must never override the visible live floor.
-  useEffect(() => {
-    replayRequest.current++;
-    setViewedDvrSessionId(null);
-    setViewedDvrEvents([]);
-    setDvrReplayMode(false);
-  }, [activeHiveUrl, dvrOpen]);
-
-  const activeDvrSessionId = viewedDvrSessionId ?? liveDvrSessionId;
-  const activeDvrEvents = viewedDvrSessionId ? viewedDvrEvents : dvrEvents;
-
   const dvrReplayFrame = useMemo(
-    () => (dvrOpen && dvrReplayMode ? reconstructFloorStateAt(activeDvrEvents, dvrCursorTs, visibleAgents) : null),
-    [dvrOpen, dvrReplayMode, activeDvrEvents, dvrCursorTs, visibleAgents]
+    () => (replay.open && replay.replayMode ? reconstructFloorStateAt(replay.events, replay.cursorTs, visibleAgents) : null),
+    [replay.open, replay.replayMode, replay.events, replay.cursorTs, visibleAgents]
   );
 
   const activeLayoutKey = activeRepoTitle === "all" ? (repos[0] || "stage-floor") : activeRepoTitle;
@@ -2992,54 +2906,23 @@ export default function App() {
     });
   };
 
-  const sessionControls = dvrOpen && (
+  const sessionControls = replay.open && (
     <SessionDvrBar
       sessions={[
-        ...(dvrSessions.some((s) => s.id === liveDvrSessionId)
+        ...(replay.sessions.some((s) => s.id === replay.liveId)
           ? []
-          : [{ id: liveDvrSessionId, title: "Current session", repo: activeRepoTitle, startedAt: dvrEvents[0]?.ts ?? Date.now(), endedAt: null, eventCount: dvrEvents.length }]),
-        ...dvrSessions
+          : [{ id: replay.liveId, title: "Current session", repo: activeRepoTitle, startedAt: replay.liveEvents[0]?.ts ?? Date.now(), endedAt: null, eventCount: replay.liveEvents.length }]),
+        ...replay.sessions
       ]}
-      activeSessionId={activeDvrSessionId}
-      events={activeDvrEvents}
-      recording={dvrRecording}
-      replayMode={dvrReplayMode}
-      cursorTs={dvrCursorTs}
-      onToggleRecording={() => setDvrRecording((r) => !r)}
-      onSelectSession={(id) => {
-        const request = ++replayRequest.current;
-        if (id === liveDvrSessionId) {
-          setViewedDvrSessionId(null);
-          setViewedDvrEvents([]);
-          setDvrReplayMode(false);
-          return;
-        }
-        if (!hiveOnline || !activeHiveUrl) {
-          showToast("[!] Connect Hive to open a saved session.");
-          return;
-        }
-        void hiveGetDvrEvents(id, activeHiveUrl).then(list => {
-          if (request !== replayRequest.current) return;
-          if (!Array.isArray(list) || !list.length) {
-            showToast(list ? "[i] No recorded events in this session." : "[!] The session could not be loaded.");
-            return;
-          }
-          setViewedDvrSessionId(id);
-          setViewedDvrEvents(list);
-          setDvrCursorTs(list[0].ts);
-          setDvrReplayMode(true);
-        });
-      }}
-      onToggleReplayMode={(next) => {
-        setDvrReplayMode(next);
-        if (!next) {
-          replayRequest.current++;
-          setViewedDvrSessionId(null);
-          setViewedDvrEvents([]);
-          setDvrCursorTs(Date.now());
-        }
-      }}
-      onSeekTs={setDvrCursorTs}
+      activeSessionId={replay.activeId}
+      events={replay.events}
+      recording={replay.recording}
+      replayMode={replay.replayMode}
+      cursorTs={replay.cursorTs}
+      onToggleRecording={replay.toggleRecording}
+      onSelectSession={(id) => void replay.openSession(id).then((problem) => { if (problem) showToast(problem); })}
+      onToggleReplayMode={replay.changeReplayMode}
+      onSeekTs={replay.seek}
       onJumpToAgent={(aid) => setSelectedId(aid)}
       onToast={showToast}
     />
@@ -3398,7 +3281,7 @@ export default function App() {
             <main ref={stageMainRef} className="stage-main rfs-scroll-region" data-page={page}>
               {page === "floor" && (
                 <>
-                  <div className={`floor-chat-layout ${floorChatOpen ? "is-chat-open" : ""} ${dvrOpen ? "has-dvr" : ""}`}>
+                  <div className={`floor-chat-layout ${floorChatOpen ? "is-chat-open" : ""} ${replay.open ? "has-dvr" : ""}`}>
                     <div className="floor-chat-stage">
                   {/* OPTION 2: F1 BUILDING DIRECTORY HQ -> CLICK ANY REPO SUITE TO ENTER FULL 480x272 FLOOR */}
                   {activeRepo === "all" ? (
@@ -3446,9 +3329,9 @@ export default function App() {
                       soundOn={soundOn}
                       agentTelemetry={agentTelemetry}
                       floorLayout={activeFloorLayout}
-                      dvrOpen={dvrOpen}
-                      dvrReplayMode={dvrReplayMode}
-                      onToggleDvr={() => setDvrOpen((v) => !v)}
+                      dvrOpen={replay.open}
+                      dvrReplayMode={replay.replayMode}
+                      onToggleDvr={replay.toggleOpen}
                       onOpenDesigner={() => setDesignerOpen(true)}
                       onSelectAgent={setSelectedId}
                       onSwitchToHq={() => setActiveRepo("all")}
@@ -3768,7 +3651,7 @@ export default function App() {
                   turns={turns}
                   gates={visibleGates}
                   questions={visibleQuestions}
-                  dvrEvents={activeDvrEvents}
+                  dvrEvents={replay.events}
                   connectedHosts={connectedHosts}
                   isLight={isLight}
                   pinnedTileIds={wallPinnedIds}
@@ -4529,9 +4412,9 @@ export default function App() {
                   soundOn={soundOn}
                   agentTelemetry={agentTelemetry}
                   floorLayout={activeFloorLayout}
-                  dvrOpen={dvrOpen}
-                  dvrReplayMode={dvrReplayMode}
-                  onToggleDvr={() => setDvrOpen((v) => !v)}
+                  dvrOpen={replay.open}
+                  dvrReplayMode={replay.replayMode}
+                  onToggleDvr={replay.toggleOpen}
                   onOpenDesigner={() => setDesignerOpen(true)}
                   onSelectAgent={setSelectedId}
                   onSwitchToHq={() => setActiveRepo("all")}
