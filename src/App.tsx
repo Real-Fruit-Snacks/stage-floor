@@ -995,10 +995,10 @@ export default function App() {
       setHiveProblem(null);
       setHiveDbPath(snap.dbPath);
       if (connStatusRef.current === "connected" || snap.facts.length > 0) {
-        setFacts(prev => keepUnsent(prev, snap.facts, targetUrl));
+        setFacts(prev => keepUnsent(prev, snap.facts));
       }
       if (connStatusRef.current === "connected" || snap.tasks.length > 0) {
-        setTasks(prev => keepUnsent(prev, snap.tasks, targetUrl));
+        setTasks(prev => keepUnsent(prev, snap.tasks));
       }
       if (snap.projectRules && Object.keys(snap.projectRules).length > 0) {
         setProjectRules((prev) => ({ ...prev, ...snap.projectRules }));

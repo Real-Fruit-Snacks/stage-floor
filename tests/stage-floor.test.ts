@@ -6836,7 +6836,7 @@ test("New tasks stay on the board until their Hive has them", () => {
   const hive = "http://127.0.0.1:3774";
   const local = [{ id: "new", unsentTo: hive }, { id: "arrived", unsentTo: hive }, { id: "elsewhere", unsentTo: "https://hive.example" }, { id: "old" }];
   const stored = [{ id: "arrived" }, { id: "stored" }];
-  assert.deepEqual(keepUnsent(local, stored, hive), [{ id: "new", unsentTo: hive }, ...stored]);
+  assert.deepEqual(keepUnsent(local, stored), [local[0], local[2], ...stored], "also those that wait for another address");
 
   const store = new Map<string, string>();
   const storage = {

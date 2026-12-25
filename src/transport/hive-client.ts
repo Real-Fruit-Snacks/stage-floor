@@ -217,10 +217,10 @@ export async function explainHiveRefusal(
   return null;
 }
 
-/** The items Hive has, after the new ones that it still has to get. */
-export function keepUnsent<T extends { id: string; unsentTo?: string }>(local: T[], stored: T[], hiveUrl: string): T[] {
+/** The items Hive has, after the new ones that wait for this Hive or for one at another address. */
+export function keepUnsent<T extends { id: string; unsentTo?: string }>(local: T[], stored: T[]): T[] {
   const known = new Set(stored.map(item => item.id));
-  return [...local.filter(item => item.unsentTo === hiveUrl && !known.has(item.id)), ...stored];
+  return [...local.filter(item => item.unsentTo && !known.has(item.id)), ...stored];
 }
 
 /**
