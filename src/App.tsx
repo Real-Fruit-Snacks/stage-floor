@@ -958,6 +958,7 @@ export default function App() {
     if (!activeHiveUrl) return;
     const targetUrl = setActiveHiveUrl(activeHiveUrl, settings.hiveToken);
     let unsubscribe: (() => void) | null = null;
+    let reopen: number | undefined;
     let alive = true;
     let live = false;
     let explained = false;
@@ -986,7 +987,12 @@ export default function App() {
         else if (notify) showToast(`[!] Hive is unavailable at ${targetUrl}. Check the address and that Hive is running.`);
         else if (dropped) showToast("[!] Hive stopped answering. New tasks and facts are sent when it returns. Other changes can be lost.");
         if (dropped) refreshDesktopBackends();
-        follow();
+        if (unsubscribe) {
+          // This connection only reports changes. A new one starts with a message, which asks Hive again.
+          unsubscribe();
+          unsubscribe = null;
+          reopen = window.setTimeout(follow, 3000);
+        } else follow();
         return;
       }
       live = true;
@@ -1015,6 +1021,7 @@ export default function App() {
     void sync(hiveRefresh > 0);
     return () => {
       alive = false;
+      window.clearTimeout(reopen);
       unsubscribe?.();
     };
   }, [activeHiveUrl, settings.hiveToken, hiveRefresh, syncHiveSessions, refreshDesktopBackends]);

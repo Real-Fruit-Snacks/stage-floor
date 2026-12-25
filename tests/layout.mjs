@@ -203,6 +203,7 @@ async function hiveState(desktop) {
     facts: [{ id: "f-1", author: "OPERATOR", repo: "all", text: "First sample note", timestamp: "10:00" }]
   };
   let streams = 0;
+  let slowStreams = 0;
   let connected;
   const open = new Promise(done => { connected = done; });
   await context.route("**/*", route => {
@@ -211,6 +212,8 @@ async function hiveState(desktop) {
       return route.fulfill({ path: resolve(import.meta.dirname, "../dist", "." + url.pathname) });
     }
     if (url.origin !== "http://127.0.0.1:3774" || hive === "stopped") return route.abort();
+    // One more message, then an open connection. The data does not arrive in the time that the studio waits.
+    if (hive === "slow" && (!url.pathname.endsWith("/events") || slowStreams++)) return;
     // Playwright allows every page when this header is missing.
     if (hive === "refusing") return route.fulfill({ status: 403, headers: { "access-control-allow-origin": "null" } });
     const headers = { "access-control-allow-origin": origin, "access-control-allow-headers": "content-type" };
@@ -240,7 +243,7 @@ async function hiveState(desktop) {
   await page.goto(origin + "/index.html");
   const view = (name, tab = page) => tab.locator(".sidebar").getByRole("button", { name }).first().click();
   await view(/Settings/);
-  const badge = text => page.locator("label[for=hive-api-url] + .rfs-badge", { hasText: text }).waitFor();
+  const badge = (text, options) => page.locator("label[for=hive-api-url] + .rfs-badge", { hasText: text }).waitFor(options);
   const service = text => desktop && page.locator(".breaker-row", { hasText: "Hive :3774" }).getByText(text).waitFor();
   if (!desktop) await page.getByRole("button", { name: "Sync", exact: true }).click();
   await badge("[live]");
@@ -303,6 +306,12 @@ async function hiveState(desktop) {
   await page.locator("#hive-address-hint + [role=status]", { hasText: "STAGEFLOOR_HIVE_ALLOWED_ORIGINS=" + origin }).waitFor();
   hive = "running";
   await badge("[live]");
+
+  // One answer that takes too long is asked for again, although the connection stays open.
+  hive = "slow";
+  await badge("[offline]");
+  hive = "running";
+  await badge("[live]", { timeout: 15000 });
   await context.close();
   console.log("[ok]", desktop ? "desktop" : "web", "Hive state");
 }
