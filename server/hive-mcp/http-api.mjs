@@ -1,4 +1,6 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import http from "node:http";
+import { isIPv4 } from "node:net";
 import { buildCliRegistrationConfigs } from "./mcp-protocol.mjs";
 
 const MAX_SSE_CLIENTS = 32;
@@ -75,6 +77,22 @@ function isAllowedOrigin(origin, allowed) {
   return !origin || allowed.includes(origin);
 }
 
+function isLoopbackHost(host) {
+  const name = host.trim().toLowerCase();
+  return name === "localhost" || name === "::1" || name === "[::1]" || (isIPv4(name) && name.startsWith("127."));
+}
+
+/** Explains why Hive must not listen on this address, or returns null when it may. */
+export function hiveBindProblem(host, authToken) {
+  if (isLoopbackHost(host) || authToken.trim()) return null;
+  return `Hive needs a token to listen on ${host || "every address"}. Set STAGEFLOOR_HIVE_TOKEN, then enter the same token in Settings.`;
+}
+
+function hasToken(header, authToken) {
+  const digest = (value) => createHash("sha256").update(value).digest();
+  return timingSafeEqual(digest(String(header || "")), digest(`Bearer ${authToken}`));
+}
+
 function isAllowedHostHeader(hostHeader, bindHost, extraHosts = []) {
   if (!hostHeader) return true;
   const raw = String(hostHeader).trim().toLowerCase();
@@ -123,7 +141,7 @@ function sendJson(res, status, data, origin, allowed = []) {
 
 /**
  * Local loopback HTTP/JSON API for stage-floor UI live sync with ~/.stage-floor/hive.db.
- * Binds strictly to 127.0.0.1 by default, enforces Host/Origin allowlists and JSON Content-Type
+ * Binds strictly to 127.0.0.1 by default and beyond it only with a token. Enforces Host/Origin allowlists and JSON Content-Type
  * on mutations so arbitrary websites cannot read or mutate the local SQLite database.
  */
 export function createHiveHttpServer(
@@ -210,13 +228,10 @@ export function createHiveHttpServer(
         return;
       }
 
-      // 3. Optional bearer token guard (recommended whenever binding beyond loopback)
-      if (authToken) {
-        const auth = String(req.headers.authorization || "");
-        if (auth !== `Bearer ${authToken}`) {
-          sendJson(res, 401, { error: "Unauthorized" }, origin, allowedOrigins);
-          return;
-        }
+      // 3. Bearer token guard (optional on loopback, required beyond it)
+      if (authToken && !hasToken(req.headers.authorization, authToken)) {
+        sendJson(res, 401, { error: "Unauthorized" }, origin, allowedOrigins);
+        return;
       }
 
       // 4. Require application/json Content-Type on body-bearing mutations (blocks simple text/plain CSRF)
@@ -455,6 +470,8 @@ export function createHiveHttpServer(
   return {
     server,
     listen() {
+      const problem = hiveBindProblem(host, authToken);
+      if (problem) return Promise.reject(new Error(problem));
       return new Promise((resolve, reject) => {
         server.once("error", reject);
         server.listen(port, host, () => {

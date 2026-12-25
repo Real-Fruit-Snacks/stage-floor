@@ -507,6 +507,19 @@ export function SettingsView({
                   ? `Sync keeps tasks and notes up to date. Leave this blank for local Hive on port ${desktopBackends?.isDesktop ? desktopBackends.hivePort : 3774}.`
                   : "[!] Enter an HTTP or HTTPS address without a login, query or fragment."}
               </span>
+              <label htmlFor="hive-token">Hive token (optional)</label>
+              <input
+                className="rfs-input"
+                id="hive-token"
+                type="password"
+                autoComplete="off"
+                aria-describedby="hive-token-hint"
+                value={settings.hiveToken ?? ""}
+                onChange={(e) => onUpdateSettings({ ...settings, hiveToken: e.target.value || undefined })}
+              />
+              <span id="hive-token-hint" className="mute">
+                A Hive on another device needs one. It is stored on this device and cleared when you change the address.
+              </span>
             </div>
             <p className="mute" style={{ margin: 0, fontSize: 13, lineHeight: 1.5 }}>
               This device keeps your tasks, notes, model choices and server profiles. A reset clears the local workspace. Data stored on your servers stays there.

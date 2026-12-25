@@ -12,6 +12,6 @@ The production web app caches static assets for offline use. Hive stores tasks, 
 
 T3 Code manages worktrees, terminals and model providers. A connected session can send prompts, files and tool results to that server and its configured providers. Review those settings and the requested action before granting approval.
 
-Hive defaults to `127.0.0.1`. Its HTTP interface checks the host, accepts only the studio’s own origins, validates JSON writes and limits request bodies to 1 MiB. Other pages on the same computer are refused unless you [list them](docs/USAGE.md#pages-that-can-use-hive). Keep it local. The launcher’s `--lan` option makes the web app and a newly started T3 Code server reachable from the network.
+Hive defaults to `127.0.0.1`. Its HTTP interface checks the host, accepts only the studio’s own origins, validates JSON writes and limits request bodies to 1 MiB. Other pages on the same computer are refused unless you [list them](docs/USAGE.md#pages-that-can-use-hive). Keep it local. It refuses to listen beyond this computer without a token, which the app stores with your other settings. The launcher’s `--lan` option makes the web app and a newly started T3 Code server reachable from the network.
 
 Only pair with servers you trust. The Android client permits plain HTTP and WebSocket connections for local compatibility. Use HTTPS and secure WebSockets for remote access. Camera and notification permissions are optional.

@@ -3,6 +3,7 @@ import type { BlackboardFact, DvrEvent, DvrSessionSummary, KanbanTask } from "./
 export const DEFAULT_HIVE_URL = "http://127.0.0.1:3774";
 
 let activeHiveBaseUrl = DEFAULT_HIVE_URL;
+let activeHiveToken = "";
 
 export function normalizeHiveUrl(raw?: unknown): string {
   const trimmed = (typeof raw === "string" ? raw : "").trim().replace(/\/+$/, "");
@@ -10,9 +11,15 @@ export function normalizeHiveUrl(raw?: unknown): string {
   return /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
 }
 
-export function setActiveHiveUrl(raw?: string | null): string {
+export function setActiveHiveUrl(raw?: string | null, token?: string): string {
   activeHiveBaseUrl = normalizeHiveUrl(raw);
+  activeHiveToken = token?.trim() ?? "";
   return activeHiveBaseUrl;
+}
+
+// The token belongs to the address it was confirmed with.
+function hiveAuth(baseUrl: string): Record<string, string> {
+  return activeHiveToken && baseUrl === activeHiveBaseUrl ? { authorization: `Bearer ${activeHiveToken}` } : {};
 }
 
 export function getActiveHiveUrl(): string {
@@ -140,6 +147,7 @@ async function hiveFetch<T>(path: string, init?: RequestInit, baseUrl = activeHi
         signal: controller?.signal,
         headers: {
           "content-type": "application/json",
+          ...hiveAuth(baseUrl),
           ...(init?.headers ?? {})
         }
       });
@@ -151,6 +159,41 @@ async function hiveFetch<T>(path: string, init?: RequestInit, baseUrl = activeHi
   } catch {
     return null;
   }
+}
+
+/** Calls onUpdate when Hive data changes. Returns a function that closes the connection. */
+export function subscribeHive(onUpdate: () => void, baseUrl = activeHiveBaseUrl): () => void {
+  const url = `${baseUrl}/api/hive/events`;
+  const headers = hiveAuth(baseUrl);
+  if (!headers.authorization) {
+    if (typeof EventSource === "undefined") return () => {};
+    const source = new EventSource(url);
+    source.onmessage = onUpdate;
+    return () => source.close();
+  }
+  // EventSource cannot send a token, so read the same stream with fetch.
+  const controller = new AbortController();
+  const { signal } = controller;
+  void (async () => {
+    while (!signal.aborted) {
+      try {
+        const res = await fetch(url, { headers, signal });
+        if (res.status === 401 || res.status === 403) return;
+        const reader = res.ok ? res.body?.getReader() : undefined;
+        for (let tail = ""; reader;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const events = (tail + new TextDecoder().decode(value)).split("\n\n");
+          tail = events.pop() ?? "";
+          if (events.length && !signal.aborted) onUpdate();
+        }
+      } catch {
+        /* The connection closed. Try again below unless this was asked for. */
+      }
+      if (!signal.aborted) await new Promise(resolve => setTimeout(resolve, 3000));
+    }
+  })();
+  return () => controller.abort();
 }
 
 export async function fetchHiveSnapshot(baseUrl = activeHiveBaseUrl): Promise<HiveSnapshot | null> {

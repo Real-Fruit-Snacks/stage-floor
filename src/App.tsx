@@ -88,12 +88,13 @@ import {
   hiveSaveProjectRules,
   searchHiveFacts,
   setActiveHiveUrl,
+  subscribeHive,
   type HiveCliConfig,
   type HiveCronRun,
   type HiveHandoff
 } from "./transport/hive-client";
 import { copyText } from "./engine/clipboard";
-import { hiveEndpoint, localDefaults, reconnectEnabled, startupProfile } from "./engine/startup";
+import { applyHiveEdit, hiveEndpoint, localDefaults, reconnectEnabled, startupProfile } from "./engine/startup";
 import { playStudioTone } from "./engine/audio";
 import { sendOperatorNotification } from "./engine/notify";
 import { useLongPressController } from "./engine/touch";
@@ -994,8 +995,8 @@ export default function App() {
     setDvrSessions([]);
     setHiveCliConfigs(DEFAULT_CLI_CONFIGS);
     if (!activeHiveUrl) return;
-    const targetUrl = setActiveHiveUrl(activeHiveUrl);
-    let es: EventSource | null = null;
+    const targetUrl = setActiveHiveUrl(activeHiveUrl, settings.hiveToken);
+    let unsubscribe: (() => void) | null = null;
     let alive = true;
     let sequence = 0;
 
@@ -1005,7 +1006,7 @@ export default function App() {
       if (!alive || sequence !== request) return;
       if (!snap) {
         setSyncedHive(null);
-        if (notify) showToast(`[!] Hive is unavailable at ${targetUrl}. Check the address and start Hive.`);
+        if (notify) showToast(`[!] Hive is unavailable at ${targetUrl}. Check the address and token, and that Hive is running.`);
         return;
       }
       setSyncedHive(targetUrl);
@@ -1028,10 +1029,7 @@ export default function App() {
       setHiveHandoffs(snap.handoffs);
       setHiveCronRuns(snap.cronRuns);
       if (notify) showToast(`[ok] Synced ${snap.facts.length} facts and ${snap.tasks.length} tasks from Hive.`);
-      if (!es && typeof EventSource !== "undefined") {
-        es = new EventSource(`${targetUrl}/api/hive/events`);
-        es.onmessage = () => { void sync(false); };
-      }
+      unsubscribe ??= subscribeHive(() => { void sync(false); }, targetUrl);
       const cfgs = await fetchHiveConfigs(targetUrl);
       if (alive && sequence === request && cfgs?.configs?.length) setHiveCliConfigs(cfgs.configs);
     };
@@ -1039,9 +1037,9 @@ export default function App() {
     void sync(hiveRefresh > 0);
     return () => {
       alive = false;
-      es?.close();
+      unsubscribe?.();
     };
-  }, [activeHiveUrl, hiveRefresh]);
+  }, [activeHiveUrl, settings.hiveToken, hiveRefresh]);
 
   // Desktop Tauri v2 bridge: headless backend supervisor status updates
   useEffect(() => {
@@ -4460,7 +4458,7 @@ export default function App() {
                     });
                   }}
                   onUpdateSettings={(next) => {
-                    setSettings(next.hiveUrl === settings.hiveUrl ? next : { ...next, syncHive: false });
+                    setSettings(applyHiveEdit(settings, next));
                     setSoundOn(next.soundCuesEnabled);
                     setWorldId(next.defaultWorldId);
                     setComposerWt(next.defaultWorktreeIsolated);

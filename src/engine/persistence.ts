@@ -276,6 +276,7 @@ export function loadPersistedWorkspace(storage?: StorageLike | null): PersistedW
             offlineStartup: rawSettings.offlineStartup === true,
             syncHive: typeof rawSettings.syncHive === "boolean" ? rawSettings.syncHive : undefined,
             hiveUrl: typeof rawSettings.hiveUrl === "string" ? rawSettings.hiveUrl : undefined,
+            hiveToken: typeof rawSettings.hiveToken === "string" ? rawSettings.hiveToken : undefined,
             // Migrate legacy untouched v1 workspaces from "supervised" to hands-off "full-access" once
             defaultPermissionMode:
               !rawSettings.supervisionDefaultV2 && rawSettings.defaultPermissionMode === "supervised"

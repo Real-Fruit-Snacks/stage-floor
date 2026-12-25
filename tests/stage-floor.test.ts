@@ -1,4 +1,4 @@
-import { hiveEndpoint, localDefaults, reconnectEnabled, startupProfile, validHiveAddress } from "../src/engine/startup.ts";
+import { applyHiveEdit, hiveEndpoint, localDefaults, reconnectEnabled, startupProfile, validHiveAddress } from "../src/engine/startup.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -77,7 +77,7 @@ import {
 import { drawArchitecturalWindow, drawMiniSuiteCutaway, getStudioSkyStops, getWorldPalette } from "../src/engine/worlds.ts";
 import { openHiveDb } from "../server/hive-mcp/db.mjs";
 import { buildCliRegistrationConfigs, handleMcpMessage, HIVE_MCP_TOOLS } from "../server/hive-mcp/mcp-protocol.mjs";
-import { createHiveHttpServer } from "../server/hive-mcp/http-api.mjs";
+import { createHiveHttpServer, hiveBindProblem } from "../server/hive-mcp/http-api.mjs";
 import {
   DEFAULT_MODEL_CATALOG,
   INITIAL_AGENTS,
@@ -102,7 +102,15 @@ import {
   readFilesAsAttachments,
   savePersistedWorkspace
 } from "../src/engine/persistence.ts";
-import { DEFAULT_HIVE_URL, getActiveHiveUrl, normalizeHiveUrl, setActiveHiveUrl } from "../src/transport/hive-client.ts";
+import {
+  DEFAULT_HIVE_URL,
+  fetchHiveSnapshot,
+  getActiveHiveUrl,
+  hivePinFact,
+  normalizeHiveUrl,
+  setActiveHiveUrl,
+  subscribeHive
+} from "../src/transport/hive-client.ts";
 import { createLongPressController } from "../src/engine/touch.ts";
 import { requestOperatorNotificationPermission, sendOperatorNotification } from "../src/engine/notify.ts";
 import { prepareAndroid } from "../scripts/prepare-android.mjs";
@@ -6608,4 +6616,106 @@ test("Hive follows the studio port it is given", async () => {
     await srv.close();
     db.close();
   }
+});
+
+test("Hive needs a token before it listens beyond this computer", async () => {
+  for (const host of ["127.0.0.1", "127.0.0.5", "localhost", "::1", "[::1]"]) {
+    assert.equal(hiveBindProblem(host, ""), null, host);
+  }
+  for (const host of ["0.0.0.0", "::", "192.0.2.10", "studio.example", "127.0.0.1.example", "", "1270.0.0.1"]) {
+    assert.match(hiveBindProblem(host, "") ?? "", /STAGEFLOOR_HIVE_TOKEN/, host);
+    assert.match(hiveBindProblem(host, "   ") ?? "", /STAGEFLOOR_HIVE_TOKEN/, host);
+    assert.equal(hiveBindProblem(host, "fixture-only"), null, host);
+  }
+
+  const db = openHiveDb(":memory:");
+  const srv = createHiveHttpServer(db, { host: "0.0.0.0", port: 0, authToken: "" });
+  try {
+    await assert.rejects(srv.listen(), /STAGEFLOOR_HIVE_TOKEN/);
+    assert.equal(srv.server.listening, false);
+  } finally {
+    if (srv.server.listening) await srv.close();
+    db.close();
+  }
+
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "stage-floor-bind-"));
+  const file = path.join(temp, "hive.db");
+  try {
+    const run = spawnSync(process.execPath, ["server/hive-mcp/index.mjs", "--http"], {
+      cwd: path.resolve(import.meta.dirname, ".."), encoding: "utf8", windowsHide: true, timeout: 8000,
+      env: { ...process.env, STAGEFLOOR_HIVE_DB: file, STAGEFLOOR_HIVE_HOST: "0.0.0.0", STAGEFLOOR_HIVE_PORT: "0", STAGEFLOOR_HIVE_TOKEN: "" }
+    });
+    assert.equal(run.status, 2, run.stderr);
+    assert.match(run.stderr, /^\[x\].*STAGEFLOOR_HIVE_TOKEN/m);
+    assert.equal(fs.existsSync(file), false, "a refused start leaves the database alone");
+  } finally {
+    fs.rmSync(temp, { force: true, recursive: true });
+  }
+});
+
+test("The studio sends its Hive token to the confirmed address only", async () => {
+  const globals = globalThis as Record<string, unknown>;
+  const previousWindow = globals.window;
+  globals.window = { setTimeout, clearTimeout };
+  const db = openHiveDb(":memory:");
+  const open = () => createHiveHttpServer(db, { port: 0, authToken: "fixture-only" });
+  const [srv, other] = [open(), open()];
+  let stop = () => {};
+  try {
+    const { url } = await srv.listen();
+    const { url: otherUrl } = await other.listen();
+    setActiveHiveUrl(url);
+    assert.equal(await fetchHiveSnapshot(), null, "no token");
+    setActiveHiveUrl(url, "wrong");
+    assert.equal(await fetchHiveSnapshot(), null, "wrong token");
+    setActiveHiveUrl(url, " fixture-only ");
+    assert.ok(await fetchHiveSnapshot());
+    assert.equal(await fetchHiveSnapshot(otherUrl), null, "another server never receives the token");
+
+    // Live updates carry the token as well.
+    let updates = 0;
+    const seen = (count: number) => new Promise<void>((resolve, reject) => {
+      const deadline = Date.now() + 5000;
+      const poll = () => updates >= count ? resolve() : Date.now() > deadline ? reject(new Error(`${updates} updates`)) : setTimeout(poll, 10);
+      poll();
+    });
+    stop = subscribeHive(() => { updates += 1; });
+    await seen(1);
+    assert.ok(await hivePinFact({ author: "ORCH-01", repo: "stage-floor", text: "Use the sandbox" }));
+    await seen(2);
+    stop();
+    const settled = updates;
+    assert.ok(await hivePinFact({ author: "ORCH-01", repo: "stage-floor", text: "Use sample data" }));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(updates, settled, "no updates after closing");
+  } finally {
+    stop();
+    setActiveHiveUrl(null);
+    globals.window = previousWindow;
+    for (const item of [srv, other]) {
+      item.server.closeAllConnections();
+      await item.close();
+    }
+    db.close();
+  }
+
+  // Changing the address drops the token. Either change pauses sync until confirmed.
+  const saved = { ...DEFAULT_SETTINGS, syncHive: true, hiveUrl: "https://hive.example", hiveToken: "fixture-only" };
+  const moved = applyHiveEdit(saved, { ...saved, hiveUrl: "https://hive.example.org" });
+  assert.equal(moved.hiveToken, undefined);
+  assert.equal(moved.syncHive, false);
+  const rotated = applyHiveEdit(saved, { ...saved, hiveToken: "fixture-two" });
+  assert.equal(rotated.hiveToken, "fixture-two");
+  assert.equal(rotated.syncHive, false);
+  const unrelated = { ...saved, soundCuesEnabled: !saved.soundCuesEnabled };
+  assert.deepEqual(applyHiveEdit(saved, unrelated), unrelated);
+
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v); },
+    removeItem: (k: string) => { store.delete(k); }
+  };
+  savePersistedWorkspace({ settings: saved }, storage);
+  assert.equal(loadPersistedWorkspace(storage)?.settings?.hiveToken, "fixture-only");
 });

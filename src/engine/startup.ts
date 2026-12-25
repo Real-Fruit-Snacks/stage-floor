@@ -49,6 +49,12 @@ export function validHiveAddress(input?: string) {
   }
 }
 
+// Pause sync while the server or its token changes. A token never follows a new address.
+export function applyHiveEdit(current: StudioSettings, next: StudioSettings): StudioSettings {
+  if (next.hiveUrl !== current.hiveUrl) return { ...next, hiveToken: undefined, syncHive: false };
+  return next.hiveToken === current.hiveToken ? next : { ...next, syncHive: false };
+}
+
 // Editing a URL must never start a request. Sync explicitly enables the
 // endpoint. Existing desktop or launcher sessions can still use local Hive.
 export function hiveEndpoint(settings: StudioSettings, localSession: boolean): string | null {

@@ -353,6 +353,7 @@ export interface StudioSettings {
   offlineStartup?: boolean;
   syncHive?: boolean;
   hiveUrl?: string;
+  hiveToken?: string;
   defaultWorktreeIsolated: boolean;
   defaultWorldId: WorldId;
   skyMode?: SkyMode;

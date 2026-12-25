@@ -3,7 +3,7 @@ import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import { openHiveDb, resolveDefaultDbPath } from "./db.mjs";
 import { buildCliRegistrationConfigs, handleMcpMessage } from "./mcp-protocol.mjs";
-import { createHiveHttpServer } from "./http-api.mjs";
+import { createHiveHttpServer, hiveBindProblem } from "./http-api.mjs";
 
 const entryScriptPath = fileURLToPath(import.meta.url);
 const args = process.argv.slice(2).filter(arg => arg !== "--");
@@ -23,6 +23,12 @@ const dbPath = resolveDefaultDbPath();
 const rawPort = process.env.STAGEFLOOR_HIVE_PORT || "3774";
 if (modeHttp && (!/^\d+$/.test(rawPort) || +rawPort > 65535)) {
   console.error("[x] STAGEFLOOR_HIVE_PORT must be an integer from 0 to 65535.");
+  process.exit(2);
+}
+const host = process.env.STAGEFLOOR_HIVE_HOST || "127.0.0.1";
+const bindProblem = modeHttp ? hiveBindProblem(host, process.env.STAGEFLOOR_HIVE_TOKEN || "") : null;
+if (bindProblem) {
+  console.error(`[x] ${bindProblem}`);
   process.exit(2);
 }
 
@@ -45,7 +51,6 @@ try {
 
 if (modeHttp) {
   const port = Number(rawPort);
-  const host = process.env.STAGEFLOOR_HIVE_HOST || "127.0.0.1";
   const srv = createHiveHttpServer(hive, {
     entryScriptPath,
     host,

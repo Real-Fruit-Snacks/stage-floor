@@ -72,6 +72,14 @@ Open a project floor and choose **Replay**. The panel shows whether live event r
 
 In **Settings**, set **Hive server address** or leave it blank for local Hive. Choose **Sync** to share tasks and notes. Editing the address pauses sync until you confirm it. **Disconnect** stops updates without deleting the database.
 
+To connect other local tools, open **MCP & schedules** or run the following command.
+
+```sh
+pnpm hive:configs
+```
+
+Choose the configuration for your client. The snippets contain local paths. Keep them out of public issue reports. See [Hive and storage](ARCHITECTURE.md#local-hive) for the 15 available tools.
+
 ### Pages that can use Hive
 
 Hive answers the Windows and Android apps, and the web studio on port 5174 of `localhost` or `127.0.0.1`. It refuses every other page, including other apps on the same computer. `pnpm studio` passes a changed `STAGEFLOOR_UI_PORT` on to Hive.
@@ -84,10 +92,12 @@ STAGEFLOOR_HIVE_ALLOWED_ORIGINS=http://localhost:8080 pnpm hive:http
 
 In PowerShell, set `$env:STAGEFLOOR_HIVE_ALLOWED_ORIGINS` first. Hive prints the origin of a page it refuses. Command-line tools and MCP clients are not affected.
 
-To connect other local tools, open **MCP & schedules** or run the following command.
+### Use Hive from another device
+
+Hive listens on this computer only. To reach it from another device on a network you trust, set `STAGEFLOOR_HIVE_HOST` and a long random `STAGEFLOOR_HIVE_TOKEN`. Hive stops with an error if the token is missing. Earlier versions started without one.
 
 ```sh
-pnpm hive:configs
+STAGEFLOOR_HIVE_HOST=0.0.0.0 STAGEFLOOR_HIVE_TOKEN=<your token> pnpm hive:http
 ```
 
-Choose the configuration for your client. The snippets contain local paths. Keep them out of public issue reports. See [Hive and storage](ARCHITECTURE.md#local-hive) for the 15 available tools.
+On the other device, enter the address and the same **Hive token** in **Settings** and choose **Sync**. The Windows app and `pnpm studio` read the same two variables when they start Hive, so enter the token there as well. Hive uses plain HTTP, which others on the network can read. Put it behind an HTTPS proxy when that matters.
