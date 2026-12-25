@@ -3,7 +3,7 @@ use serde::Deserialize;
 use serde::Serialize;
 
 #[cfg(desktop)]
-use std::net::{SocketAddr, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
 #[cfg(desktop)]
 use std::path::{Path, PathBuf};
 #[cfg(desktop)]
@@ -13,7 +13,7 @@ use std::sync::mpsc::{channel, Sender};
 #[cfg(desktop)]
 use std::sync::Mutex;
 #[cfg(desktop)]
-use std::time::Duration;
+use std::time::{Duration, Instant};
 #[cfg(desktop)]
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 #[cfg(desktop)]
@@ -76,6 +76,27 @@ pub struct ManagedBackends(pub Mutex<BackendState>);
 fn is_port_open(port: u16) -> bool {
     let addr: SocketAddr = ([127, 0, 0, 1], port).into();
     TcpStream::connect_timeout(&addr, Duration::from_millis(220)).is_ok()
+}
+
+#[cfg(desktop)]
+fn hive_host() -> String {
+    std::env::var("STAGEFLOOR_HIVE_HOST").unwrap_or_else(|_| "127.0.0.1".to_string())
+}
+
+/// Hive may listen on one network address only, which leaves loopback closed.
+#[cfg(desktop)]
+fn is_hive_open(port: u16) -> bool {
+    let host = hive_host();
+    is_port_open(port)
+        || (host.trim_matches(['[', ']']), port)
+            .to_socket_addrs()
+            .is_ok_and(|addrs| {
+                addrs
+                    .filter(|addr| !addr.ip().is_unspecified() && addr.ip() != Ipv4Addr::LOCALHOST)
+                    .any(|addr| {
+                        TcpStream::connect_timeout(&addr, Duration::from_millis(220)).is_ok()
+                    })
+            })
 }
 
 #[cfg(desktop)]
@@ -318,13 +339,11 @@ fn spawn_headless_t3(spec: &T3LaunchSpec, port: u16, lan_mode: bool) -> Result<C
 
 #[cfg(desktop)]
 fn spawn_hive_http(entry: &Path, port: u16) -> Result<Child, String> {
-    let hive_host =
-        std::env::var("STAGEFLOOR_HIVE_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
     let mut cmd = Command::new(find_node_binary());
     cmd.arg(entry)
         .arg("--http")
         .env("STAGEFLOOR_HIVE_PORT", port.to_string())
-        .env("STAGEFLOOR_HIVE_HOST", hive_host);
+        .env("STAGEFLOOR_HIVE_HOST", hive_host());
     configure_hidden(&mut cmd);
     cmd.spawn()
         .map_err(|e| format!("failed to spawn stagefloor-hive: {e}"))
@@ -339,6 +358,58 @@ fn reap_exited(slot: &mut Option<Child>) {
     }
 }
 
+/// Starts Hive unless something already answers on its port.
+#[cfg(desktop)]
+fn ensure_hive(state: &mut BackendState, entry: Option<&Path>, port: u16) {
+    if hive_status(state, port).0 || state.hive_child.is_some() {
+        return;
+    }
+    let Some(entry) = entry else {
+        state.hive_source = "not-found".to_string();
+        return;
+    };
+    match spawn_hive_http(entry, port) {
+        Ok(child) => state.hive_child = Some(child),
+        Err(_) => state.hive_source = "spawn-failed".to_string(),
+    }
+}
+
+/// Whether Hive answers, and who runs it or why it does not.
+#[cfg(desktop)]
+fn hive_status(state: &mut BackendState, port: u16) -> (bool, String) {
+    if let Some(Ok(Some(exit))) = state.hive_child.as_mut().map(Child::try_wait) {
+        state.hive_child = None;
+        // Hive ends with 2 when it may not listen on the address without a token.
+        state.hive_source = if exit.code() == Some(2) {
+            "needs-token"
+        } else {
+            "exited"
+        }
+        .to_string();
+    }
+    let managed = state.hive_child.is_some();
+    match (is_hive_open(port), managed) {
+        (true, true) => (true, "managed".to_string()),
+        (true, false) => (true, "external".to_string()),
+        (false, true) => (false, "managed-starting".to_string()),
+        (false, false) if state.hive_source.is_empty() => (false, "stopped".to_string()),
+        (false, false) => (false, state.hive_source.clone()),
+    }
+}
+
+/// Waits until a Hive that was just started answers or ends.
+#[cfg(desktop)]
+fn wait_for_hive(state: &Mutex<BackendState>, port: u16, limit: Duration) -> (bool, String) {
+    let start = Instant::now();
+    loop {
+        let status = hive_status(&mut state.lock().unwrap_or_else(|e| e.into_inner()), port);
+        if status.1 != "managed-starting" || start.elapsed() >= limit {
+            return status;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 #[cfg(desktop)]
 fn ensure_backends_inner(
     app: &AppHandle,
@@ -349,7 +420,6 @@ fn ensure_backends_inner(
     let hive_port = resolve_hive_port();
     let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
     reap_exited(&mut guard.t3_child);
-    reap_exited(&mut guard.hive_child);
 
     if is_port_open(t3_port) {
         if guard.t3_child.is_none() {
@@ -371,33 +441,21 @@ fn ensure_backends_inner(
         }
     }
 
-    if is_port_open(hive_port) {
-        if guard.hive_child.is_none() {
-            guard.hive_source = "external".to_string();
-        }
-    } else if guard.hive_child.is_none() {
-        if let Some(entry) = find_hive_entry(app) {
-            match spawn_hive_http(&entry, hive_port) {
-                Ok(child) => {
-                    guard.hive_child = Some(child);
-                    guard.hive_source = "managed".to_string();
-                }
-                Err(_) => {
-                    guard.hive_source = "spawn-failed".to_string();
-                }
-            }
-        } else {
-            guard.hive_source = "not-found".to_string();
-        }
-    }
+    ensure_hive(&mut guard, find_hive_entry(app).as_deref(), hive_port);
+    let (t3_running, t3_source) = (
+        is_port_open(t3_port) || guard.t3_child.is_some(),
+        guard.t3_source.clone(),
+    );
+    drop(guard);
+    let (hive_running, hive_source) = wait_for_hive(state, hive_port, Duration::from_secs(5));
 
     DesktopBackendStatus {
         is_desktop: true,
-        t3_running: is_port_open(t3_port) || guard.t3_child.is_some(),
-        t3_source: guard.t3_source.clone(),
+        t3_running,
+        t3_source,
         t3_port,
-        hive_running: is_port_open(hive_port) || guard.hive_child.is_some(),
-        hive_source: guard.hive_source.clone(),
+        hive_running,
+        hive_source,
         hive_port,
     }
 }
@@ -447,7 +505,7 @@ async fn get_desktop_backend_status(app: AppHandle) -> Result<DesktopBackendStat
         let hive_port = resolve_hive_port();
         let mut guard = backends.0.lock().unwrap_or_else(|e| e.into_inner());
         reap_exited(&mut guard.t3_child);
-        reap_exited(&mut guard.hive_child);
+        let (hive_running, hive_source) = hive_status(&mut guard, hive_port);
         DesktopBackendStatus {
             is_desktop: true,
             t3_running: is_port_open(t3_port) || guard.t3_child.is_some(),
@@ -461,16 +519,8 @@ async fn get_desktop_backend_status(app: AppHandle) -> Result<DesktopBackendStat
                 guard.t3_source.clone()
             },
             t3_port,
-            hive_running: is_port_open(hive_port) || guard.hive_child.is_some(),
-            hive_source: if guard.hive_source.is_empty() {
-                if is_port_open(hive_port) {
-                    "external".into()
-                } else {
-                    "stopped".into()
-                }
-            } else {
-                guard.hive_source.clone()
-            },
+            hive_running,
+            hive_source,
             hive_port,
         }
     })
@@ -486,17 +536,7 @@ async fn ensure_headless_backends(
 ) -> Result<DesktopBackendStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let backends = app.state::<ManagedBackends>();
-        let mut status = ensure_backends_inner(&app, &backends.0, lan_mode.unwrap_or(false));
-        if status.hive_source == "managed" && !is_port_open(status.hive_port) {
-            for _ in 0..8 {
-                std::thread::sleep(Duration::from_millis(180));
-                if is_port_open(status.hive_port) {
-                    status.hive_running = true;
-                    break;
-                }
-            }
-        }
-        status
+        ensure_backends_inner(&app, &backends.0, lan_mode.unwrap_or(false))
     })
     .await
     .map_err(|e| e.to_string())
@@ -510,7 +550,8 @@ async fn stop_managed_backends(app: AppHandle) -> Result<DesktopBackendStatus, S
         shutdown_managed_inner(&backends.0);
         let t3_port = resolve_t3_port();
         let hive_port = resolve_hive_port();
-        let guard = backends.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = backends.0.lock().unwrap_or_else(|e| e.into_inner());
+        let (hive_running, hive_source) = hive_status(&mut guard, hive_port);
         DesktopBackendStatus {
             is_desktop: true,
             t3_running: is_port_open(t3_port),
@@ -520,12 +561,8 @@ async fn stop_managed_backends(app: AppHandle) -> Result<DesktopBackendStatus, S
                 guard.t3_source.clone()
             },
             t3_port,
-            hive_running: is_port_open(hive_port),
-            hive_source: if is_port_open(hive_port) {
-                "external".into()
-            } else {
-                guard.hive_source.clone()
-            },
+            hive_running,
+            hive_source,
             hive_port,
         }
     })
@@ -788,9 +825,13 @@ pub fn run() {
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => show_main_window(app),
                     "backends" => {
-                        let managed = app.state::<ManagedBackends>();
-                        let status = ensure_backends_inner(app, &managed.0, false);
-                        let _ = app.emit("stagefloor://backends-updated", status);
+                        // This waits for Hive, so keep it off the thread that draws the menu.
+                        let app = app.clone();
+                        std::thread::spawn(move || {
+                            let managed = app.state::<ManagedBackends>();
+                            let status = ensure_backends_inner(&app, &managed.0, false);
+                            let _ = app.emit("stagefloor://backends-updated", status);
+                        });
                     }
                     "quit" => {
                         let managed = app.state::<ManagedBackends>();
@@ -886,5 +927,52 @@ mod tests {
             assert_eq!(results.recv_timeout(wait), Ok(last));
         }
         assert!(results.recv_timeout(Duration::from_millis(400)).is_err());
+    }
+
+    #[test]
+    fn hive_status_follows_the_process_and_names_a_missing_token() {
+        struct StopAtEnd<'a>(&'a Mutex<BackendState>, PathBuf);
+        impl Drop for StopAtEnd<'_> {
+            fn drop(&mut self) {
+                shutdown_managed_inner(self.0);
+                let _ = std::fs::remove_dir_all(&self.1);
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("stage-floor-hive-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("hive.db");
+        std::env::set_var("STAGEFLOOR_HIVE_DB", &db);
+        std::env::remove_var("STAGEFLOOR_HIVE_TOKEN");
+        let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("../server/hive-mcp/index.mjs");
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|free| free.local_addr())
+            .unwrap()
+            .port();
+        let state = Mutex::new(BackendState::default());
+        let _stop = StopAtEnd(&state, dir);
+        let start = || {
+            ensure_hive(&mut state.lock().unwrap(), Some(&entry), port);
+            wait_for_hive(&state, port, Duration::from_secs(60))
+        };
+        let status = || hive_status(&mut state.lock().unwrap(), port);
+        assert_eq!(status(), (false, "stopped".to_string()));
+
+        // Hive refuses a network address without a token, and ends.
+        std::env::set_var("STAGEFLOOR_HIVE_HOST", "0.0.0.0");
+        assert_eq!(start(), (false, "needs-token".to_string()));
+        assert_eq!(status(), (false, "needs-token".to_string()));
+        assert!(!db.exists());
+
+        std::env::set_var("STAGEFLOOR_HIVE_HOST", "127.0.0.1");
+        assert_eq!(start(), (true, "managed".to_string()));
+        let mut child = state.lock().unwrap().hive_child.take().unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        state.lock().unwrap().hive_child = Some(child);
+        assert_eq!(status(), (false, "exited".to_string()));
+
+        assert_eq!(start(), (true, "managed".to_string()));
+        shutdown_managed_inner(&state);
+        assert_eq!(status(), (false, "stopped".to_string()));
     }
 }

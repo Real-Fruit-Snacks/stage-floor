@@ -8,6 +8,24 @@ export interface DesktopBackendStatus {
   hivePort: number;
 }
 
+/** Explains why the desktop app has no Hive and what to do. Returns null when there is nothing to add. */
+export function hiveServiceProblem(status: DesktopBackendStatus | null): { title: string; fix: string } | null {
+  if (!status?.isDesktop || status.hiveRunning) return null;
+  if (status.hiveSource === "needs-token") {
+    return {
+      title: "Hive needs a token.",
+      fix: "STAGEFLOOR_HIVE_HOST opens it to the network. Set STAGEFLOOR_HIVE_TOKEN as well, then restart Stage Floor and enter the same token below."
+    };
+  }
+  if (status.hiveSource === "exited") {
+    return { title: "Hive stopped unexpectedly.", fix: "Choose Start local services to try again." };
+  }
+  if (status.hiveSource === "managed-starting") {
+    return { title: "Hive is still starting.", fix: "Choose Start local services to check again." };
+  }
+  return null;
+}
+
 export function isTauriDesktop(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }

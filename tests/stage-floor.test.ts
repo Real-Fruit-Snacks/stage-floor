@@ -26,6 +26,7 @@ import {
   mergeQuestionUpdate,
   syncTurnsForQuestionUpdate
 } from "../src/engine/question-sync.ts";
+import { hiveServiceProblem } from "../src/engine/desktop-bridge.ts";
 import { detectSyntaxLang, tokenizeCode } from "../src/engine/syntax.ts";
 import { getPendingPtyLines, processTerminalChunk, resolveGlobalShortcut } from "../src/engine/shortcuts.ts";
 import {
@@ -6714,6 +6715,21 @@ test("Hive on an IPv6 address answers and keeps its host, origin and token rules
     for (const item of [local!, shared!, bracketed!]) await item.close();
     db.close();
   }
+});
+
+test("The desktop app explains why its Hive is not running", () => {
+  const status = (hiveSource: string, hiveRunning = false) => hiveServiceProblem({
+    isDesktop: true, t3Running: true, t3Source: "external", t3Port: 3773, hiveRunning, hiveSource, hivePort: 3774
+  });
+  const refused = status("needs-token");
+  assert.equal(refused?.title, "Hive needs a token.");
+  assert.match(refused!.fix, /STAGEFLOOR_HIVE_HOST.*STAGEFLOOR_HIVE_TOKEN/);
+  assert.match(status("exited")!.title, /stopped/);
+  assert.match(status("managed-starting")!.title, /starting/);
+  assert.equal(status("managed", true), null);
+  assert.equal(status("external", true), null);
+  assert.equal(status("stopped"), null, "stopped on request");
+  assert.equal(hiveServiceProblem(null), null);
 });
 
 test("A refused studio names the Hive setting to change and its value", async () => {

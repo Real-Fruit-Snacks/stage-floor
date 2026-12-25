@@ -8,7 +8,7 @@ import type {
   StudioSettings,
   WorldId
 } from "../transport/types";
-import type { DesktopBackendStatus } from "../engine/desktop-bridge";
+import { hiveServiceProblem, type DesktopBackendStatus } from "../engine/desktop-bridge";
 import { getRepoSuiteTheme } from "../engine/suites";
 import { extractPairingInput, probeT3Server, resolveLiveProviderId } from "../transport/t3code-adapter";
 import { PERMISSION_MODE_OPTIONS, RfsSelect } from "./RfsSelect";
@@ -66,6 +66,7 @@ export function SettingsView({
   onRequestResetWorkspace
 }: Props) {
   const validHive = validHiveAddress(settings.hiveUrl);
+  const serviceProblem = hiveServiceProblem(desktopBackends ?? null);
   const [newLabel, setNewLabel] = useState("");
   const [newUrl, setNewUrl] = useState("");
   const [profileStatus, setProfileStatus] = useState("");
@@ -142,6 +143,7 @@ export function SettingsView({
                 </div>
               </div>
             </div>
+            {serviceProblem && <p className="t-warn" role="status" style={{ margin: 0 }}>[!] {serviceProblem.title} {serviceProblem.fix}</p>}
             <p className="mute" style={{ margin: 0 }}>Local services stay on this device. Stopping them leaves services you started separately running.</p>
             <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
               <button type="button" className="rfs-btn rfs-btn-steel" onClick={() => onEnsureDesktopBackends?.(false)}>

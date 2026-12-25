@@ -859,6 +859,7 @@ export default function App() {
         if (cancelled) return;
       }
       if (native) setDesktopBackends(native);
+      if (native?.hiveSource === "needs-token") showToast("[!] Hive needs a token. Settings shows what to change.");
       setServicesReady(true);
       const defaults = localDefaults(saved, native?.isDesktop ? native : launcherPorts);
       const local = defaults.serverProfiles.find(entry => entry.id === "local");
