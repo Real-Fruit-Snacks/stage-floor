@@ -194,6 +194,8 @@ async function terminalTouch(page) {
 async function hiveState(desktop) {
   const context = await browser.newContext({ viewport: { width: 1366, height: 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
   context.setDefaultTimeout(6000);
+  // Two tabs that add a task at the same moment.
+  await context.addInitScript(() => { const now = Date.now; Date.now = () => now() - now() % 1000; });
   const page = await context.newPage();
   let hive = "running";
   const stored = {

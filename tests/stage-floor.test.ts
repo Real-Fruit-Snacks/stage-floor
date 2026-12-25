@@ -92,7 +92,7 @@ import {
   INITIAL_TIERS,
   MockTransport
 } from "../src/transport/mock-adapter.ts";
-import { planDirectorTurn, resolveProviderForTier } from "../src/engine/director-brain.ts";
+import { newTaskId, planDirectorTurn, resolveProviderForTier } from "../src/engine/director-brain.ts";
 import {
   clearPersistedWorkspace,
   DEFAULT_PROMPT_TEMPLATES,
@@ -6830,6 +6830,19 @@ test("A refused studio names the Hive setting to change and its value", async ()
     for (const srv of [refusing, listed, guarded]) if (srv.server.listening) await srv.close();
     other.close();
     db.close();
+  }
+});
+
+test("New task ids are random, and the Director moves the task that is named", () => {
+  const snap = {
+    agents: INITIAL_AGENTS, gates: INITIAL_GATES, providers: INITIAL_PROVIDERS, tiers: INITIAL_TIERS,
+    facts: INITIAL_FACTS, mcps: INITIAL_MCPS, automations: INITIAL_AUTOMATIONS
+  };
+  const ids = Array.from({ length: 200 }, () => newTaskId());
+  assert.equal(new Set(ids).size, ids.length);
+  for (const id of ids) {
+    const plan = planDirectorTurn(`${id} back to the queue`, { ...snap, tasks: [...INITIAL_TASKS, { ...INITIAL_TASKS[0], id }] });
+    assert.deepEqual(plan.effects.flatMap(e => e.type === "move_task" ? [e.taskId] : []), [id]);
   }
 });
 

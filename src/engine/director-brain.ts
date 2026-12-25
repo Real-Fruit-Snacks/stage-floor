@@ -192,6 +192,11 @@ export function inferTierAndSpecialist(
   return { agent: arch, tierId: "t1", tag: arch.worktree };
 }
 
+/** A random id. It starts with 0, so that it never begins with the id of another task, such as tsk-3. */
+export function newTaskId(): string {
+  return `tsk-0${Math.random().toFixed(10).slice(2)}`;
+}
+
 function findMatchingTask(prompt: string, tasks: KanbanTask[]): KanbanTask | undefined {
   const q = prompt.toLowerCase();
   const byId = tasks.find((t) => q.includes(t.id.toLowerCase()));

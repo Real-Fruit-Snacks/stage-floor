@@ -103,7 +103,7 @@ import {
   stopManagedDesktopBackends,
   type DesktopBackendStatus
 } from "./engine/desktop-bridge";
-import { planDirectorTurn, type StudioPageId } from "./engine/director-brain";
+import { newTaskId, planDirectorTurn, type StudioPageId } from "./engine/director-brain";
 import {
   buildCreateThreadInputForWorker,
   decomposeSwarmBrief,
@@ -1888,7 +1888,7 @@ export default function App() {
       for (const eff of plan.effects) {
         if (eff.type === "add_task") {
           const newTask: KanbanTask = {
-            id: `tsk-${tasks.length + 1}-${Date.now().toString().slice(-3)}`,
+            id: newTaskId(),
             col: eff.col,
             title: eff.title,
             tag: eff.tag,
@@ -4040,9 +4040,8 @@ export default function App() {
                     }
                   }}
                   onAddTask={(title, priority, repo) => {
-                    const id = `tsk-${tasks.length + 1}-${Date.now().toString().slice(-3)}`;
                     setTasks((prev) => [
-                      { id, col: 0, title, tag: "queued", repo, priority, unsentTo: sharedHiveUrl },
+                      { id: newTaskId(), col: 0, title, tag: "queued", repo, priority, unsentTo: sharedHiveUrl },
                       ...prev
                     ]);
                     pushTicker(`Added Kanban task [${priority}] (${repo}): "${title}"`);
