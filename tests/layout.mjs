@@ -194,7 +194,11 @@ async function terminalTouch(page) {
 async function hiveState(desktop) {
   const page = await browser.newPage({ viewport: { width: 1366, height: 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
   page.setDefaultTimeout(6000);
-  let running = true;
+  let hive = "running";
+  const stored = {
+    tasks: [{ id: "tsk-1", col: 0, title: "First sample", tag: "queued", repo: "stage-floor" }],
+    facts: [{ id: "f-1", author: "OPERATOR", repo: "all", text: "First sample note", timestamp: "10:00" }]
+  };
   let streams = 0;
   let connected;
   const open = new Promise(done => { connected = done; });
@@ -203,10 +207,12 @@ async function hiveState(desktop) {
     if (url.origin === origin) {
       return route.fulfill({ path: resolve(import.meta.dirname, "../dist", "." + url.pathname) });
     }
-    if (url.origin !== "http://127.0.0.1:3774" || !running) return route.abort();
+    if (url.origin !== "http://127.0.0.1:3774" || hive === "stopped") return route.abort();
+    // Playwright allows every page when this header is missing.
+    if (hive === "refusing") return route.fulfill({ status: 403, headers: { "access-control-allow-origin": "null" } });
     const headers = { "access-control-allow-origin": origin, "access-control-allow-headers": "content-type" };
     if (!url.pathname.endsWith("/events")) {
-      return route.fulfill({ headers, json: { dbPath: "sample.db", facts: [], tasks: [], handoffs: [], cronRuns: [] } });
+      return route.fulfill({ headers, json: { dbPath: "sample.db", ...stored, handoffs: [], cronRuns: [] } });
     }
     // The first stream ends while Hive still answers. The second stays open until Hive stops.
     if (++streams === 2) return connected(route);
@@ -223,7 +229,8 @@ async function hiveState(desktop) {
     };
   });
   await page.goto(origin + "/index.html");
-  await page.locator(".sidebar").getByRole("button", { name: /Settings/ }).first().click();
+  const view = name => page.locator(".sidebar").getByRole("button", { name }).first().click();
+  await view(/Settings/);
   const badge = text => page.locator("label[for=hive-api-url] + .rfs-badge", { hasText: text }).waitFor();
   const service = text => desktop && page.locator(".breaker-row", { hasText: "Hive :3774" }).getByText(text).waitFor();
   if (!desktop) await page.getByRole("button", { name: "Sync", exact: true }).click();
@@ -231,19 +238,35 @@ async function hiveState(desktop) {
   await service("[up]");
   const stream = await open;
   await badge("[live]");
-  running = false;
+  hive = "stopped";
   if (desktop) await page.evaluate(() => { window.sampleHive = { hiveRunning: false, hiveSource: "exited" }; });
   await stream.abort();
   await badge("[offline]");
   await page.locator(".rfs-toast", { hasText: "Hive stopped answering" }).waitFor();
   await service("[down]");
-  running = true;
+
+  // The studio also comes back when it was reloaded meanwhile.
+  if (!desktop) {
+    const refused = page.waitForEvent("requestfailed", request => request.url().endsWith("/snapshot"));
+    await page.reload();
+    await refused;
+  }
+  hive = "running";
   if (desktop) await page.evaluate(() => {
     window.sampleHive = { hiveRunning: true, hiveSource: "external" };
     window.dispatchEvent(new Event("focus"));
   });
+  await view(/Settings/);
   await badge("[live]");
   await service("[up]");
+
+  // After a refusal the studio shows the reason and comes back by itself.
+  await view(/Settings/);
+  hive = "refusing";
+  await badge("[offline]");
+  await page.locator("#hive-address-hint + [role=status]", { hasText: "STAGEFLOOR_HIVE_ALLOWED_ORIGINS=" + origin }).waitFor();
+  hive = "running";
+  await badge("[live]");
   await page.close();
   console.log("[ok]", desktop ? "desktop" : "web", "Hive state");
 }

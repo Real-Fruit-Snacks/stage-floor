@@ -218,27 +218,44 @@ export async function explainHiveRefusal(
 }
 
 /**
- * Calls onUpdate when Hive data changes and onClosed each time the connection ends or cannot be made.
- * It reconnects by itself. Returns a function that closes the connection.
+ * Calls onUpdate when Hive data changes, and onClosed each time the connection ends or cannot be made,
+ * with true when the server answered but refused it. It reconnects by itself.
+ * Returns a function that closes the connection.
  */
-export function subscribeHive(onUpdate: () => void, baseUrl = activeHiveBaseUrl, onClosed?: () => void): () => void {
+export function subscribeHive(
+  onUpdate: () => void, baseUrl = activeHiveBaseUrl, onClosed?: (refused: boolean) => void
+): () => void {
   const url = `${baseUrl}/api/hive/events`;
   const headers = hiveAuth(baseUrl);
   if (!headers.authorization) {
     if (typeof EventSource === "undefined") return () => {};
-    const source = new EventSource(url);
-    source.onmessage = onUpdate;
-    source.onerror = () => onClosed?.();
-    return () => source.close();
+    let source: EventSource;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const open = () => {
+      source = new EventSource(url);
+      source.onmessage = onUpdate;
+      source.onerror = () => {
+        // The browser reconnects after a lost connection, but gives up after a refusal.
+        const refused = source.readyState === EventSource.CLOSED;
+        if (refused) retry = setTimeout(open, 3000);
+        onClosed?.(refused);
+      };
+    };
+    open();
+    return () => {
+      clearTimeout(retry);
+      source.close();
+    };
   }
   // EventSource cannot send a token, so read the same stream with fetch.
   const controller = new AbortController();
   const { signal } = controller;
   void (async () => {
     while (!signal.aborted) {
+      let refused = false;
       try {
         const res = await fetch(url, { headers, signal });
-        if (res.status === 401 || res.status === 403) return;
+        refused = !res.ok;
         const reader = res.ok ? res.body?.getReader() : undefined;
         for (let tail = ""; reader;) {
           const { done, value } = await reader.read();
@@ -251,7 +268,7 @@ export function subscribeHive(onUpdate: () => void, baseUrl = activeHiveBaseUrl,
         /* The connection closed. Try again below unless this was asked for. */
       }
       if (signal.aborted) return;
-      onClosed?.();
+      onClosed?.(refused);
       await new Promise(resolve => setTimeout(resolve, 3000));
     }
   })();

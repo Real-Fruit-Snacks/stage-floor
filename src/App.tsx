@@ -957,8 +957,16 @@ export default function App() {
     let unsubscribe: (() => void) | null = null;
     let alive = true;
     let live = false;
+    let explained = false;
     let sequence = 0;
 
+    // Also waits for a Hive that is not there yet.
+    const follow = () => {
+      unsubscribe ??= subscribeHive(() => { void sync(false); }, targetUrl, refused => {
+        // A connection can also end while Hive runs on, so ask once before calling it offline.
+        if (live || refused && !explained) void sync(false);
+      });
+    };
     const sync = async (notify: boolean) => {
       const request = ++sequence;
       const snap = await fetchHiveSnapshot(targetUrl);
@@ -969,14 +977,17 @@ export default function App() {
         setSyncedHive(null);
         const problem = await explainHiveRefusal(targetUrl);
         if (!alive || sequence !== request) return;
+        explained = !!problem;
         setHiveProblem(problem && `${problem.title} ${problem.fix}`);
         if (problem) showToast(`[!] ${problem.title} Settings shows what to change.`);
         else if (notify) showToast(`[!] Hive is unavailable at ${targetUrl}. Check the address and that Hive is running.`);
-        else if (dropped) showToast("[!] Hive stopped answering. Changes are not shared until it is back.");
+        else if (dropped) showToast("[!] Hive stopped answering. Tasks and facts you add now can be lost when it returns.");
         if (dropped) refreshDesktopBackends();
+        follow();
         return;
       }
       live = true;
+      explained = false;
       setSyncedHive(targetUrl);
       setHiveProblem(null);
       setHiveDbPath(snap.dbPath);
@@ -993,8 +1004,7 @@ export default function App() {
       setHiveHandoffs(snap.handoffs);
       setHiveCronRuns(snap.cronRuns);
       if (notify) showToast(`[ok] Synced ${snap.facts.length} facts and ${snap.tasks.length} tasks from Hive.`);
-      // A connection can also end while Hive runs on, so ask once before calling it offline.
-      unsubscribe ??= subscribeHive(() => { void sync(false); }, targetUrl, () => { if (live) void sync(false); });
+      follow();
       const cfgs = await fetchHiveConfigs(targetUrl);
       if (alive && sequence === request && cfgs?.configs?.length) setHiveCliConfigs(cfgs.configs);
     };
