@@ -161,7 +161,7 @@ async function hiveFetch<T>(path: string, init?: RequestInit, baseUrl = activeHi
   }
 }
 
-// Pages that Hive always accepts. See studioOrigins in server/hive-mcp/http-api.mjs.
+// Pages that Hive accepts unless STAGEFLOOR_UI_PORT is set. See studioOrigins in server/hive-mcp/http-api.mjs.
 const DEFAULT_PAGES = /^(http:\/\/(localhost|127\.0\.0\.1):5174|tauri:\/\/localhost|https?:\/\/tauri\.localhost)$/;
 
 /**
@@ -201,7 +201,12 @@ export async function explainHiveRefusal(
     }
     if (!answer.includes("stagefloor-hive")) return otherProgram;
   } catch (err) {
-    if (err instanceof TypeError && DEFAULT_PAGES.test(pageOrigin)) return otherProgram;
+    if (err instanceof TypeError && DEFAULT_PAGES.test(pageOrigin)) {
+      return {
+        title: `No Hive that accepts this page answers at ${baseUrl}.`,
+        fix: "Enter the address of your Hive above, or start Hive without STAGEFLOOR_UI_PORT. If another program uses this port, start Hive on a free one with STAGEFLOOR_HIVE_PORT and enter it."
+      };
+    }
     if (err instanceof TypeError && pageOrigin !== "null") {
       return {
         title: "Hive refused this page.",

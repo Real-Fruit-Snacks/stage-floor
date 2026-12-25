@@ -6805,14 +6805,14 @@ test("A refused studio names the Hive setting to change and its value", async ()
     assert.match((await explain(urls[1]!))!.fix, /^Set STAGEFLOOR_HIVE_ALLOWED_HOSTS=127\.0\.0\.1 /);
     hostHeader = undefined;
 
-    // Hive always accepts these pages, so a refusal comes from another program at its address.
+    // Hive accepts these pages unless it was given another studio port. A browser cannot tell that from another program.
     await new Promise<void>(resolve => { other.listen(0, "127.0.0.1", resolve); });
     const otherUrl = `http://127.0.0.1:${(other.address() as AddressInfo).port}`;
     for (page of ["http://localhost:5174", "http://127.0.0.1:5174", "tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]) {
       assert.equal(await explain(urls[0]!), null, `${page} is accepted by default`);
       const problem = await explain(otherUrl);
-      assert.equal(problem?.title, `Something other than Hive answers at ${otherUrl}.`, page);
-      assert.match(problem!.fix, /address.*STAGEFLOOR_HIVE_PORT/);
+      assert.equal(problem?.title, `No Hive that accepts this page answers at ${otherUrl}.`, page);
+      assert.match(problem!.fix, /address.*without STAGEFLOOR_UI_PORT.*STAGEFLOOR_HIVE_PORT/);
       assert.doesNotMatch(problem!.fix, /ALLOWED_ORIGINS/);
     }
     page = "http://localhost:8080";
