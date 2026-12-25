@@ -12,6 +12,8 @@ The browser stores preferences and sandbox data under `stage-floor:workspace:v1`
 
 `src/transport/t3code-adapter.ts` handles authentication, short-lived WebSocket tickets and Effect-RPC v2 traffic over `/ws`. Secondary connections use host-specific identifiers so actions return to the correct server.
 
+The parts that need no open connection are in `src/transport/t3/`: `wire.ts` (message shapes and frames), `connection.ts` (addresses, pairing and tokens), `shell.ts` (projects, threads, models, usage and schedules), `timeline.ts`, `diffs.ts` and `previews.ts`.
+
 | Domain | RPC / Command Tags |
 |---|---|
 | Discovery & Live Catalog | `server.getConfig`, `server.getUsageSummary`, `tools.list`, `scheduledTasks.subscribe`, `scheduledTasks.upsert`, `scheduledTasks.setEnabled`, `scheduledTasks.runNow`, `scheduledTasks.delete` |
