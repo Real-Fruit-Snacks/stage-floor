@@ -5,6 +5,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import type { FloorAgent } from "../transport/types";
 import { getPendingPtyLines, processTerminalChunk } from "../engine/shortcuts";
+import { scrollByTouch } from "../engine/terminal-touch";
 import { getRepoSuiteTheme } from "../engine/suites";
 import { RfsSelect, type RfsSelectOption } from "./RfsSelect";
 
@@ -63,6 +64,7 @@ function XtermPane({
     let term: Terminal | null = null;
     let fit: FitAddon | null = null;
     let dataSub: { dispose: () => void } | null = null;
+    let stopTouch: (() => void) | null = null;
     let ro: ResizeObserver | null = null;
     let fitRafId = 0;
 
@@ -93,6 +95,7 @@ function XtermPane({
       const f = new FitAddon();
       t.loadAddon(f);
       t.open(host);
+      stopTouch = scrollByTouch(t, host);
       lineBufRef.current = "";
       curAgent.ptyLog.forEach((line) => t.writeln(line));
       lastLogLen.current = Math.max(curAgent.ptyTotal ?? 0, curAgent.ptyLog.length);
@@ -151,6 +154,7 @@ function XtermPane({
       ro?.disconnect();
       window.removeEventListener("resize", safeFit);
       dataSub?.dispose();
+      stopTouch?.();
       termRef.current = null;
       term?.dispose();
     };

@@ -151,12 +151,51 @@ async function studio(page, width) {
   }
 }
 
+// A finger moves the terminal's own lines, and the page stays where it is.
+async function terminalTouch(page) {
+  await activate(page, ".topbar-palette-btn");
+  await page.getByRole("textbox", { name: "Find commands and threads" }).fill("open terminals");
+  await page.getByRole("button", { name: /Open terminals/i }).first().waitFor();
+  await page.keyboard.press("Enter");
+  const screen = page.locator(".xterm-screen").first();
+  await screen.waitFor();
+  await page.locator(".xterm-helper-textarea").first().focus();
+  for (let index = 0; index < 40; index++) {
+    await page.keyboard.type("line " + index);
+    await page.keyboard.press("Enter");
+  }
+  const lastLine = moved => page.waitForFunction(([from, wanted]) => {
+    const rows = document.querySelector(".xterm-rows").innerText.replace(/\u00a0/g, " ");
+    const last = Number([...rows.matchAll(/line (\d+)/g)].at(-1)?.[1] ?? -1);
+    return wanted === "earlier" ? last >= 0 && last < from : last === from;
+  }, [39, moved]);
+  await lastLine("latest");
+  await screen.scrollIntoViewIfNeeded();
+  const pageTop = () => page.locator(".stage-main").evaluate(el => el.scrollTop);
+  const before = await pageTop();
+  const { x, y, height } = await screen.boundingBox();
+  const cdp = await page.context().newCDPSession(page);
+  const drag = async (from, to) => {
+    const at = part => [{ x: x + 60, y: y + height * part }];
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(from) });
+    for (let step = 1; step <= 10; step++) {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(from + (to - from) * step / 10) });
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  };
+  await drag(0.2, 0.7);
+  await lastLine("earlier");
+  await drag(0.7, 0.2);
+  await lastLine("latest");
+  assert.equal(await pageTop(), before);
+}
+
 try {
   for (const [width, height, font] of [[1366, 900, 16], [390, 844, 24], [320, 560, 32], [667, 375, 16]]) {
     for (const directory of ["docs", "dist"]) {
       const base = resolve(import.meta.dirname, "..", directory);
       const page = await browser.newPage({
-        viewport: { width, height }, reducedMotion: "reduce", serviceWorkers: "block"
+        viewport: { width, height }, reducedMotion: "reduce", serviceWorkers: "block", hasTouch: width === 390
       });
       page.setDefaultTimeout(6000);
       const errors = [];
@@ -184,6 +223,7 @@ try {
       await page.evaluate(size => { document.documentElement.style.fontSize = size + "px"; }, font);
       if (directory === "docs") await guide(page);
       else await studio(page, width);
+      if (directory === "dist" && width === 390) await terminalTouch(page);
       assert.deepEqual(errors, []);
       await page.close();
       console.log("[ok]", directory, width, height, "root text", font);
