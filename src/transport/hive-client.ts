@@ -342,7 +342,7 @@ export async function hiveSaveProjectRules(
 }
 
 export async function hiveCreateTask(
-  task: { id?: string; title: string; repo?: string; priority?: "p0" | "p1" | "p2"; col?: 0 | 1 | 2; tag?: string; agentId?: string },
+  task: { id?: string; title: string; repo?: string; priority?: "p0" | "p1" | "p2"; col?: 0 | 1 | 2; tag?: string; agentId?: string; archived?: boolean },
   baseUrl = activeHiveBaseUrl
 ): Promise<KanbanTask | null> {
   const res = await hiveFetch<{ task: KanbanTask }>(

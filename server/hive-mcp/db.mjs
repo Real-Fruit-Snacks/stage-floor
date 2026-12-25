@@ -295,7 +295,7 @@ export function openHiveDb(dbPath = resolveDefaultDbPath()) {
       return db.prepare(sql).all(...params).map(toPlainTask);
     },
 
-    createTask({ id, title, repo = "stage-floor", priority = "p1", tag = "queued", col = 0, agentId }) {
+    createTask({ id, title, repo = "stage-floor", priority = "p1", tag = "queued", col = 0, agentId, archived }) {
       const clean = String(title ?? "").trim();
       if (!clean) throw new Error("Task title must not be empty");
       const taskId = id ? String(id) : makeId("tsk");
@@ -303,8 +303,8 @@ export function openHiveDb(dbPath = resolveDefaultDbPath()) {
       const validPrio = ["p0", "p1", "p2"].includes(priority) ? priority : "p1";
       db.prepare(
         `INSERT OR REPLACE INTO tasks(id, col, title, tag, agent_id, repo, priority, archived, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`
-      ).run(taskId, validCol, clean, String(tag || "queued"), agentId ? String(agentId) : null, String(repo), validPrio, Date.now());
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(taskId, validCol, clean, String(tag || "queued"), agentId ? String(agentId) : null, String(repo), validPrio, archived ? 1 : 0, Date.now());
       return this.getTask(taskId);
     },
 

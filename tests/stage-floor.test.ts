@@ -1695,7 +1695,8 @@ test("Hive SQLite FTS5 upsert & HTTP API hardening: CORS, Host guard, CSRF, malf
     assert.equal(repoScoped[0].repo, "repo-alpha");
 
     // 3. Invalid task col throws clean error instead of SQLite constraint failure on NaN
-    hive.createTask({ id: "t-col-1", title: "Col check", col: 0, repo: "stage-floor" });
+    assert.equal(hive.createTask({ id: "t-col-1", title: "Col check", col: 0, repo: "stage-floor" }).archived, false);
+    assert.equal(hive.createTask({ id: "t-archived-1", title: "Archived before it was sent", archived: true }).archived, true);
     assert.throws(() => hive.updateTask("t-col-1", { col: "not-a-number" as unknown as number }), /Invalid task col/);
     assert.ok(typeof hive.getDataVersion() === "number");
 
