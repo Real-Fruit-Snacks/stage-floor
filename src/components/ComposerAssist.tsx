@@ -49,7 +49,7 @@ export function useComposerAssist({
 
   useEffect(() => {
     setActiveIdx((prev) => (prev === 0 ? prev : 0));
-    if (!trigger) setDismissedAt((prev) => (prev === null ? prev : null));
+    if (!triggerSig) setDismissedAt((prev) => (prev === null ? prev : null));
   }, [triggerSig]);
 
   useEffect(() => {

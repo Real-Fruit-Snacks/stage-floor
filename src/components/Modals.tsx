@@ -663,6 +663,7 @@ export function NewAgentModal({
       setBrowseLoading(false);
       dlg.close();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fills the form when it opens, and leaves edits alone after that
   }, [open]);
 
   const repoOptions = repoChoices

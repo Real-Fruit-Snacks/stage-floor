@@ -1509,6 +1509,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
     const clock = watchCanvas(canvas, step);
     repaint.current = clock.repaint;
     return clock.dispose;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- walkSyncedGroup reads only refs
   }, [worldId, isLight, selectedId]);
 
   const hitTestAgent = (vx: number, vy: number): FloorAgent | null => {

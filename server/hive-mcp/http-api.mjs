@@ -36,7 +36,7 @@ function readJsonBody(req, maxBytes = 1024 * 1024) {
     req.on("end", () => {
       if (settled) return;
       settled = true;
-      let raw = "";
+      let raw;
       try {
         raw = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
       } catch {

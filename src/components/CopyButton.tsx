@@ -9,6 +9,7 @@ export function CopyButton({ text, message = false }: { text: string; message?: 
   useEffect(() => {
     setStatus(0);
     return () => {
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- a counter, so the latest value is the one to change
       request.current++;
       window.clearTimeout(timer.current);
     };

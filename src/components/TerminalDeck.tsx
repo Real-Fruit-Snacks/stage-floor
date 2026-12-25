@@ -325,12 +325,15 @@ export function TerminalDeck({
 
   const showSplit = split && Boolean(secondary);
 
+  const primaryPane = primary?.id;
+  const secondaryPane = showSplit ? secondary?.id : undefined;
+
   // Live-attach BOTH visible panes when connected to T3 Code
   useEffect(() => {
     if (!isLiveConnected || !onAttachTerminal) return;
-    if (primary) onAttachTerminal(primary.id);
-    if (showSplit && secondary) onAttachTerminal(secondary.id);
-  }, [isLiveConnected, onAttachTerminal, primary?.id, secondary?.id, showSplit]);
+    if (primaryPane) onAttachTerminal(primaryPane);
+    if (secondaryPane) onAttachTerminal(secondaryPane);
+  }, [isLiveConnected, onAttachTerminal, primaryPane, secondaryPane]);
 
   const repoIndexMap = useMemo(() => {
     const map = new Map<string, number>();

@@ -72,6 +72,7 @@ export function AgentPortrait({ appearance, size = 28, isLight, className }: Pro
   const px = computePortraitBackingSize(size, dpr);
   const src = useMemo(
     () => renderCachedPortraitDataUrl(appearance, px, isLight),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- callers pass a new object with the same colors
     [
       px,
       isLight,

@@ -286,6 +286,7 @@ export function DirectorRoutingView({
     } else if (repos.length > 0 && !repos.includes(swarmRepo)) {
       setSwarmRepo(repos[0]!);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the key stands in for the list, which is new on every render
   }, [activeRepo, reposKey]);
 
   const previewPlan = swarmBrief.trim()
@@ -813,6 +814,7 @@ export function TasksKanbanView({
   onContextTask?: (e: React.MouseEvent, task: KanbanTask, onStartEdit: () => void) => void;
 }) {
   const allRepos = [...new Set([...agents.map((a) => a.repo), ...tasks.map((t) => t.repo).filter((r): r is string => Boolean(r))])];
+  const allReposKey = allRepos.join("|");
   const [draft, setDraft] = useState("");
   const [draftPrio, setDraftPrio] = useState<"p0" | "p1" | "p2">("p1");
   const [draftRepo, setDraftRepo] = useState<string>(() => (activeRepo !== "all" ? activeRepo : allRepos[0] ?? "stage-floor"));
@@ -828,7 +830,8 @@ export function TasksKanbanView({
     } else if (!allRepos.includes(draftRepo) && allRepos[0]) {
       setDraftRepo(allRepos[0]);
     }
-  }, [activeRepo, allRepos.join("|")]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the key stands in for the list, which is new on every render
+  }, [activeRepo, allReposKey]);
 
   const assignableAgents = agents.filter((a) => a.id !== "ORCH-01" && a.id !== "FRONT-01").slice(0, 60);
   const agentAssignOptions = [
@@ -1269,12 +1272,13 @@ export function HiveMemoryView({
   const defaultRulesFor = (repo: string) =>
     `# ${repo} — Project Instructions\n\n- Keep worktrees isolated per task and verify tests before marking Ready.\n- Pin key architecture invariants and gotchas to Hive Memory via stagefloor-hive MCP.\n- Post a cross-agent handoff when handing work to another specialist bay.\n`;
 
-  const savedRulesText = projectRules[rulesRepo] ?? defaultRulesFor(rulesRepo);
+  const repoRules = projectRules[rulesRepo];
+  const savedRulesText = repoRules ?? defaultRulesFor(rulesRepo);
   const [rulesDraft, setRulesDraft] = useState<string>(savedRulesText);
 
   useEffect(() => {
-    setRulesDraft(projectRules[rulesRepo] ?? defaultRulesFor(rulesRepo));
-  }, [rulesRepo, projectRules[rulesRepo]]);
+    setRulesDraft(repoRules ?? defaultRulesFor(rulesRepo));
+  }, [rulesRepo, repoRules]);
 
   useEffect(() => {
     if (activeRepo !== "all") {
@@ -1728,6 +1732,7 @@ export function McpAndAutomationsView({
   onDeleteAutomation?: (id: string) => void;
   onToast?: (msg: string) => void;
 }) {
+  const reposKey = repos.join("|");
   const [activeCli, setActiveCli] = useState<string>(cliConfigs[0]?.id ?? "claude-code");
   const currentCfg = cliConfigs.find((c) => c.id === activeCli) ?? cliConfigs[0];
   const [toolTab, setToolTab] = useState<"mcps" | "skills">("mcps");
@@ -1742,7 +1747,8 @@ export function McpAndAutomationsView({
     if (repos.length > 0 && !repos.includes(newRepo)) {
       setNewRepo(repos[0]);
     }
-  }, [repos.join("|")]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the key stands in for the list, which is new on every render
+  }, [reposKey]);
 
   const mcpCount = liveTools?.mcpServers.length ?? 0;
   const skillCount = liveTools?.skills.length ?? 0;

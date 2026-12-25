@@ -45,6 +45,7 @@ export function processTerminalChunk(
 ): { nextBuf: string; submitted: string[]; echo: string } {
   // Remove CSI (\x1b[...), OSC (\x1b]...), SS3 (\x1bO.), and 2-byte ESC sequences before character handling
   const clean = chunk
+    // eslint-disable-next-line no-control-regex -- terminal input really holds ESC and BEL
     .replace(/\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|O[A-Za-z]|.)/g, "")
     .replace(/\r\n/g, "\n");
   let buf = currentBuf;

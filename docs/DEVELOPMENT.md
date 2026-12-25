@@ -7,6 +7,7 @@ Use Node.js 22.18 or newer for built-in SQLite and TypeScript support. Install p
 ```sh
 pnpm install --frozen-lockfile
 pnpm typecheck
+pnpm lint
 pnpm test
 pnpm build
 pnpm preview --open

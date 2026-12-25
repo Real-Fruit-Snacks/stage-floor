@@ -265,10 +265,10 @@ export default function App() {
   const [liveAutomations, setLiveAutomations] = useState<AutomationItem[] | null>(null);
   const localLauncher = import.meta.env.VITE_STAGEFLOOR_LOCAL_SESSION === "1" &&
     ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
-  const launcherPorts = localLauncher ? {
+  const launcherPorts = useMemo(() => localLauncher ? {
     t3Port: Number(import.meta.env.VITE_STAGEFLOOR_T3_PORT),
     hivePort: Number(import.meta.env.VITE_STAGEFLOOR_HIVE_PORT)
-  } : null;
+  } : null, [localLauncher]);
   const [servicesReady, setServicesReady] = useState(false);
   const [syncedHive, setSyncedHive] = useState<string | null>(null);
   const [hiveRefresh, setHiveRefresh] = useState(0);
@@ -279,7 +279,7 @@ export default function App() {
   const [desktopBackends, setDesktopBackends] = useState<DesktopBackendStatus | null>(null);
   const localSettings = useMemo(
     () => localDefaults(settings, desktopBackends?.isDesktop ? desktopBackends : launcherPorts),
-    [settings, desktopBackends, localLauncher]
+    [settings, desktopBackends, launcherPorts]
   );
   const activeHiveUrl = servicesReady
     ? hiveEndpoint(localSettings, localLauncher || !!desktopBackends?.hiveRunning)
@@ -933,6 +933,7 @@ export default function App() {
       transportUnsubRef.current = null;
       transportRef.current.disconnect();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- connects once, when the app starts
   }, []);
 
   const connectLiveServer = async (url: string, token?: string, silent = false) => {
@@ -1257,14 +1258,15 @@ export default function App() {
     [allAgents, selectedId]
   );
   const selectedAgentLive = isAgentLive(selectedAgent);
+  const selectedAgentId = selectedAgent?.id;
 
   // Automatically attach live t3code PTY stream when inspecting a thread in Terminal Deck or Classic Split
   useEffect(() => {
-    if (!selectedAgentLive || !selectedAgent) return;
+    if (!selectedAgentLive || !selectedAgentId) return;
     if (page === "pty" || layout === "split") {
-      getTransportForAgent(selectedAgent.id).attachTerminal?.(selectedAgent.id);
+      getTransportForAgent(selectedAgentId).attachTerminal?.(selectedAgentId);
     }
-  }, [selectedAgentLive, page, layout, selectedAgent?.id, getTransportForAgent]);
+  }, [selectedAgentLive, page, layout, selectedAgentId, getTransportForAgent]);
 
   const connectedHosts: HostConnectionInfo[] = useMemo(() => {
     const primaryLabel =

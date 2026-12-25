@@ -9,6 +9,7 @@ Use Node.js 22.18+ and pnpm 9+. See the [build guide](docs/DEVELOPMENT.md) for n
 ```sh
 pnpm install --frozen-lockfile
 pnpm typecheck
+pnpm lint
 pnpm test
 pnpm build
 ```

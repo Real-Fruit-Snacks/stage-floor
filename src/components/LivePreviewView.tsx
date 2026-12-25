@@ -189,18 +189,19 @@ export function LivePreviewView({
   const onListPreviewsRef = useRef(onListPreviews);
   onListPreviewsRef.current = onListPreviews;
 
+  const activeAgentId = activeAgent?.id;
   useEffect(() => {
-    if (!activeAgent) return;
+    if (!activeAgentId) return;
     let cancelled = false;
     setActiveTabId("");
     setEmbedIframe(false);
     setShapes([]);
     setAnnotateMode(false);
-    if (activeAgent.id === "ORCH-01" || activeAgent.id === "FRONT-01") {
+    if (activeAgentId === "ORCH-01" || activeAgentId === "FRONT-01") {
       setSessions([]);
       return;
     }
-    void onListPreviewsRef.current(activeAgent.id).then((list) => {
+    void onListPreviewsRef.current(activeAgentId).then((list) => {
       if (cancelled) return;
       setSessions(list);
       if (list[0]) {
@@ -216,7 +217,7 @@ export function LivePreviewView({
     return () => {
       cancelled = true;
     };
-  }, [activeAgent?.id]);
+  }, [activeAgentId]);
 
   const activeSession = sessions.find((s) => s.tabId === activeTabId) ?? sessions[0] ?? null;
   const rawActiveUrl = activeSession?.url || committedUrl;
