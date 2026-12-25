@@ -2,6 +2,10 @@ import http from "node:http";
 import { buildCliRegistrationConfigs } from "./mcp-protocol.mjs";
 
 const MAX_SSE_CLIENTS = 32;
+const MAX_REPORTED_ORIGINS = 8;
+const DEFAULT_UI_PORT = 5174;
+// The Windows and Android apps. Windows serves its pages from tauri.localhost.
+const NATIVE_ORIGINS = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"];
 
 class HttpError extends Error {
   constructor(statusCode, message) {
@@ -60,23 +64,15 @@ function readJsonBody(req, maxBytes = 1024 * 1024) {
   });
 }
 
-function isAllowedOrigin(origin, extraAllowed = []) {
-  if (!origin) return true;
-  if (extraAllowed.includes(origin)) return true;
-  try {
-    const u = new URL(origin);
-    if (u.protocol === "tauri:" && u.hostname === "localhost") return true;
-    if ((u.protocol === "http:" || u.protocol === "https:") && u.hostname === "tauri.localhost") return true;
-    if (
-      (u.protocol === "http:" || u.protocol === "https:") &&
-      (u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "::1" || u.hostname === "[::1]")
-    ) {
-      return true;
-    }
-  } catch {
-    return false;
-  }
-  return false;
+// Another page on this computer is still another app. Match whole origins, so a
+// project's own dev server on localhost cannot read the hive or write agent rules.
+function studioOrigins(uiPort) {
+  const port = uiPort === 80 ? "" : `:${uiPort}`;
+  return [`http://127.0.0.1${port}`, `http://localhost${port}`, ...NATIVE_ORIGINS];
+}
+
+function isAllowedOrigin(origin, allowed) {
+  return !origin || allowed.includes(origin);
 }
 
 function isAllowedHostHeader(hostHeader, bindHost, extraHosts = []) {
@@ -103,24 +99,24 @@ function isAllowedHostHeader(hostHeader, bindHost, extraHosts = []) {
   return false;
 }
 
-function corsHeadersFor(origin, extraAllowed) {
+function corsHeadersFor(origin, allowed) {
   const headers = {
     vary: "Origin",
     "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
     "access-control-allow-headers": "content-type,authorization"
   };
-  if (origin && isAllowedOrigin(origin, extraAllowed)) {
+  if (origin && isAllowedOrigin(origin, allowed)) {
     headers["access-control-allow-origin"] = origin;
   }
   return headers;
 }
 
-function sendJson(res, status, data, origin, extraAllowed = []) {
+function sendJson(res, status, data, origin, allowed = []) {
   if (res.writableEnded) return;
   const payload = JSON.stringify(data);
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
-    ...corsHeadersFor(origin, extraAllowed)
+    ...corsHeadersFor(origin, allowed)
   });
   res.end(payload);
 }
@@ -136,17 +132,21 @@ export function createHiveHttpServer(
     entryScriptPath,
     host = "127.0.0.1",
     port = 3774,
-    allowedOrigins = (process.env.STAGEFLOOR_HIVE_ALLOWED_ORIGINS || "")
+    uiPort = Number(process.env.STAGEFLOOR_UI_PORT) || DEFAULT_UI_PORT,
+    allowedOrigins: extraOrigins = (process.env.STAGEFLOOR_HIVE_ALLOWED_ORIGINS || "")
       .split(",")
-      .map((s) => s.trim())
+      .map((s) => s.trim().replace(/\/+$/, ""))
       .filter(Boolean),
     allowedHosts = (process.env.STAGEFLOOR_HIVE_ALLOWED_HOSTS || "")
       .split(",")
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean),
-    authToken = (process.env.STAGEFLOOR_HIVE_TOKEN || "").trim()
+    authToken = (process.env.STAGEFLOOR_HIVE_TOKEN || "").trim(),
+    onRefusedOrigin
   } = {}
 ) {
+  const allowedOrigins = [...studioOrigins(uiPort), ...extraOrigins];
+  const reportedOrigins = new Set();
   const sseClients = new Set();
   let lastDataVersion = typeof hive.getDataVersion === "function" ? hive.getDataVersion() : 0;
 
@@ -195,7 +195,11 @@ export function createHiveHttpServer(
       }
 
       // 2. Reject browser requests from disallowed origins
-      if (origin && !isAllowedOrigin(origin, allowedOrigins)) {
+      if (!isAllowedOrigin(origin, allowedOrigins)) {
+        if (!reportedOrigins.has(origin) && reportedOrigins.size < MAX_REPORTED_ORIGINS) {
+          reportedOrigins.add(origin);
+          onRefusedOrigin?.(origin);
+        }
         sendJson(res, 403, { error: "Forbidden Origin" }, "", allowedOrigins);
         return;
       }

@@ -72,6 +72,18 @@ Open a project floor and choose **Replay**. The panel shows whether live event r
 
 In **Settings**, set **Hive server address** or leave it blank for local Hive. Choose **Sync** to share tasks and notes. Editing the address pauses sync until you confirm it. **Disconnect** stops updates without deleting the database.
 
+### Pages that can use Hive
+
+Hive answers the Windows and Android apps, and the web studio on port 5174 of `localhost` or `127.0.0.1`. It refuses every other page, including other apps on the same computer. `pnpm studio` passes a changed `STAGEFLOOR_UI_PORT` on to Hive.
+
+Earlier versions accepted a page on any local port. If you open the studio from another port, such as a `dist/` folder on port 8080, or from your own domain, list the full origin before you start Hive. Separate several with commas.
+
+```sh
+STAGEFLOOR_HIVE_ALLOWED_ORIGINS=http://localhost:8080 pnpm hive:http
+```
+
+In PowerShell, set `$env:STAGEFLOOR_HIVE_ALLOWED_ORIGINS` first. Hive prints the origin of a page it refuses. Command-line tools and MCP clients are not affected.
+
 To connect other local tools, open **MCP & schedules** or run the following command.
 
 ```sh

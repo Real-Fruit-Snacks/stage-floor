@@ -6536,3 +6536,76 @@ test("Replay stays in bounds for short sessions and simultaneous events", () => 
   assert.equal(sessionStops(events, 3240).previous?.ts, 3000);
   assert.equal(sessionStops(events, 4000).next, undefined);
 });
+
+const hiveRequest = (port: number, route: string, { method = "GET", headers = {}, body }: {
+  method?: string; headers?: Record<string, string>; body?: unknown;
+} = {}) => new Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders }>((resolve, reject) => {
+  const req = http.request({
+    host: "127.0.0.1", port, path: route, method,
+    headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...headers }
+  }, res => {
+    let text = "";
+    res.setEncoding("utf8");
+    res.on("data", chunk => { text += chunk; });
+    res.on("end", () => resolve({ status: res.statusCode ?? 0, body: text, headers: res.headers }));
+  });
+  req.on("error", reject);
+  req.end(body === undefined ? undefined : JSON.stringify(body));
+});
+
+test("Hive accepts the studio and its native shells but no other local page", async () => {
+  const db = openHiveDb(":memory:");
+  const refused: string[] = [];
+  const srv = createHiveHttpServer(db, {
+    port: 0, uiPort: 5174, authToken: "", allowedOrigins: ["https://studio.example"],
+    onRefusedOrigin: (origin: string) => refused.push(origin)
+  });
+  try {
+    const { port } = await srv.listen();
+    const write = (Origin: string) => hiveRequest(port, "/api/hive/rules/stage-floor", {
+      method: "PUT", headers: { Origin }, body: { rules: `from ${Origin}` }
+    });
+    for (const origin of [
+      "http://127.0.0.1:5174", "http://localhost:5174",
+      "tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "https://studio.example"
+    ]) {
+      const res = await write(origin);
+      assert.equal(res.status, 200, origin);
+      assert.equal(res.headers["access-control-allow-origin"], origin);
+    }
+    const saved = db.listProjectRules();
+    for (const origin of [
+      "http://localhost:3000", "http://127.0.0.1:8080", "http://localhost", "https://localhost:5174", "http://[::1]:5174",
+      "http://tauri.localhost:3000", "tauri://localhost:3000", "http://app.localhost:5174", "https://studio.example:8443", "null"
+    ]) {
+      const res = await write(origin);
+      assert.equal(res.status, 403, origin);
+      assert.equal(res.headers["access-control-allow-origin"], undefined, origin);
+      const preflight = await hiveRequest(port, "/api/hive/rules/stage-floor", { method: "OPTIONS", headers: { Origin: origin } });
+      assert.equal(preflight.status, 403, origin);
+      assert.equal((await hiveRequest(port, "/api/hive/snapshot", { headers: { Origin: origin } })).status, 403, origin);
+    }
+    assert.deepEqual(db.listProjectRules(), saved, "a refused page must not change the rules");
+    assert.ok(refused.includes("http://localhost:3000"));
+    assert.equal(new Set(refused).size, refused.length, "each refused page is reported once");
+    // Command-line clients send no Origin and still reach a loopback Hive.
+    assert.equal((await hiveRequest(port, "/api/hive/health")).status, 200);
+  } finally {
+    await srv.close();
+    db.close();
+  }
+});
+
+test("Hive follows the studio port it is given", async () => {
+  const db = openHiveDb(":memory:");
+  const srv = createHiveHttpServer(db, { port: 0, uiPort: 6200, authToken: "", allowedOrigins: [] });
+  try {
+    const { port } = await srv.listen();
+    const status = async (Origin: string) => (await hiveRequest(port, "/api/hive/health", { headers: { Origin } })).status;
+    assert.equal(await status("http://localhost:6200"), 200);
+    assert.equal(await status("http://localhost:5174"), 403);
+  } finally {
+    await srv.close();
+    db.close();
+  }
+});

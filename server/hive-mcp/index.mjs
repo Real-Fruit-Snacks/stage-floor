@@ -46,7 +46,16 @@ try {
 if (modeHttp) {
   const port = Number(rawPort);
   const host = process.env.STAGEFLOOR_HIVE_HOST || "127.0.0.1";
-  const srv = createHiveHttpServer(hive, { entryScriptPath, host, port });
+  const srv = createHiveHttpServer(hive, {
+    entryScriptPath,
+    host,
+    port,
+    onRefusedOrigin: (origin) => {
+      // Name the page only when the browser sent a plain web origin.
+      if (!URL.canParse(origin) || new URL(origin).origin !== origin) return;
+      process.stderr.write(`[!] Refused a page at ${origin}. If this is your Stage Floor, add it to STAGEFLOOR_HIVE_ALLOWED_ORIGINS and restart Hive.\n`);
+    }
+  });
   try {
     const { url } = await srv.listen();
     process.stderr.write(`[ok] Hive is listening at ${url}\n[i] Database · ${dbPath}\n`);

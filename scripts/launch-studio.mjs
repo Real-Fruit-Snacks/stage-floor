@@ -177,7 +177,7 @@ async function main() {
       console.log(`[i] Port ${HIVE_PORT} is in use. Skipping Hive startup.`);
     } else {
       const hiveChild = spawn(process.execPath, [path.join(rootDir, "server", "hive-mcp", "index.mjs"), "--http"], {
-        env: { ...process.env, STAGEFLOOR_HIVE_PORT: String(HIVE_PORT) },
+        env: { ...process.env, STAGEFLOOR_HIVE_PORT: String(HIVE_PORT), STAGEFLOOR_UI_PORT: String(UI_PORT) },
         stdio: "inherit",
         windowsHide: true
       });
