@@ -82,6 +82,8 @@ function XtermPane({
       const curLight = isLightRef.current;
       const t = new Terminal({
         cursorBlink: true,
+        // About seven lines per wheel step. The default of 1 moves half as far.
+        scrollSensitivity: 2,
         fontSize: 12,
         fontFamily: '"Azeret Mono", "Cascadia Mono", Consolas, monospace',
         theme: curLight

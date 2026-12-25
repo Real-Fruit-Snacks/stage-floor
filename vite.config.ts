@@ -16,7 +16,7 @@ export default defineConfig({
     }
   ],
   build: {
-    rollupOptions: {
+    rolldownOptions: {
       output: {
         manualChunks(id) {
           if (id.includes("/node_modules/") && /\/(react|react-dom|scheduler)\//.test(id)) return "react";
