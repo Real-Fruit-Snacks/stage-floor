@@ -90,7 +90,9 @@ Earlier versions accepted a page on any local port. If you open the studio from 
 STAGEFLOOR_HIVE_ALLOWED_ORIGINS=http://localhost:8080 pnpm hive:http
 ```
 
-In PowerShell, set `$env:STAGEFLOOR_HIVE_ALLOWED_ORIGINS` first. Hive prints the origin of a page it refuses. Command-line tools and MCP clients are not affected.
+In PowerShell, set `$env:STAGEFLOOR_HIVE_ALLOWED_ORIGINS` first. When Hive refuses the studio, **Settings** shows the value to set, and Hive prints the origin. Command-line tools and MCP clients are not affected.
+
+A studio opened at a network address is another page too, even on port 5174. If you use `pnpm studio --lan` and open `http://192.168.1.20:5174` on a phone, list `http://192.168.1.20:5174`.
 
 ### Use Hive from another device
 
@@ -100,4 +102,4 @@ Hive listens on this computer only. To reach it from another device on a network
 STAGEFLOOR_HIVE_HOST=0.0.0.0 STAGEFLOOR_HIVE_TOKEN=<your token> pnpm hive:http
 ```
 
-On the other device, enter the address and the same **Hive token** in **Settings** and choose **Sync**. The Windows app and `pnpm studio` read the same two variables when they start Hive, so enter the token there as well. Hive uses plain HTTP, which others on the network can read. Put it behind an HTTPS proxy when that matters.
+On the other device, enter the address and the same **Hive token** in **Settings** and choose **Sync**. The Windows app and `pnpm studio` read the same two variables when they start Hive, so enter the token there as well. If that device opens the studio at a network address, [list that address as well](#pages-that-can-use-hive). If it reaches Hive by a name instead of a number, put the name in `STAGEFLOOR_HIVE_ALLOWED_HOSTS`. Hive uses plain HTTP, which others on the network can read. Put it behind an HTTPS proxy when that matters.
