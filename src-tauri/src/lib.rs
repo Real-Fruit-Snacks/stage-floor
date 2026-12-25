@@ -1,6 +1,6 @@
-use serde::Serialize;
 #[cfg(desktop)]
 use serde::Deserialize;
+use serde::Serialize;
 
 #[cfg(desktop)]
 use std::net::{SocketAddr, TcpStream};
@@ -139,7 +139,12 @@ fn find_node_binary() -> PathBuf {
         if let Ok(entries) = std::fs::read_dir(nvm_versions) {
             let mut versions: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
             versions.sort();
-            if let Some(node_bin) = versions.into_iter().rev().map(|v| v.join("bin").join("node")).find(|p| p.is_file()) {
+            if let Some(node_bin) = versions
+                .into_iter()
+                .rev()
+                .map(|v| v.join("bin").join("node"))
+                .find(|p| p.is_file())
+            {
                 return node_bin;
             }
         }
@@ -193,8 +198,19 @@ fn find_installed_t3_headless() -> Option<T3LaunchSpec> {
 
     for root in roots {
         let bin_candidates = [
-            root.join("resources").join("server.asar").join("apps").join("server").join("dist").join("bin.mjs"),
-            root.join("Contents").join("Resources").join("server.asar").join("apps").join("server").join("dist").join("bin.mjs"),
+            root.join("resources")
+                .join("server.asar")
+                .join("apps")
+                .join("server")
+                .join("dist")
+                .join("bin.mjs"),
+            root.join("Contents")
+                .join("Resources")
+                .join("server.asar")
+                .join("apps")
+                .join("server")
+                .join("dist")
+                .join("bin.mjs"),
         ];
         let Some(bin_mjs) = bin_candidates.into_iter().find(|p| p.exists()) else {
             continue;
@@ -202,7 +218,9 @@ fn find_installed_t3_headless() -> Option<T3LaunchSpec> {
         let exe_candidates = [
             root.join("T3 Code (Nightly).exe"),
             root.join("T3 Code.exe"),
-            root.join("Contents").join("MacOS").join("T3 Code (Nightly)"),
+            root.join("Contents")
+                .join("MacOS")
+                .join("T3 Code (Nightly)"),
             root.join("Contents").join("MacOS").join("T3 Code"),
             root.join("t3code"),
             root.join("t3-code"),
@@ -298,7 +316,8 @@ fn spawn_headless_t3(spec: &T3LaunchSpec, port: u16, lan_mode: bool) -> Result<C
 
 #[cfg(desktop)]
 fn spawn_hive_http(entry: &Path, port: u16) -> Result<Child, String> {
-    let hive_host = std::env::var("STAGEFLOOR_HIVE_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
+    let hive_host =
+        std::env::var("STAGEFLOOR_HIVE_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
     let mut cmd = Command::new(find_node_binary());
     cmd.arg(entry)
         .arg("--http")
@@ -319,7 +338,11 @@ fn reap_exited(slot: &mut Option<Child>) {
 }
 
 #[cfg(desktop)]
-fn ensure_backends_inner(app: &AppHandle, state: &Mutex<BackendState>, lan_mode: bool) -> DesktopBackendStatus {
+fn ensure_backends_inner(
+    app: &AppHandle,
+    state: &Mutex<BackendState>,
+    lan_mode: bool,
+) -> DesktopBackendStatus {
     let t3_port = resolve_t3_port();
     let hive_port = resolve_hive_port();
     let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -427,14 +450,22 @@ async fn get_desktop_backend_status(app: AppHandle) -> Result<DesktopBackendStat
             is_desktop: true,
             t3_running: is_port_open(t3_port) || guard.t3_child.is_some(),
             t3_source: if guard.t3_source.is_empty() {
-                if is_port_open(t3_port) { "external".into() } else { "stopped".into() }
+                if is_port_open(t3_port) {
+                    "external".into()
+                } else {
+                    "stopped".into()
+                }
             } else {
                 guard.t3_source.clone()
             },
             t3_port,
             hive_running: is_port_open(hive_port) || guard.hive_child.is_some(),
             hive_source: if guard.hive_source.is_empty() {
-                if is_port_open(hive_port) { "external".into() } else { "stopped".into() }
+                if is_port_open(hive_port) {
+                    "external".into()
+                } else {
+                    "stopped".into()
+                }
             } else {
                 guard.hive_source.clone()
             },
@@ -481,10 +512,18 @@ async fn stop_managed_backends(app: AppHandle) -> Result<DesktopBackendStatus, S
         DesktopBackendStatus {
             is_desktop: true,
             t3_running: is_port_open(t3_port),
-            t3_source: if is_port_open(t3_port) { "external".into() } else { guard.t3_source.clone() },
+            t3_source: if is_port_open(t3_port) {
+                "external".into()
+            } else {
+                guard.t3_source.clone()
+            },
             t3_port,
             hive_running: is_port_open(hive_port),
-            hive_source: if is_port_open(hive_port) { "external".into() } else { guard.hive_source.clone() },
+            hive_source: if is_port_open(hive_port) {
+                "external".into()
+            } else {
+                guard.hive_source.clone()
+            },
             hive_port,
         }
     })
@@ -610,8 +649,12 @@ fn restore_window_geometry(app: &AppHandle) {
         .unwrap_or(false);
 
     if on_screen {
-        let _ = win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(width, height)));
-        let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(geom.x, geom.y)));
+        let _ = win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
+            width, height,
+        )));
+        let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+            geom.x, geom.y,
+        )));
     }
     if geom.maximized {
         let _ = win.maximize();
@@ -640,7 +683,7 @@ fn open_external_url(url: String) -> Result<(), String> {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("Failed to launch browser: {e}"))?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(all(desktop, target_os = "macos"))]
     {
@@ -651,7 +694,7 @@ fn open_external_url(url: String) -> Result<(), String> {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("Failed to launch browser: {e}"))?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(all(desktop, target_os = "linux"))]
     {
@@ -662,7 +705,7 @@ fn open_external_url(url: String) -> Result<(), String> {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("Failed to launch browser: {e}"))?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(mobile)]
     {
@@ -697,7 +740,8 @@ pub fn run() {
             let handle = app.handle().clone();
             restore_window_geometry(&handle);
 
-            let summon_hotkey = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space);
+            let summon_hotkey =
+                Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space);
             let show_label = if app.global_shortcut().register(summon_hotkey).is_ok() {
                 "Show Stage Floor (Ctrl+Shift+Space)"
             } else {
@@ -705,7 +749,8 @@ pub fn run() {
             };
 
             let item_show = MenuItem::with_id(app, "show", show_label, true, None::<&str>)?;
-            let item_backends = MenuItem::with_id(app, "backends", "Start local services", true, None::<&str>)?;
+            let item_backends =
+                MenuItem::with_id(app, "backends", "Start local services", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let item_quit = MenuItem::with_id(app, "quit", "Quit Stage Floor", true, None::<&str>)?;
             let tray_menu = Menu::with_items(app, &[&item_show, &item_backends, &sep, &item_quit])?;
@@ -747,22 +792,20 @@ pub fn run() {
             // Starting them here would wake both processes even in offline mode.
             Ok(())
         })
-        .on_window_event(|window, event| {
-            match event {
-                WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
-                    if let Some(wv) = window.app_handle().get_webview_window(window.label()) {
-                        save_window_geometry(&wv);
-                    }
+        .on_window_event(|window, event| match event {
+            WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
+                if let Some(wv) = window.app_handle().get_webview_window(window.label()) {
+                    save_window_geometry(&wv);
                 }
-                WindowEvent::CloseRequested { api, .. } => {
-                    if let Some(wv) = window.app_handle().get_webview_window(window.label()) {
-                        save_window_geometry(&wv);
-                    }
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
-                _ => {}
             }
+            WindowEvent::CloseRequested { api, .. } => {
+                if let Some(wv) = window.app_handle().get_webview_window(window.label()) {
+                    save_window_geometry(&wv);
+                }
+                api.prevent_close();
+                let _ = window.hide();
+            }
+            _ => {}
         })
         .build(tauri::generate_context!())
         .expect("[x] Could not initialize Stage Floor for Windows.");
