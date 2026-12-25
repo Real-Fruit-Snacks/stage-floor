@@ -69,6 +69,7 @@ import {
 } from "./engine/question-sync";
 import {
   DEFAULT_CLI_CONFIGS,
+  explainHiveRefusal,
   fetchHiveConfigs,
   fetchHiveSnapshot,
   hiveAckHandoff,
@@ -261,6 +262,7 @@ export default function App() {
   const [servicesReady, setServicesReady] = useState(false);
   const [syncedHive, setSyncedHive] = useState<string | null>(null);
   const [hiveRefresh, setHiveRefresh] = useState(0);
+  const [hiveProblem, setHiveProblem] = useState<string | null>(null);
   const [hiveDbPath, setHiveDbPath] = useState<string | undefined>(undefined);
   const [hiveHandoffs, setHiveHandoffs] = useState<HiveHandoff[]>([]);
   const [hiveCronRuns, setHiveCronRuns] = useState<HiveCronRun[]>([]);
@@ -934,6 +936,7 @@ export default function App() {
     // Keep one subscription per confirmed endpoint. Invalidate pending
     // responses before changing URL, disconnecting or returning to Sandbox.
     setSyncedHive(null);
+    setHiveProblem(null);
     setHiveDbPath(undefined);
     syncHiveSessions(false, []);
     setHiveCliConfigs(DEFAULT_CLI_CONFIGS);
@@ -949,10 +952,15 @@ export default function App() {
       if (!alive || sequence !== request) return;
       if (!snap) {
         setSyncedHive(null);
-        if (notify) showToast(`[!] Hive is unavailable at ${targetUrl}. Check the address and token, and that Hive is running.`);
+        const problem = await explainHiveRefusal(targetUrl);
+        if (!alive || sequence !== request) return;
+        setHiveProblem(problem && `${problem.title} ${problem.fix}`);
+        if (problem) showToast(`[!] ${problem.title} Settings shows what to change.`);
+        else if (notify) showToast(`[!] Hive is unavailable at ${targetUrl}. Check the address and that Hive is running.`);
         return;
       }
       setSyncedHive(targetUrl);
+      setHiveProblem(null);
       setHiveDbPath(snap.dbPath);
       if (connStatusRef.current === "connected" || snap.facts.length > 0) {
         setFacts(snap.facts);
@@ -4322,6 +4330,7 @@ export default function App() {
                   connStatus={connStatus}
                   desktopBackends={desktopBackends}
                   hiveOnline={hiveOnline}
+                  hiveProblem={hiveProblem}
                   onSyncHive={requestHiveSync}
                   hiveEnabled={!!activeHiveUrl}
                   onConfirm={setDestructive}

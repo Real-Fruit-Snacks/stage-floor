@@ -105,6 +105,7 @@ import {
 } from "../src/engine/persistence.ts";
 import {
   DEFAULT_HIVE_URL,
+  explainHiveRefusal,
   fetchHiveSnapshot,
   getActiveHiveUrl,
   hivePinFact,
@@ -6711,6 +6712,58 @@ test("Hive on an IPv6 address answers and keeps its host, origin and token rules
     }
   } finally {
     for (const item of [local!, shared!, bracketed!]) await item.close();
+    db.close();
+  }
+});
+
+test("A refused studio names the Hive setting to change and its value", async () => {
+  const previousFetch = globalThis.fetch;
+  const page = "http://localhost:8080";
+  let hostHeader: string | undefined;
+  // Like a browser: a page never sees an answer that does not allow its origin, unless it asks for none.
+  globalThis.fetch = (async (input: string, init: RequestInit = {}) => {
+    const { port, host, pathname } = new URL(input);
+    const headers = { ...(init.headers as Record<string, string>), Host: hostHeader ?? host };
+    const send = async (method: string, extra: Record<string, string>) => {
+      const res = await hiveRequest(Number(port), pathname, { method, headers: extra }).catch(() => null);
+      if (!res || init.mode !== "no-cors" && res.headers["access-control-allow-origin"] !== page) throw new TypeError("Failed to fetch");
+      return res;
+    };
+    if (init.mode === "no-cors") {
+      await send("GET", { Host: headers.Host });
+      return Response.error();
+    }
+    if ("authorization" in headers) await send("OPTIONS", { Host: headers.Host, Origin: page });
+    const { status, body } = await send("GET", { ...headers, Origin: page });
+    return new Response(body, { status });
+  }) as typeof fetch;
+
+  const db = openHiveDb(":memory:");
+  const open = (allowedOrigins: string[], authToken = "") => createHiveHttpServer(db, { port: 0, allowedOrigins, authToken });
+  const [refusing, listed, guarded] = [open([]), open([page]), open([page], "fixture-only")];
+  try {
+    const urls = [];
+    for (const srv of [refusing, listed, guarded]) urls.push((await srv.listen()).url);
+    const explain = (url: string, token = "") => explainHiveRefusal(setActiveHiveUrl(url, token), page);
+
+    for (const token of ["", "fixture-only"]) {
+      const refusal = await explain(urls[0]!, token);
+      assert.equal(refusal?.title, "Hive refused this page.");
+      assert.match(refusal!.fix, /^Set STAGEFLOOR_HIVE_ALLOWED_ORIGINS=http:\/\/localhost:8080 /);
+    }
+    assert.equal(await explain(urls[1]!), null, "a listed page has no problem");
+    assert.equal((await explain(urls[2]!))?.title, "Hive needs a token.");
+    assert.equal((await explain(urls[2]!, "wrong"))?.title, "Hive refused the token.");
+    assert.equal(await explain(urls[2]!, "fixture-only"), null);
+    hostHeader = "studio.example";
+    assert.match((await explain(urls[1]!))!.fix, /^Set STAGEFLOOR_HIVE_ALLOWED_HOSTS=127\.0\.0\.1 /);
+    hostHeader = undefined;
+    await refusing.close();
+    assert.equal(await explain(urls[0]!), null, "a stopped Hive is not a refusal");
+  } finally {
+    globalThis.fetch = previousFetch;
+    setActiveHiveUrl(null);
+    for (const srv of [refusing, listed, guarded]) if (srv.server.listening) await srv.close();
     db.close();
   }
 });

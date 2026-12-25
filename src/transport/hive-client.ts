@@ -161,6 +161,47 @@ async function hiveFetch<T>(path: string, init?: RequestInit, baseUrl = activeHi
   }
 }
 
+/**
+ * Explains why a running Hive gave no data, and which setting changes that.
+ * Returns null when nothing answers at the address or no reason is known.
+ */
+export async function explainHiveRefusal(
+  baseUrl = activeHiveBaseUrl,
+  pageOrigin = window.location.origin
+): Promise<{ title: string; fix: string } | null> {
+  const url = `${baseUrl}/api/hive/health`;
+  const start = "where Hive starts, then restart Hive.";
+  try {
+    // The browser hides a refusal from the page. This request asks for no answer, so it only fails without a server.
+    await fetch(url, { mode: "no-cors", signal: AbortSignal.timeout(1600) });
+  } catch {
+    return null;
+  }
+  try {
+    const res = await fetch(url, { headers: hiveAuth(baseUrl), signal: AbortSignal.timeout(1600) });
+    if (res.status === 401) {
+      return {
+        title: activeHiveToken ? "Hive refused the token." : "Hive needs a token.",
+        fix: "Enter the value of STAGEFLOOR_HIVE_TOKEN as the Hive token, then choose Sync."
+      };
+    }
+    if (res.status === 403 && (await res.text()).includes("Host header")) {
+      return {
+        title: "Hive refused this address.",
+        fix: `Set STAGEFLOOR_HIVE_ALLOWED_HOSTS=${new URL(baseUrl).hostname} ${start}`
+      };
+    }
+  } catch (err) {
+    if (err instanceof TypeError && pageOrigin !== "null") {
+      return {
+        title: "Hive refused this page.",
+        fix: `Set STAGEFLOOR_HIVE_ALLOWED_ORIGINS=${pageOrigin} ${start} Separate several with commas.`
+      };
+    }
+  }
+  return null;
+}
+
 /** Calls onUpdate when Hive data changes. Returns a function that closes the connection. */
 export function subscribeHive(onUpdate: () => void, baseUrl = activeHiveBaseUrl): () => void {
   const url = `${baseUrl}/api/hive/events`;

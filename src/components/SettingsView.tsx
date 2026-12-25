@@ -27,6 +27,7 @@ interface Props {
   onEnsureDesktopBackends?: (lanMode: boolean) => void;
   onStopManagedBackends?: () => void;
   hiveOnline?: boolean;
+  hiveProblem?: string | null;
   hiveEnabled: boolean;
   onConfirm: (request: DestructiveRequest) => void;
   onSyncHive?: () => void;
@@ -55,6 +56,7 @@ export function SettingsView({
   onEnsureDesktopBackends,
   onStopManagedBackends,
   hiveOnline = false,
+  hiveProblem,
   hiveEnabled,
   onConfirm,
   onSyncHive,
@@ -507,6 +509,7 @@ export function SettingsView({
                   ? `Sync keeps tasks and notes up to date. Leave this blank for local Hive on port ${desktopBackends?.isDesktop ? desktopBackends.hivePort : 3774}.`
                   : "[!] Enter an HTTP or HTTPS address without a login, query or fragment."}
               </span>
+              {hiveProblem && <span className="t-warn" role="status" style={{ overflowWrap: "anywhere" }}>[!] {hiveProblem}</span>}
               <label htmlFor="hive-token">Hive token (optional)</label>
               <input
                 className="rfs-input"
