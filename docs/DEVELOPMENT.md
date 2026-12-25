@@ -40,6 +40,7 @@ Before opening a pull request, run the checks CI runs on Windows. They do not ne
 cd src-tauri
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
 cargo build --locked
 ```
 

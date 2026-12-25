@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 #[cfg(desktop)]
 use std::process::{Child, Command, Stdio};
 #[cfg(desktop)]
+use std::sync::mpsc::{channel, Sender};
+#[cfg(desktop)]
 use std::sync::Mutex;
 #[cfg(desktop)]
 use std::time::Duration;
@@ -609,8 +611,26 @@ fn save_window_geometry(window: &tauri::WebviewWindow) {
         maximized,
     };
     if let Ok(json) = serde_json::to_string_pretty(&geom) {
+        // Closing the window saves at once and may meet a delayed save.
+        static WRITING: Mutex<()> = Mutex::new(());
+        let _guard = WRITING.lock().unwrap_or_else(|e| e.into_inner());
         let _ = std::fs::write(path, json);
     }
+}
+
+/// Calls `action` with the latest value once no new one has arrived for `quiet`.
+#[cfg(desktop)]
+fn debounce<T: Send + 'static>(quiet: Duration, action: impl Fn(T) + Send + 'static) -> Sender<T> {
+    let (sender, receiver) = channel();
+    std::thread::spawn(move || {
+        while let Ok(mut latest) = receiver.recv() {
+            while let Ok(newer) = receiver.recv_timeout(quiet) {
+                latest = newer;
+            }
+            action(latest);
+        }
+    });
+    sender
 }
 
 #[cfg(desktop)]
@@ -716,6 +736,12 @@ fn open_external_url(url: String) -> Result<(), String> {
 #[cfg(desktop)]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Dragging a window sends an event for every step. Write the file once it rests.
+    let save_soon = debounce(
+        Duration::from_millis(400),
+        |window: tauri::WebviewWindow| save_window_geometry(&window),
+    );
+
     let app = tauri::Builder::default()
         .manage(ManagedBackends(Mutex::new(BackendState::default())))
         .plugin(tauri_plugin_notification::init())
@@ -792,10 +818,10 @@ pub fn run() {
             // Starting them here would wake both processes even in offline mode.
             Ok(())
         })
-        .on_window_event(|window, event| match event {
+        .on_window_event(move |window, event| match event {
             WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
                 if let Some(wv) = window.app_handle().get_webview_window(window.label()) {
-                    save_window_geometry(&wv);
+                    let _ = save_soon.send(wv);
                 }
             }
             WindowEvent::CloseRequested { api, .. } => {
@@ -810,11 +836,18 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("[x] Could not initialize Stage Floor for Windows.");
 
-    app.run(|app_handle, event| {
-        if let RunEvent::Exit = event {
+    app.run(|app_handle, event| match event {
+        // The window still exists here, so a move just before quitting is kept.
+        RunEvent::ExitRequested { .. } => {
+            if let Some(window) = app_handle.get_webview_window("main") {
+                save_window_geometry(&window);
+            }
+        }
+        RunEvent::Exit => {
             let managed = app_handle.state::<ManagedBackends>();
             shutdown_managed_inner(&managed.0);
         }
+        _ => {}
     });
 }
 
@@ -831,4 +864,26 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("[x] Could not run Stage Floor on Android.");
+}
+
+#[cfg(all(test, desktop))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debounce_runs_once_per_burst_with_the_latest_value() {
+        let (done, results) = channel();
+        let save = debounce(Duration::from_millis(150), move |step: u32| {
+            done.send(step).unwrap()
+        });
+        let wait = Duration::from_secs(5);
+        for burst in [1..=200, 201..=300] {
+            let last = *burst.end();
+            for step in burst {
+                save.send(step).unwrap();
+            }
+            assert_eq!(results.recv_timeout(wait), Ok(last));
+        }
+        assert!(results.recv_timeout(Duration::from_millis(400)).is_err());
+    }
 }
