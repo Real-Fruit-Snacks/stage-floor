@@ -6865,6 +6865,13 @@ test("The studio sends its Hive token to the confirmed address only", async () =
     assert.ok(await hivePinFact({ author: "ORCH-01", repo: "stage-floor", text: "Use sample data" }));
     await new Promise(resolve => setTimeout(resolve, 50));
     assert.equal(updates, settled, "no updates after closing");
+
+    // A connection that Hive closes is reported, so the studio does not stay live.
+    let lost = 0;
+    stop = subscribeHive(() => srv.server.closeAllConnections(), undefined, () => { lost += 1; });
+    for (let i = 0; i < 500 && !lost; i++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(lost, 1);
+    stop();
   } finally {
     stop();
     setActiveHiveUrl(null);

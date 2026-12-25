@@ -190,6 +190,64 @@ async function terminalTouch(page) {
   assert.equal(await pageTop(), before);
 }
 
+// The Hive badge follows its connection. In the desktop app the services card follows the window as well.
+async function hiveState(desktop) {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
+  page.setDefaultTimeout(6000);
+  let running = true;
+  let streams = 0;
+  let connected;
+  const open = new Promise(done => { connected = done; });
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.origin === origin) {
+      return route.fulfill({ path: resolve(import.meta.dirname, "../dist", "." + url.pathname) });
+    }
+    if (url.origin !== "http://127.0.0.1:3774" || !running) return route.abort();
+    const headers = { "access-control-allow-origin": origin, "access-control-allow-headers": "content-type" };
+    if (!url.pathname.endsWith("/events")) {
+      return route.fulfill({ headers, json: { dbPath: "sample.db", facts: [], tasks: [], handoffs: [], cronRuns: [] } });
+    }
+    // The first stream ends while Hive still answers. The second stays open until Hive stops.
+    if (++streams === 2) return connected(route);
+    return route.fulfill({ headers: { ...headers, "content-type": "text/event-stream" }, body: "retry: 200\ndata: {}\n\n" });
+  });
+  if (desktop) await page.addInitScript(() => {
+    window.sampleHive = { hiveRunning: true, hiveSource: "managed" };
+    window.__TAURI_INTERNALS__ = {
+      transformCallback: () => 1,
+      invoke: async command => {
+        if (!command.endsWith("_backends") && !command.endsWith("_status")) throw new Error("Not in this test");
+        return { isDesktop: true, t3Running: false, t3Source: "not-found", t3Port: 3773, hivePort: 3774, ...window.sampleHive };
+      }
+    };
+  });
+  await page.goto(origin + "/index.html");
+  await page.locator(".sidebar").getByRole("button", { name: /Settings/ }).first().click();
+  const badge = text => page.locator("label[for=hive-api-url] + .rfs-badge", { hasText: text }).waitFor();
+  const service = text => desktop && page.locator(".breaker-row", { hasText: "Hive :3774" }).getByText(text).waitFor();
+  if (!desktop) await page.getByRole("button", { name: "Sync", exact: true }).click();
+  await badge("[live]");
+  await service("[up]");
+  const stream = await open;
+  await badge("[live]");
+  running = false;
+  if (desktop) await page.evaluate(() => { window.sampleHive = { hiveRunning: false, hiveSource: "exited" }; });
+  await stream.abort();
+  await badge("[offline]");
+  await page.locator(".rfs-toast", { hasText: "Hive stopped answering" }).waitFor();
+  await service("[down]");
+  running = true;
+  if (desktop) await page.evaluate(() => {
+    window.sampleHive = { hiveRunning: true, hiveSource: "external" };
+    window.dispatchEvent(new Event("focus"));
+  });
+  await badge("[live]");
+  await service("[up]");
+  await page.close();
+  console.log("[ok]", desktop ? "desktop" : "web", "Hive state");
+}
+
 try {
   for (const [width, height, font] of [[1366, 900, 16], [390, 844, 24], [320, 560, 32], [667, 375, 16]]) {
     for (const directory of ["docs", "dist"]) {
@@ -229,6 +287,7 @@ try {
       console.log("[ok]", directory, width, height, "root text", font);
     }
   }
+  for (const desktop of [false, true]) await hiveState(desktop);
 } finally {
   await browser.close();
 }

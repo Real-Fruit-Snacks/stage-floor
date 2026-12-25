@@ -212,14 +212,18 @@ export async function explainHiveRefusal(
   return null;
 }
 
-/** Calls onUpdate when Hive data changes. Returns a function that closes the connection. */
-export function subscribeHive(onUpdate: () => void, baseUrl = activeHiveBaseUrl): () => void {
+/**
+ * Calls onUpdate when Hive data changes and onClosed each time the connection ends or cannot be made.
+ * It reconnects by itself. Returns a function that closes the connection.
+ */
+export function subscribeHive(onUpdate: () => void, baseUrl = activeHiveBaseUrl, onClosed?: () => void): () => void {
   const url = `${baseUrl}/api/hive/events`;
   const headers = hiveAuth(baseUrl);
   if (!headers.authorization) {
     if (typeof EventSource === "undefined") return () => {};
     const source = new EventSource(url);
     source.onmessage = onUpdate;
+    source.onerror = () => onClosed?.();
     return () => source.close();
   }
   // EventSource cannot send a token, so read the same stream with fetch.
@@ -241,7 +245,9 @@ export function subscribeHive(onUpdate: () => void, baseUrl = activeHiveBaseUrl)
       } catch {
         /* The connection closed. Try again below unless this was asked for. */
       }
-      if (!signal.aborted) await new Promise(resolve => setTimeout(resolve, 3000));
+      if (signal.aborted) return;
+      onClosed?.();
+      await new Promise(resolve => setTimeout(resolve, 3000));
     }
   })();
   return () => controller.abort();

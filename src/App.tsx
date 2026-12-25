@@ -930,6 +930,15 @@ export default function App() {
     showToast("[ok] Using the offline sandbox.");
   };
 
+  // Does nothing in a browser. The desktop app asks when its window opens and when Hive drops the connection.
+  const refreshDesktopBackends = useCallback(() => {
+    void getDesktopBackendStatus().then(status => { if (status) setDesktopBackends(status); });
+  }, []);
+  useEffect(() => {
+    window.addEventListener("focus", refreshDesktopBackends);
+    return () => window.removeEventListener("focus", refreshDesktopBackends);
+  }, [refreshDesktopBackends]);
+
   const requestHiveSync = () => {
     setSettings(prev => ({ ...prev, syncHive: true }));
     setHiveRefresh(n => n + 1);
@@ -947,6 +956,7 @@ export default function App() {
     const targetUrl = setActiveHiveUrl(activeHiveUrl, settings.hiveToken);
     let unsubscribe: (() => void) | null = null;
     let alive = true;
+    let live = false;
     let sequence = 0;
 
     const sync = async (notify: boolean) => {
@@ -954,14 +964,19 @@ export default function App() {
       const snap = await fetchHiveSnapshot(targetUrl);
       if (!alive || sequence !== request) return;
       if (!snap) {
+        const dropped = live;
+        live = false;
         setSyncedHive(null);
         const problem = await explainHiveRefusal(targetUrl);
         if (!alive || sequence !== request) return;
         setHiveProblem(problem && `${problem.title} ${problem.fix}`);
         if (problem) showToast(`[!] ${problem.title} Settings shows what to change.`);
         else if (notify) showToast(`[!] Hive is unavailable at ${targetUrl}. Check the address and that Hive is running.`);
+        else if (dropped) showToast("[!] Hive stopped answering. Changes are not shared until it is back.");
+        if (dropped) refreshDesktopBackends();
         return;
       }
+      live = true;
       setSyncedHive(targetUrl);
       setHiveProblem(null);
       setHiveDbPath(snap.dbPath);
@@ -978,7 +993,8 @@ export default function App() {
       setHiveHandoffs(snap.handoffs);
       setHiveCronRuns(snap.cronRuns);
       if (notify) showToast(`[ok] Synced ${snap.facts.length} facts and ${snap.tasks.length} tasks from Hive.`);
-      unsubscribe ??= subscribeHive(() => { void sync(false); }, targetUrl);
+      // A connection can also end while Hive runs on, so ask once before calling it offline.
+      unsubscribe ??= subscribeHive(() => { void sync(false); }, targetUrl, () => { if (live) void sync(false); });
       const cfgs = await fetchHiveConfigs(targetUrl);
       if (alive && sequence === request && cfgs?.configs?.length) setHiveCliConfigs(cfgs.configs);
     };
@@ -988,7 +1004,7 @@ export default function App() {
       alive = false;
       unsubscribe?.();
     };
-  }, [activeHiveUrl, settings.hiveToken, hiveRefresh, syncHiveSessions]);
+  }, [activeHiveUrl, settings.hiveToken, hiveRefresh, syncHiveSessions, refreshDesktopBackends]);
 
   // Desktop Tauri v2 bridge: headless backend supervisor status updates
   useEffect(() => {
