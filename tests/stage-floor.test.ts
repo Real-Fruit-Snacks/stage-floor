@@ -2,7 +2,7 @@ import { applyHiveEdit, hiveEndpoint, localDefaults, reconnectEnabled, startupPr
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import http from "node:http";
 import { runInNewContext } from "node:vm";
 import os from "node:os";
@@ -6481,31 +6481,46 @@ test("Local launchers use their actual ports and leave explicit addresses and pa
   assert.equal(startupProfile(invalid, true)?.url, "ws://127.0.0.1:3773/ws");
 });
 
-test("Launcher help and invalid settings leave services and user data alone", () => {
-  const root = path.resolve(import.meta.dirname, "..");
+// Waits for a command to end however long a busy computer takes, or stops it once it starts a service.
+const runCommand = (args: string[], env: Record<string, string>, signal: AbortSignal) =>
+  new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+    const child = spawn(process.execPath, args, {
+      cwd: path.resolve(import.meta.dirname, ".."), windowsHide: true, signal, stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, NO_COLOR: "1", ...env }
+    });
+    const output = { stdout: "", stderr: "" };
+    for (const name of ["stdout", "stderr"] as const) {
+      child[name].setEncoding("utf8").on("data", chunk => {
+        output[name] += chunk;
+        if (/^\[i\] Stage Floor$|Hive is listening/m.test(output[name])) child.kill();
+      });
+    }
+    child.on("error", reject);
+    child.on("close", status => resolve({ status, ...output }));
+  });
+
+test("Launcher help and invalid settings leave services and user data alone", { timeout: 300_000 }, async t => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "stage-floor-help-"));
   const db = path.join(temp, "hive.db");
-  const run = (script: string, args: string[], extra = {}) => spawnSync(process.execPath, [script, ...args], {
-    cwd: root, encoding: "utf8", windowsHide: true, timeout: 8000,
-    env: { ...process.env, STAGEFLOOR_HIVE_DB: db, NO_COLOR: "1", ...extra }
-  });
+  const run = (script: string, args: string[], extra = {}) =>
+    runCommand([script, ...args], { STAGEFLOOR_HIVE_DB: db, ...extra }, t.signal);
   const studio = "scripts/launch-studio.mjs";
   const hive = "server/hive-mcp/index.mjs";
   try {
     for (const script of [studio, hive]) {
-      const help = run(script, ["--help"]);
+      const help = await run(script, ["--help"]);
       assert.equal(help.status, 0, help.stderr);
       assert.match(help.stdout, /^\[i\] Usage/);
       assert.ok(!help.stdout.includes("\x1b"));
-      const usage = run(script, ["--unknown"]);
+      const usage = await run(script, ["--unknown"]);
       assert.equal(usage.status, 2, usage.stderr);
       assert.match(usage.stderr, /^\[x\]/m);
     }
-    assert.equal(run(hive, ["--stdio", "--http"]).status, 2);
-    assert.equal(run(hive, ["--http"], { STAGEFLOOR_HIVE_PORT: "98765" }).status, 2);
-    assert.equal(run(studio, [], { T3CODE_PORT: "bad" }).status, 2);
-    assert.equal(run(studio, [], { T3CODE_PORT: "8000", STAGEFLOOR_UI_PORT: "8000" }).status, 2);
-    const snippets = run(hive, ["--print-configs"]);
+    assert.equal((await run(hive, ["--stdio", "--http"])).status, 2);
+    assert.equal((await run(hive, ["--http"], { STAGEFLOOR_HIVE_PORT: "98765" })).status, 2);
+    assert.equal((await run(studio, [], { T3CODE_PORT: "bad" })).status, 2);
+    assert.equal((await run(studio, [], { T3CODE_PORT: "8000", STAGEFLOOR_UI_PORT: "8000" })).status, 2);
+    const snippets = await run(hive, ["--print-configs"]);
     assert.equal(snippets.status, 0);
     assert.equal(snippets.stdout.match(/^\[i\]/gm)?.length, 4);
     assert.equal(fs.existsSync(db), false);
@@ -6618,7 +6633,7 @@ test("Hive follows the studio port it is given", async () => {
   }
 });
 
-test("Hive needs a token before it listens beyond this computer", async () => {
+test("Hive needs a token before it listens beyond this computer", { timeout: 120_000 }, async t => {
   for (const host of ["127.0.0.1", "127.0.0.5", "localhost", "::1", "[::1]"]) {
     assert.equal(hiveBindProblem(host, ""), null, host);
   }
@@ -6641,10 +6656,9 @@ test("Hive needs a token before it listens beyond this computer", async () => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "stage-floor-bind-"));
   const file = path.join(temp, "hive.db");
   try {
-    const run = spawnSync(process.execPath, ["server/hive-mcp/index.mjs", "--http"], {
-      cwd: path.resolve(import.meta.dirname, ".."), encoding: "utf8", windowsHide: true, timeout: 8000,
-      env: { ...process.env, STAGEFLOOR_HIVE_DB: file, STAGEFLOOR_HIVE_HOST: "0.0.0.0", STAGEFLOOR_HIVE_PORT: "0", STAGEFLOOR_HIVE_TOKEN: "" }
-    });
+    const run = await runCommand(["server/hive-mcp/index.mjs", "--http"], {
+      STAGEFLOOR_HIVE_DB: file, STAGEFLOOR_HIVE_HOST: "0.0.0.0", STAGEFLOOR_HIVE_PORT: "0", STAGEFLOOR_HIVE_TOKEN: ""
+    }, t.signal);
     assert.equal(run.status, 2, run.stderr);
     assert.match(run.stderr, /^\[x\].*STAGEFLOOR_HIVE_TOKEN/m);
     assert.equal(fs.existsSync(file), false, "a refused start leaves the database alone");
