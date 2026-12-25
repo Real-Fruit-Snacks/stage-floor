@@ -33,6 +33,27 @@ pnpm tauri:build
 
 The EXE and MSI are in `src-tauri/target/release/bundle/nsis/` and `src-tauri/target/release/bundle/msi/`. The installer keeps the existing `Stage-Floor` product identifier for upgrades. Use `STAGEFLOOR_NODE_BIN` to point to Node.js if the desktop app cannot find it for Hive.
 
+Before opening a pull request, run the checks CI runs on Windows. They do not need `dist/` or a running dev server.
+
+```sh
+cd src-tauri
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --locked
+```
+
+### Release builds
+
+Pushing a tag such as `v1.2.0` starts the `release` workflow. You can also run it by hand from the Actions tab. It stops if `package.json`, `tauri.conf.json`, `Cargo.toml`, `CHANGELOG.md` and the tag do not agree on the version. It then builds the EXE and MSI from that commit and saves them with a source zip and `SHA256SUMS.txt` as the `stage-floor-release` artifact. Nothing is published. Download the artifact, try the installers, then attach the files to the release.
+
+The workflow also records where the files were built. Anyone can check a download with the GitHub CLI:
+
+```sh
+gh attestation verify Stage-Floor_1.2.0_x64-setup.exe --repo Real-Fruit-Snacks/stage-floor
+```
+
+The installers are not code signed, so Windows SmartScreen may warn about them.
+
 ## Android ARM64
 
 Install Rust, JDK 17, the Android SDK and NDK. Set `JAVA_HOME`, `ANDROID_HOME` and `NDK_HOME` to those installations. Initialize the generated Android project once in a fresh checkout.
