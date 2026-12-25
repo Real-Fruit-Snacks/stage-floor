@@ -8,7 +8,7 @@
   gap: 16px;
 }
 .hq-banner {
-  --image: url("../../docs/assets/afterglow-dark-static.png");
+  --image: url("../../docs/assets/afterglow-dark-static.webp");
   --base: #080f1e;
   min-height: clamp(128px,13cqi,165px);
   background: var(--base);
@@ -34,7 +34,7 @@
     var(--image) center 28% / cover no-repeat;
 }
 [data-theme="light"] .hq-banner {
-  --image: url("../../docs/assets/afterglow-light-static.png");
+  --image: url("../../docs/assets/afterglow-light-static.webp");
   --base: #e8f1f7;
   color: #0b1926;
 }
