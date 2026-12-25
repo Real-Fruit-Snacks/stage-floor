@@ -597,7 +597,8 @@ fn save_window_geometry(window: &tauri::WebviewWindow) {
     let Ok(pos) = window.outer_position() else {
         return;
     };
-    let Ok(size) = window.outer_size() else {
+    // Restoring sets the inner size. The outer size would add the frame at every start.
+    let Ok(size) = window.inner_size() else {
         return;
     };
     if size.width < 480 || size.height < 360 || pos.x <= -16000 || pos.y <= -16000 {
