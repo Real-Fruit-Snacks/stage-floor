@@ -161,9 +161,12 @@ async function hiveFetch<T>(path: string, init?: RequestInit, baseUrl = activeHi
   }
 }
 
+// Pages that Hive always accepts. See studioOrigins in server/hive-mcp/http-api.mjs.
+const DEFAULT_PAGES = /^(http:\/\/(localhost|127\.0\.0\.1):5174|tauri:\/\/localhost|https?:\/\/tauri\.localhost)$/;
+
 /**
  * Explains why a running Hive gave no data, and which setting changes that.
- * Returns null when nothing answers at the address or no reason is known.
+ * Also tells when another program answers. Returns null when nothing answers or no reason is known.
  */
 export async function explainHiveRefusal(
   baseUrl = activeHiveBaseUrl,
@@ -171,6 +174,10 @@ export async function explainHiveRefusal(
 ): Promise<{ title: string; fix: string } | null> {
   const url = `${baseUrl}/api/hive/health`;
   const start = "where Hive starts, then restart Hive.";
+  const otherProgram = {
+    title: `Something other than Hive answers at ${baseUrl}.`,
+    fix: "Enter the address of your Hive above, or start Hive on a free port with STAGEFLOOR_HIVE_PORT and enter that port."
+  };
   try {
     // The browser hides a refusal from the page. This request asks for no answer, so it only fails without a server.
     await fetch(url, { mode: "no-cors", signal: AbortSignal.timeout(1600) });
@@ -185,17 +192,20 @@ export async function explainHiveRefusal(
         fix: "Enter the value of STAGEFLOOR_HIVE_TOKEN as the Hive token, then choose Sync."
       };
     }
-    if (res.status === 403 && (await res.text()).includes("Host header")) {
+    const answer = await res.text();
+    if (res.status === 403 && answer.includes("Host header")) {
       return {
         title: "Hive refused this address.",
         fix: `Set STAGEFLOOR_HIVE_ALLOWED_HOSTS=${new URL(baseUrl).hostname} ${start}`
       };
     }
+    if (!answer.includes("stagefloor-hive")) return otherProgram;
   } catch (err) {
+    if (err instanceof TypeError && DEFAULT_PAGES.test(pageOrigin)) return otherProgram;
     if (err instanceof TypeError && pageOrigin !== "null") {
       return {
         title: "Hive refused this page.",
-        fix: `Set STAGEFLOOR_HIVE_ALLOWED_ORIGINS=${pageOrigin} ${start} Separate several with commas.`
+        fix: `Set STAGEFLOOR_HIVE_ALLOWED_ORIGINS=${pageOrigin} ${start} Separate several with commas. If that does not help, another program uses this address.`
       };
     }
   }

@@ -96,6 +96,7 @@ import { useLongPressController } from "./engine/touch";
 import {
   ensureDesktopBackends,
   getDesktopBackendStatus,
+  hiveServiceProblem,
   listenDesktopEvents,
   registerGateNotificationActions,
   stopManagedDesktopBackends,
@@ -857,9 +858,10 @@ export default function App() {
       if (native?.isDesktop && reconnectEnabled(saved) && !userSwitchedTransportRef.current) {
         native = await ensureDesktopBackends(false) ?? native;
         if (cancelled) return;
+        const problem = ["needs-token", "port-in-use"].includes(native.hiveSource) && hiveServiceProblem(native);
+        if (problem) showToast(`[!] ${problem.title} Settings shows what to change.`);
       }
       if (native) setDesktopBackends(native);
-      if (native?.hiveSource === "needs-token") showToast("[!] Hive needs a token. Settings shows what to change.");
       setServicesReady(true);
       const defaults = localDefaults(saved, native?.isDesktop ? native : launcherPorts);
       const local = defaults.serverProfiles.find(entry => entry.id === "local");

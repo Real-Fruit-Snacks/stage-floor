@@ -3,6 +3,8 @@ use serde::Deserialize;
 use serde::Serialize;
 
 #[cfg(desktop)]
+use std::io::{Read, Write};
+#[cfg(desktop)]
 use std::net::{Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
 #[cfg(desktop)]
 use std::path::{Path, PathBuf};
@@ -83,20 +85,58 @@ fn hive_host() -> String {
     std::env::var("STAGEFLOOR_HIVE_HOST").unwrap_or_else(|_| "127.0.0.1".to_string())
 }
 
+#[cfg(desktop)]
+#[derive(PartialEq)]
+enum HivePort {
+    Closed,
+    Hive,
+    Other,
+}
+
+/// Asks who answers at the address. An open port alone may belong to any program.
+#[cfg(desktop)]
+fn ask_hive(addr: SocketAddr) -> HivePort {
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(220)) else {
+        return HivePort::Closed;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = write!(
+        stream,
+        "GET /api/hive/health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+    );
+    let mut reply = Vec::new();
+    let _ = stream.take(4096).read_to_end(&mut reply);
+    let reply = String::from_utf8_lossy(&reply);
+    // Without its token Hive only says this. The token must not go to a program that may not be Hive.
+    if reply.contains(r#""service":"stagefloor-hive""#)
+        || reply.contains(r#"{"error":"Unauthorized"}"#)
+    {
+        HivePort::Hive
+    } else {
+        HivePort::Other
+    }
+}
+
 /// Hive may listen on one network address only, which leaves loopback closed.
 #[cfg(desktop)]
-fn is_hive_open(port: u16) -> bool {
+fn probe_hive(port: u16) -> HivePort {
+    let mut found = ask_hive(([127, 0, 0, 1], port).into());
+    if found == HivePort::Hive {
+        return found;
+    }
     let host = hive_host();
-    is_port_open(port)
-        || (host.trim_matches(['[', ']']), port)
-            .to_socket_addrs()
-            .is_ok_and(|addrs| {
-                addrs
-                    .filter(|addr| !addr.ip().is_unspecified() && addr.ip() != Ipv4Addr::LOCALHOST)
-                    .any(|addr| {
-                        TcpStream::connect_timeout(&addr, Duration::from_millis(220)).is_ok()
-                    })
-            })
+    let own = (host.trim_matches(['[', ']']), port).to_socket_addrs();
+    for addr in own.into_iter().flatten() {
+        if addr.ip().is_unspecified() || addr.ip() == Ipv4Addr::LOCALHOST {
+            continue;
+        }
+        match ask_hive(addr) {
+            HivePort::Closed => {}
+            HivePort::Hive => return HivePort::Hive,
+            HivePort::Other => found = HivePort::Other,
+        }
+    }
+    found
 }
 
 #[cfg(desktop)]
@@ -361,7 +401,8 @@ fn reap_exited(slot: &mut Option<Child>) {
 /// Starts Hive unless something already answers on its port.
 #[cfg(desktop)]
 fn ensure_hive(state: &mut BackendState, entry: Option<&Path>, port: u16) {
-    if hive_status(state, port).0 || state.hive_child.is_some() {
+    let (running, source) = hive_status(state, port);
+    if running || state.hive_child.is_some() || source == "port-in-use" {
         return;
     }
     let Some(entry) = entry else {
@@ -388,12 +429,13 @@ fn hive_status(state: &mut BackendState, port: u16) -> (bool, String) {
         .to_string();
     }
     let managed = state.hive_child.is_some();
-    match (is_hive_open(port), managed) {
-        (true, true) => (true, "managed".to_string()),
-        (true, false) => (true, "external".to_string()),
-        (false, true) => (false, "managed-starting".to_string()),
-        (false, false) if state.hive_source.is_empty() => (false, "stopped".to_string()),
-        (false, false) => (false, state.hive_source.clone()),
+    match (probe_hive(port), managed) {
+        (HivePort::Hive, true) => (true, "managed".to_string()),
+        (HivePort::Hive, false) => (true, "external".to_string()),
+        (_, true) => (false, "managed-starting".to_string()),
+        (HivePort::Other, false) => (false, "port-in-use".to_string()),
+        (HivePort::Closed, false) if state.hive_source.is_empty() => (false, "stopped".to_string()),
+        (HivePort::Closed, false) => (false, state.hive_source.clone()),
     }
 }
 
@@ -971,8 +1013,21 @@ mod tests {
         state.lock().unwrap().hive_child = Some(child);
         assert_eq!(status(), (false, "exited".to_string()));
 
+        // Hive with a token names itself only to those who have it, but still counts.
+        std::env::set_var("STAGEFLOOR_HIVE_TOKEN", "fixture-only");
         assert_eq!(start(), (true, "managed".to_string()));
         shutdown_managed_inner(&state);
         assert_eq!(status(), (false, "stopped".to_string()));
+
+        // Another program on the port is not Hive, and Hive cannot start there.
+        let other = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+        std::thread::spawn(move || {
+            for mut stream in other.incoming().flatten() {
+                let _ = stream.read(&mut [0; 1024]);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhello");
+            }
+        });
+        assert_eq!(start(), (false, "port-in-use".to_string()));
+        assert!(state.lock().unwrap().hive_child.is_none());
     }
 }

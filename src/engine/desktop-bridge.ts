@@ -17,6 +17,12 @@ export function hiveServiceProblem(status: DesktopBackendStatus | null): { title
       fix: "STAGEFLOOR_HIVE_HOST opens it to the network. Set STAGEFLOOR_HIVE_TOKEN as well, then restart Stage Floor and enter the same token below."
     };
   }
+  if (status.hiveSource === "port-in-use") {
+    return {
+      title: `Something other than Hive answers on port ${status.hivePort}.`,
+      fix: "Close that program, or set STAGEFLOOR_HIVE_PORT to a free port and restart Stage Floor."
+    };
+  }
   if (status.hiveSource === "exited") {
     return { title: "Hive stopped unexpectedly.", fix: "Choose Start local services to try again." };
   }

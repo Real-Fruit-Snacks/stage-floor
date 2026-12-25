@@ -6753,13 +6753,15 @@ test("The desktop app explains why its Hive is not running", () => {
   assert.match(status("managed-starting")!.title, /starting/);
   assert.equal(status("managed", true), null);
   assert.equal(status("external", true), null);
+  assert.equal(status("port-in-use")?.title, "Something other than Hive answers on port 3774.");
+  assert.match(status("port-in-use")!.fix, /STAGEFLOOR_HIVE_PORT/);
   assert.equal(status("stopped"), null, "stopped on request");
   assert.equal(hiveServiceProblem(null), null);
 });
 
 test("A refused studio names the Hive setting to change and its value", async () => {
   const previousFetch = globalThis.fetch;
-  const page = "http://localhost:8080";
+  let page = "http://localhost:8080";
   let hostHeader: string | undefined;
   // Like a browser: a page never sees an answer that does not allow its origin, unless it asks for none.
   globalThis.fetch = (async (input: string, init: RequestInit = {}) => {
@@ -6782,6 +6784,8 @@ test("A refused studio names the Hive setting to change and its value", async ()
   const db = openHiveDb(":memory:");
   const open = (allowedOrigins: string[], authToken = "") => createHiveHttpServer(db, { port: 0, allowedOrigins, authToken });
   const [refusing, listed, guarded] = [open([]), open([page]), open([page], "fixture-only")];
+  let cors: Record<string, string> = {};
+  const other = http.createServer((_, res) => res.writeHead(200, cors).end("Another program"));
   try {
     const urls = [];
     for (const srv of [refusing, listed, guarded]) urls.push((await srv.listen()).url);
@@ -6799,12 +6803,29 @@ test("A refused studio names the Hive setting to change and its value", async ()
     hostHeader = "studio.example";
     assert.match((await explain(urls[1]!))!.fix, /^Set STAGEFLOOR_HIVE_ALLOWED_HOSTS=127\.0\.0\.1 /);
     hostHeader = undefined;
+
+    // Hive always accepts these pages, so a refusal comes from another program at its address.
+    await new Promise<void>(resolve => { other.listen(0, "127.0.0.1", resolve); });
+    const otherUrl = `http://127.0.0.1:${(other.address() as AddressInfo).port}`;
+    for (page of ["http://localhost:5174", "http://127.0.0.1:5174", "tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]) {
+      assert.equal(await explain(urls[0]!), null, `${page} is accepted by default`);
+      const problem = await explain(otherUrl);
+      assert.equal(problem?.title, `Something other than Hive answers at ${otherUrl}.`, page);
+      assert.match(problem!.fix, /address.*STAGEFLOOR_HIVE_PORT/);
+      assert.doesNotMatch(problem!.fix, /ALLOWED_ORIGINS/);
+    }
+    page = "http://localhost:8080";
+    assert.match((await explain(otherUrl))!.fix, /another program/, "Hive may refuse this page, so both are possible");
+    cors = { "access-control-allow-origin": page };
+    assert.match((await explain(otherUrl))!.title, /^Something other than Hive/, "a readable answer settles it");
+
     await refusing.close();
     assert.equal(await explain(urls[0]!), null, "a stopped Hive is not a refusal");
   } finally {
     globalThis.fetch = previousFetch;
     setActiveHiveUrl(null);
     for (const srv of [refusing, listed, guarded]) if (srv.server.listening) await srv.close();
+    other.close();
     db.close();
   }
 });
