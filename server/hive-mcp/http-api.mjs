@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import http from "node:http";
-import { isIPv4 } from "node:net";
+import { isIPv4, isIPv6 } from "node:net";
 import { buildCliRegistrationConfigs } from "./mcp-protocol.mjs";
 
 const MAX_SSE_CLIENTS = 32;
@@ -109,10 +109,11 @@ function isAllowedHostHeader(hostHeader, bindHost, extraHosts = []) {
   ) {
     return true;
   }
-  // When explicitly bound to a non-loopback interface (e.g. 0.0.0.0 or LAN IP), allow matching bindHost or numeric LAN IP
+  // When explicitly bound to a non-loopback interface (e.g. 0.0.0.0, :: or LAN IP), allow matching bindHost or numeric LAN IP
   if (bindHost !== "127.0.0.1" && bindHost !== "localhost" && bindHost !== "::1") {
     if (hostname === bindHost.toLowerCase()) return true;
     if (/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname)) return true;
+    if (hostname.startsWith("[") && isIPv6(hostname.slice(1, -1))) return true;
   }
   return false;
 }
@@ -148,7 +149,7 @@ export function createHiveHttpServer(
   hive,
   {
     entryScriptPath,
-    host = "127.0.0.1",
+    host: givenHost = "127.0.0.1",
     port = 3774,
     uiPort = Number(process.env.STAGEFLOOR_UI_PORT) || DEFAULT_UI_PORT,
     allowedOrigins: extraOrigins = (process.env.STAGEFLOOR_HIVE_ALLOWED_ORIGINS || "")
@@ -163,6 +164,8 @@ export function createHiveHttpServer(
     onRefusedOrigin
   } = {}
 ) {
+  // Sockets take an IPv6 address without the brackets that a URL needs.
+  const host = givenHost.replace(/^\[(.+)\]$/, "$1");
   const allowedOrigins = [...studioOrigins(uiPort), ...extraOrigins];
   const reportedOrigins = new Set();
   const sseClients = new Set();
@@ -245,7 +248,8 @@ export function createHiveHttpServer(
 
       let url;
       try {
-        url = new URL(req.url || "/", `http://${host}:${port}`);
+        // Only the path and query matter here.
+        url = new URL(req.url || "/", "http://localhost");
       } catch {
         sendJson(res, 400, { error: "Malformed request URL" }, origin, allowedOrigins);
         return;
@@ -478,7 +482,7 @@ export function createHiveHttpServer(
           server.off("error", reject);
           const addr = server.address();
           const actualPort = typeof addr === "object" && addr ? addr.port : port;
-          resolve({ host, port: actualPort, url: `http://${host}:${actualPort}` });
+          resolve({ host, port: actualPort, url: `http://${isIPv6(host) ? `[${host}]` : host}:${actualPort}` });
         });
       });
     },

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { spawn } from "node:child_process";
 import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { runInNewContext } from "node:vm";
 import os from "node:os";
 import path from "node:path";
@@ -6560,11 +6561,11 @@ test("Replay stays in bounds for short sessions and simultaneous events", () => 
   assert.equal(sessionStops(events, 4000).next, undefined);
 });
 
-const hiveRequest = (port: number, route: string, { method = "GET", headers = {}, body }: {
-  method?: string; headers?: Record<string, string>; body?: unknown;
+const hiveRequest = (port: number, route: string, { host = "127.0.0.1", method = "GET", headers = {}, body }: {
+  host?: string; method?: string; headers?: Record<string, string>; body?: unknown;
 } = {}) => new Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders }>((resolve, reject) => {
   const req = http.request({
-    host: "127.0.0.1", port, path: route, method,
+    host, port, path: route, method,
     headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...headers }
   }, res => {
     let text = "";
@@ -6664,6 +6665,53 @@ test("Hive needs a token before it listens beyond this computer", { timeout: 120
     assert.equal(fs.existsSync(file), false, "a refused start leaves the database alone");
   } finally {
     fs.rmSync(temp, { force: true, recursive: true });
+  }
+});
+
+test("Hive on an IPv6 address answers and keeps its host, origin and token rules", async t => {
+  if (!Object.values(os.networkInterfaces()).flat().some(item => item?.address === "::1")) {
+    t.skip("this computer has no IPv6 loopback");
+    return;
+  }
+  const db = openHiveDb(":memory:");
+  const authToken = "fixture-only";
+  // The second Hive is set to every address, but this test opens it on loopback only.
+  const [local, shared, bracketed] = ["::1", "::", "[::1]"].map(host => createHiveHttpServer(db, {
+    host, port: 0, uiPort: 5174, authToken, allowedOrigins: ["http://[2001:db8::5]:5174"]
+  }));
+  try {
+    const { port, url } = await local!.listen();
+    assert.equal(url, `http://[::1]:${port}`);
+    assert.match((await bracketed!.listen()).url, /^http:\/\/\[::1\]:\d+$/);
+    const sharedPort = await new Promise<number>((resolve, reject) => {
+      shared!.server.once("error", reject);
+      shared!.server.listen(0, "::1", () => resolve((shared!.server.address() as AddressInfo).port));
+    });
+    const Authorization = `Bearer ${authToken}`;
+    for (const at of [port, sharedPort]) {
+      const call = (headers: Record<string, string>, method?: string, body?: unknown) =>
+        hiveRequest(at, method ? "/api/hive/rules/stage-floor" : "/api/hive/health", { host: "::1", headers, method, body });
+      assert.equal((await call({ Authorization })).status, 200);
+      for (const Origin of ["http://localhost:5174", "http://[2001:db8::5]:5174"]) {
+        const res = await call({ Authorization, Origin }, "PUT", { rules: `from ${Origin}` });
+        assert.equal(res.status, 200, Origin);
+        assert.equal(res.headers["access-control-allow-origin"], Origin);
+      }
+      const saved = db.listProjectRules();
+      for (const Origin of ["http://[::1]:5174", "http://[2001:db8::5]:3000", "http://localhost:3000"]) {
+        assert.equal((await call({ Authorization, Origin }, "PUT", { rules: "refused" })).status, 403, Origin);
+      }
+      assert.equal((await call({})).status, 401, "no token");
+      assert.equal((await call({ Authorization: "Bearer wrong" }, "PUT", { rules: "refused" })).status, 401, "wrong token");
+      assert.equal((await call({ Authorization, Host: `rebound.example:${at}` })).status, 403, "another name");
+      assert.deepEqual(db.listProjectRules(), saved, "a refused request must not change the rules");
+      // As with IPv4, only a Hive that listens beyond this computer answers to a network address.
+      assert.equal((await call({ Authorization, Host: `[2001:db8::7]:${at}` })).status, at === port ? 403 : 200);
+      assert.equal((await call({ Authorization, Host: `[rebound.example]:${at}` })).status, 403);
+    }
+  } finally {
+    for (const item of [local!, shared!, bracketed!]) await item.close();
+    db.close();
   }
 });
 
