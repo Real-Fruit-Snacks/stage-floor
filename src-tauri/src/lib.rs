@@ -69,6 +69,7 @@ pub struct BackendState {
     hive_child: Option<Child>,
     t3_source: String,
     hive_source: String,
+    hive_answered: bool,
 }
 
 #[cfg(desktop)]
@@ -91,22 +92,43 @@ enum HivePort {
     Closed,
     Hive,
     Other,
+    /// Open, but silent until the time was up.
+    Late,
 }
 
 /// Asks who answers at the address. An open port alone may belong to any program.
 #[cfg(desktop)]
-fn ask_hive(addr: SocketAddr) -> HivePort {
+fn ask_hive(addr: SocketAddr, deadline: Instant) -> HivePort {
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(220)) else {
         return HivePort::Closed;
     };
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = write!(
         stream,
         "GET /api/hive/health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
     );
     let mut reply = Vec::new();
-    let _ = stream.take(4096).read_to_end(&mut reply);
-    let reply = String::from_utf8_lossy(&reply);
+    let mut part = [0; 1024];
+    while reply.len() < 4096 {
+        let left = deadline.saturating_duration_since(Instant::now());
+        // A zero limit would be an error, not a wait without end.
+        if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
+            break;
+        }
+        match stream.read(&mut part) {
+            Ok(0) => return who_answers(&reply),
+            Ok(size) => reply.extend_from_slice(&part[..size]),
+            Err(_) => break,
+        }
+    }
+    if reply.is_empty() && Instant::now() >= deadline {
+        return HivePort::Late;
+    }
+    who_answers(&reply)
+}
+
+#[cfg(desktop)]
+fn who_answers(reply: &[u8]) -> HivePort {
+    let reply = String::from_utf8_lossy(reply);
     // Without its token Hive only says this. The token must not go to a program that may not be Hive.
     if reply.contains(r#""service":"stagefloor-hive""#)
         || reply.contains(r#"{"error":"Unauthorized"}"#)
@@ -120,7 +142,9 @@ fn ask_hive(addr: SocketAddr) -> HivePort {
 /// Hive may listen on one network address only, which leaves loopback closed.
 #[cfg(desktop)]
 fn probe_hive(port: u16) -> HivePort {
-    let mut found = ask_hive(([127, 0, 0, 1], port).into());
+    // One limit for the whole check, because the services stay locked meanwhile.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut found = ask_hive(([127, 0, 0, 1], port).into(), deadline);
     if found == HivePort::Hive {
         return found;
     }
@@ -130,10 +154,10 @@ fn probe_hive(port: u16) -> HivePort {
         if addr.ip().is_unspecified() || addr.ip() == Ipv4Addr::LOCALHOST {
             continue;
         }
-        match ask_hive(addr) {
+        match ask_hive(addr, deadline) {
             HivePort::Closed => {}
             HivePort::Hive => return HivePort::Hive,
-            HivePort::Other => found = HivePort::Other,
+            other => found = other,
         }
     }
     found
@@ -402,7 +426,8 @@ fn reap_exited(slot: &mut Option<Child>) {
 #[cfg(desktop)]
 fn ensure_hive(state: &mut BackendState, entry: Option<&Path>, port: u16) {
     let (running, source) = hive_status(state, port);
-    if running || state.hive_child.is_some() || source == "port-in-use" {
+    let taken = source == "port-in-use" || source == "not-answering";
+    if running || state.hive_child.is_some() || taken {
         return;
     }
     let Some(entry) = entry else {
@@ -420,6 +445,7 @@ fn ensure_hive(state: &mut BackendState, entry: Option<&Path>, port: u16) {
 fn hive_status(state: &mut BackendState, port: u16) -> (bool, String) {
     if let Some(Ok(Some(exit))) = state.hive_child.as_mut().map(Child::try_wait) {
         state.hive_child = None;
+        state.hive_answered = false;
         // Hive ends with 2 when it may not listen on the address without a token.
         state.hive_source = if exit.code() == Some(2) {
             "needs-token"
@@ -429,23 +455,30 @@ fn hive_status(state: &mut BackendState, port: u16) -> (bool, String) {
         .to_string();
     }
     let managed = state.hive_child.is_some();
-    match (probe_hive(port), managed) {
-        (HivePort::Hive, true) => (true, "managed".to_string()),
-        (HivePort::Hive, false) => (true, "external".to_string()),
-        (_, true) => (false, "managed-starting".to_string()),
-        (HivePort::Other, false) => (false, "port-in-use".to_string()),
-        (HivePort::Closed, false) if state.hive_source.is_empty() => (false, "stopped".to_string()),
-        (HivePort::Closed, false) => (false, state.hive_source.clone()),
-    }
+    let answer = probe_hive(port);
+    // A busy Hive can be late once. That says nothing new.
+    state.hive_answered =
+        answer == HivePort::Hive || (answer == HivePort::Late && state.hive_answered);
+    let source = match (state.hive_answered, managed, answer) {
+        (true, true, _) => "managed",
+        (true, false, _) => "external",
+        (false, true, _) => "managed-starting",
+        (false, false, HivePort::Late) => "not-answering",
+        (false, false, HivePort::Other) => "port-in-use",
+        (false, false, _) if state.hive_source.is_empty() => "stopped",
+        (false, false, _) => &state.hive_source,
+    };
+    (state.hive_answered, source.to_string())
 }
 
-/// Waits until a Hive that was just started answers or ends.
+/// Waits until a Hive that is starting or busy answers or ends.
 #[cfg(desktop)]
 fn wait_for_hive(state: &Mutex<BackendState>, port: u16, limit: Duration) -> (bool, String) {
     let start = Instant::now();
     loop {
         let status = hive_status(&mut state.lock().unwrap_or_else(|e| e.into_inner()), port);
-        if status.1 != "managed-starting" || start.elapsed() >= limit {
+        let wait = status.1 == "managed-starting" || status.1 == "not-answering";
+        if !wait || start.elapsed() >= limit {
             return status;
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -1029,5 +1062,65 @@ mod tests {
         });
         assert_eq!(start(), (false, "port-in-use".to_string()));
         assert!(state.lock().unwrap().hive_child.is_none());
+    }
+
+    /// Starts a program on a free port that treats every connection as told.
+    fn serve(answer: impl Fn(TcpStream) + Send + Sync + 'static) -> u16 {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        let answer = std::sync::Arc::new(answer);
+        std::thread::spawn(move || {
+            for stream in server.incoming().flatten() {
+                let answer = answer.clone();
+                std::thread::spawn(move || answer(stream));
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn one_late_hive_answer_keeps_the_last_status() {
+        let late = std::sync::Arc::new(Mutex::new(true));
+        let is_late = late.clone();
+        let port = serve(move |mut stream| {
+            let _ = stream.read(&mut [0; 1024]);
+            if *is_late.lock().unwrap() {
+                std::thread::sleep(Duration::from_secs(4));
+            }
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\n\r\n{\"ok\":true,\"service\":\"stagefloor-hive\"}");
+        });
+        let state = Mutex::new(BackendState::default());
+        let status = || hive_status(&mut state.lock().unwrap(), port);
+        // Nobody knows yet who this is, so do not name another program or start a second Hive.
+        assert_eq!(status(), (false, "not-answering".to_string()));
+        ensure_hive(&mut state.lock().unwrap(), Some(Path::new("none")), port);
+        assert!(state.lock().unwrap().hive_child.is_none());
+        assert_eq!(status(), (false, "not-answering".to_string()));
+
+        *late.lock().unwrap() = false;
+        assert_eq!(status(), (true, "external".to_string()));
+        *late.lock().unwrap() = true;
+        assert_eq!(status(), (true, "external".to_string()));
+    }
+
+    #[test]
+    fn a_program_that_keeps_sending_does_not_hold_up_the_check() {
+        let port = serve(|mut stream| {
+            for _ in 0..80 {
+                if stream.write_all(b"more\n").is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        let start = Instant::now();
+        let status = hive_status(&mut BackendState::default(), port);
+        assert_eq!(status, (false, "port-in-use".to_string()));
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
     }
 }

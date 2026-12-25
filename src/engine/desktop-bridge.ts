@@ -23,6 +23,12 @@ export function hiveServiceProblem(status: DesktopBackendStatus | null): { title
       fix: "Close that program, or set STAGEFLOOR_HIVE_PORT to a free port and restart Stage Floor."
     };
   }
+  if (status.hiveSource === "not-answering") {
+    return {
+      title: `The program on port ${status.hivePort} does not answer.`,
+      fix: "Choose Start local services to check again. If it is not Hive, close it or set STAGEFLOOR_HIVE_PORT to a free port."
+    };
+  }
   if (status.hiveSource === "exited") {
     return { title: "Hive stopped unexpectedly.", fix: "Choose Start local services to try again." };
   }

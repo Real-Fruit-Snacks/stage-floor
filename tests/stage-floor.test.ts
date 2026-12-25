@@ -6755,6 +6755,7 @@ test("The desktop app explains why its Hive is not running", () => {
   assert.equal(status("external", true), null);
   assert.equal(status("port-in-use")?.title, "Something other than Hive answers on port 3774.");
   assert.match(status("port-in-use")!.fix, /STAGEFLOOR_HIVE_PORT/);
+  assert.equal(status("not-answering")?.title, "The program on port 3774 does not answer.");
   assert.equal(status("stopped"), null, "stopped on request");
   assert.equal(hiveServiceProblem(null), null);
 });
