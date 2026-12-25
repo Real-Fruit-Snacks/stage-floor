@@ -192,8 +192,9 @@ async function terminalTouch(page) {
 
 // The Hive badge follows its connection. In the desktop app the services card follows the window as well.
 async function hiveState(desktop) {
-  const page = await browser.newPage({ viewport: { width: 1366, height: 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
-  page.setDefaultTimeout(6000);
+  const context = await browser.newContext({ viewport: { width: 1366, height: 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
+  context.setDefaultTimeout(6000);
+  const page = await context.newPage();
   let hive = "running";
   const stored = {
     tasks: [{ id: "tsk-1", col: 0, title: "First sample", tag: "queued", repo: "stage-floor" }],
@@ -202,7 +203,7 @@ async function hiveState(desktop) {
   let streams = 0;
   let connected;
   const open = new Promise(done => { connected = done; });
-  await page.route("**/*", route => {
+  await context.route("**/*", route => {
     const url = new URL(route.request().url());
     if (url.origin === origin) {
       return route.fulfill({ path: resolve(import.meta.dirname, "../dist", "." + url.pathname) });
@@ -235,7 +236,7 @@ async function hiveState(desktop) {
     };
   });
   await page.goto(origin + "/index.html");
-  const view = name => page.locator(".sidebar").getByRole("button", { name }).first().click();
+  const view = (name, tab = page) => tab.locator(".sidebar").getByRole("button", { name }).first().click();
   await view(/Settings/);
   const badge = text => page.locator("label[for=hive-api-url] + .rfs-badge", { hasText: text }).waitFor();
   const service = text => desktop && page.locator(".breaker-row", { hasText: "Hive :3774" }).getByText(text).waitFor();
@@ -252,13 +253,29 @@ async function hiveState(desktop) {
   await service("[down]");
 
   // What is added meanwhile stays on the board and reaches Hive, also after a reload.
-  await view(/Tasks/);
-  await page.getByLabel(/^Add a task/).fill("Added while Hive was down");
-  await page.keyboard.press("Enter");
+  const addTask = async (tab, title) => {
+    await view(/Tasks/, tab);
+    await tab.getByLabel(/^Add a task/).fill(title);
+    await tab.keyboard.press("Enter");
+    await tab.getByText(title, { exact: true }).waitFor();
+  };
+  const saved = (tab, text) => tab.waitForFunction(text => JSON.stringify(localStorage).includes(text), text);
+  const titles = ["First sample", "Added while Hive was down"];
+  const second = desktop ? null : await context.newPage();
+  if (second) {
+    await second.goto(origin + "/index.html");
+    await view(/Tasks/, second);
+  }
+  await addTask(page, titles[1]);
   await view(/memory/i);
   await page.getByPlaceholder(/Pin/).fill("Pinned while Hive was down");
   await page.keyboard.press("Enter");
-  if (!desktop) {
+  if (second) {
+    titles.push("Added in a second tab");
+    await saved(second, "Pinned while Hive was down");
+    await addTask(second, titles[2]);
+    await saved(page, titles[2]);
+    await second.close();
     const refused = page.waitForEvent("requestfailed", request => request.url().endsWith("/snapshot"));
     await page.reload();
     await refused;
@@ -272,10 +289,10 @@ async function hiveState(desktop) {
   await badge("[live]");
   await service("[up]");
   await view(/Tasks/);
-  for (const title of ["First sample", "Added while Hive was down"]) await page.getByText(title, { exact: true }).waitFor();
+  for (const title of titles) await page.getByText(title, { exact: true }).waitFor();
   await view(/memory/i);
   for (const text of ["First sample note", "Pinned while Hive was down"]) await page.getByText(text).first().waitFor();
-  assert.deepEqual([stored.tasks.length, stored.facts.length], [2, 2]);
+  assert.deepEqual([stored.tasks.length, stored.facts.length], [titles.length, 2]);
 
   // After a refusal the studio shows the reason and comes back by itself.
   await view(/Settings/);
@@ -284,7 +301,7 @@ async function hiveState(desktop) {
   await page.locator("#hive-address-hint + [role=status]", { hasText: "STAGEFLOOR_HIVE_ALLOWED_ORIGINS=" + origin }).waitFor();
   hive = "running";
   await badge("[live]");
-  await page.close();
+  await context.close();
   console.log("[ok]", desktop ? "desktop" : "web", "Hive state");
 }
 

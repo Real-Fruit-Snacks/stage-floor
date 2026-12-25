@@ -2141,15 +2141,21 @@ export default function App() {
   ];
 
   // Auto-persist workspace state — NEVER persist live T3 Code threads or live provider catalog into Offline Sandbox storage!
+  const hadHereRef = useRef(new Set<string>());
   useEffect(() => {
+    // Another tab saves here too. Keep its items that still wait for Hive, unless this tab had them and removed them.
+    const withWaiting = <T extends { id: string; unsentTo?: string }>(mine: T[], saved: T[] = []): T[] => {
+      for (const item of mine) hadHereRef.current.add(item.id);
+      return [...mine, ...saved.filter(item => item.unsentTo && !hadHereRef.current.has(item.id))];
+    };
     const isLiveTransport = transportRef.current.mode === "t3code" || connStatus === "connected" || connStatus === "connecting";
     const prior = loadPersistedWorkspace();
     const spawnedAgents = isLiveTransport
       ? (prior?.spawnedAgents ?? [])
       : agents.filter((a) => !BASE_AGENT_IDS.has(a.id));
     savePersistedWorkspace({
-      tasks,
-      facts,
+      tasks: withWaiting(tasks, prior?.tasks),
+      facts: withWaiting(facts, prior?.facts),
       projectRules,
       providers: isLiveTransport ? (prior?.providers ?? INITIAL_PROVIDERS) : providers,
       tiers: isLiveTransport ? (prior?.tiers ?? INITIAL_TIERS) : tiers,
