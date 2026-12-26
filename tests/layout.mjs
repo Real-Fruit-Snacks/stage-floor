@@ -4,7 +4,7 @@ import { availableParallelism } from "node:os";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { liveChecks } from "./live.mjs";
-import { activate, fileFor, folder, origin, turns, within } from "./page.mjs";
+import { activate, fileFor, folder, origin, runChecks, turns, within } from "./page.mjs";
 
 const browser = await chromium.launch();
 
@@ -185,8 +185,9 @@ async function terminalTouch(page) {
 }
 
 // The Hive badge follows its connection. In the desktop app the services card follows the window as well.
-async function hiveState(desktop) {
+async function hiveState(desktop, keep) {
   const context = await browser.newContext({ viewport: { width: 1366, height: 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
+  await keep(() => context.close());
   context.setDefaultTimeout(6000);
   context.setDefaultNavigationTimeout(30000);
   // Two tabs that add a task at the same moment.
@@ -335,14 +336,14 @@ async function hiveState(desktop) {
   await badge("[offline]");
   hive = "running";
   await badge("[live]", { timeout: 15000 });
-  await context.close();
   console.log("[ok]", desktop ? "desktop" : "web", "Hive state");
 }
 
 /** Typing a message must draw the composer and not the whole studio. React reports each commit to this hook. */
-async function typing() {
+async function typing(keep) {
   const base = folder("dist");
   const page = await browser.newPage({ viewport: { width: 1366, height: 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
+  await keep(() => page.close());
   await page.route("**/*", route => route.fulfill({ path: resolve(base, "." + new URL(route.request().url()).pathname) }));
   await page.addInitScript(() => {
     const components = [0, 11, 14, 15]; // function, forwardRef, memo, memo of a plain function
@@ -381,14 +382,14 @@ async function typing() {
   await open.first().click();
   await turns(page);
   assert.equal(await open.count(), 1);
-  await page.close();
   console.log("[ok]", "typing draws", perLetter, "components");
 }
 
-async function layout([width, height, font], directory) {
+async function layout([width, height, font], directory, keep) {
   const page = await browser.newPage({
     viewport: { width, height }, reducedMotion: "reduce", serviceWorkers: "block", hasTouch: width === 390
   });
+  await keep(() => page.close());
   page.setDefaultTimeout(6000);
   page.setDefaultNavigationTimeout(30000);
   const errors = [];
@@ -417,25 +418,20 @@ async function layout([width, height, font], directory) {
   else await studio(page, width);
   if (directory === "dist" && width === 390) await terminalTouch(page);
   assert.deepEqual(errors, []);
-  await page.close();
   console.log("[ok]", directory, width, height, "root text", font);
 }
 
 // The checks share nothing but the browser, so several run at the same time. The longest ones start first.
 const sizes = [[1366, 900, 16], [390, 844, 24], [320, 560, 32], [667, 375, 16]];
 const checks = [
-  ...[false, true].map(desktop => () => hiveState(desktop)),
-  ...["dist", "docs"].flatMap(directory => sizes.map(size => () => layout(size, directory))),
+  ...[false, true].map(desktop => keep => hiveState(desktop, keep)),
+  ...["dist", "docs"].flatMap(directory => sizes.map(size => keep => layout(size, directory, keep))),
   typing,
   ...liveChecks(browser)
 ];
 try {
-  const workers = await Promise.allSettled(Array.from({ length: Math.min(6, Math.max(2, availableParallelism())) }, async () => {
-    // Not every wait in a page has a limit of its own.
-    for (let check = checks.shift(); check; check = checks.shift()) await within(120, "A check", check());
-  }));
-  const failed = workers.flatMap(({ reason }) => reason ?? []);
-  if (failed.length) throw failed.length === 1 ? failed[0] : new AggregateError(failed, failed.length + " checks failed");
+  // Not every wait in a page has a limit of its own, but every check has one.
+  await runChecks(checks, { workers: Math.min(6, Math.max(2, availableParallelism())) });
 } finally {
   await browser.close();
 }

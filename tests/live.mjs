@@ -41,42 +41,39 @@ function answerAsHive(route, hive) {
 }
 
 /** Runs a check in its own browser context, with its own servers. */
-async function withStudio(browser, definitions, check, { settings, time, hive, width = 1366 } = {}) {
+export async function withStudio({ browser, keep }, definitions, check, { settings, time, hive, width = 1366 } = {}) {
   const servers = [];
+  for (const definition of definitions) {
+    const server = await startT3(definition);
+    await keep(server.close);
+    servers.push(server);
+  }
   const context = await browser.newContext({ viewport: { width, height: width < 720 ? 480 : 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
+  await keep(() => context.close());
   // The question that the browser asks before a site may connect to this computer.
   await context.grantPermissions(["local-network-access"], { origin });
-  try {
-    for (const definition of definitions) servers.push(await startT3(definition));
-    context.setDefaultTimeout(6000);
-    context.setDefaultNavigationTimeout(30000);
-    const page = await context.newPage();
-    const errors = [];
-    page.on("pageerror", error => errors.push(error.message));
-    const allowed = servers.map(({ url }) => new URL(url).host);
-    await page.routeWebSocket(url => !allowed.includes(url.host), socket => { errors.push("Unexpected socket"); socket.close(); });
-    await page.route("**/*", route => {
-      const path = fileFor(route.request().url(), folder("dist"));
-      if (path) return route.fulfill({ path });
-      if (hive && route.request().url().startsWith("http://127.0.0.1:3774/")) return answerAsHive(route, hive);
-      errors.push("Unexpected request to " + route.request().url());
-      return route.abort();
-    });
-    if (time) await page.clock.install({ time });
-    if (settings) await page.addInitScript(saved => {
-      localStorage.setItem("stage-floor:workspace:v1", JSON.stringify({ version: 1, settings: saved }));
-    }, settings);
-    await page.goto(origin + "/index.html");
-    await connect(page, servers[0]);
-    await check(page, ...servers, hive);
-    assert.deepEqual(errors, []);
-  } finally {
-    try {
-      await context.close();
-    } finally {
-      await Promise.all(servers.map(server => server.close()));
-    }
-  }
+  context.setDefaultTimeout(6000);
+  context.setDefaultNavigationTimeout(30000);
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const allowed = servers.map(({ url }) => new URL(url).host);
+  await page.routeWebSocket(url => !allowed.includes(url.host), socket => { errors.push("Unexpected socket"); socket.close(); });
+  await page.route("**/*", route => {
+    const path = fileFor(route.request().url(), folder("dist"));
+    if (path) return route.fulfill({ path });
+    if (hive && route.request().url().startsWith("http://127.0.0.1:3774/")) return answerAsHive(route, hive);
+    errors.push("Unexpected request to " + route.request().url());
+    return route.abort();
+  });
+  if (time) await page.clock.install({ time });
+  if (settings) await page.addInitScript(saved => {
+    localStorage.setItem("stage-floor:workspace:v1", JSON.stringify({ version: 1, settings: saved }));
+  }, settings);
+  await page.goto(origin + "/index.html");
+  await connect(page, servers[0]);
+  await check(page, ...servers, hive);
+  assert.deepEqual(errors, []);
 }
 
 async function connect(page, server) {
@@ -115,7 +112,7 @@ const waitingThreads = name => [
 ];
 
 const checks = {
-  "a new request takes the place of the last one": browser => withStudio(browser, [
+  "a new request takes the place of the last one": run => withStudio(run, [
     { name: "one", projects: [project("p-main", "main")], threads: waitingThreads("one") }
   ], async (page, one) => {
     await view(page, "Approvals");
@@ -134,7 +131,7 @@ const checks = {
     });
   }),
 
-  "answers go to the server in use": browser => withStudio(browser, ["one", "two"].map(name => (
+  "answers go to the server in use": run => withStudio(run, ["one", "two"].map(name => (
     { name, projects: [project("p-main", "main")], threads: waitingThreads(name) }
   )), async (page, one, two) => {
     await view(page, "Approvals");
@@ -155,7 +152,7 @@ const checks = {
     assert.deepEqual([one.sent.length, one.connections(), one.commands("runtime-request.respond")], [before, 1, []]);
   }),
 
-  "streamed text appears and a draft stays": browser => withStudio(browser, [{
+  "streamed text appears and a draft stays": run => withStudio(run, [{
     name: "one", projects: [project("p-main", "main")],
     threads: [thread("t-1", "Writer"), thread("t-2", "Reader")],
     messages: { "t-1": [{ id: "m-1", role: "assistant", text: "Once" }] }
@@ -187,7 +184,7 @@ const checks = {
     await streamInto(".floor-chat-drawer", page.locator(".composer-input"), [" there", " was a floor"]);
   }),
 
-  "the floor follows its own agents": browser => withStudio(browser, [{
+  "the floor follows its own agents": run => withStudio(run, [{
     name: "one", projects: [project("p-main", "main"), project("p-side", "side")],
     threads: [thread("t-1", "First"), thread("t-9", "Elsewhere", { projectId: "p-side" })]
   }], async (page, one) => {
@@ -242,7 +239,7 @@ const checks = {
     assert(reached.includes("Message Second"), "the arrow keys reach " + reached.join(" and "));
   }, { settings: { floorLayouts: { main: { deskPositions: { "bay-arch": { x: 64, y: 168 } } } } } }),
 
-  "every view shows what changed": browser => withStudio(browser, [{
+  "every view shows what changed": run => withStudio(run, [{
     name: "one", projects: [project("p-main", "main"), project("p-side", "side"), project("p-empty", "vacant")],
     threads: [thread("t-1", "First"), thread("t-9", "Elsewhere", { projectId: "p-side" })]
   }], async (page, one) => {
@@ -358,7 +355,7 @@ const checks = {
     await page.locator(".strip-card.is-selected", { hasText: "Elsewhere" }).waitFor();
   }),
 
-  "what is sent goes to the thread on screen": browser => withStudio(browser, [{
+  "what is sent goes to the thread on screen": run => withStudio(run, [{
     name: "one", projects: [project("p-main", "main")],
     threads: [
       thread("t-1", "First", { pendingRuntimeRequest: approval("a-1", "make one") }),
@@ -397,7 +394,7 @@ const checks = {
     assert.deepEqual(threadsOf("thread.stop"), ["t-2"]);
   }),
 
-  "a still room loses its glow and follows the hour": browser => withStudio(browser, [{
+  "a still room loses its glow and follows the hour": run => withStudio(run, [{
     name: "one", projects: [project("p-main", "main")],
     threads: [thread("t-1", "First", { pendingRuntimeRequest: approval("a-1", "make one") })]
   }], async (page, one) => {
@@ -423,7 +420,7 @@ const checks = {
     await changed(calm, "the sky is still the one of the hour before");
   }, { time: new Date(2026, 0, 5, 16, 52) }),
 
-  "an open context menu keeps the focus": browser => withStudio(browser, [{
+  "an open context menu keeps the focus": run => withStudio(run, [{
     name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First"), thread("t-2", "Other")]
   }], async (page, one) => {
     const focused = () => page.evaluate(() => {
@@ -503,7 +500,7 @@ const checks = {
     assert.deepEqual(one.commands("thread.stop"), []);
   }),
 
-  "a menu that scrolls under the mouse keeps the focus": browser => withStudio(browser, [{
+  "a menu that scrolls under the mouse keeps the focus": run => withStudio(run, [{
     name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First")]
   }], async (page, one) => {
     await activate(page, ".topbar-crew-btn");
@@ -537,7 +534,7 @@ const checks = {
     assert.deepEqual(one.sent.filter(({ payload }) => payload?.type).map(({ payload }) => payload.type), ["thread.archive"]);
   }, { width: 390 }),
 
-  "a closed menu gives the focus back": browser => withStudio(browser, [{
+  "a closed menu gives the focus back": run => withStudio(run, [{
     name: "one", projects: [project("p-main", "main")],
     threads: [thread("t-1", "First")]
   }], async (page, one) => {
@@ -587,7 +584,7 @@ const checks = {
     await page.keyboard.press("Escape");
   }),
 
-  "a menu closes with its thread": browser => withStudio(browser, [{
+  "a menu closes with its thread": run => withStudio(run, [{
     name: "one", projects: [project("p-main", "main")],
     threads: [thread("t-1", "First", { status: "running" }), thread("t-2", "Other", { status: "running" })]
   }], async (page, one) => {
@@ -615,7 +612,7 @@ const checks = {
     assert.deepEqual(one.commands("thread.stop").map(({ threadId }) => threadId), ["t-1"]);
   }),
 
-  "a menu closes when its floor is gone or has another number": browser => withStudio(browser, [{
+  "a menu closes when its floor is gone or has another number": run => withStudio(run, [{
     name: "one", projects: ["one", "two", "three"].map(name => project("p-" + name, name)), threads: []
   }], async (page, one) => {
     const card = name => page.locator(".hq-suite-card", { has: page.getByLabel("Open floor for " + name, { exact: true }) });
@@ -643,7 +640,7 @@ const checks = {
     assert.equal(await page.locator(".studio-canvas").count(), 0);
   }),
 
-  "an open room takes its new number and colours": browser => withStudio(browser, [{
+  "an open room takes its new number and colours": run => withStudio(run, [{
     name: "one", projects: [project("p-one", "one"), project("p-two", "two")], threads: [thread("t-1", "First", { projectId: "p-two" })]
   }], async (page, one) => {
     await row(page, "First").waitFor();
@@ -659,7 +656,7 @@ const checks = {
     assert.notEqual(await picture(), before);
   }),
 
-  "a fact goes to the agent that the menu names": browser => withStudio(browser, [{
+  "a fact goes to the agent that the menu names": run => withStudio(run, [{
     name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First"), thread("t-2", "Other")]
   }], async (page, one) => {
     const load = name => page.getByRole("menuitem", { name: `Load into ${name} Composer` });
@@ -692,7 +689,7 @@ const checks = {
     await page.waitForFunction(() => document.querySelector(".composer-input")?.value === "Context fact [OPERATOR]: Sample note");
   }),
 
-  "a menu follows its task and its fact in Hive": browser => withStudio(browser, [{
+  "a menu follows its task and its fact in Hive": run => withStudio(run, [{
     name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First"), thread("t-2", "Other")]
   }], async (page, one, hive) => {
     const menu = page.getByRole("menu");
@@ -755,7 +752,7 @@ const checks = {
     }
   }),
 
-  "a dialog shows what changed while it was closed": browser => withStudio(browser, [{
+  "a dialog shows what changed while it was closed": run => withStudio(run, [{
     name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First")]
   }], async (page, one) => {
     const spawn = () => page.getByRole("button", { name: "+ Spawn" }).click();
@@ -805,7 +802,7 @@ async function openRoom(page, title) {
 }
 
 /** One function for each check, so that they can run side by side. */
-export const liveChecks = browser => Object.entries(checks).map(([name, check]) => async () => {
-  await check(browser);
+export const liveChecks = browser => Object.entries(checks).map(([name, check]) => async keep => {
+  await check({ browser, keep });
   console.log("[ok] live:", name);
 });

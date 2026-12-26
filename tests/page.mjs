@@ -11,7 +11,7 @@ export function fileFor(address, base) {
   return url.origin === origin && file.startsWith(base + sep) ? file : undefined;
 }
 
-/** Fails when this takes longer. What is late goes on, so close what it works with. */
+/** Fails when this takes longer. What is late goes on. */
 export async function within(seconds, what, work) {
   let timer;
   const late = new Promise((_, reject) => {
@@ -22,6 +22,34 @@ export async function within(seconds, what, work) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Runs checks, some of them side by side. A check hands `keep` a function that closes what it has opened, and all of that
+ * is closed when the check is over or late. What a late check still opens after that is closed at once.
+ */
+export async function runChecks(checks, { workers = 1, seconds = 120 } = {}) {
+  const waiting = [...checks];
+  const run = async check => {
+    const closers = [];
+    let over = false;
+    const keep = async close => {
+      if (over) await close();
+      else closers.push(close);
+    };
+    try {
+      await within(seconds, "A check", check(keep));
+    } finally {
+      over = true;
+      const closed = await within(10, "Closing", Promise.allSettled(closers.map(close => close()))).catch(error => [{ reason: error }]);
+      for (const { reason } of closed) if (reason) console.error(reason.message);
+    }
+  };
+  const results = await Promise.allSettled(Array.from({ length: workers }, async () => {
+    for (let check = waiting.shift(); check; check = waiting.shift()) await run(check);
+  }));
+  const failed = results.flatMap(({ reason }) => reason ?? []);
+  if (failed.length) throw failed.length === 1 ? failed[0] : new AggregateError(failed, failed.length + " checks failed");
 }
 
 /** Waits until what was asked for is drawn. */
