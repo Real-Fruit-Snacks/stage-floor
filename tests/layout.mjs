@@ -4,7 +4,7 @@ import { availableParallelism } from "node:os";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { liveChecks } from "./live.mjs";
-import { activate, fileFor, folder, origin, turns } from "./page.mjs";
+import { activate, fileFor, folder, origin, turns, within } from "./page.mjs";
 
 const browser = await chromium.launch();
 
@@ -243,7 +243,7 @@ async function hiveState(desktop) {
   if (!desktop) await page.getByRole("button", { name: "Sync", exact: true }).click();
   await badge("[live]");
   await service("[up]");
-  const stream = await open;
+  const stream = await within(6, "The second connection to Hive", open);
   await badge("[live]");
   hive = "stopped";
   if (desktop) await page.evaluate(() => { window.sampleHive = { hiveRunning: false, hiveSource: "exited" }; });
@@ -431,7 +431,8 @@ const checks = [
 ];
 try {
   const workers = await Promise.allSettled(Array.from({ length: Math.min(6, Math.max(2, availableParallelism())) }, async () => {
-    for (let check = checks.shift(); check; check = checks.shift()) await check();
+    // Not every wait in a page has a limit of its own.
+    for (let check = checks.shift(); check; check = checks.shift()) await within(120, "A check", check());
   }));
   const failed = workers.flatMap(({ reason }) => reason ?? []);
   if (failed.length) throw failed.length === 1 ? failed[0] : new AggregateError(failed, failed.length + " checks failed");

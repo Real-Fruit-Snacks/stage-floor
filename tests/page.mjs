@@ -11,6 +11,19 @@ export function fileFor(address, base) {
   return url.origin === origin && file.startsWith(base + sep) ? file : undefined;
 }
 
+/** Fails when this takes longer. What is late goes on, so close what it works with. */
+export async function within(seconds, what, work) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} took more than ${seconds} seconds`)), seconds * 1000);
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Waits until what was asked for is drawn. */
 export const turns = page => page.evaluate(async () => {
   await document.fonts.ready;
