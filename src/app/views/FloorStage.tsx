@@ -4,7 +4,7 @@ import { memo } from "react";
 import { BuildingDirectoryView } from "../../components/BuildingDirectoryView";
 import { StudioFloorCanvas } from "../../components/StudioFloorCanvas";
 import { resolveFloorDisplayName } from "../../engine/suites";
-import { useSame } from "../same";
+import { sameFields, useSame } from "../same";
 import { useStableActions } from "../stable-actions";
 import type { ViewProps } from "./types";
 
@@ -30,7 +30,7 @@ export function FloorStage({ studio, actions }: ViewProps) {
     openAgentContextMenu, openSuiteContextMenu, openWorkspaceContextMenu
   } = actions;
 
-  const suiteTheme = useSame(activeSuiteSummary?.theme, (a, b) => a?.repo === b?.repo && a?.floorNum === b?.floorNum);
+  const suiteTheme = useSame(activeSuiteSummary?.theme, sameFields);
   const activeFloorKey = activeSuiteSummary?.projectId ?? activeRepo;
   const on = useStableActions({
     openConnectHost: () => setConnectOpen(true),

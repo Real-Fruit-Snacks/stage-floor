@@ -221,6 +221,151 @@ const checks = {
     assert(reached.includes("Message Second"), "the arrow keys reach " + reached.join(" and "));
   }, { settings: { floorLayouts: { main: { deskPositions: { "bay-arch": { x: 64, y: 168 } } } } } }),
 
+  "every view shows what changed": browser => withStudio(browser, [{
+    name: "one", projects: [project("p-main", "main"), project("p-side", "side")],
+    threads: [thread("t-1", "First"), thread("t-9", "Elsewhere", { projectId: "p-side" })]
+  }], async (page, one) => {
+    const ask = (id, request) => one.patch(id, { pendingRuntimeRequest: request });
+    const picture = async () => {
+      await turns(page);
+      return page.locator(".studio-canvas").evaluate(canvas => canvas.toDataURL());
+    };
+    const differs = async (act, what) => {
+      const before = await picture();
+      await act();
+      await page.waitForFunction(old => document.querySelector(".studio-canvas").toDataURL() !== old, before)
+        .catch(() => assert.fail(what + " did not change the picture"));
+    };
+
+    // The directory: requests, projects and agents.
+    const card = name => page.locator(".hq-suite-card", { hasText: name });
+    await card("main").waitFor();
+    ask("t-9", approval("a-9", "make side"));
+    await page.locator(".hq-approvals", { hasText: "1 request" }).waitFor();
+    await page.locator(".hq-suite-card.has-gate", { hasText: "side" }).waitFor();
+    ask("t-9", null);
+    await gone(page.locator(".hq-approvals"));
+    one.change({ kind: "project.updated", project: project("p-new", "fresh") });
+    await card("fresh").waitFor();
+    one.change({ kind: "thread.updated", thread: thread("t-3", "Third", { projectId: "p-new" }) });
+    await card("fresh").locator(".hq-avatar-btn").waitFor();
+
+    // The sidebar: selection, pin, model and context.
+    const first = row(page, "First");
+    await first.click();
+    await page.locator(".roster-row.is-active", { hasText: "First" }).waitFor();
+    await row(page, "Elsewhere").click();
+    await page.locator(".roster-row.is-active", { hasText: "Elsewhere" }).waitFor();
+    assert.equal(await page.locator(".roster-row.is-active").count(), 1);
+    one.patch("t-1", { pinnedAt: "2026-01-05T10:00:00.000Z" });
+    await first.getByText("[pin]").waitFor();
+    one.patch("t-1", { modelSelection: { instanceId: "claudeAgent", model: "sample-model" } });
+    await first.getByText("sample-model · 14%").waitFor();
+    one.patch("t-1", { status: "running" });
+    await first.getByText("sample-model · 32%").waitFor();
+    one.patch("t-1", { status: "idle" });
+    await first.getByText("sample-model · 14%").waitFor();
+
+    // The floor: another room, its label, its branch, requests here and elsewhere, the studio and the desks.
+    const bar = page.locator(".suite-bar");
+    await openRoom(page, "main");
+    const label = await bar.locator(".rfs-badge .k").first().textContent();
+    await openRoom(page, "side");
+    await bar.getByText("side").waitFor();
+    assert.notEqual(await bar.locator(".rfs-badge .k").first().textContent(), label);
+    await openRoom(page, "main");
+    await bar.getByText("main", { exact: true }).first().waitFor();
+    one.patch("t-1", { branch: "sample-branch" });
+    await bar.getByText("sample-branch").waitFor();
+    ask("t-9", approval("a-10", "make side"));
+    await bar.getByText("1 gate on other floors").waitFor();
+    ask("t-9", null);
+    await gone(bar.getByText("on other floors"));
+    await first.click();
+    ask("t-1", approval("a-1", "make one"));
+    await first.getByText("[gate]").waitFor();
+    await page.locator(".studio-canvas").focus();
+    await page.keyboard.press("Enter");
+    await page.getByLabel("Approval gate for First").getByText("make one").waitFor();
+    ask("t-1", null);
+    await gone(page.getByLabel("Approval gate for First"));
+    await differs(() => runCommand(page, "Change studio", 1), "another studio");
+    await differs(async () => {
+      await page.getByTitle(/^Customize crew/).click();
+      await page.getByRole("tab", { name: /Floor Layout/ }).click();
+      await page.locator(".designer-dialog .rfs-btn-sm[title]").last().click();
+      await page.getByRole("button", { name: "Save Layout" }).click();
+    }, "a new floor layout");
+    // The room works no longer, but it did at the start of the recording.
+    await page.getByTitle("Show or hide session replay").click();
+    await differs(() => page.getByRole("button", { name: "Start replay" }).click(), "a replay");
+    await page.getByTitle("Show or hide session replay").click();
+
+    // The conversation beside the floor and on its own page: requests, questions and text.
+    const conversation = async place => {
+      ask("t-1", approval("a-2", "make two"));
+      await place.getByText("make two").waitFor();
+      ask("t-1", question("q-1", "Which way?"));
+      await place.getByText("Which way?").waitFor();
+      ask("t-1", null);
+      await gone(place.getByText("Which way?"));
+    };
+    await page.getByRole("button", { name: "Live Chat" }).click();
+    await conversation(page.locator(".floor-chat-drawer"));
+    await view(page, "Thread timeline");
+    await page.getByLabel("Reply to First").waitFor();
+    await conversation(page.locator(".thread-main-col"));
+
+    // The split layout: the row of agents and the conversation.
+    await runCommand(page, "Switch to Split layout");
+    const strip = page.locator(".strip-card", { hasText: "First" });
+    await strip.waitFor();
+    one.patch("t-1", { title: "Renamed" });
+    await page.locator(".strip-card.is-selected", { hasText: "Renamed" }).waitFor();
+    await gone(strip);
+    await page.locator(".strip-card", { hasText: "Elsewhere" }).click();
+    await page.locator(".strip-card.is-selected", { hasText: "Elsewhere" }).waitFor();
+  }),
+
+  "what is sent goes to the thread on screen": browser => withStudio(browser, [{
+    name: "one", projects: [project("p-main", "main")],
+    threads: [
+      thread("t-1", "First", { pendingRuntimeRequest: approval("a-1", "make one") }),
+      thread("t-2", "Other", { pendingRuntimeRequest: approval("a-2", "make two") })
+    ]
+  }], async (page, one) => {
+    const threadsOf = type => one.commands(type).map(({ threadId }) => threadId);
+    await row(page, "First").click();
+    await view(page, "Thread timeline");
+    await page.getByLabel("Reply to First").waitFor();
+    await row(page, "Other").click();
+    await view(page, "Thread timeline");
+    await page.getByLabel("Reply to Other").fill("Hello");
+    await page.keyboard.press("Enter");
+    await one.seen(({ payload }) => payload?.type === "message.dispatch", "a message");
+    assert.deepEqual(threadsOf("message.dispatch"), ["t-2"]);
+
+    await view(page, "Studio floor");
+    await page.getByRole("button", { name: "Live Chat" }).click();
+    const chat = page.locator(".floor-chat-drawer");
+    await row(page, "First").click();
+    await chat.getByText("make one").waitFor();
+    await row(page, "Other").click();
+    await chat.getByText("make two").waitFor();
+    await chat.getByRole("button", { name: "Approve Once" }).click();
+    await one.seen(({ payload }) => payload?.decision, "an approval");
+    assert.deepEqual(one.commands("runtime-request.respond").map(({ threadId, requestId }) => [threadId, requestId]), [["t-2", "a-2"]]);
+    one.patch("t-2", { pendingRuntimeRequest: question("q-2", "Go on?") });
+    await chat.locator(".t3-q-opt", { hasText: "Yes" }).click();
+    await chat.getByRole("button", { name: "Submit Answer" }).click();
+    await one.seen(({ payload }) => payload?.answers, "an answer");
+    assert.deepEqual(threadsOf("runtime-request.respond"), ["t-2", "t-2"]);
+    one.patch("t-2", { pendingRuntimeRequest: null, status: "running" });
+    await chat.getByRole("button", { name: /Interrupt|Stop/ }).click();
+    await one.seen(({ payload }) => payload?.type === "thread.stop", "a stop");
+    assert.deepEqual(threadsOf("thread.stop"), ["t-2"]);
+  }),
+
   "a still room loses its glow and follows the hour": browser => withStudio(browser, [{
     name: "one", projects: [project("p-main", "main")],
     threads: [thread("t-1", "First", { pendingRuntimeRequest: approval("a-1", "make one") })]
