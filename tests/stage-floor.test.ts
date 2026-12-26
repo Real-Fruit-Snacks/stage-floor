@@ -3438,7 +3438,7 @@ test("Shell enrichment snapshots preserve live threads, thread.patched merges up
             kind: "snapshot",
             snapshot: {
               projects: [
-                { id: "p-1", title: "pn-selfhost", workspaceRoot: "C:\\repos\\pn-selfhost" },
+                { id: "p-1", title: "sample-app", workspaceRoot: "C:\\repos\\sample-app" },
                 { id: "p-2", title: "stage-floor", workspaceRoot: "C:\\repos\\stage-floor" }
               ],
               threads: [
