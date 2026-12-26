@@ -192,6 +192,50 @@ const checks = {
     assert(reached.includes("Message Second"), "the arrow keys reach " + reached.join(" and "));
   }),
 
+  "an open context menu keeps the focus": browser => withStudio(browser, [{
+    name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First"), thread("t-2", "Other")]
+  }], async (page, one) => {
+    const focused = () => page.evaluate(() => {
+      const { activeElement } = document;
+      return activeElement.getAttribute("role") + " " + activeElement.textContent.trim();
+    });
+    const update = async status => {
+      for (const [id, name] of [["t-1", "First"], ["t-2", "Other"]]) {
+        one.patch(id, { status });
+        await row(page, name).getByText(status === "running" ? "[run]" : "[idle]").waitFor();
+      }
+      await turns(page);
+    };
+    const open = async () => {
+      await row(page, "First").click({ button: "right" });
+      await page.getByRole("menu").waitFor();
+      assert.match(await focused(), /^menu /);
+      for (let i = 0; i < 2; i++) await page.keyboard.press("Tab");
+      assert.equal(await focused(), "menuitem Open Thread Timeline");
+    };
+    await open();
+    await update("running");
+    assert.equal(await focused(), "menuitem Open Thread Timeline");
+    await page.keyboard.press("Enter");
+    await page.locator(".stage-main[data-page=thread]").waitFor();
+    await gone(page.getByRole("menu"));
+
+    // The arrow keys go on from the item with the focus, and take the focus along.
+    await open();
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await focused(), "menuitem Open Terminal PTY");
+    await update("idle");
+    assert.equal(await focused(), "menuitem Open Terminal PTY");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
+    assert.equal(await focused(), "menuitem Open Thread Timeline");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await page.locator(".stage-main[data-page=pty]").waitFor();
+    await gone(page.getByRole("menu"));
+  }),
+
   "a dialog shows what changed while it was closed": browser => withStudio(browser, [{
     name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First")]
   }], async (page, one) => {

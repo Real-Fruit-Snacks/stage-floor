@@ -62,9 +62,17 @@ export function RfsContextMenu({
     setPos({ left: Math.round(left), top: Math.round(top) });
   }, [menu]);
 
+  // Once, when the menu opens. An update that arrives later leaves the focus on the item it has reached.
+  useEffect(() => {
+    if (menu) ref.current?.focus();
+  }, [menu]);
+
   useEffect(() => {
     if (!menu) return;
-    ref.current?.focus();
+    const moveTo = (idx: number) => {
+      setActiveIdx(idx);
+      ref.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")[idx]?.focus();
+    };
 
     const onPointerDown = (e: PointerEvent) => {
       // On mobile bottom sheets, let .rfs-ctx-backdrop's onClick handle dismissal post-touchend
@@ -94,10 +102,10 @@ export function RfsContextMenu({
       if (!actionable.length) return;
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        setActiveIdx((i) => (i + 1) % actionable.length);
+        moveTo((activeIdx + 1) % actionable.length);
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
-        setActiveIdx((i) => (i <= 0 ? actionable.length - 1 : i - 1));
+        moveTo(activeIdx <= 0 ? actionable.length - 1 : activeIdx - 1);
       } else if (e.key === "Enter" || e.key === " ") {
         if (activeIdx >= 0 && actionable[activeIdx]) {
           e.preventDefault();
@@ -167,6 +175,7 @@ export function RfsContextMenu({
               onMouseEnter={() => {
                 if (actPos >= 0) setActiveIdx(actPos);
               }}
+              onFocus={() => setActiveIdx(actPos)}
               onClick={() => {
                 if (item.disabled) return;
                 item.onSelect();
