@@ -1,7 +1,7 @@
 /* Asks before a task, a fact or a schedule is deleted, and deletes it where it is stored. */
 
 import { hiveDeleteFact, hiveDeleteTask } from "../../transport/hive-client";
-import { same, shownFact } from "../still";
+import { fieldsOf, shownFact } from "../still";
 import type { StudioState } from "../studio-state";
 
 export type RemovalActions = ReturnType<typeof removalActions>;
@@ -26,15 +26,14 @@ export function removalActions({ link, threads, workspace, dialogs, notices, ser
       title: `Delete this ${kind}?`,
       body: `Remove “${item ?? id}” from ${target ?? "this workspace"}. This can’t be undone.`,
       confirmLabel: `Delete ${kind}`,
-      still: (now) => {
+      uses: ({ link, threads, workspace, services }) => {
         if (kind === "schedule") {
-          const list = liveSchedule ? now.threads.liveAutomations : now.workspace.automations;
-          return now.link.connStatus === connStatus && same(list?.find(a => a.id === id), schedule, ["name"]);
+          const list = liveSchedule ? threads.liveAutomations : workspace.automations;
+          return [link.connStatus, ...fieldsOf(list?.find(a => a.id === id), "name")];
         }
-        if (now.services.hiveOnline !== hiveOnline || now.services.activeHiveUrl !== activeHiveUrl) return false;
-        return kind === "task"
-          ? same(now.workspace.tasks.find(t => t.id === id), task, ["title", "agentId", "repo", "archived"])
-          : same(shownFact(now.workspace, id), fact, ["text", "author", "repo"]);
+        return [services.hiveOnline, services.activeHiveUrl, ...(kind === "task"
+          ? fieldsOf(workspace.tasks.find(t => t.id === id), "title", "agentId", "repo", "archived")
+          : fieldsOf(shownFact(workspace, id), "text", "author", "repo"))];
       },
       onConfirm: async () => {
         try {

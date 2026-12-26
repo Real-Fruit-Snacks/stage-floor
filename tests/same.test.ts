@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { sameContents, sameFields } from "../src/app/same.ts";
-import { same, shownFact, shownFacts } from "../src/app/still.ts";
+import { fieldsOf, shownFact, shownFacts, unchanged } from "../src/app/still.ts";
 
 test("things are the same only when every field is", () => {
   const agent: Record<string, unknown> = { id: "a", seatX: 1, seatY: 2, exitX: 3, exitY: 4, exitPath: undefined };
@@ -21,6 +21,8 @@ test("things are the same only when every field is", () => {
 
 test("a menu compares only what it names", () => {
   type Item = { name?: string; repo?: string | null; state?: string; on?: boolean };
+  const same = <T extends object>(now: T | undefined, before: T | undefined, fields: Array<keyof T>) =>
+    unchanged(fieldsOf(now, ...fields), fieldsOf(before, ...fields));
   const then: Item = { name: "First", repo: "main", state: "idle" };
   assert(same<Item>({ ...then, state: "typing" }, then, ["name", "repo"]));
   assert(!same<Item>({ ...then, name: "Other" }, then, ["name", "repo"]));
@@ -28,6 +30,7 @@ test("a menu compares only what it names", () => {
   assert(!same<Item>(undefined, then, []));
   assert(!same<Item>(then, undefined, []));
   assert(same<Item>(undefined, undefined, ["name"]));
+  assert(!unchanged(["one"], ["one", "two"]));
 });
 
 test("a found fact shows its newest text", () => {

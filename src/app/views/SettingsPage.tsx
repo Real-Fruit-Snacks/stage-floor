@@ -66,7 +66,7 @@ export function SettingsPage({ studio }: Pick<ViewProps, "studio">) {
           title: "Reset the local workspace?",
           body: "This clears local tasks, notes, agents, profiles and preferences. The studio disconnects from your servers and returns to the offline sandbox.",
           confirmLabel: "Reset workspace",
-          still: null,
+          uses: null,
           onConfirm: resetDemoWorkspace
         })
       }

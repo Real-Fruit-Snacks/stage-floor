@@ -4,7 +4,7 @@ import { TasksKanbanView } from "../../components/ProSuiteViews";
 import { newTaskId } from "../../engine/director-brain";
 import { hivePatchTask } from "../../transport/hive-client";
 import { useStableActions } from "../stable-actions";
-import { same } from "../still";
+import { fieldsOf } from "../still";
 import type { ViewProps } from "./types";
 
 export function TasksPage({ studio, actions }: ViewProps) {
@@ -122,9 +122,10 @@ export function TasksPage({ studio, actions }: ViewProps) {
           y: e.clientY,
           header: `${task.id} · ${task.repo ?? owner?.repo ?? "kanban"}`,
           opener: e.currentTarget,
-          still: ({ workspace, model }) =>
-            same(workspace.tasks.find((t) => t.id === task.id), task, ["title", "agentId", "repo", "col", "archived"])
-            && same(model.visibleAgents.find((a) => a.id === task.agentId), owner, ["name", "projectId", "repo"]),
+          uses: ({ workspace, model }) => [
+            ...fieldsOf(workspace.tasks.find((t) => t.id === task.id), "title", "agentId", "repo", "col", "archived"),
+            ...fieldsOf(model.visibleAgents.find((a) => a.id === task.agentId), "name", "projectId", "repo")
+          ],
           items: [
             ...(task.col === 0
               ? [{ id: "kt-dir", label: "Director Auto-Assign", icon: "arrow-right" as const, onSelect: () => void sendAgentTurn("ORCH-01", `move task ${task.id} to worktree`, { stayOnPage: true }) }]

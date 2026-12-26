@@ -35,7 +35,7 @@ import {
 import { THINKING_LEVELS } from "../transport/mock-adapter";
 import { getRepoSuiteTheme, resolveFloorDisplayName } from "../engine/suites";
 import { DESKS, WAR_ROOM_SEATS } from "../engine/collision";
-import type { Still } from "../app/still";
+import type { Uses } from "../app/still";
 import { AgentPortrait } from "./AgentPortrait";
 import { closeDialog, useStillThere } from "./focus";
 import { UiIcon } from "./NavIcon";
@@ -49,8 +49,8 @@ export interface DestructiveRequest {
   body: string;
   confirmLabel: string;
   onConfirm: () => void;
-  /** Whether what the question names is still there and the same. Null when it names nothing that can change. */
-  still: Still | null;
+  /** What the question names and uses. Null when that cannot change. */
+  uses: Uses | null;
   /** Something changed while the question was open, so it can no longer be answered with yes. */
   outdated?: boolean;
 }

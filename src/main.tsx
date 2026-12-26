@@ -82,7 +82,7 @@ class StudioErrorBoundary extends Component<
                   title: "Reset the local workspace?",
                   body: "This removes saved tasks, notes, server profiles and preferences from this device.",
                   confirmLabel: "Reset and reload",
-                  still: null,
+                  uses: null,
                   onConfirm: () => {
                     clearPersistedWorkspace();
                     window.location.reload();

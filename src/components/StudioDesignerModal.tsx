@@ -1,5 +1,5 @@
 import type { DestructiveRequest } from "./Modals";
-import { same } from "../app/still";
+import { fieldsOf } from "../app/still";
 import { ActionLabel } from "./ActionLabel";
 import { useEffect, useRef, useState } from "react";
 import { DESKS, VH, VW } from "../engine/collision";
@@ -418,7 +418,7 @@ export function StudioDesignerModal({
                   title: "Reset this character?",
                   body: `Restore the default clothes, hair and colors for ${activeAgent.name}.`,
                   confirmLabel: "Reset appearance",
-                  still: ({ model }) => same(model.allAgents.find((a) => a.id === activeAgent.id), activeAgent, ["name", "repo"]),
+                  uses: ({ model }) => fieldsOf(model.allAgents.find((a) => a.id === activeAgent.id), "name", "repo"),
                   onConfirm: () => {
                     const restored = onResetAppearance(activeAgent.id);
                     if (restored) setDraftApp({ ...restored });
@@ -429,7 +429,7 @@ export function StudioDesignerModal({
                   title: "Reset the floor layout?",
                   body: `Return the desks in ${activeRepo} to their original positions.`,
                   confirmLabel: "Reset layout",
-                  still: ({ model }) => model.activeLayoutKey === activeRepo,
+                  uses: ({ model }) => [model.activeLayoutKey],
                   onConfirm: () => {
                     onSaveFloorLayout(activeRepo, null);
                     onClose();

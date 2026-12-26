@@ -4,7 +4,7 @@ import { PERMISSION_MODE_OPTIONS } from "../../components/RfsSelect";
 import type { MenuPlace } from "../../components/RfsContextMenu";
 import { HQ_FLOOR_KEY, resolveFloorDisplayName, type RepoSuiteSummary } from "../../engine/suites";
 import type { FloorAgent } from "../../transport/types";
-import { same } from "../still";
+import { fieldsOf } from "../still";
 import type { StudioState } from "../studio-state";
 import type { FloorActions } from "./floor-actions";
 import type { RequestActions } from "./request-actions";
@@ -12,9 +12,9 @@ import type { ThreadActions } from "./thread-actions";
 
 export type ContextMenus = ReturnType<typeof contextMenus>;
 
-/** Whether a floor is still what the items of a menu call it. */
-const sameFloor = (now: RepoSuiteSummary | undefined, then: RepoSuiteSummary | undefined) =>
-  same(now, then, ["suiteKey", "repo", "projectId", "displayName"]) && now?.theme.floorLabel === then?.theme.floorLabel;
+/** What the items of a menu call a floor. */
+const namesOf = (floor: RepoSuiteSummary | undefined) =>
+  [...fieldsOf(floor, "suiteKey", "repo", "projectId", "displayName"), floor?.theme.floorLabel];
 
 export function contextMenus(
   { link, threads, workspace, nav, dialogs, roster, floor, model, notices }: StudioState,
@@ -42,13 +42,12 @@ export function contextMenus(
       y: e.clientY,
       header: `${agent.name} · ${agent.worktree}`,
       opener: e.currentTarget,
-      still: (now) => {
-        const current = now.model.allAgents.find((a) => a.id === agent.id);
-        return Boolean(current)
-          && same(current, agent, ["name", "fullTitle", "worktree", "projectId", "repo", "permissionMode"])
-          && Boolean(current?.pinnedAt) === Boolean(agent.pinnedAt)
-          && (current?.state === "sleeping") === (agent.state === "sleeping")
-          && (now.nav.selectedId === agent.id) === isSel;
+      uses: ({ model, nav }) => {
+        const now = model.allAgents.find((a) => a.id === agent.id);
+        return [
+          ...fieldsOf(now, "name", "fullTitle", "worktree", "projectId", "repo", "permissionMode"),
+          Boolean(now?.pinnedAt), now?.state === "sleeping", nav.selectedId === agent.id
+        ];
       },
       items: [
         {
@@ -153,8 +152,8 @@ export function contextMenus(
       y: e.clientY,
       header: `F1 · ${hqDisplayName}`,
       opener: e.currentTarget,
-      still: ({ model, workspace }) => model.hqDisplayName === hqDisplayName
-        && Boolean(workspace.settings.floorDisplayNames?.[HQ_FLOOR_KEY]?.trim()) === isCustom,
+      uses: ({ model, workspace }) =>
+        [model.hqDisplayName, Boolean(workspace.settings.floorDisplayNames?.[HQ_FLOOR_KEY]?.trim())],
       items: [
         {
           id: "ctx-open-hq",
@@ -196,11 +195,12 @@ export function contextMenus(
       y: e.clientY,
       header: `${label} · ${displayName}`,
       opener: e.currentTarget,
-      still: ({ model, workspace, roster }) =>
-        sameFloor(model.repoSuites.find((s) => s.suiteKey === suite?.suiteKey), suite)
-        && Boolean(workspace.settings.floorDisplayNames?.[repo]?.trim()) === isCustom
-        && model.pinnedRepoSet.has(suite?.projectId ?? repo) === isPinned
-        && (!showCollapseToggle || Boolean(roster.collapsedFloors[repo]) === isCollapsed),
+      uses: ({ model, workspace, roster }) => [
+        ...namesOf(model.repoSuites.find((s) => s.suiteKey === suite?.suiteKey)),
+        Boolean(workspace.settings.floorDisplayNames?.[repo]?.trim()),
+        model.pinnedRepoSet.has(suite?.projectId ?? repo),
+        showCollapseToggle && Boolean(roster.collapsedFloors[repo])
+      ],
       items: [
         {
           id: "ctx-enter-suite",
@@ -283,11 +283,10 @@ export function contextMenus(
       y: e.clientY,
       header: onCanvas && activeRepo !== "all" ? `${activeSuite?.theme.floorLabel ?? "SUITE"} · ${activeDisplay}` : "STAGE FLOOR",
       opener: e.currentTarget,
-      still: ({ model, nav }) => {
-        if (nav.activeRepo !== activeRepo) return false;
-        if (activeRepo === "all") return true;
-        const current = model.repoSuites.find((s) => s.suiteKey === activeSuite?.suiteKey);
-        return model.hqDisplayName === hqDisplayName && (onCanvas ? sameFloor(current, activeSuite) : !current === !activeSuite);
+      uses: ({ model, nav }) => {
+        if (activeRepo === "all") return [nav.activeRepo];
+        const now = model.repoSuites.find((s) => s.suiteKey === activeSuite?.suiteKey);
+        return [nav.activeRepo, model.hqDisplayName, ...(onCanvas ? namesOf(now) : [Boolean(now)])];
       },
       items: [
         ...(activeRepo !== "all"

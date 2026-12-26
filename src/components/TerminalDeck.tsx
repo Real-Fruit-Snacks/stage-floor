@@ -6,7 +6,7 @@ import "@xterm/xterm/css/xterm.css";
 import type { FloorAgent } from "../transport/types";
 import { getPendingPtyLines, processTerminalChunk } from "../engine/shortcuts";
 import { scrollByTouch } from "../engine/terminal-touch";
-import { same } from "../app/still";
+import { fieldsOf } from "../app/still";
 import { getRepoSuiteTheme } from "../engine/suites";
 import { RfsSelect, type RfsSelectOption } from "./RfsSelect";
 
@@ -223,7 +223,7 @@ function XtermPane({
                 title: "Clear the terminal?",
                 body: `Clear the visible lines for ${agent.name}. Running commands will continue.`,
                 confirmLabel: "Clear terminal",
-                still: ({ model }) => termRef.current === term && same(model.allAgents.find((a) => a.id === agent.id), agent, ["name"]),
+                uses: ({ model }) => [termRef.current, ...fieldsOf(model.allAgents.find((a) => a.id === agent.id), "name")],
                 onConfirm: () => term?.clear()
               });
             }}

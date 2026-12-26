@@ -1,4 +1,4 @@
-/* What a menu or a question shows is what it acts on. This says whether that is still so. */
+/* What a menu or a question shows is what it acts on. This tells whether that is still so. */
 
 import type { BlackboardFact } from "../transport/types";
 import type { Navigation } from "./navigation";
@@ -20,14 +20,19 @@ export interface StudioNow {
   threads: ThreadData;
 }
 
-/** Compares everything that a menu or a question names or uses with what is there now. */
-export type Still = (now: StudioNow) => boolean;
+/**
+ * Everything that a menu or a question names or uses, as it is now. This is read when it opens and again after every
+ * change, so both times from the same lists.
+ */
+export type Uses = (now: StudioNow) => unknown[];
 
-/** Whether these fields say the same. A field that is missing, empty or off counts as the same. */
-export function same<T extends object>(now: T | undefined, then: T | undefined, fields: ReadonlyArray<keyof T>): boolean {
-  if (!now || !then) return !now && !then;
-  return fields.every((field) => Object.is(now[field] || null, then[field] || null));
-}
+/** These fields of something, and whether it is there at all. */
+export const fieldsOf = <T extends object>(item: T | undefined, ...fields: Array<keyof T>): unknown[] =>
+  [Boolean(item), ...fields.map((field) => item?.[field])];
+
+/** Whether nothing of it has changed. What is missing, empty or off counts as the same. */
+export const unchanged = (now: unknown[], before: unknown[]): boolean =>
+  now.length === before.length && now.every((value, i) => Object.is(value || null, before[i] || null));
 
 type Facts = Pick<Workspace, "facts" | "foundFacts">;
 
