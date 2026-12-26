@@ -13,3 +13,12 @@ export function useSame<T>(next: T, same: (before: T, after: T) => boolean): T {
 export function sameItems<T>(before: readonly T[], after: readonly T[]): boolean {
   return before.length === after.length && before.every((item, i) => Object.is(item, after[i]));
 }
+
+/** For lists whose items are made anew each time, such as the agents of a room with a layout of its own or in a replay. */
+export function sameContents<T extends object>(before: readonly T[], after: readonly T[]): boolean {
+  return before.length === after.length && before.every((item, i) => {
+    const keys = Object.keys(item) as Array<keyof T>;
+    return Object.is(item, after[i])
+      || (keys.length === Object.keys(after[i]).length && keys.every((key) => Object.is(item[key], after[i][key])));
+  });
+}

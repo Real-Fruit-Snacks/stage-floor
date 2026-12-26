@@ -182,13 +182,23 @@ const checks = {
     await atWork(page, "First");
     assert(await paints() > 0, "an agent of this room started to work and the room was not painted");
 
-    // Another room is none of its business.
-    const before = await paints();
-    for (const status of ["running", "idle", "running"]) {
-      one.patch("t-9", { status });
-      await row(page, "Elsewhere").getByText(status === "running" ? "[run]" : "[idle]").waitFor();
-    }
-    assert.equal(await paints() - before, 0, "updates of another room painted this one");
+    // Another room is none of its business, also while a replay is on screen.
+    const changeElsewhere = async () => {
+      const before = await paints();
+      for (const status of ["running", "idle"]) {
+        one.patch("t-9", { status });
+        await row(page, "Elsewhere").getByText(status === "running" ? "[run]" : "[idle]").waitFor();
+      }
+      return await paints() - before;
+    };
+    assert.equal(await changeElsewhere(), 0, "updates of another room painted this one");
+    const showReplay = page.getByTitle("Show or hide session replay");
+    await showReplay.click();
+    await page.getByRole("button", { name: "Start replay" }).click();
+    await page.getByText("[REPLAY]").waitFor();
+    assert.equal(await changeElsewhere(), 0, "updates of another room painted the replay");
+    await showReplay.click();
+    await gone(page.getByText("[REPLAY]"));
 
     one.change({ kind: "thread.removed", threadId: "t-1" }, { kind: "thread.updated", thread: thread("t-2", "Second") });
     await row(page, "Second").waitFor();

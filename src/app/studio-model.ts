@@ -18,7 +18,7 @@ import { SANDBOX_SKILLS } from "../transport/mock-adapter";
 import type { FloorAgent, HostConnectionInfo, StudioProjectSummary, StudioSettings } from "../transport/types";
 import type { Fleet } from "./fleet";
 import type { Navigation } from "./navigation";
-import { sameItems, useSame } from "./same";
+import { sameContents, sameItems, useSame } from "./same";
 import type { Services } from "./services";
 import type { ThreadData } from "./thread-data";
 import type { TransportLink } from "./transport-link";
@@ -281,16 +281,14 @@ export function useStudioModel({ link, threads, workspace, nav, fleet, services,
       ? visibleAgents.filter((a) => a.projectId === matchSuite.projectId || a.id === "ORCH-01")
       : visibleAgents.filter((a) => a.repo === activeRepo || a.id === "ORCH-01");
   }, [visibleAgents, activeRepo, repoSuites]);
-  // The layout and the replay make new agents, so the comparison comes before them.
-  const agentsHere = useSame(agentsOnFloor, sameItems);
-  const floorAgents = useMemo(() => {
-    const withLayout = applyFloorLayoutToAgents(agentsHere, activeFloorLayout);
+  const floorAgents = useSame(useMemo(() => {
+    const withLayout = applyFloorLayoutToAgents(agentsOnFloor, activeFloorLayout);
     if (!dvrReplayFrame) return withLayout;
     return withLayout.map((ag) => {
       const ov = dvrReplayFrame.agentOverrides[ag.id];
       return ov ? { ...ag, state: ov.state, bubble: ov.bubble } : ag;
     });
-  }, [agentsHere, activeFloorLayout, dvrReplayFrame]);
+  }, [agentsOnFloor, activeFloorLayout, dvrReplayFrame]), sameContents);
 
   const otherRepoGateCount = useMemo(() => {
     if (activeRepo === "all") return 0;
