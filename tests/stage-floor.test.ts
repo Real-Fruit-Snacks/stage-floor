@@ -145,6 +145,12 @@ import {
 } from "../src/transport/t3code-adapter.ts";
 import type { TransportEvent } from "../src/transport/types.ts";
 
+/** App.tsx and the hooks and views it is made of. */
+function readAppSource(): string {
+  const parts = fs.readdirSync("src/app", { recursive: true, encoding: "utf8" }).filter((name) => /\.tsx?$/.test(name)).sort();
+  return ["src/App.tsx", ...parts.map((name) => path.join("src/app", name))].map((file) => fs.readFileSync(file, "utf8")).join("\n");
+}
+
 function sampleSegmentBlocked(
   x0: number,
   y0: number,
@@ -4380,7 +4386,7 @@ test("prepare-android.mjs patches manifests accurately (never false-positives), 
   assert.ok(threadSrc.includes('diffState === "error"'), "ThreadTimelineView distinguishes RPC errors from empty diffs");
   assert.ok(threadSrc.includes("agent.fullTitle"), "ThreadTimelineView pre-fills full untruncated thread title");
 
-  const appSrc = fs.readFileSync(path.resolve("src/App.tsx"), "utf8");
+  const appSrc = readAppSource();
   assert.ok(appSrc.includes("handleSearchServerThreads = useCallback"), "App memoizes CommandPalette search callback");
   assert.ok(appSrc.includes("prevAgentStatesRef"), "App computes turn-done notifications outside setAgents updater");
   assert.ok(appSrc.includes("all its threads from T3 Code") && appSrc.includes("conversation history for ${threadCount} thread")
@@ -5780,7 +5786,7 @@ test("Custom bullpen desk layout pipeline preserves custom seats, moves collisio
   assert.ok(canvasSrc.includes("buildCustomDesks(floorLayout)"), "StudioFloorCanvas computes custom desks from floorLayout");
   assert.ok(canvasSrc.includes("clientToVirtual(e.clientX, e.clientY, rect)"), "Focus Cam context menu uses clientToVirtual");
   assert.ok(canvasSrc.includes("virtualToClient("), "Focus Cam hover/gate popovers use virtualToClient");
-  const appSrc = fs.readFileSync(path.resolve("src/App.tsx"), "utf8");
+  const appSrc = readAppSource();
   assert.ok(appSrc.includes("floorLayout={activeFloorLayout}"), "App passes activeFloorLayout to StudioFloorCanvas");
 });
 
@@ -6365,7 +6371,7 @@ test("Hardening & mutation regression suite: DVR session bounds, printer clearan
   assert.ok(clamped.x <= 252, `validateDeskPosition(306, 170) must keep bullpen clear of printer bay (got x=${clamped.x})`);
 
   // 3. Source invariants covering UI & integration wiring paths
-  const appSrc = fs.readFileSync(path.resolve("src/App.tsx"), "utf8");
+  const appSrc = readAppSource();
   assert.ok(appSrc.includes("fleetRef.current?.setWatchedThreads(secondaryIds)"), "App must route secondary watched threads to FleetManager");
   assert.ok(appSrc.includes("resolveProjectTransport"), "App must route Fleet Mesh Pin/Archive/Delete floor RPCs via resolveProjectTransport");
   assert.ok(appSrc.includes("for (const p of fleetProjects)"), "pinnedRepoSet must include pinned secondary Fleet Mesh floors");
