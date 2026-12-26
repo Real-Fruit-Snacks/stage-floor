@@ -9,7 +9,7 @@ All notable changes to `stage-floor` are documented in this file.
 - In a context menu, Enter runs the item that has the focus. Before, it ran the item under the mouse, even when the focus was on another one. Tab stays in the menu.
 - A context menu closes when its thread, floor, task or fact is removed. Before, Enter could still send a stop for a removed thread.
 - With reduced motion, the glow at a desk ends on time and the sky follows the hour, also when nothing else changes.
-- The Windows app keeps its normal window size when you close it maximized.
+- The Windows app keeps its normal window size when you close it maximized, also when the screen has become smaller since.
 - A note about a changed tier policy now reaches Hive.
 - The guide loads its light sky only when you switch to the light theme.
 

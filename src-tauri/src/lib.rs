@@ -695,20 +695,32 @@ impl SavedWindowGeometry {
         );
         let same_screen = (self.x..self.x + self.width as i32).contains(&x)
             && (self.y..self.y + self.height as i32).contains(&y);
-        if same_screen {
-            return Self {
-                maximized: true,
-                ..last
-            };
-        }
+        let (x, y) = if same_screen {
+            (last.x, last.y)
+        } else {
+            (self.x + 48, self.y + 48)
+        };
+        let (x, width) = fit(x, last.width, self.x, self.width);
+        let (y, height) = fit(y, last.height, self.y, self.height);
         Self {
-            x: self.x + 48,
-            y: self.y + 48,
-            width: last.width.min(self.width.saturating_sub(96)),
-            height: last.height.min(self.height.saturating_sub(96)),
+            x,
+            y,
+            width,
+            height,
             maximized: true,
         }
     }
+}
+
+/// Moves and shrinks one side of a window until it lies within the screen. One that fits stays as it is.
+#[cfg(desktop)]
+fn fit(at: i32, size: u32, start: i32, room: u32) -> (i32, u32) {
+    let end = start + room as i32;
+    if at >= start && at + size as i32 <= end {
+        return (at, size);
+    }
+    let size = size.min(room.saturating_sub(96));
+    (at.clamp(start, end - size as i32), size)
 }
 
 #[cfg(desktop)]
@@ -1056,6 +1068,21 @@ mod tests {
         let large = at(300, 100, 3000, 1800, false);
         let small = at(3832, -8, 1296, 1009, true);
         assert_eq!(small.after(Some(large)), at(3880, 40, 1200, 913, true));
+        // The same screen at a lower resolution: the middle is still on it, but the window is too large.
+        let lower = at(-8, -8, 1296, 729, true);
+        let too_large = at(40, 40, 1800, 1000, false);
+        assert_eq!(
+            lower.clone().after(Some(too_large)),
+            at(40, 40, 1200, 633, true)
+        );
+        // One that hangs over the edge moves back. A side that fits stays as it is.
+        let over_the_edge = at(500, 100, 1000, 600, false);
+        assert_eq!(
+            lower.clone().after(Some(over_the_edge)),
+            at(288, 100, 1000, 600, true)
+        );
+        let snapped = at(-8, 0, 1296, 721, false);
+        assert_eq!(lower.after(Some(snapped)), at(-8, 0, 1296, 721, true));
     }
 
     #[test]
