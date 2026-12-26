@@ -50,6 +50,10 @@ themeButton.addEventListener('click', async () => {
       {duration: 440, easing: 'ease-out', pseudoElement: '::view-transition-new(root)'});
   } catch { /* A second click can supersede the transition. */ }
 });
+// The light sky waits until someone reaches for the button, so most visits never download it.
+for (const type of ['pointerenter', 'focus']) {
+  themeButton.addEventListener(type, () => { $('.sky .only-light').loading = 'eager'; }, { once: true });
+}
 window.addEventListener('storage', e => {
   if (['rfs-theme','color-scheme'].includes(e.key) && ['light','dark'].includes(e.newValue)
       && root.dataset.theme !== e.newValue) setTheme(e.newValue);
