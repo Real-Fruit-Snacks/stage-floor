@@ -22,6 +22,7 @@ import {
 } from "../src/transport/hive-client.ts";
 import { openHiveDb } from "../server/hive-mcp/db.mjs";
 import { createHiveHttpServer } from "../server/hive-mcp/http-api.mjs";
+import { startT3 } from "./t3-stand-in.mjs";
 
 /** Sets a global for one test and puts the old value back afterwards. */
 function setGlobal(t: TestContext, name: string, value: unknown) {
@@ -245,11 +246,25 @@ test("The Hive client reads back what it saved", async t => {
 });
 
 test("The Hive client gives nothing when the answer is an error, broken, late or not from Hive", { timeout: 60_000 }, async t => {
-  setGlobal(t, "window", { setTimeout, clearTimeout });
+  // The time is up when every request has reached the server and none was answered, not after some seconds.
+  const limits = new Set<() => void>();
+  setGlobal(t, "window", {
+    setTimeout: (run: () => void, ms: number) => {
+      assert.ok(ms > 0 && ms <= 5000);
+      limits.add(run);
+      return run;
+    },
+    clearTimeout: (run: () => void) => limits.delete(run)
+  });
+  let unanswered = 0;
   let answer: { status: number; body: string } | null = null;
   const srv = http.createServer((req, res) => {
     req.resume();
     if (answer) res.writeHead(answer.status, { "content-type": "application/json" }).end(answer.body);
+    else if (++unanswered === limits.size) {
+      unanswered = 0;
+      for (const run of [...limits]) run();
+    }
   });
   await new Promise<void>(resolve => srv.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
@@ -290,6 +305,15 @@ test("The Hive client gives nothing when the answer is an error, broken, late or
   }
   answer = { status: 200, body: JSON.stringify(whole) };
   assert.deepEqual(await fetchHiveSnapshot(), whole);
+});
+
+test("The T3 Code stand-in of the browser checks ends with every connection closed", { timeout: 10_000 }, async () => {
+  const server = await startT3({ name: "two", projects: [], threads: [] });
+  const clients = [0, 1].map(() => new WebSocket(server.url + "?orchestrationProtocol=2"));
+  await Promise.all(clients.map(client => new Promise(resolve => client.addEventListener("open", resolve))));
+  const closed = Promise.all(clients.map(client => new Promise(resolve => client.addEventListener("close", resolve))));
+  await server.close();
+  await closed;
 });
 
 test("Live Hive updates without a token come back after a refusal", t => {

@@ -44,7 +44,8 @@ export async function startT3({ name, projects, threads, messages = {} }) {
   const waiting = new Set();
   const shell = new Map(threads.map((thread) => [thread.id, thread]));
   const known = [...projects];
-  let connection = null;
+  const sockets = new Set();
+  let connection = null; // the newest one, which gets the updates
   let connections = 0;
 
   const send = (frame) => connection?.socket.write(encodeFrame(JSON.stringify(frame)));
@@ -87,11 +88,15 @@ export async function startT3({ name, projects, threads, messages = {} }) {
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
     const own = { socket, streams: new Map() };
     connection = own;
+    sockets.add(socket);
     connections++;
     const state = { rest: Buffer.alloc(0) };
     let message = [];
     socket.on("error", () => {});
-    socket.on("close", () => { if (connection === own) connection = null; });
+    socket.on("close", () => {
+      sockets.delete(socket);
+      if (connection === own) connection = null;
+    });
     socket.on("data", (data) => {
       state.rest = Buffer.concat([state.rest, data]);
       for (const { final, type, data: part } of decodeFrames(state)) {
@@ -135,10 +140,11 @@ export async function startT3({ name, projects, threads, messages = {} }) {
     commands: (type) => sent.filter((frame) => frame.tag === "orchestration.dispatchCommand" && frame.payload.type === type)
       .map((frame) => frame.payload),
     connections: () => connections,
-    connected: () => connection !== null,
-    /** Resolves with the first frame that matches, also when it came earlier. */
-    seen(match, what) {
-      const earlier = sent.find(match);
+    /** Resolves when the studio has closed every connection to this server. */
+    left: () => Promise.all([...sockets].map((socket) => once(socket, "close", { signal: AbortSignal.timeout(6000) }))),
+    /** Resolves with the first frame that matches, also when it came earlier, but not before the frame number `from`. */
+    seen(match, what, from = 0) {
+      const earlier = sent.slice(from).find(match);
       if (earlier) return Promise.resolve(earlier);
       return new Promise((resolve, reject) => {
         const done = (settle, value) => {
@@ -152,7 +158,7 @@ export async function startT3({ name, projects, threads, messages = {} }) {
       });
     },
     async close() {
-      connection?.socket.destroy();
+      for (const socket of sockets) socket.destroy();
       server.close();
       server.closeAllConnections();
       await once(server, "close");

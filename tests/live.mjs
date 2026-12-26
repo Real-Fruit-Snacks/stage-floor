@@ -21,14 +21,15 @@ const replaceRequest = (server, threadId, request) => server.change(
 );
 
 /** Runs a check in its own browser context, with its own servers. */
-async function withStudio(browser, definitions, check, { settings, time } = {}) {
+async function withStudio(browser, definitions, check, { settings, time, width = 1366 } = {}) {
   const servers = [];
-  const context = await browser.newContext({ viewport: { width: 1366, height: 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
+  const context = await browser.newContext({ viewport: { width, height: width < 720 ? 480 : 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
   // The question that the browser asks before a site may connect to this computer.
   await context.grantPermissions(["local-network-access"], { origin });
   try {
     for (const definition of definitions) servers.push(await startT3(definition));
     context.setDefaultTimeout(6000);
+    context.setDefaultNavigationTimeout(30000);
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
@@ -49,8 +50,11 @@ async function withStudio(browser, definitions, check, { settings, time } = {}) 
     await check(page, ...servers);
     assert.deepEqual(errors, []);
   } finally {
-    await context.close();
-    await Promise.all(servers.map(server => server.close()));
+    try {
+      await context.close();
+    } finally {
+      await Promise.all(servers.map(server => server.close()));
+    }
   }
 }
 
@@ -121,7 +125,7 @@ const checks = {
     await command.getByText("make two").waitFor();
     await card.getByText("Use two?").waitFor();
     assert.deepEqual([await command.count(), await card.count()], [1, 1]);
-    assert.equal(one.connected(), false);
+    await one.left();
     const before = one.sent.length;
     await answerAll(page, two, {
       approve: { threadId: "two-build", requestId: "two-a1" },
@@ -155,7 +159,10 @@ const checks = {
     await view(page, "Thread timeline");
     await streamInto(".thread-main-col .rfs-transcript-shell", page.getByLabel("Reply to Writer"), [" upon", " a time"]);
     await view(page, "Studio floor");
+    // The chat follows the thread anew. Its text is on the screen before that.
+    const from = one.sent.length;
     await page.getByRole("button", { name: "Live Chat" }).click();
+    await one.seen(({ tag }) => tag === "orchestration.subscribeThread", "a new subscription to the thread", from);
     await streamInto(".floor-chat-drawer", page.locator(".composer-input"), [" there", " was a floor"]);
   }),
 
@@ -297,6 +304,7 @@ const checks = {
     await page.keyboard.press("Enter");
     await page.locator(".stage-main[data-page=thread]").waitFor();
     await gone(page.getByRole("menu"));
+
     assert.deepEqual(one.commands("thread.stop"), []);
   }),
 
@@ -365,11 +373,15 @@ const checks = {
   })
 };
 
-async function openRoom(page, title) {
+/** Finds a command by its name and runs it, or one further down the list. */
+async function runCommand(page, name, index = 0) {
   await activate(page, ".topbar-palette-btn");
-  await page.getByRole("textbox", { name: "Find commands and threads" }).fill("open floor · " + title);
-  await page.getByRole("button", { name: "Open floor · " + title }).first().waitFor();
-  await page.keyboard.press("Enter");
+  await page.getByRole("textbox", { name: "Find commands and threads" }).fill(name);
+  await page.locator(".command-dialog").getByRole("button", { name }).nth(index).click();
+}
+
+async function openRoom(page, title) {
+  await runCommand(page, "Open floor · " + title);
   await page.locator(".studio-canvas").waitFor();
 }
 

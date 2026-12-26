@@ -399,9 +399,11 @@ const checks = [
   ...liveChecks(browser)
 ];
 try {
-  await Promise.all(Array.from({ length: Math.min(6, Math.max(2, availableParallelism())) }, async () => {
+  const workers = await Promise.allSettled(Array.from({ length: Math.min(6, Math.max(2, availableParallelism())) }, async () => {
     for (let check = checks.shift(); check; check = checks.shift()) await check();
   }));
+  const failed = workers.flatMap(({ reason }) => reason ?? []);
+  if (failed.length) throw failed.length === 1 ? failed[0] : new AggregateError(failed, failed.length + " checks failed");
 } finally {
   await browser.close();
 }
