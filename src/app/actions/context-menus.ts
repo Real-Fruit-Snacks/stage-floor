@@ -34,7 +34,10 @@ export function contextMenus(
     handleSetRuntimeMode, handleTogglePinThread, handleToggleSettleThread, handleArchiveThread, handleRequestDeleteThread
   } = actions;
 
-  const openAgentContextMenu = (e: MenuPlace, agent: FloorAgent) => {
+  // A long press ends later than it began, so a menu takes what is there now. It does not open for something that is gone.
+  const openAgentContextMenu = (e: MenuPlace, { id }: Pick<FloorAgent, "id">) => {
+    const agent = model.allAgents.find((a) => a.id === id);
+    if (!agent) return;
     const isSel = selectedId === agent.id;
     const isSynthetic = agent.id === "ORCH-01" || agent.id === "FRONT-01";
     setCtxMenu({
@@ -184,21 +187,22 @@ export function contextMenus(
 
   const openSuiteContextMenu = (e: MenuPlace, suiteKeyOrRepo: string, showCollapseToggle = false) => {
     const suite = repoSuites.find((s) => s.suiteKey === suiteKeyOrRepo || s.projectId === suiteKeyOrRepo || s.repo === suiteKeyOrRepo);
-    const repo = suite?.suiteKey ?? suiteKeyOrRepo;
-    const label = suite?.theme.floorLabel ?? "Suite";
-    const displayName = suite?.displayName ?? resolveFloorDisplayName(repo, settings.floorDisplayNames);
+    if (!suite) return;
+    const repo = suite.suiteKey;
+    const label = suite.theme.floorLabel;
+    const { displayName } = suite;
     const isCustom = Boolean(settings.floorDisplayNames?.[repo]?.trim());
     const isCollapsed = Boolean(collapsedFloors[repo]);
-    const isPinned = pinnedRepoSet.has(suite?.projectId ?? repo);
+    const isPinned = pinnedRepoSet.has(suite.projectId ?? repo);
     setCtxMenu({
       x: e.clientX,
       y: e.clientY,
       header: `${label} · ${displayName}`,
       opener: e.currentTarget,
       uses: ({ model, workspace, roster }) => [
-        ...namesOf(model.repoSuites.find((s) => s.suiteKey === suite?.suiteKey)),
+        ...namesOf(model.repoSuites.find((s) => s.suiteKey === repo)),
         Boolean(workspace.settings.floorDisplayNames?.[repo]?.trim()),
-        model.pinnedRepoSet.has(suite?.projectId ?? repo),
+        model.pinnedRepoSet.has(suite.projectId ?? repo),
         showCollapseToggle && Boolean(roster.collapsedFloors[repo])
       ],
       items: [

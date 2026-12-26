@@ -155,6 +155,16 @@ const synced = async page => {
   await turns(page);
 };
 
+/** The studio hears about the next change. */
+const hears = async (page, change) => {
+  await page.evaluate(() => {
+    window.heard = new Promise(done => { window.socket.addEventListener("message", done, { once: true }); }).then(() => {});
+  });
+  change();
+  await page.evaluate(() => window.heard);
+  await turns(page);
+};
+
 /** Approves and answers what is open, and checks that this went out once, to this server, for these requests. */
 async function answerAll(page, server, { approve, answer }) {
   await page.getByRole("button", { name: "Approve Once" }).click();
@@ -857,12 +867,7 @@ const checks = {
         await ask();
         const answer = dialog.getByRole("button", { name: yes });
         await answer.waitFor();
-        await page.evaluate(() => {
-          window.heard = new Promise(done => { window.socket.addEventListener("message", done, { once: true }); }).then(() => {});
-        });
-        one.change({ kind: "project.updated", project: project("p-" + what, what) });
-        await page.evaluate(() => window.heard);
-        await turns(page);
+        await hears(page, () => one.change({ kind: "project.updated", project: project("p-" + what, what) }));
         assert.equal(await answer.count(), 1, `${yes} ended for another project`);
         change();
         await dialog.getByText("This has changed since you were asked").waitFor().catch(() => assert.fail(`${yes} did not notice: ${what}`));
@@ -1012,6 +1017,37 @@ const checks = {
     await approve.click();
     await one.seen(({ payload }) => payload?.decision, "an approval");
   }),
+
+  "a long press opens the menu of what is there when it ends": run => withStudio(run, [{
+    name: "one", projects: [project("p-main", "main")],
+    threads: [thread("t-1", "First", { status: "running", activeRunId: "run-1" }), thread("t-2", "Other")]
+  }], async (page, one) => {
+    const drawer = page.locator(".mob-drawer-backdrop");
+    const menu = page.getByRole("menu");
+    await activate(page, ".topbar-crew-btn");
+    // The time that a press takes is up when the check says so.
+    await page.evaluate(() => {
+      const { setTimeout } = window;
+      window.setTimeout = (run, ms, ...more) => ms === 520 ? (window.pressEnds = run, 0) : setTimeout(run, ms, ...more);
+    });
+    const press = async (name, change) => {
+      await drawer.locator(".roster-row", { hasText: name }).evaluate(el => {
+        const touch = new Touch({ identifier: 1, target: el, clientX: 90, clientY: 300 });
+        el.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, cancelable: true, touches: [touch], changedTouches: [touch] }));
+      });
+      await hears(page, change);
+      await page.evaluate(() => window.pressEnds());
+      await turns(page);
+    };
+    await press("First", () => one.patch("t-1", { title: "Renamed", activeRunId: "run-2" }));
+    assert.equal(await menu.getAttribute("aria-label"), "Renamed · main");
+    await press("Renamed", () => one.patch("t-1", { title: "Last" }));
+    await page.getByRole("menuitem", { name: "Delete Thread..." }).click();
+    await page.locator("dialog[open]").getByText('DELETE THREAD "LAST"?').waitFor();
+    await page.locator("dialog[open]").getByRole("button", { name: "Cancel" }).click();
+    await press("Other", () => one.change({ kind: "thread.removed", threadId: "t-2" }));
+    assert.equal(await menu.count(), 0, "a menu for a thread that is gone");
+  }, { width: 390 }),
 
   "a corrected fact does not come back with its old text": run => withStudio(run, [{
     name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First")]
