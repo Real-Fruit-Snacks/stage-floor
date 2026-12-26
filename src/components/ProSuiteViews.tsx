@@ -800,11 +800,10 @@ function TaskTitleForm({ task, draft, onDraft, onSave, onCancel }: {
   useLayoutEffect(() => {
     latest.current = task.title;
   });
-  const [untouched] = useState(draft.text === draft.from);
+  // Also when the card is made anew, but never from another field.
   useLayoutEffect(() => {
-    // A card that has moved took the focus with it. It does not take it from another field.
-    if (untouched || document.activeElement === document.body) field.current?.focus();
-  }, [untouched]);
+    if (document.activeElement === document.body) field.current?.focus();
+  }, []);
   const changed = task.title !== draft.from;
   /** What was pressed belongs to the title that was on the screen. */
   const save = (control: Element) => {
@@ -895,8 +894,8 @@ export function TasksKanbanView({
   const [showArchived, setShowArchived] = useState(false);
   const [editing, setEditing] = useState<(Draft & { id: string }) | null>(null);
   const editedTask = editing && tasks.find((t) => t.id === editing.id);
-  if (editedTask) {
-    const next = follow(editing, editedTask.title);
+  if (editing) {
+    const next = editedTask ? follow(editing, editedTask.title) : null;
     if (next !== editing) setEditing(next);
   }
   const [dragTaskId, setDragTaskId] = useState<string | null>(null);
@@ -1104,7 +1103,12 @@ export function TasksKanbanView({
                   const taskRepo = t.repo ?? owner?.repo;
                   const repoTheme = taskRepo ? getRepoSuiteTheme(taskRepo, Math.max(0, allRepos.indexOf(taskRepo))) : null;
                   const isEditing = editing?.id === t.id;
-                  const startEdit = () => setEditing({ id: t.id, text: t.title, from: t.title });
+                  const startEdit = () => {
+                    if (isEditing) return;
+                    // The field takes the focus that nothing has.
+                    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+                    setEditing({ id: t.id, text: t.title, from: t.title });
+                  };
                   return (
                     <div
                       key={t.id}

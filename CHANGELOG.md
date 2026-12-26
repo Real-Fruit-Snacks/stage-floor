@@ -9,7 +9,7 @@ All notable changes to `stage-floor` are documented in this file.
 - In a context menu, Enter runs the item that has the focus. Before, it ran the item under the mouse, even when the focus was on another one. Tab stays in the menu.
 - A context menu closes when something that its items name or use is removed or changes, such as the text of a fact, the title of a task or the name of an agent. Before, Enter could still send a stop for a removed thread, or put an old text in a message.
 - A question such as "Delete this fact?" can no longer be answered with yes when what it asks about has changed meanwhile. It says so, and you ask again.
-- When someone else renames a task while you edit its title, you see the new title and choose whether yours replaces it. Before, saving replaced it without a word.
+- When someone else renames a task while you edit its title, you see the new title and choose whether yours replaces it. Before, saving replaced it without a word. When the card moves meanwhile, it no longer takes the keyboard focus from another field.
 - When other project rules arrive from Hive while you edit them, your text stays and you choose which rules to keep. Before, your text was lost.
 - The question before you drop a worktree names the folder that is removed.
 - When you close a context menu with Escape or a choice, the keyboard focus goes back to where it was. When a menu closes by itself, the focus goes to the page, so that Enter does not press what was behind the menu, such as **Approve Once**. A click that was on its way to the menu does not press it either.

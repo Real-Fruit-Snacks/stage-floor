@@ -155,6 +155,11 @@ const synced = async page => {
   await turns(page);
 };
 
+/** Waits until the double has been sent something. What the page shows can come earlier. */
+const until = async (done, what) => {
+  for (let i = 0; i < 300 && !done(); i++) await new Promise(next => { setTimeout(next, 20); });
+  assert(done(), "never sent: " + what);
+};
 /** The studio hears about the next change. */
 const hears = async (page, change) => {
   await page.evaluate(() => {
@@ -1127,9 +1132,31 @@ const checks = {
     task({ archived: false });
     await field.waitFor();
     assert.equal(await field.inputValue(), "My own title");
+    // To press Edit again changes nothing.
+    await page.getByRole("button", { name: "Edit tsk-1" }).click();
+    await turns(page);
+    assert.equal(await field.inputValue(), "My own title");
     await field.press("Enter");
     await page.getByText("My own title", { exact: true }).waitFor();
-    assert.equal(hive.patches.at(-1).title, "My own title");
+    await until(() => hive.patches.at(-1)?.title === "My own title", "the title");
+    await synced(page);
+
+    // A card that moves leaves the focus in the field where it is, also when nobody has typed in the title.
+    await page.getByRole("button", { name: "Edit tsk-1" }).click();
+    await has(field, "the field");
+    const other = page.getByLabel(/^Add a task/);
+    await other.fill("buy ");
+    await moved(() => task({ col: 0 }));
+    await field.waitFor();
+    await page.keyboard.type("milk");
+    assert.deepEqual([await other.inputValue(), await field.inputValue()], ["buy milk", "My own title"]);
+    // The draft ends with its card.
+    await field.fill("Lost title");
+    const [card] = hive.tasks;
+    await moved(() => { hive.tasks = []; });
+    hive.tasks = [card];
+    await page.getByText("My own title", { exact: true }).waitFor();
+    assert.equal(await field.count(), 0);
 
     await view(page, "memory");
     const rules = page.getByLabel("Project rules for main");
@@ -1185,6 +1212,7 @@ const checks = {
     await field.fill("Last title");
     await page.keyboard.press("Enter");
     await page.getByText("Last title", { exact: true }).waitFor();
+    await until(() => hive.patches.length === 2, "the last title");
 
     // Save comes right after Hive's answer, before the studio has drawn the title in it.
     await edit("Last title");
