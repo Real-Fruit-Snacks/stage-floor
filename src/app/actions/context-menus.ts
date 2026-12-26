@@ -45,7 +45,7 @@ export function contextMenus(
       uses: ({ model, nav }) => {
         const now = model.allAgents.find((a) => a.id === agent.id);
         return [
-          ...fieldsOf(now, "name", "fullTitle", "worktree", "projectId", "repo", "permissionMode"),
+          ...fieldsOf(now, "name", "fullTitle", "worktree", "projectId", "repo", "permissionMode", "activeRunId"),
           Boolean(now?.pinnedAt), now?.state === "sleeping", nav.selectedId === agent.id
         ];
       },

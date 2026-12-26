@@ -79,7 +79,7 @@ export function CommandCenter({ studio, actions }: ViewProps) {
               title: `Stop ${formatShortAgentId(selectedAgent.id)}?`,
               body: `Sends SIGTERM to ${selectedAgent.name}'s active PTY in ${selectedAgent.worktree}. Uncommitted files remain on disk.`,
               confirmLabel: "Terminate Bay",
-              uses: ({ model }) => fieldsOf(model.allAgents.find((a) => a.id === selectedAgent.id), "name", "worktree"),
+              uses: ({ model }) => fieldsOf(model.allAgents.find((a) => a.id === selectedAgent.id), "name", "worktree", "activeRunId"),
               onConfirm: () => {
                 void getTransportForAgent(selectedAgent.id).interruptTurn(selectedAgent.id).then((ok) => {
                   if (!ok) return;
