@@ -6344,8 +6344,8 @@ test("FleetManager project-level RPC routing & T3CodeTransport createThread awai
     (globalThis as Record<string, unknown>).fetch = origFetch;
   }
 
-  const adapterSrc = fs.readFileSync(path.resolve("src/transport/t3code-adapter.ts"), "utf8");
-  assert.ok(adapterSrc.includes("input.useWorktree ? 25000 : 8000"), "Worktree creation must use 25s RPC timeout");
+  const threadsSrc = fs.readFileSync(path.resolve("src/transport/t3/rpc/threads.ts"), "utf8");
+  assert.ok(threadsSrc.includes("input.useWorktree ? 25000 : 8000"), "Worktree creation must use 25s RPC timeout");
 });
 
 test("Hardening & mutation regression suite: DVR session bounds, printer clearance, SSE, Tauri guards, and UI wiring", () => {

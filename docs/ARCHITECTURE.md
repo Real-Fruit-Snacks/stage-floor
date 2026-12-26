@@ -10,7 +10,9 @@ The browser stores preferences and sandbox data under `stage-floor:workspace:v1`
 
 ## T3 Code transport
 
-`src/transport/t3code-adapter.ts` handles authentication, short-lived WebSocket tickets and Effect-RPC v2 traffic over `/ws`. Secondary connections use host-specific identifiers so actions return to the correct server.
+`src/transport/t3code-adapter.ts` opens and reopens the connection to `/ws`, with authentication and short-lived WebSocket tickets. Secondary connections use host-specific identifiers so actions return to the correct server.
+
+What is sent over the connection is in `src/transport/t3/rpc/`. `session.ts` numbers the Effect-RPC v2 requests, matches the answers and gives up on late ones. `shell-mirror.ts` keeps the local copy of projects and threads, and `thread-streams.ts` follows the open thread, the threads on the wall and running commands. The other files hold one group of requests each: `turns.ts`, `threads.ts`, `projects.ts`, `git.ts`, `previews.ts`, `terminal.ts` and `server.ts`.
 
 The parts that need no open connection are in `src/transport/t3/`: `wire.ts` (message shapes and frames), `connection.ts` (addresses, pairing and tokens), `shell.ts` (projects, threads, models, usage and schedules), `timeline.ts`, `diffs.ts` and `previews.ts`.
 
