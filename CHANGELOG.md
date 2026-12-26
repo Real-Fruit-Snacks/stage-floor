@@ -2,6 +2,17 @@
 
 All notable changes to `stage-floor` are documented in this file.
 
+## 1.2.0 (2026-12-25)
+
+- Tasks and facts you add while Hive is down are now kept and sent when it answers again, also after a reload or from another tab. If you change the Hive address first, they wait for the address they were made for.
+- Hive now answers only the Windows and Android apps and the web studio on port 5174 of this computer. If you open the studio on another port or at a network address, list it in `STAGEFLOOR_HIVE_ALLOWED_ORIGINS`. **Settings** shows the exact value.
+- `STAGEFLOOR_HIVE_HOST` now needs `STAGEFLOOR_HIVE_TOKEN`. Enter the same token in **Settings**.
+- The studio and the Windows app show whether Hive is really running and why it stopped. The studio reconnects by itself. Hive also works at IPv6 addresses.
+- The Windows app opens where you left it and no longer grows a little at every start.
+- One finger scrolls the terminal on touch screens. Opening a floor from the command palette works from every view.
+- The background pictures and the Windows program are smaller. Updated the terminal and other dependencies, including those with published advisories.
+- The Windows installers are built on GitHub from the tagged source. `gh attestation verify` checks a download. Android remains on the signed v1.0.1 build.
+
 ## 1.1.1 (2026-12-21)
 
 - Kept controls and captions in place when switching studio views, designer tabs and preview tools. Moved the jump to the latest output into the thread toolbar so it no longer covers messages.
