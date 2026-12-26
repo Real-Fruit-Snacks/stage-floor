@@ -11,6 +11,7 @@ export function RoutingPage({ studio }: Pick<ViewProps, "studio">) {
   const { setAgents, modelCatalog } = studio.threads;
   const { connStatus, transportRef } = studio.link;
   const { visibleAgents, connectedHosts, repos, activeRepoTitle } = studio.model;
+  const { sharedHiveUrl } = studio.services;
   const { swarmRuns, launchDirectorSwarm, stopDirectorSwarm } = studio.swarm;
 
   return (
@@ -60,7 +61,7 @@ export function RoutingPage({ studio }: Pick<ViewProps, "studio">) {
       }}
       onDispatchAll={(msg) => {
         setFacts((prev) => [
-          { id: `f-${Date.now()}`, author: "ORCH-01", text: msg, timestamp: new Date().toTimeString().slice(0, 5) },
+          { id: `f-${Date.now()}`, author: "ORCH-01", text: msg, timestamp: new Date().toTimeString().slice(0, 5), unsentTo: sharedHiveUrl },
           ...prev
         ]);
         showToast(`[orch] ${msg}`);

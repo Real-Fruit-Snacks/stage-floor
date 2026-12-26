@@ -299,6 +299,14 @@ async function hiveState(desktop) {
   for (const text of ["First sample note", "Pinned while Hive was down"]) await page.getByText(text).first().waitFor();
   assert.deepEqual([stored.tasks.length, stored.facts.length], [titles.length, 2]);
 
+  // The note about a policy for every agent is a fact like any other. Its id is the time, which stands still here.
+  await view(/routing/i);
+  const now = await page.evaluate(() => Date.now());
+  await page.waitForFunction(before => Date.now() > before, now);
+  const note = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/facts"));
+  await page.getByRole("button", { name: "Apply Tier Policies" }).click();
+  assert.match((await note).postDataJSON().text, /^Applied model & thinking tier policy to \d+ active bays?$/);
+
   // After a refusal the studio shows the reason and comes back by itself.
   await view(/Settings/);
   hive = "refusing";
