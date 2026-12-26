@@ -10,7 +10,7 @@ All notable changes to `stage-floor` are documented in this file.
 - A context menu closes when its thread, floor, task or fact is removed. Before, Enter could still send a stop for a removed thread.
 - With reduced motion, the glow at a desk ends on time and the sky follows the hour, also when nothing else changes.
 - The Windows app keeps its normal window size when you close it maximized, also when the screen has become smaller since.
-- The Windows app no longer now and then takes a busy Hive for another program on its port.
+- The Windows app sometimes took a busy Hive for another program on its port. It no longer does.
 - A note about a changed tier policy now reaches Hive.
 - The guide loads its light sky only when you switch to the light theme.
 
