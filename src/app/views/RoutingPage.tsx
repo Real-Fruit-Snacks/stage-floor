@@ -2,6 +2,7 @@
 
 import { DirectorRoutingView } from "../../components/ProSuiteViews";
 import { cliForProvider } from "../actions/request-actions";
+import { newId } from "../new-id";
 import type { ViewProps } from "./types";
 
 export function RoutingPage({ studio }: Pick<ViewProps, "studio">) {
@@ -61,7 +62,7 @@ export function RoutingPage({ studio }: Pick<ViewProps, "studio">) {
       }}
       onDispatchAll={(msg) => {
         setFacts((prev) => [
-          { id: `f-${Date.now()}`, author: "ORCH-01", text: msg, timestamp: new Date().toTimeString().slice(0, 5), unsentTo: sharedHiveUrl },
+          { id: newId("f"), author: "ORCH-01", text: msg, timestamp: new Date().toTimeString().slice(0, 5), unsentTo: sharedHiveUrl },
           ...prev
         ]);
         showToast(`[orch] ${msg}`);

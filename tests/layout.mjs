@@ -299,13 +299,18 @@ async function hiveState(desktop) {
   for (const text of ["First sample note", "Pinned while Hive was down"]) await page.getByText(text).first().waitFor();
   assert.deepEqual([stored.tasks.length, stored.facts.length], [titles.length, 2]);
 
-  // The note about a policy for every agent is a fact like any other. Its id is the time, which stands still here.
+  // The note about a policy for every agent is a fact like any other. Two made in the same millisecond stay two.
   await view(/routing/i);
-  const now = await page.evaluate(() => Date.now());
-  await page.waitForFunction(before => Date.now() > before, now);
-  const note = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/facts"));
-  await page.getByRole("button", { name: "Apply Tier Policies" }).click();
-  assert.match((await note).postDataJSON().text, /^Applied model & thinking tier policy to \d+ active bays?$/);
+  await page.evaluate(() => { const time = Date.now(); Date.now = () => time; });
+  const notes = [];
+  for (let i = 0; i < 2; i++) {
+    const note = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/facts")
+      && !notes.some(({ id }) => id === request.postDataJSON().id));
+    await page.getByRole("button", { name: "Apply Tier Policies" }).click();
+    notes.push((await note).postDataJSON());
+    assert.match(notes[i].text, /^Applied model & thinking tier policy to \d+ active bays?$/);
+  }
+  assert.notEqual(notes[0].id, notes[1].id);
 
   // After a refusal the studio shows the reason and comes back by itself.
   await view(/Settings/);

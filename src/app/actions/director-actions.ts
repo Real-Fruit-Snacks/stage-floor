@@ -3,6 +3,7 @@
 import { newTaskId, planDirectorTurn } from "../../engine/director-brain";
 import { hivePatchTask } from "../../transport/hive-client";
 import type { BlackboardFact, KanbanTask, PermissionMode, TurnAttachment } from "../../transport/types";
+import { newId } from "../new-id";
 import type { StudioState } from "../studio-state";
 
 export type DirectorActions = ReturnType<typeof directorActions>;
@@ -131,7 +132,7 @@ export function directorActions({ link, threads, workspace, nav, floor, replay, 
           void transportRef.current.sendTerminalInput(eff.agentId, eff.command);
         } else if (eff.type === "pin_fact") {
           const newFact: BlackboardFact = {
-            id: `f-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            id: newId("f"),
             author: "ORCH-01",
             text: eff.text,
             timestamp: shortTime,

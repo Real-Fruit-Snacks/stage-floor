@@ -10,6 +10,7 @@ import {
   type HiveHandoff
 } from "../../transport/hive-client";
 import { useComposerControls } from "../composer";
+import { newId } from "../new-id";
 import type { ViewProps } from "./types";
 
 export function MemoryPage({ studio, actions }: ViewProps) {
@@ -34,7 +35,7 @@ export function MemoryPage({ studio, actions }: ViewProps) {
       hiveOnline={hiveOnline}
       hiveDbPath={hiveDbPath}
       onAddFact={(text, repo) => {
-        const id = `f-${Date.now()}`;
+        const id = newId("f");
         const timestamp = new Date().toTimeString().slice(0, 5);
         setFacts((prev) => [{ id, author: "OPERATOR", repo, text, timestamp, unsentTo: sharedHiveUrl }, ...prev]);
         showToast(`[ok] pinned fact (${repo === "all" ? "global" : repo})`);
@@ -43,7 +44,7 @@ export function MemoryPage({ studio, actions }: ViewProps) {
       onSearchFacts={(q) => searchHiveFacts(q)}
       onPostHandoff={(toAgent, summary, repo) => {
         const localItem: HiveHandoff = {
-          id: `ho-${Date.now()}`,
+          id: newId("ho"),
           fromAgent: "OPERATOR",
           toAgent,
           repo,
