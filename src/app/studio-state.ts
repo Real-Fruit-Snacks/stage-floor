@@ -27,7 +27,7 @@ export type StudioState = ReturnType<typeof useStudioState>;
 function hasTarget(
   target: ContextMenuState["target"],
   { allAgents, selectedAgent, repoSuites }: ReturnType<typeof useStudioModel>,
-  { tasks, facts }: ReturnType<typeof useWorkspace>
+  { tasks, facts, foundFacts }: ReturnType<typeof useWorkspace>
 ): boolean {
   const { agentId, recipientId, floor, task, factId } = target ?? {};
   return (!agentId || allAgents.some((agent) => agent.id === agentId))
@@ -35,7 +35,7 @@ function hasTarget(
     && (!floor || repoSuites.some((suite) => suite.suiteKey === floor.suiteKey && suite.theme.floorLabel === floor.label))
     && (!task || tasks.some((now) => now.id === task.id
       && (now.agentId ?? "") === (task.agentId ?? "") && Boolean(now.archived) === Boolean(task.archived)))
-    && (!factId || facts.some((fact) => fact.id === factId));
+    && (!factId || (foundFacts ?? facts).some((fact) => fact.id === factId));
 }
 
 export function useStudioState() {

@@ -8,7 +8,7 @@ export type RemovalActions = ReturnType<typeof removalActions>;
 export function removalActions({ link, threads, workspace, dialogs, notices, services }: StudioState) {
   const { connStatus, transportRef } = link;
   const { liveAutomations, setLiveAutomations } = threads;
-  const { tasks, setTasks, facts, setFacts, automations, setAutomations } = workspace;
+  const { tasks, setTasks, facts, setFacts, foundFacts, setFoundFacts, automations, setAutomations } = workspace;
   const { setDestructive } = dialogs;
   const { showToast } = notices;
   const { activeHiveUrl, hiveOnline } = services;
@@ -16,7 +16,7 @@ export function removalActions({ link, threads, workspace, dialogs, notices, ser
   const requestRemoval = (kind: "task" | "fact" | "schedule", id: string) => {
     const liveSchedule = kind === "schedule" && connStatus === "connected";
     const item = kind === "task" ? tasks.find(t => t.id === id)?.title
-      : kind === "fact" ? facts.find(f => f.id === id)?.text
+      : kind === "fact" ? (foundFacts ?? facts).find(f => f.id === id)?.text
       : (liveSchedule ? liveAutomations : automations)?.find(a => a.id === id)?.name;
     const target = kind === "schedule" ? (liveSchedule ? "T3 Code" : null) : (hiveOnline ? "Hive" : null);
     const server = transportRef.current;
@@ -35,7 +35,10 @@ export function removalActions({ link, threads, workspace, dialogs, notices, ser
             const remove = kind === "task" ? hiveDeleteTask : hiveDeleteFact;
             if (target && (!activeHiveUrl || !await remove(id, activeHiveUrl))) throw new Error();
             if (kind === "task") setTasks(prev => prev.filter(t => t.id !== id));
-            else setFacts(prev => prev.filter(f => f.id !== id));
+            else {
+              setFacts(prev => prev.filter(f => f.id !== id));
+              setFoundFacts(prev => prev?.filter(f => f.id !== id) ?? null);
+            }
           }
           showToast(`[ok] Deleted ${kind}.`);
         } catch {

@@ -48,6 +48,8 @@ export function useWorkspace(initialSaved: SavedWorkspace) {
   const [tiers, setTiers] = useState<RoleTier[]>(() => initialSaved?.tiers ?? INITIAL_TIERS);
   const [tasks, setTasks] = useState<KanbanTask[]>(() => initialSaved?.tasks ?? INITIAL_TASKS);
   const [facts, setFacts] = useState<BlackboardFact[]>(() => initialSaved?.facts ?? INITIAL_FACTS);
+  // What a search in Hive found. The list of facts has only the newest ones.
+  const [foundFacts, setFoundFacts] = useState<BlackboardFact[] | null>(null);
   const [projectRules, setProjectRules] = useState<Record<string, string>>(() => initialSaved?.projectRules ?? {});
   const [mcps, setMcps] = useState<McpServerItem[]>(() => initialSaved?.mcps ?? INITIAL_MCPS);
   const [automations, setAutomations] = useState<AutomationItem[]>(() => initialSaved?.automations ?? INITIAL_AUTOMATIONS);
@@ -66,6 +68,7 @@ export function useWorkspace(initialSaved: SavedWorkspace) {
     tiers, setTiers,
     tasks, setTasks,
     facts, setFacts,
+    foundFacts, setFoundFacts,
     projectRules, setProjectRules,
     mcps, setMcps,
     automations, setAutomations,

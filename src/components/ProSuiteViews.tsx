@@ -1215,6 +1215,7 @@ export function TasksKanbanView({
 
 export function HiveMemoryView({
   facts,
+  foundFacts,
   agents,
   tasks,
   activeRepo,
@@ -1225,6 +1226,7 @@ export function HiveMemoryView({
   onAddFact,
   onDeleteFact,
   onSearchFacts,
+  onFoundFacts,
   onPostHandoff,
   onAckHandoff,
   onSaveProjectRules,
@@ -1234,6 +1236,8 @@ export function HiveMemoryView({
   onToast
 }: {
   facts: BlackboardFact[];
+  /** What the search in Hive found, or null when there is none. */
+  foundFacts: BlackboardFact[] | null;
   agents: FloorAgent[];
   tasks: KanbanTask[];
   activeRepo: string | "all";
@@ -1244,6 +1248,7 @@ export function HiveMemoryView({
   onAddFact: (text: string, repo: string) => void;
   onDeleteFact: (id: string) => void;
   onSearchFacts?: (query: string) => Promise<BlackboardFact[] | null>;
+  onFoundFacts: (facts: BlackboardFact[] | null) => void;
   onPostHandoff?: (toAgent: string, summary: string, repo: string) => void;
   onAckHandoff?: (id: string, status: "read" | "done") => void;
   onSaveProjectRules: (repo: string, rules: string) => void;
@@ -1262,7 +1267,6 @@ export function HiveMemoryView({
   const [repoFilter, setRepoFilter] = useState<string | "all">(activeRepo);
   const [pinRepo, setPinRepo] = useState<string>(activeRepo !== "all" ? activeRepo : allRepos[0] ?? "all");
   const [search, setSearch] = useState("");
-  const [ftsHits, setFtsHits] = useState<BlackboardFact[] | null>(null);
   const [draft, setDraft] = useState("");
   const [handoffTo, setHandoffTo] = useState<string>(() => agents[0]?.id ?? "ORCH-01");
   const [handoffText, setHandoffText] = useState("");
@@ -1296,24 +1300,26 @@ export function HiveMemoryView({
 
   useEffect(() => {
     if (!hiveOnline || !onSearchFacts || !search.trim()) {
-      setFtsHits(null);
+      onFoundFacts(null);
       return;
     }
     let cancelled = false;
     const id = window.setTimeout(() => {
       void onSearchFacts(search.trim()).then((rows) => {
-        if (!cancelled) setFtsHits(rows);
+        if (!cancelled) onFoundFacts(rows);
       });
     }, 140);
     return () => {
       cancelled = true;
       window.clearTimeout(id);
     };
-  }, [search, hiveOnline, onSearchFacts]);
+    // Also when the list changed, because what was found may have changed as well.
+  }, [search, hiveOnline, facts, onSearchFacts, onFoundFacts]);
+  useEffect(() => () => onFoundFacts(null), [onFoundFacts]);
 
   const baseFacts =
-    ftsHits !== null
-      ? ftsHits
+    foundFacts !== null
+      ? foundFacts
       : facts.filter(
           (f) =>
             !search.trim() ||

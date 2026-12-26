@@ -20,8 +20,28 @@ const replaceRequest = (server, threadId, request) => server.change(
   { kind: "thread.patched", threadId, patch: { pendingRuntimeRequest: request } }
 );
 
+/** Answers as Hive. Every connection for news ends after one message, so the studio soon sees what a check changes. */
+function answerAsHive(route, hive) {
+  const request = route.request();
+  const url = new URL(request.url());
+  const headers = { "access-control-allow-origin": origin, "access-control-allow-headers": "content-type", "access-control-allow-methods": "DELETE" };
+  if (url.pathname.endsWith("/events")) {
+    return route.fulfill({ headers: { ...headers, "content-type": "text/event-stream" }, body: "retry: 200\ndata: {}\n\n" });
+  }
+  if (request.method() === "DELETE") {
+    const [list, id] = url.pathname.split("/").slice(-2).map(decodeURIComponent);
+    hive[list] = hive[list].filter(item => item.id !== id);
+    return route.fulfill({ headers, json: { deleted: true } });
+  }
+  const query = url.searchParams.get("q");
+  if (query) return route.fulfill({ headers, json: { facts: hive.facts.filter(({ text }) => text.includes(query)) } });
+  // The snapshot has only the newest facts.
+  const { tasks, facts, newest } = hive;
+  return route.fulfill({ headers, json: { dbPath: "sample.db", tasks, facts: facts.slice(0, newest), handoffs: [], cronRuns: [] } });
+}
+
 /** Runs a check in its own browser context, with its own servers. */
-async function withStudio(browser, definitions, check, { settings, time, width = 1366 } = {}) {
+async function withStudio(browser, definitions, check, { settings, time, hive, width = 1366 } = {}) {
   const servers = [];
   const context = await browser.newContext({ viewport: { width, height: width < 720 ? 480 : 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
   // The question that the browser asks before a site may connect to this computer.
@@ -38,6 +58,7 @@ async function withStudio(browser, definitions, check, { settings, time, width =
     await page.route("**/*", route => {
       const path = fileFor(route.request().url(), folder("dist"));
       if (path) return route.fulfill({ path });
+      if (hive && route.request().url().startsWith("http://127.0.0.1:3774/")) return answerAsHive(route, hive);
       errors.push("Unexpected request to " + route.request().url());
       return route.abort();
     });
@@ -47,7 +68,7 @@ async function withStudio(browser, definitions, check, { settings, time, width =
     }, settings);
     await page.goto(origin + "/index.html");
     await connect(page, servers[0]);
-    await check(page, ...servers);
+    await check(page, ...servers, hive);
     assert.deepEqual(errors, []);
   } finally {
     try {
@@ -653,6 +674,62 @@ const checks = {
     await open("Director");
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => document.querySelector(".composer-input")?.value === "Context fact [OPERATOR]: Sample note");
+  }),
+
+  "a menu follows its task and its fact in Hive": browser => withStudio(browser, [{
+    name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First"), thread("t-2", "Other")]
+  }], async (page, one, hive) => {
+    const menu = page.getByRole("menu");
+    const open = async text => {
+      await page.getByText(text, { exact: true }).click({ button: "right" });
+      await menu.waitFor();
+    };
+    /** Changes something in Hive while a menu is open, and says whether the menu is still there after that. */
+    const stays = async change => {
+      change();
+      for (let i = 0; i < 2; i++) await page.waitForResponse(response => response.url().endsWith("/snapshot"));
+      await turns(page);
+      return await menu.count() === 1;
+    };
+    const task = more => { hive.tasks = [{ ...hive.tasks[0], ...more }]; };
+    await view(page, "Tasks");
+    await open("Sample task");
+    await page.getByRole("menuitem", { name: "Open First Thread" }).waitFor();
+    assert(await stays(() => task({ priority: "p0" })), "the menu closed for another priority");
+    assert(!await stays(() => task({ agentId: "t-2" })), "the menu names the owner before");
+    await open("Sample task");
+    assert(!await stays(() => task({ archived: true })), "the menu of an archived task is open");
+    task({ archived: false });
+    await open("Sample task");
+    assert(!await stays(() => { hive.tasks = []; }), "the menu of a removed task is open");
+
+    await view(page, "memory");
+    await open("Newest note");
+    assert(await stays(() => {}));
+    assert(!await stays(() => { hive.facts = hive.facts.slice(1); hive.newest = 1; }), "the menu of a removed fact is open");
+    // Only the search finds an old one.
+    const old = page.getByText("Oldest note", { exact: true });
+    assert.equal(await old.count(), 0);
+    await page.getByLabel("Search shared facts").fill("Oldest");
+    await open("Oldest note");
+    assert(await stays(() => {}), "the menu of a found fact closed");
+    await page.getByRole("menuitem", { name: "Delete Fact" }).click();
+    await page.locator("dialog[open]").getByText("Remove “Oldest note” from Hive.").waitFor();
+    hive.facts.push({ ...hive.facts.at(-1), id: "f-4", text: "Oldest of all" });
+    await page.locator("dialog[open]").getByRole("button", { name: "Delete fact" }).click();
+    await page.getByText("Oldest of all", { exact: true }).waitFor();
+    await gone(old);
+    await open("Oldest of all");
+    assert(!await stays(() => { hive.facts.pop(); }), "the menu of a found fact that was removed is open");
+  }, {
+    settings: { syncHive: true },
+    hive: {
+      tasks: [{ id: "tsk-1", col: 1, title: "Sample task", tag: "main", repo: "main", agentId: "t-1" }],
+      newest: 2,
+      facts: ["Newest", "Middle", "Oldest"].map((name, i) => (
+        { id: "f-" + (3 - i), author: "OPERATOR", repo: "all", text: name + " note", timestamp: "10:00" }
+      ))
+    }
   }),
 
   "a dialog shows what changed while it was closed": browser => withStudio(browser, [{

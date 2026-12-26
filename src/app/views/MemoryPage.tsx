@@ -17,7 +17,7 @@ export function MemoryPage({ studio, actions }: ViewProps) {
   const { setPage } = studio.nav;
   const { setCtxMenu } = studio.dialogs;
   const { showToast } = studio.notices;
-  const { tasks, facts, setFacts, projectRules, setProjectRules } = studio.workspace;
+  const { tasks, facts, setFacts, foundFacts, setFoundFacts, projectRules, setProjectRules } = studio.workspace;
   const { hiveOnline, sharedHiveUrl, hiveDbPath, hiveHandoffs, setHiveHandoffs } = studio.services;
   const { visibleAgents, selectedAgent, activeRepoTitle } = studio.model;
   const { requestHiveSync } = studio;
@@ -27,6 +27,7 @@ export function MemoryPage({ studio, actions }: ViewProps) {
   return (
     <HiveMemoryView
       facts={facts}
+      foundFacts={foundFacts}
       agents={visibleAgents}
       tasks={tasks}
       activeRepo={activeRepoTitle}
@@ -41,7 +42,8 @@ export function MemoryPage({ studio, actions }: ViewProps) {
         showToast(`[ok] pinned fact (${repo === "all" ? "global" : repo})`);
       }}
       onDeleteFact={id => requestRemoval("fact", id)}
-      onSearchFacts={(q) => searchHiveFacts(q)}
+      onSearchFacts={searchHiveFacts}
+      onFoundFacts={setFoundFacts}
       onPostHandoff={(toAgent, summary, repo) => {
         const localItem: HiveHandoff = {
           id: newId("ho"),
