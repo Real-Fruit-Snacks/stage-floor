@@ -26,6 +26,7 @@ function answerAsHive(route, hive) {
   const url = new URL(request.url());
   const headers = { "access-control-allow-origin": origin, "access-control-allow-headers": "content-type", "access-control-allow-methods": "DELETE, PATCH" };
   if (url.pathname.endsWith("/events")) {
+    if (hive.held) return hive.held.push(route);
     return route.fulfill({ headers: { ...headers, "content-type": "text/event-stream" }, body: "retry: 200\ndata: {}\n\n" });
   }
   if (request.method() === "DELETE") {
@@ -41,7 +42,12 @@ function answerAsHive(route, hive) {
     return route.fulfill({ headers, json: { task: hive.tasks.find(task => task.id === id) } });
   }
   const query = url.searchParams.get("q");
-  if (query) return route.fulfill({ headers, json: { facts: hive.facts.filter(({ text }) => text.includes(query)) } });
+  if (query) {
+    const facts = hive.facts.filter(({ text }) => text.includes(query));
+    hive.searched = query;
+    // The studio follows Hive several times while it waits for this.
+    return setTimeout(() => route.fulfill({ headers, json: { facts } }).catch(() => {}), hive.searchTakes);
+  }
   // The snapshot has only the newest facts.
   const { tasks, facts, newest } = hive;
   return route.fulfill({ headers, json: { dbPath: "sample.db", tasks, facts: facts.slice(0, newest), handoffs: [], cronRuns: [] } });
@@ -121,6 +127,7 @@ const sampleHive = more => ({
     { id: "f-" + (3 - i), author: "OPERATOR", repo: "all", text: name + " note", timestamp: "10:00" }
   )),
   patches: [],
+  searchTakes: 500,
   ...more
 });
 /** Waits until the studio has used an answer that Hive gave after this. The third answer comes after the second one. */
@@ -1027,6 +1034,22 @@ const checks = {
     await open("Oldest of all");
     hive.facts.pop();
     await closes("a found fact that was removed");
+
+    // One single piece of news, which arrives while a search is under way.
+    hive.held = [];
+    while (!hive.held.length) await page.waitForTimeout(50);
+    hive.newest = 0;
+    await page.getByLabel("Search shared facts").fill("Middle");
+    while (hive.searched !== "Middle") await page.waitForTimeout(20);
+    hive.facts = [{ ...hive.facts[0], text: "Middle note, corrected" }];
+    const news = hive.held;
+    const next = page.waitForRequest(request => request.url().endsWith("/events"));
+    hive.held = [];
+    for (const route of news) await route.fulfill({
+      headers: { "access-control-allow-origin": origin, "content-type": "text/event-stream" }, body: "retry: 200\ndata: {}\n\n"
+    });
+    await next;
+    await page.getByText("Middle note, corrected", { exact: true }).waitFor();
   }, {
     settings: { syncHive: true },
     hive: sampleHive()

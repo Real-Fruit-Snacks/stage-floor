@@ -25,6 +25,7 @@ import { InteractiveQuestionCard } from "./QuestionAndPlanCards";
 import { PocketTriageDeck } from "./PocketTriageDeck";
 import { copyText } from "../engine/clipboard";
 import { RfsCodeBlock } from "./RfsCodeBlock";
+import { shownFacts } from "../app/still";
 import { useStillThere } from "./focus";
 import { UiIcon } from "./NavIcon";
 import { RfsSelect } from "./RfsSelect";
@@ -1337,28 +1338,50 @@ export function HiveMemoryView({
     }
   }, [agents, handoffTo]);
 
+  const searchAgain = useRef<(() => void) | null>(null);
   useEffect(() => {
-    if (!hiveOnline || !onSearchFacts || !search.trim()) {
+    const query = search.trim();
+    if (!hiveOnline || !onSearchFacts || !query) {
       onFoundFacts(null);
       return;
     }
-    let cancelled = false;
-    const id = window.setTimeout(() => {
-      void onSearchFacts(search.trim()).then((rows) => {
-        if (!cancelled) onFoundFacts(rows);
-      });
-    }, 140);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(id);
+    let timer: number | undefined;
+    let running = false;
+    let outdated = false;
+    let over = false;
+    const start = async () => {
+      timer = undefined;
+      running = true;
+      outdated = false;
+      const rows = await onSearchFacts(query);
+      running = false;
+      if (over) return;
+      onFoundFacts(rows);
+      if (outdated) wait();
     };
-    // Also when the list changed, because what was found may have changed as well.
-  }, [search, hiveOnline, facts, onSearchFacts, onFoundFacts]);
-  useEffect(() => () => onFoundFacts(null), [onFoundFacts]);
+    const wait = () => {
+      timer ??= window.setTimeout(() => void start(), 140);
+    };
+    wait();
+    // A search that runs is not thrown away. Its answer is shown, and one more search follows.
+    searchAgain.current = () => {
+      if (running) outdated = true;
+      else wait();
+    };
+    return () => {
+      over = true;
+      searchAgain.current = null;
+      window.clearTimeout(timer);
+    };
+  }, [search, hiveOnline, onSearchFacts, onFoundFacts]);
+  // What was found may have changed together with the list.
+  useEffect(() => {
+    searchAgain.current?.();
+  }, [facts]);
 
   const baseFacts =
-    foundFacts !== null
-      ? foundFacts
+    foundFacts !== null && search.trim()
+      ? shownFacts({ facts, foundFacts })
       : facts.filter(
           (f) =>
             !search.trim() ||

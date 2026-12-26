@@ -13,6 +13,7 @@ All notable changes to `stage-floor` are documented in this file.
 - When you close a context menu with Escape or a choice, the keyboard focus goes back to where it was. When a menu closes by itself, the focus goes to the page, so that Enter does not press what was behind the menu, such as **Approve Once**.
 - Screen readers say which permission an agent has.
 - Before you delete a fact that only the search in Hive Memory finds, the question shows its text. It used to show its id.
+- The search in Hive Memory also shows its results while other agents keep adding facts. Before, every update started a slow search anew.
 - With reduced motion, the glow at a desk ends on time and the sky follows the hour, also when nothing else changes.
 - The Windows app keeps its normal window size when you close it maximized, also when the screen has become smaller since. A window that is larger than its screen opens smaller. It also gets its old size back on a screen with another scale.
 - The Windows app sometimes took a busy Hive for another program on its port. It no longer does. A Hive that has been silent for half a minute, and does not answer when asked twice more, no longer counts as running, and a silent program on the port holds up the start for less time.

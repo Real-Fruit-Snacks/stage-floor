@@ -9,7 +9,7 @@ export type RemovalActions = ReturnType<typeof removalActions>;
 export function removalActions({ link, threads, workspace, dialogs, notices, services }: StudioState) {
   const { connStatus, transportRef } = link;
   const { liveAutomations, setLiveAutomations } = threads;
-  const { tasks, setTasks, setFacts, setFoundFacts, automations, setAutomations } = workspace;
+  const { tasks, setTasks, setFacts, automations, setAutomations } = workspace;
   const { setDestructive } = dialogs;
   const { showToast } = notices;
   const { activeHiveUrl, hiveOnline } = services;
@@ -47,10 +47,7 @@ export function removalActions({ link, threads, workspace, dialogs, notices, ser
             const remove = kind === "task" ? hiveDeleteTask : hiveDeleteFact;
             if (target && (!activeHiveUrl || !await remove(id, activeHiveUrl))) throw new Error();
             if (kind === "task") setTasks(prev => prev.filter(t => t.id !== id));
-            else {
-              setFacts(prev => prev.filter(f => f.id !== id));
-              setFoundFacts(prev => prev?.filter(f => f.id !== id) ?? null);
-            }
+            else setFacts(prev => prev.filter(f => f.id !== id));
           }
           showToast(`[ok] Deleted ${kind}.`);
         } catch {
