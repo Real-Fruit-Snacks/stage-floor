@@ -757,13 +757,16 @@ impl SavedWindowGeometry {
     /// Opens the window where it was, also when it hangs over an edge or covers several screens.
     /// Leaves it alone when its title bar is on no screen.
     fn place(&self, window: &impl Placed, screens: &[Screen]) {
-        // Twice: on a screen with another scale the window gets another size and another frame.
-        for _ in 0..2 {
-            let Some((x, y, width, height)) = self.on(screens, window.frame()) else {
-                return;
-            };
-            window.move_to(x, y);
+        let Some((x, y, width, height)) = self.on(screens, window.frame()) else {
+            return;
+        };
+        window.move_to(x, y);
+        window.resize(width, height);
+        // On a screen with another scale it now has another size and another frame. The size comes
+        // first this time, because a smaller window at this place can belong to the other screen.
+        if let Some((x, y, width, height)) = self.on(screens, window.frame()) {
             window.resize(width, height);
+            window.move_to(x, y);
         }
     }
 
@@ -1313,17 +1316,13 @@ mod tests {
     }
 
     /// Like a window on Windows: a new scale changes its size, and it has a larger frame there.
-    struct SampleWindow(std::cell::RefCell<(i32, i32, u32, u32, u32)>);
+    /// The second part says how large things are to the left and to the right of x = 1920.
+    struct SampleWindow(std::cell::RefCell<(i32, i32, u32, u32, u32)>, [u32; 2]);
 
     impl SampleWindow {
-        /// From x = 1920 on, everything is twice as large.
         fn follow_scale(&self) {
             let mut now = self.0.borrow_mut();
-            let scale = if now.0 + now.2 as i32 / 2 < 1920 {
-                1
-            } else {
-                2
-            };
+            let scale = self.1[usize::from(now.0 + now.2 as i32 / 2 >= 1920)];
             if scale != now.4 {
                 (now.2, now.3) = (now.2 * scale / now.4, now.3 * scale / now.4);
                 now.4 = scale;
@@ -1356,7 +1355,7 @@ mod tests {
     fn a_window_gets_its_place_and_size_on_a_screen_with_another_scale() {
         let screens = [screen(0, 0, 1920, 1080), screen(1920, 0, 3840, 2160)];
         let opened = |saved: SavedWindowGeometry| {
-            let window = SampleWindow((60, 60, 1280, 800, 1).into());
+            let window = SampleWindow((60, 60, 1280, 800, 1).into(), [1, 2]);
             saved.place(&window, &screens);
             window.0.into_inner()
         };
@@ -1373,6 +1372,11 @@ mod tests {
         assert_eq!(opened(at(2400, 0, 2000, 2300)), (2400, 0, 2000, 1962, 2));
         // No screen shows it, so it stays where it opened.
         assert_eq!(opened(at(9000, 0, 2000, 1200)), (60, 60, 1280, 800, 1));
+
+        // The same middle, with the larger scale on the left.
+        let window = SampleWindow((60, 60, 1280, 800, 2).into(), [2, 1]);
+        at(1000, 100, 2400, 900).place(&window, &screens);
+        assert_eq!(window.0.into_inner(), (1000, 100, 2400, 900, 1));
     }
 
     #[test]
