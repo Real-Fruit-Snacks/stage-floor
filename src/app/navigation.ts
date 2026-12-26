@@ -1,6 +1,7 @@
 /* Where the user is: layout, page, project floor and selected agent. */
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { returnFocus } from "../components/focus";
 import type { StudioPageId } from "../engine/director-brain";
 
 export type PageId = StudioPageId;
@@ -33,7 +34,7 @@ export function useNavigation() {
     drawer.showModal();
     return () => {
       drawer.close();
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+      returnFocus(opener);
     };
   }, [mobileDrawerOpen]);
 

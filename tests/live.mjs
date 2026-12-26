@@ -24,7 +24,7 @@ const replaceRequest = (server, threadId, request) => server.change(
 function answerAsHive(route, hive) {
   const request = route.request();
   const url = new URL(request.url());
-  const headers = { "access-control-allow-origin": origin, "access-control-allow-headers": "content-type", "access-control-allow-methods": "DELETE" };
+  const headers = { "access-control-allow-origin": origin, "access-control-allow-headers": "content-type", "access-control-allow-methods": "DELETE, PATCH" };
   if (url.pathname.endsWith("/events")) {
     return route.fulfill({ headers: { ...headers, "content-type": "text/event-stream" }, body: "retry: 200\ndata: {}\n\n" });
   }
@@ -32,6 +32,13 @@ function answerAsHive(route, hive) {
     const [list, id] = url.pathname.split("/").slice(-2).map(decodeURIComponent);
     hive[list] = hive[list].filter(item => item.id !== id);
     return route.fulfill({ headers, json: { deleted: true } });
+  }
+  if (request.method() === "PATCH") {
+    const id = decodeURIComponent(url.pathname.split("/").at(-1));
+    const patch = request.postDataJSON();
+    hive.patches.push({ id, ...patch });
+    hive.tasks = hive.tasks.map(task => task.id === id ? { ...task, ...patch } : task);
+    return route.fulfill({ headers, json: { task: hive.tasks.find(task => task.id === id) } });
   }
   const query = url.searchParams.get("q");
   if (query) return route.fulfill({ headers, json: { facts: hive.facts.filter(({ text }) => text.includes(query)) } });
@@ -66,6 +73,15 @@ export async function withStudio({ browser, keep }, definitions, check, { settin
     errors.push("Unexpected request to " + route.request().url());
     return route.abort();
   });
+  // A check can add a listener that runs right after the studio has heard a message.
+  await page.addInitScript(() => {
+    window.WebSocket = class extends WebSocket {
+      constructor(...from) {
+        super(...from);
+        window.socket = this;
+      }
+    };
+  });
   if (time) await page.clock.install({ time });
   if (settings) await page.addInitScript(saved => {
     localStorage.setItem("stage-floor:workspace:v1", JSON.stringify({ version: 1, settings: saved }));
@@ -88,6 +104,30 @@ const row = (page, name) => page.locator(".sidebar .roster-row", { hasText: name
 /** Waits until the sidebar shows this thread at work, which means that the update has arrived. */
 const atWork = (page, name) => row(page, name).getByText("[run]").waitFor();
 const gone = locator => locator.waitFor({ state: "hidden" });
+const has = (locator, what) => locator.evaluate(el => el === document.activeElement)
+  .then(focused => assert(focused, what + " has no focus"));
+/** After a menu has closed by itself nothing is chosen, so Enter does nothing. */
+const rests = async (page, place = ".stage-main") => {
+  await gone(page.getByRole("menu"));
+  await turns(page);
+  await has(page.locator(place), place);
+  await page.keyboard.press("Enter");
+  await turns(page);
+};
+const sampleHive = more => ({
+  tasks: [{ id: "tsk-1", col: 1, title: "Sample task", tag: "main", repo: "main", agentId: "t-1" }],
+  newest: 2,
+  facts: ["Newest", "Middle", "Oldest"].map((name, i) => (
+    { id: "f-" + (3 - i), author: "OPERATOR", repo: "all", text: name + " note", timestamp: "10:00" }
+  )),
+  patches: [],
+  ...more
+});
+/** Waits until the studio has used an answer that Hive gave after this. The third answer comes after the second one. */
+const synced = async page => {
+  for (let i = 0; i < 3; i++) await page.waitForResponse(response => response.url().endsWith("/snapshot"));
+  await turns(page);
+};
 
 /** Approves and answers what is open, and checks that this went out once, to this server, for these requests. */
 async function answerAll(page, server, { approve, answer }) {
@@ -536,7 +576,7 @@ const checks = {
 
   "a closed menu gives the focus back": run => withStudio(run, [{
     name: "one", projects: [project("p-main", "main")],
-    threads: [thread("t-1", "First")]
+    threads: [thread("t-1", "First", { runtimeMode: "approval-required" })]
   }], async (page, one) => {
     const menu = page.getByRole("menu");
     const item = name => page.getByRole("menuitem", { name });
@@ -563,8 +603,29 @@ const checks = {
     await back("after an action");
     assert.equal(one.sent.filter(({ payload }) => payload?.type?.startsWith("thread.")).length, 1);
     assert.equal(await page.locator(".roster-row.is-active").count(), 0, "the held key selected the row");
-    await page.keyboard.press("Enter");
+    // Another key that goes up first changes nothing.
+    await open(pin);
+    await page.keyboard.down("Shift");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Shift");
+    for (let i = 0; i < 3; i++) await page.keyboard.down("Enter");
+    await back("while a key is down");
+    assert.equal(await page.locator(".roster-row.is-active").count(), 0, "the held key selected the row");
+    // The window does not hear of a key that goes up elsewhere.
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await page.keyboard.down("Enter");
     await page.locator(".roster-row.is-active", { hasText: "First" }).waitFor();
+    await page.keyboard.up("Enter");
+    await page.keyboard.press("Enter");
+    await gone(page.locator(".roster-row.is-active"));
+
+    // The same for a question that the held key opened.
+    await open("Delete Thread...");
+    for (let i = 0; i < 3; i++) await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    assert.equal(await page.locator("dialog[open]").count(), 1, "the held key answered the question");
+    await page.keyboard.press("Escape");
+    await back("after a question");
 
     await open("Delete Thread...");
     await page.keyboard.press("Enter");
@@ -574,7 +635,8 @@ const checks = {
     // The permissions say which one is in use. A shortcut of the browser moves nothing.
     await open(pin);
     const modes = page.getByRole("menuitemradio");
-    assert.deepEqual([await modes.count() > 1, await page.getByRole("menuitemradio", { checked: true }).count()], [true, 1]);
+    const checked = page.getByRole("menuitemradio", { checked: true });
+    assert.deepEqual([await modes.count(), await checked.allTextContents()], [3, ["Supervision: [gate] strict gate"]]);
     for (const key of ["Control", "Alt", "Meta"]) {
       const taken = await item(pin).evaluate((el, name) => !el.dispatchEvent(new KeyboardEvent("keydown", {
         key: "ArrowDown", bubbles: true, cancelable: true, ctrlKey: name === "Control", altKey: name === "Alt", metaKey: name === "Meta"
@@ -630,8 +692,7 @@ const checks = {
     assert.equal(await page.getByRole("menu").count(), 1, "the menu closed for another floor");
     await remove("one");
     assert.equal(await page.getByRole("menu").count(), 0, "the menu still says F3");
-    await turns(page);
-    assert(await card("two").evaluate(el => el.contains(document.activeElement)), "the card has no focus");
+    await rests(page);
     await open("two", "F2");
     await remove("two");
     assert.equal(await page.getByRole("menu").count(), 0, "the menu of a removed floor is open");
@@ -689,6 +750,221 @@ const checks = {
     await page.waitForFunction(() => document.querySelector(".composer-input")?.value === "Context fact [OPERATOR]: Sample note");
   }),
 
+  "a question that is out of date takes no answer": run => withStudio(run, [{
+    name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First"), thread("t-2", "Other")]
+  }], async (page, one, hive) => {
+    const dialog = page.locator("dialog[open]");
+    const outdated = async what => {
+      await dialog.getByText("This has changed since you were asked").waitFor().catch(() => assert.fail("no notice: " + what));
+      assert.equal(await dialog.getByRole("button", { name: /^Delete/ }).count(), 0);
+      await dialog.getByRole("button", { name: "Close" }).click();
+      await gone(dialog);
+    };
+    const task = more => { hive.tasks = [{ ...hive.tasks[0], ...more }]; };
+    await view(page, "Tasks");
+    const askTask = () => page.getByLabel("Delete tsk-1").click();
+    await askTask();
+    task({ priority: "p0" });
+    await synced(page);
+    assert.equal(await dialog.getByRole("button", { name: "Delete task" }).count(), 1, "another priority ended the question");
+    await dialog.getByRole("button", { name: "Delete task" }).focus();
+    task({ title: "Renamed task" });
+    await dialog.getByText("This has changed").waitFor();
+    await has(dialog, "the question");
+    await page.keyboard.press("Enter");
+    await outdated("another title");
+    await askTask();
+    await dialog.getByText("Renamed task").waitFor();
+    task({ agentId: "t-2" });
+    await outdated("another owner");
+    assert.equal(hive.tasks.length, 1);
+
+    await view(page, "memory");
+    await page.getByLabel("Delete fact f-3").click();
+    await dialog.getByText("Newest note").waitFor();
+    hive.facts[0] = { ...hive.facts[0], text: "Corrected note" };
+    await outdated("another text");
+    assert.equal(hive.facts.length, 3);
+    await page.getByLabel("Delete fact f-3").click();
+    await dialog.getByRole("button", { name: "Delete fact" }).click();
+    await gone(page.getByText("Corrected note"));
+    assert.deepEqual(hive.facts.map(({ id }) => id), ["f-2", "f-1"]);
+
+    // The click comes right after the message, before the studio has drawn what is new.
+    const clickAfterMessage = async (control, change) => {
+      await control.evaluate(button => {
+        window.clicked = new Promise(done => {
+          window.socket.addEventListener("message", () => { button.click(); done(button.isConnected); }, { once: true });
+        });
+      });
+      change();
+      assert.equal(await page.evaluate(() => window.clicked), false, "the click did not come in between");
+      await turns(page);
+    };
+    await row(page, "First").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Delete Thread..." }).click();
+    await clickAfterMessage(dialog.getByRole("button", { name: "Delete Thread" }), () => one.patch("t-1", { title: "Renamed" }));
+    await outdated("another name");
+    await row(page, "Renamed").click({ button: "right" });
+    await clickAfterMessage(page.getByRole("menuitem", { name: "Archive Thread" }), () => one.patch("t-1", { title: "Last" }));
+    assert.equal(await page.getByRole("menu").count(), 0);
+    assert.deepEqual(one.sent.filter(({ payload }) => payload?.type?.startsWith("thread.")), []);
+    // The opener of a menu can go while a question is open.
+    await row(page, "Last").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Delete Thread..." }).click();
+    one.change({ kind: "thread.removed", threadId: "t-1" });
+    await outdated("a removed thread");
+    await rests(page);
+  }, { settings: { syncHive: true }, hive: sampleHive() }),
+
+  "a title that changed meanwhile is not lost": run => withStudio(run, [{
+    name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First")]
+  }], async (page, one, hive) => {
+    const field = page.getByLabel("Edit task tsk-1");
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    const rename = title => { hive.tasks = [{ ...hive.tasks[0], title }]; };
+    const edit = async title => {
+      await page.getByText(title, { exact: true }).click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Edit Title" }).click();
+      await turns(page);
+      await has(field, "the field");
+      assert.equal(await field.inputValue(), title);
+    };
+    await view(page, "Tasks");
+    await edit("Sample task");
+    // Nothing is typed yet, so the field takes the new title.
+    rename("Second title");
+    await page.waitForFunction(() => document.querySelector("[aria-label='Edit task tsk-1']").value === "Second title");
+    await field.fill("My title");
+    rename("Third title");
+    await page.getByText("This task is now called “Third title”.").waitFor();
+    assert(await save.isDisabled());
+    await page.keyboard.press("Enter");
+    await turns(page);
+    assert.deepEqual([hive.patches, await field.inputValue()], [[], "My title"]);
+    await page.getByRole("button", { name: "Use my title" }).click();
+    await page.getByText("My title", { exact: true }).waitFor();
+    await edit("My title");
+    await field.fill("Last title");
+    await page.keyboard.press("Enter");
+    await page.getByText("Last title", { exact: true }).waitFor();
+
+    // Save comes right after Hive's answer, before the studio has drawn the title in it.
+    await edit("Last title");
+    await field.fill("Late title");
+    await save.evaluate(button => {
+      const { fetch } = window;
+      let newest = 0;
+      window.clicked = new Promise(done => {
+        window.fetch = async (...request) => {
+          const number = String(request[0]).endsWith("/snapshot") && ++newest;
+          const response = await fetch(...request);
+          const json = response.json.bind(response);
+          response.json = async () => {
+            const answer = await json();
+            // The studio leaves an answer out when it has asked again since.
+            if (number === newest && answer.tasks[0]?.title === "Fourth title") queueMicrotask(async () => {
+              window.fetch = fetch;
+              for (let i = 0; i < 50; i++) await null;
+              done(button.disabled);
+              button.click();
+            });
+            return answer;
+          };
+          return response;
+        };
+      });
+    });
+    rename("Fourth title");
+    assert.equal(await page.evaluate(() => window.clicked), false, "the click did not come in between");
+    await page.getByText("This task is now called “Fourth title”.").waitFor();
+    assert.deepEqual(hive.patches, [{ id: "tsk-1", title: "My title" }, { id: "tsk-1", title: "Last title" }]);
+  }, { settings: { syncHive: true }, hive: sampleHive() }),
+
+  "Enter does nothing after a menu closed by itself": run => withStudio(run, [{
+    name: "one", projects: [project("p-main", "main"), project("p-two", "two"), project("p-three", "three")],
+    threads: [thread("t-1", "First", { pendingRuntimeRequest: approval("a-1", "make one") })]
+  }], async (page, one, hive) => {
+    const menu = page.getByRole("menu");
+    await openRoom(page, "two");
+    await view(page, "Approvals");
+    await page.getByRole("button", { name: "Approve Once" }).click({ button: "right" });
+    await menu.waitFor();
+    one.change({ kind: "project.removed", projectId: "p-two" });
+    await rests(page);
+    assert.deepEqual(one.commands("runtime-request.respond"), []);
+    // Escape is an answer, so the focus goes back.
+    await page.getByRole("button", { name: "Approve Once" }).click({ button: "right" });
+    await menu.waitFor();
+    await page.keyboard.press("Escape");
+    await turns(page);
+    await has(page.getByRole("button", { name: "Approve Once" }), "the button");
+
+    await view(page, "Tasks");
+    for (const [col, name] of [[1, "Ready"], [0, "Director Assign"]]) {
+      hive.tasks = [{ ...hive.tasks[0], col, title: "Sample task" }];
+      const button = page.getByRole("button", { name, exact: true });
+      await button.click({ button: "right" });
+      await menu.waitFor();
+      hive.tasks = [{ ...hive.tasks[0], title: "Renamed task" }];
+      await rests(page);
+      await synced(page);
+      assert.deepEqual([hive.patches, await button.count()], [[], 1]);
+    }
+
+    // The room says its number in the menu.
+    await view(page, "Studio floor");
+    await openRoom(page, "three");
+    const canvas = page.locator(".studio-canvas");
+    await canvas.click({ button: "right", position: { x: 3, y: 3 } });
+    await menu.getByText("F3 · three").waitFor();
+    one.patch("t-1", { pendingRuntimeRequest: null, status: "running" });
+    await atWork(page, "First");
+    assert.equal(await menu.count(), 1, "the menu closed for another room");
+    one.change({ kind: "project.removed", projectId: "p-main" });
+    await gone(menu).catch(() => assert.fail("the menu still says F3"));
+    await rests(page);
+  }, { settings: { syncHive: true }, hive: sampleHive() }),
+
+  "a long press gives the focus to what was pressed": run => withStudio(run, [{
+    name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First")]
+  }], async (page, one) => {
+    const drawer = page.locator(".mob-drawer-backdrop");
+    const press = name => drawer.locator(".roster-row", { hasText: name }).evaluate(el => {
+      const touch = new Touch({ identifier: 1, target: el, clientX: 90, clientY: 300 });
+      el.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, cancelable: true, touches: [touch], changedTouches: [touch] }));
+    });
+    await activate(page, ".topbar-crew-btn");
+    await press("First");
+    await page.getByRole("menu").waitFor();
+    await page.keyboard.press("Escape");
+    await turns(page);
+    await has(drawer.locator(".roster-row", { hasText: "First" }), "the row");
+    await press("First");
+    await page.getByRole("menu").waitFor();
+    one.patch("t-1", { title: "Renamed" });
+    await rests(page, ".mob-drawer-backdrop");
+    assert.equal(await drawer.count(), 1, "Enter closed the drawer");
+  }, { width: 390 }),
+
+  "a floor that is gone gets no other name": run => withStudio(run, [{
+    name: "one", projects: [project("p-one", "one"), project("p-two", "two")], threads: []
+  }], async (page, one) => {
+    const dialog = page.locator("dialog[open]");
+    await page.getByLabel("Actions for two").click();
+    await page.getByRole("menuitem", { name: "Rename floor…" }).click();
+    await dialog.getByText("[F3]").waitFor();
+    await dialog.getByRole("textbox").fill("Another name");
+    one.change({ kind: "project.removed", projectId: "p-one" });
+    await dialog.getByText("[F2]").waitFor();
+    assert.equal(await dialog.getByRole("textbox").inputValue(), "Another name");
+    one.change({ kind: "project.removed", projectId: "p-two" });
+    await dialog.getByText("This floor is gone").waitFor();
+    await page.keyboard.press("Enter");
+    assert(await dialog.getByRole("button", { name: "Save Name" }).isDisabled());
+    assert.equal(await dialog.count(), 1);
+  }),
+
   "a menu follows its task and its fact in Hive": run => withStudio(run, [{
     name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First"), thread("t-2", "Other")]
   }], async (page, one, hive) => {
@@ -698,10 +974,8 @@ const checks = {
       await menu.waitFor();
     };
     const closes = what => gone(menu).catch(() => assert.fail("the menu is still open: " + what));
-    /** Waits until the studio has used an answer that Hive gave after this. The third answer comes after the second one. */
     const stays = async what => {
-      for (let i = 0; i < 3; i++) await page.waitForResponse(response => response.url().endsWith("/snapshot"));
-      await turns(page);
+      await synced(page);
       assert.equal(await menu.count(), 1, "the menu closed: " + what);
     };
     const task = more => { hive.tasks = [{ ...hive.tasks[0], ...more }]; };
@@ -710,6 +984,10 @@ const checks = {
     await page.getByRole("menuitem", { name: "Open First Thread" }).waitFor();
     task({ priority: "p0" });
     await stays("another priority");
+    task({ title: "Renamed task" });
+    await closes("another title");
+    task({ title: "Sample task" });
+    await open("Sample task");
     task({ agentId: "t-2" });
     await closes("another owner");
     await open("Sample task");
@@ -723,6 +1001,14 @@ const checks = {
     await view(page, "memory");
     await open("Newest note");
     await stays("a fact");
+    hive.facts[0] = { ...hive.facts[0], text: "Newest note, corrected" };
+    await closes("another text");
+    await row(page, "First").click();
+    await open("Newest note, corrected");
+    await page.getByRole("menuitem", { name: "Load into First Composer" }).waitFor();
+    one.patch("t-1", { title: "Renamed" });
+    await closes("another name of the agent");
+    await open("Newest note, corrected");
     hive.facts = hive.facts.slice(1);
     hive.newest = 1;
     await closes("a removed fact");
@@ -743,13 +1029,7 @@ const checks = {
     await closes("a found fact that was removed");
   }, {
     settings: { syncHive: true },
-    hive: {
-      tasks: [{ id: "tsk-1", col: 1, title: "Sample task", tag: "main", repo: "main", agentId: "t-1" }],
-      newest: 2,
-      facts: ["Newest", "Middle", "Oldest"].map((name, i) => (
-        { id: "f-" + (3 - i), author: "OPERATOR", repo: "all", text: name + " note", timestamp: "10:00" }
-      ))
-    }
+    hive: sampleHive()
   }),
 
   "a dialog shows what changed while it was closed": run => withStudio(run, [{

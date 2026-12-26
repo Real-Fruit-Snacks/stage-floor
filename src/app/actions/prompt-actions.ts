@@ -28,9 +28,10 @@ export function promptActions({ workspace, dialogs, notices }: StudioState) {
       title: "Remove this quick prompt?",
       body: prompt,
       confirmLabel: "Remove prompt",
+      still: (now) => (now.workspace.settings.promptTemplates ?? DEFAULT_PROMPT_TEMPLATES).includes(prompt),
       onConfirm: () => setSettings(prev => ({
         ...prev,
-        promptTemplates: (prev.promptTemplates ?? DEFAULT_PROMPT_TEMPLATES).filter((_, i) => i !== index)
+        promptTemplates: (prev.promptTemplates ?? DEFAULT_PROMPT_TEMPLATES).filter((entry) => entry !== prompt)
       }))
     });
   };

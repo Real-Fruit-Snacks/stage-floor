@@ -4,6 +4,7 @@ import { memo } from "react";
 import { BuildingDirectoryView } from "../../components/BuildingDirectoryView";
 import { StudioFloorCanvas } from "../../components/StudioFloorCanvas";
 import { resolveFloorDisplayName } from "../../engine/suites";
+import type { MenuPlace } from "../../components/RfsContextMenu";
 import { sameFields, useSame } from "../same";
 import { useStableActions } from "../stable-actions";
 import type { ViewProps } from "./types";
@@ -53,8 +54,8 @@ export function FloorStage({ studio, actions }: ViewProps) {
         activeFloorKey,
         activeSuiteSummary?.displayName ?? resolveFloorDisplayName(activeRepo, settings.floorDisplayNames)
       ),
-    openSuiteMenu: (at: { clientX: number; clientY: number }, repo: string) => openSuiteContextMenu(at, repo, false),
-    openFloorMenu: (at: React.MouseEvent) => openWorkspaceContextMenu(at, true)
+    openSuiteMenu: (at: MenuPlace, repo: string) => openSuiteContextMenu(at, repo, false),
+    openFloorMenu: (at: MenuPlace) => openWorkspaceContextMenu(at, true)
   });
 
   return (

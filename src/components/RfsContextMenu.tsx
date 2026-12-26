@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { dropFocus, returnFocus, useStillThere } from "./focus";
 import { UiIcon, type UiIconName } from "./NavIcon";
 
 export type ContextMenuItem =
@@ -17,37 +18,20 @@ export type ContextMenuItem =
       onSelect: () => void;
     };
 
+/** Where a menu opens: an event, or the place of a long press. */
+export interface MenuPlace {
+  clientX: number;
+  clientY: number;
+  currentTarget?: EventTarget | null;
+}
+
 export interface ContextMenuState {
   x: number;
   y: number;
   header?: string;
-  /** What the items act on and name. The menu closes when one of these is gone or no longer the same. */
-  target?: {
-    agentId?: string;
-    /** The agent that gets what an item puts into the composer. */
-    recipientId?: string;
-    floor?: { suiteKey: string; label: string };
-    task?: { id: string; agentId?: string; archived?: boolean };
-    factId?: string;
-  };
+  /** What the menu belongs to, if it can have the focus. Otherwise that is what has the focus when the menu opens. */
+  opener?: EventTarget | null;
   items: ContextMenuItem[];
-}
-
-/** Gives the focus back to what had it, unless it is gone or something else took the focus. */
-function returnFocus(opener: Element | null) {
-  if (document.activeElement !== document.body || !(opener instanceof HTMLElement) || !opener.isConnected) return;
-  opener.focus({ preventScroll: true });
-  // The key that ran the item may still be down, and it must not run the opener as well.
-  const release = () => {
-    document.removeEventListener("keydown", onKeyDown, true);
-    document.removeEventListener("keyup", release, true);
-  };
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.repeat) e.preventDefault();
-    else release();
-  };
-  document.addEventListener("keydown", onKeyDown, true);
-  document.addEventListener("keyup", release, true);
 }
 
 export function RfsContextMenu({
@@ -60,6 +44,9 @@ export function RfsContextMenu({
   const ref = useRef<HTMLDivElement | null>(null);
   const openedAtRef = useRef<number>(0);
   const [pos, setPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
+  /** Whether the person closed the menu, with Escape or a choice. */
+  const dismissedRef = useRef(false);
+  const stillThere = useStillThere();
   const [isMobileSheet, setIsMobileSheet] = useState(
     () => typeof window !== "undefined" && window.innerWidth <= 720
   );
@@ -87,9 +74,14 @@ export function RfsContextMenu({
   // Once, when the menu opens. An update that arrives later leaves the focus on the item it has reached.
   useEffect(() => {
     if (!menu) return;
-    const opener = document.activeElement;
+    const { opener } = menu;
+    const from = opener instanceof HTMLElement && opener.tabIndex >= 0 ? opener : document.activeElement;
+    dismissedRef.current = false;
     ref.current?.focus();
-    return () => returnFocus(opener);
+    return () => {
+      if (dismissedRef.current) returnFocus(from);
+      else dropFocus();
+    };
   }, [menu]);
 
   useEffect(() => {
@@ -116,6 +108,7 @@ export function RfsContextMenu({
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
+        dismissedRef.current = true;
         onClose();
         return;
       }
@@ -189,8 +182,9 @@ export function RfsContextMenu({
                 // A list that scrolls under a resting mouse must not take the focus from the keyboard.
                 if (e.movementX || e.movementY) e.currentTarget.focus({ preventScroll: true });
               }}
-              onClick={() => {
-                if (item.disabled) return;
+              onClick={(e) => {
+                if (item.disabled || !stillThere(e.currentTarget)) return;
+                dismissedRef.current = true;
                 item.onSelect();
                 onClose();
               }}

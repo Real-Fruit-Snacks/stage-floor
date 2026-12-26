@@ -469,7 +469,7 @@
   overflow: hidden;
   z-index: 35;
 }
-.gate-pop:focus { outline: none; }
+.gate-pop:focus, [data-focus-rest]:focus { outline: none; }
 
 /* Floating Composer */
 .composer-card {

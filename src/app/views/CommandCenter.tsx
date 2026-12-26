@@ -10,6 +10,7 @@ import { AgentTranscript } from "./AgentTranscript";
 import { SplitComposer } from "./SplitComposer";
 import { SplitDiff } from "./SplitDiff";
 import { SplitInbox } from "./SplitInbox";
+import { same } from "../still";
 import type { ViewProps } from "./types";
 
 export function CommandCenter({ studio, actions }: ViewProps) {
@@ -78,6 +79,7 @@ export function CommandCenter({ studio, actions }: ViewProps) {
               title: `Stop ${formatShortAgentId(selectedAgent.id)}?`,
               body: `Sends SIGTERM to ${selectedAgent.name}'s active PTY in ${selectedAgent.worktree}. Uncommitted files remain on disk.`,
               confirmLabel: "Terminate Bay",
+              still: ({ model }) => same(model.allAgents.find((a) => a.id === selectedAgent.id), selectedAgent, ["name", "worktree"]),
               onConfirm: () => {
                 void getTransportForAgent(selectedAgent.id).interruptTurn(selectedAgent.id).then((ok) => {
                   if (!ok) return;

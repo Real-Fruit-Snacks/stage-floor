@@ -1,7 +1,6 @@
 /* Everything the studio knows. The hooks run in this order because each one may use the ones above it. */
 
 import { useState } from "react";
-import type { ContextMenuState } from "../components/RfsContextMenu";
 import { useSessionReplay } from "../engine/session-replay";
 import { useAlertMemory } from "./alerts";
 import { useConnection } from "./connection";
@@ -22,21 +21,6 @@ import { useTransportLink } from "./transport-link";
 import { usePersistWorkspace, useSavedWorkspace, useWorkspace } from "./workspace";
 
 export type StudioState = ReturnType<typeof useStudioState>;
-
-/** Whether everything that a menu was opened for is still there, and still what its items say. */
-function hasTarget(
-  target: ContextMenuState["target"],
-  { allAgents, selectedAgent, repoSuites }: ReturnType<typeof useStudioModel>,
-  { tasks, facts, foundFacts }: ReturnType<typeof useWorkspace>
-): boolean {
-  const { agentId, recipientId, floor, task, factId } = target ?? {};
-  return (!agentId || allAgents.some((agent) => agent.id === agentId))
-    && (!recipientId || selectedAgent.id === recipientId)
-    && (!floor || repoSuites.some((suite) => suite.suiteKey === floor.suiteKey && suite.theme.floorLabel === floor.label))
-    && (!task || tasks.some((now) => now.id === task.id
-      && (now.agentId ?? "") === (task.agentId ?? "") && Boolean(now.archived) === Boolean(task.archived)))
-    && (!factId || (foundFacts ?? facts).some((fact) => fact.id === factId));
-}
 
 export function useStudioState() {
   const initialSaved = useSavedWorkspace();
@@ -61,8 +45,11 @@ export function useStudioState() {
   const fleet = useFleet({ link, threads, workspace, alerts, notices, recordDvr });
 
   const model = useStudioModel({ link, threads, workspace, nav, fleet, services, replay });
-  // Its items would still act on what is gone, such as a stop for a removed thread.
-  if (dialogs.ctxMenu && !hasTarget(dialogs.ctxMenu.target, model, workspace)) dialogs.setCtxMenu(null);
+  const now = { model, workspace, nav, roster, link, services, threads };
+  const { ctxMenu, setCtxMenu, destructive, setDestructive } = dialogs;
+  if (ctxMenu && !ctxMenu.still(now)) setCtxMenu(null);
+  // The question stays, so that a key or a click on its way lands in it. It only says that it is out of date.
+  if (destructive?.still && !destructive.still(now)) setDestructive({ ...destructive, still: null, outdated: true });
   const inspection = useThreadInspection({ link, threads, nav, model });
   const swarm = useSwarm({ link, workspace, threads, model, floor, notices, hiveOnline, recordDvr });
   usePersistWorkspace(workspace, threads.agents, link.connStatus, link.transportRef);

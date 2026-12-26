@@ -35,7 +35,9 @@ import {
 import { THINKING_LEVELS } from "../transport/mock-adapter";
 import { getRepoSuiteTheme, resolveFloorDisplayName } from "../engine/suites";
 import { DESKS, WAR_ROOM_SEATS } from "../engine/collision";
+import type { Still } from "../app/still";
 import { AgentPortrait } from "./AgentPortrait";
+import { closeDialog, useStillThere } from "./focus";
 import { UiIcon } from "./NavIcon";
 import { PERMISSION_MODE_OPTIONS, RfsSelect } from "./RfsSelect";
 
@@ -47,6 +49,10 @@ export interface DestructiveRequest {
   body: string;
   confirmLabel: string;
   onConfirm: () => void;
+  /** Whether what the question names is still there and the same. Null when it names nothing that can change. */
+  still: Still | null;
+  /** Something changed while the question was open, so it can no longer be answered with yes. */
+  outdated?: boolean;
 }
 
 export function DestructiveDialog({
@@ -57,6 +63,7 @@ export function DestructiveDialog({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement | null>(null);
+  const stillThere = useStillThere();
 
   useEffect(() => {
     const dlg = ref.current;
@@ -65,12 +72,15 @@ export function DestructiveDialog({
       dlg.showModal();
       dlg.querySelector("button")?.focus();
     }
-    if (!request && dlg.open) dlg.close();
+    // The button that had the focus is gone.
+    if (request?.outdated && !dlg.contains(document.activeElement)) dlg.focus();
+    if (!request && dlg.open) closeDialog(dlg);
   }, [request]);
 
   return (
     <dialog
       ref={ref}
+      tabIndex={-1}
       className="rfs-dialog is-destructive"
       aria-labelledby="confirm-title"
       aria-describedby="confirm-body"
@@ -88,20 +98,26 @@ export function DestructiveDialog({
           </span>
           <h2 className="rfs-dialog-title" id="confirm-title">{request.title}</h2>
           <p id="confirm-body" className="mute" style={{ margin: 0 }}>{request.body}</p>
+          <p role="status" className="t-warn" style={{ margin: 0 }}>
+            {request.outdated && "This has changed since you were asked, and nothing was done. Close this and look again."}
+          </p>
           <div className="rfs-dialog-actions">
             <button className="rfs-btn rfs-btn-outline" type="button" autoFocus onClick={onClose}>
-              Cancel
+              {request.outdated ? "Close" : "Cancel"}
             </button>
-            <button
-              className="rfs-btn rfs-btn-fault"
-              type="button"
-              onClick={() => {
-                request.onConfirm();
-                onClose();
-              }}
-            >
-              {request.confirmLabel}
-            </button>
+            {!request.outdated && (
+              <button
+                className="rfs-btn rfs-btn-fault"
+                type="button"
+                onClick={(e) => {
+                  if (!stillThere(e.currentTarget)) return;
+                  request.onConfirm();
+                  onClose();
+                }}
+              >
+                {request.confirmLabel}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -111,41 +127,50 @@ export function DestructiveDialog({
 
 export interface RenameFloorRequest {
   repoKey: string;
-  floorLabel: string;
-  defaultName: string;
-  currentName: string;
-  accent?: string;
+}
+
+/** The floor that gets another name, as it is now. */
+export interface NamedFloor {
+  label: string;
+  repo: string;
+  name: string;
+  accent: string;
 }
 
 export function RenameFloorModal({
   req,
+  floor,
   onCancel,
   onSave
 }: {
   req: RenameFloorRequest | null;
+  /** Missing when the floor is gone. */
+  floor: NamedFloor | undefined;
   onCancel: () => void;
   onSave: (repoKey: string, nextName: string) => void;
 }) {
   const ref = useRef<HTMLDialogElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [draft, setDraft] = useState("");
+  const name = floor?.name ?? "";
 
   useEffect(() => {
     const dlg = ref.current;
     if (!dlg) return;
     if (req) {
-      setDraft(req.currentName);
+      setDraft(name);
       if (!dlg.open) dlg.showModal();
       window.requestAnimationFrame(() => {
         inputRef.current?.focus();
         inputRef.current?.select();
       });
     } else if (dlg.open) {
-      dlg.close();
+      closeDialog(dlg);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a name that arrives later leaves what is being typed
   }, [req]);
 
-  const isCustom = Boolean(req && req.currentName.trim() && req.currentName.trim() !== req.defaultName);
+  const isCustom = Boolean(floor && name.trim() && name.trim() !== floor.repo);
 
   return (
     <dialog
@@ -170,9 +195,11 @@ export function RenameFloorModal({
         >
           <div className="row" style={{ justifyContent: "space-between", gap: 8 }}>
             <h2 className="rfs-dialog-title">Rename floor</h2>
-            <span className="rfs-badge" style={{ borderColor: req.accent ?? "var(--rfs-beacon)" }}>
-              <span className="k" style={{ color: req.accent ?? "var(--rfs-beacon)" }}>[{req.floorLabel}]</span> {req.defaultName}
-            </span>
+            {floor && (
+              <span className="rfs-badge" style={{ borderColor: floor.accent }}>
+                <span className="k" style={{ color: floor.accent }}>[{floor.label}]</span> {floor.repo}
+              </span>
+            )}
           </div>
           <label className="mono mute" style={{ fontSize: 11, display: "grid", gap: 5 }}>
             FLOOR DISPLAY NAME
@@ -182,9 +209,12 @@ export function RenameFloorModal({
               maxLength={42}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder={req.defaultName}
+              placeholder={floor?.repo}
             />
           </label>
+          <p role="status" className="t-warn" style={{ margin: 0 }}>
+            {!floor && "This floor is gone, so it cannot get another name."}
+          </p>
           <div className="mono mute" style={{ fontSize: 11 }}>
             Saved locally — underlying repository and git paths stay unchanged.
           </div>
@@ -204,7 +234,7 @@ export function RenameFloorModal({
               <button type="button" className="rfs-btn rfs-btn-outline" onClick={onCancel}>
                 Cancel
               </button>
-              <button type="submit" className="rfs-btn rfs-btn-horizon">
+              <button type="submit" className="rfs-btn rfs-btn-horizon" disabled={!floor}>
                 Save Name
               </button>
             </div>
@@ -263,7 +293,7 @@ export function CommandPalette({
       setSearchingServer(false);
       dlg.showModal();
     } else if (!open && dlg.open) {
-      dlg.close();
+      closeDialog(dlg);
     }
   }, [open]);
 
@@ -661,7 +691,7 @@ export function NewAgentModal({
     if (!open && dlg.open) {
       browseSeqRef.current += 1;
       setBrowseLoading(false);
-      dlg.close();
+      closeDialog(dlg);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fills the form when it opens, and leaves edits alone after that
   }, [open]);
@@ -1546,7 +1576,7 @@ export function ConnectModal({
       setToken("");
       setProbe(null);
       probeSeqRef.current++;
-      if (dlg.open) dlg.close();
+      if (dlg.open) closeDialog(dlg);
     }
     return () => stopQrScanner();
   }, [open, defaultUrl]);

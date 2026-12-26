@@ -6,6 +6,7 @@ import { VH, VW } from "../engine/collision";
 import { drawMiniSuiteCutaway, drawStaticRoomBase, getWorldPalette, type SuiteRenderOptions } from "../engine/worlds";
 import { AgentPortrait } from "./AgentPortrait";
 import { Glyph } from "./NavIcon";
+import type { MenuPlace } from "./RfsContextMenu";
 import { useLongPressController } from "../engine/touch";
 
 interface MiniCanvasProps {
@@ -109,7 +110,7 @@ interface Props {
   onTogglePinFloor?: (repo: string) => void;
   onRestoreFloor?: (idOrRepo: string) => void;
   onDeleteFloor?: (idOrRepo: string, displayName: string) => void;
-  onContextSuite?: (e: { clientX: number; clientY: number }, repo: string) => void;
+  onContextSuite?: (place: MenuPlace, repo: string) => void;
   onContextAgent?: (e: React.MouseEvent, agent: FloorAgent) => void;
 }
 
@@ -272,7 +273,7 @@ export function BuildingDirectoryView({
                 if (!onContextSuite) return;
                 e.preventDefault();
                 e.stopPropagation();
-                onContextSuite({ clientX: e.clientX, clientY: e.clientY }, suiteTarget);
+                onContextSuite(e, suiteTarget);
               }}
               {...longPress}
             >
@@ -301,7 +302,7 @@ export function BuildingDirectoryView({
                     onClick={e => {
                       e.stopPropagation();
                       const box = e.currentTarget.getBoundingClientRect();
-                      onContextSuite({ clientX: box.left, clientY: box.bottom + 4 }, suiteTarget);
+                      onContextSuite({ clientX: box.left, clientY: box.bottom + 4, currentTarget: e.currentTarget }, suiteTarget);
                     }}>
                     <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
                       <path d="M3 10h4v4H3zm7 0h4v4h-4zm7 0h4v4h-4z" />

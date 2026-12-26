@@ -1,5 +1,5 @@
 import { ActionLabel } from "./ActionLabel";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   ApprovalGate,
   AutomationItem,
@@ -25,6 +25,7 @@ import { InteractiveQuestionCard } from "./QuestionAndPlanCards";
 import { PocketTriageDeck } from "./PocketTriageDeck";
 import { copyText } from "../engine/clipboard";
 import { RfsCodeBlock } from "./RfsCodeBlock";
+import { useStillThere } from "./focus";
 import { UiIcon } from "./NavIcon";
 import { RfsSelect } from "./RfsSelect";
 
@@ -775,6 +776,63 @@ export function DirectorRoutingView({
   );
 }
 
+/** Edits the title of a task. Someone else can give it another title meanwhile, and that one is not lost by accident. */
+function TaskTitleForm({ task, onSave, onCancel }: { task: KanbanTask; onSave: (title: string) => void; onCancel: () => void }) {
+  const [draft, setDraft] = useState(task.title);
+  const [started, setStarted] = useState(task.title);
+  const latest = useRef(task.title);
+  const stillThere = useStillThere();
+  useLayoutEffect(() => {
+    latest.current = task.title;
+  });
+  const changed = task.title !== started;
+  if (changed && (draft === started || draft === task.title)) {
+    setStarted(task.title);
+    setDraft(task.title);
+  }
+  /** What was pressed belongs to the title that was on the screen. */
+  const save = (control: Element) => {
+    if (stillThere(control) && latest.current === task.title && draft.trim()) onSave(draft.trim());
+  };
+
+  return (
+    <form
+      style={{ display: "grid", gap: 6 }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!draft.trim()) onCancel();
+        else save(e.currentTarget);
+      }}
+    >
+      <div className="row">
+        <input
+          className="rfs-input"
+          style={{ flex: 1, padding: "4px 6px", fontSize: 12 }}
+          aria-label={`Edit task ${task.id}`} value={draft}
+          autoFocus
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") onCancel();
+          }}
+        />
+        <button className="rfs-btn rfs-btn-steel" type="submit" disabled={changed} style={{ padding: "2px 7px", fontSize: 11 }}>
+          Save
+        </button>
+      </div>
+      <div role="status" className="t-warn" style={{ fontSize: 11, display: "grid", gap: 4, justifyItems: "start" }}>
+        {changed && (
+          <>
+            <span>This task is now called “{task.title}”.</span>
+            <button className="rfs-btn rfs-btn-outline" type="button" style={{ padding: "2px 7px", fontSize: 11 }} onClick={(e) => save(e.currentTarget)}>
+              Use my title
+            </button>
+          </>
+        )}
+      </div>
+    </form>
+  );
+}
+
 /* --------------------------------------------------------------------------
    3. TASKS KANBAN, HIVE BLACKBOARD, MCP/SKILLS & AUTOMATIONS
    -------------------------------------------------------------------------- */
@@ -820,7 +878,6 @@ export function TasksKanbanView({
   const [draftRepo, setDraftRepo] = useState<string>(() => (activeRepo !== "all" ? activeRepo : allRepos[0] ?? "stage-floor"));
   const [showArchived, setShowArchived] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editDraft, setEditDraft] = useState("");
   const [dragTaskId, setDragTaskId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<0 | 1 | 2 | null>(null);
 
@@ -1026,10 +1083,7 @@ export function TasksKanbanView({
                   const taskRepo = t.repo ?? owner?.repo;
                   const repoTheme = taskRepo ? getRepoSuiteTheme(taskRepo, Math.max(0, allRepos.indexOf(taskRepo))) : null;
                   const isEditing = editingId === t.id;
-                  const startEdit = () => {
-                    setEditingId(t.id);
-                    setEditDraft(t.title);
-                  };
+                  const startEdit = () => setEditingId(t.id);
                   return (
                     <div
                       key={t.id}
@@ -1089,29 +1143,14 @@ export function TasksKanbanView({
                       </div>
 
                       {isEditing ? (
-                        <form
-                          className="row"
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            const trimmed = editDraft.trim();
-                            if (trimmed) onEditTask(t.id, trimmed);
+                        <TaskTitleForm
+                          task={t}
+                          onSave={(title) => {
+                            onEditTask(t.id, title);
                             setEditingId(null);
                           }}
-                        >
-                          <input
-                            className="rfs-input"
-                            style={{ flex: 1, padding: "4px 6px", fontSize: 12 }}
-                            aria-label={`Edit task ${t.id}`} value={editDraft}
-                            autoFocus
-                            onChange={(e) => setEditDraft(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Escape") setEditingId(null);
-                            }}
-                          />
-                          <button className="rfs-btn rfs-btn-steel" type="submit" style={{ padding: "2px 7px", fontSize: 11 }}>
-                            Save
-                          </button>
-                        </form>
+                          onCancel={() => setEditingId(null)}
+                        />
                       ) : (
                         <strong
                           style={{ fontSize: 13, lineHeight: 1.35 }}

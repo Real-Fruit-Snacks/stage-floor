@@ -11,6 +11,7 @@ import {
 } from "../../transport/hive-client";
 import { useComposerControls } from "../composer";
 import { newId } from "../new-id";
+import { same, shownFact } from "../still";
 import type { ViewProps } from "./types";
 
 export function MemoryPage({ studio, actions }: ViewProps) {
@@ -81,7 +82,10 @@ export function MemoryPage({ studio, actions }: ViewProps) {
           x: e.clientX,
           y: e.clientY,
           header: `${fact.author} · ${fact.repo && fact.repo !== "all" ? fact.repo : "global"}`,
-          target: { factId: fact.id, recipientId: selectedAgent.id },
+          opener: e.currentTarget,
+          still: ({ workspace, model }) =>
+            same(shownFact(workspace, fact.id), fact, ["text", "author", "repo"])
+            && same(model.selectedAgent, selectedAgent, ["id", "name"]),
           items: [
             {
               id: "hf-copy",

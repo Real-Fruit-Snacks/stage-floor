@@ -7,12 +7,15 @@ All notable changes to `stage-floor` are documented in this file.
 - Typing and thread updates redraw only the parts of the studio that changed. With 60 threads in six projects, typing one letter in a room used to redraw 121 parts of the page and now redraws 8. With a conversation of 40 messages open beside the room it was 243 and is also 8.
 - An open context menu keeps the keyboard focus on the item it has reached when an update arrives.
 - In a context menu, Enter runs the item that has the focus. Before, it ran the item under the mouse, even when the focus was on another one. Tab stays in the menu.
-- A context menu closes when its thread, floor, task or fact is removed, or when a name in it is no longer right, such as the owner of a task. Before, Enter could still send a stop for a removed thread, or put a fact in the message to another agent.
-- When a context menu closes, the keyboard focus goes back to where it was. Screen readers say which permission an agent has.
+- A context menu closes when something that its items name or use is removed or changes, such as the text of a fact, the title of a task or the name of an agent. Before, Enter could still send a stop for a removed thread, or put an old text in a message.
+- A question such as "Delete this fact?" can no longer be answered with yes when what it asks about has changed meanwhile. It says so, and you ask again.
+- When someone else renames a task while you edit its title, you see the new title and choose whether yours replaces it. Before, saving replaced it without a word.
+- When you close a context menu with Escape or a choice, the keyboard focus goes back to where it was. When a menu closes by itself, the focus goes to the page, so that Enter does not press what was behind the menu, such as **Approve Once**.
+- Screen readers say which permission an agent has.
 - Before you delete a fact that only the search in Hive Memory finds, the question shows its text. It used to show its id.
 - With reduced motion, the glow at a desk ends on time and the sky follows the hour, also when nothing else changes.
-- The Windows app keeps its normal window size when you close it maximized, also when the screen has become smaller since. A window that is larger than its screen opens smaller.
-- The Windows app sometimes took a busy Hive for another program on its port. It no longer does. A Hive that has been silent for half a minute no longer counts as running, and a silent program on the port holds up the start for less time.
+- The Windows app keeps its normal window size when you close it maximized, also when the screen has become smaller since. A window that is larger than its screen opens smaller. It also gets its old size back on a screen with another scale.
+- The Windows app sometimes took a busy Hive for another program on its port. It no longer does. A Hive that has been silent for half a minute, and does not answer when asked twice more, no longer counts as running, and a silent program on the port holds up the start for less time.
 - A note about a changed tier policy now reaches Hive.
 - The guide loads its light sky only when you switch to the light theme.
 

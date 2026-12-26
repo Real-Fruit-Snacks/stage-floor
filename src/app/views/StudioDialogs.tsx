@@ -2,6 +2,7 @@
 
 import { ConnectModal, DestructiveDialog, RenameFloorModal } from "../../components/Modals";
 import { RfsContextMenu } from "../../components/RfsContextMenu";
+import { HQ_FLOOR_KEY } from "../../engine/suites";
 import { DesignerDialog } from "./DesignerDialog";
 import { NewAgentDialog } from "./NewAgentDialog";
 import { StudioPalette } from "./StudioPalette";
@@ -11,7 +12,9 @@ import { skipWhileClosed } from "./while-closed";
 export function StudioDialogs({ studio, actions }: ViewProps) {
   const { mobileDrawerOpen } = studio.nav;
   const { destructive, setDestructive, renameFloorReq, setRenameFloorReq, ctxMenu, setCtxMenu } = studio.dialogs;
+  const { repoSuites, hqDisplayName } = studio.model;
   const { saveFloorDisplayName } = actions;
+  const suite = repoSuites.find(({ suiteKey }) => suiteKey === renameFloorReq?.repoKey);
 
   return (
     <>
@@ -22,6 +25,9 @@ export function StudioDialogs({ studio, actions }: ViewProps) {
       <DestructiveDialog request={destructive} onClose={() => setDestructive(null)} />
       <RenameFloorModal
         req={renameFloorReq}
+        floor={renameFloorReq?.repoKey === HQ_FLOOR_KEY
+          ? { label: "F1", repo: "Project floors", name: hqDisplayName, accent: "var(--rfs-steel-ink)" }
+          : suite && { label: suite.theme.floorLabel, repo: suite.repo, name: suite.displayName, accent: suite.theme.inkVar }}
         onCancel={() => setRenameFloorReq(null)}
         onSave={saveFloorDisplayName}
       />

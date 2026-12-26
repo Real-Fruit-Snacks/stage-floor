@@ -13,16 +13,13 @@ import { threadActions } from "./thread-actions";
 export type StudioActions = ReturnType<typeof useStudioActions>;
 
 export function useStudioActions(studio: StudioState) {
-  const requests = requestActions(studio);
-  const threads = threadActions(studio);
-  const floors = floorActions(studio);
+  // A menu keeps these for as long as it is open.
+  const lasting = useStableActions({ ...requestActions(studio), ...threadActions(studio), ...floorActions(studio) });
   return useStableActions({
-    ...requests,
-    ...threads,
-    ...floors,
+    ...lasting,
     ...directorActions(studio),
     ...removalActions(studio),
     ...promptActions(studio),
-    ...contextMenus(studio, { ...requests, ...threads, ...floors })
+    ...contextMenus(studio, lasting)
   });
 }

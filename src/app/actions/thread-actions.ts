@@ -3,6 +3,7 @@
 import { makeAppearanceKey } from "../../engine/persistence";
 import { formatShortAgentId } from "../../transport/t3code-adapter";
 import type { FloorAgent, ThreadSearchHit } from "../../transport/types";
+import { same } from "../still";
 import type { StudioState } from "../studio-state";
 
 export type ThreadActions = ReturnType<typeof threadActions>;
@@ -122,6 +123,10 @@ export function threadActions({ link, threads, workspace, nav, dialogs, model, n
         ? `Permanently deletes "${agent.fullTitle || agent.name}" (${formatShortAgentId(agent.id)}) and its conversation history from T3 Code. Your repository files on disk are not deleted.`
         : `Removes sandbox bay "${agent.name}" from this session.`,
       confirmLabel: "Delete Thread",
+      still: (now) => {
+        const current = now.model.allAgents.find((a) => a.id === agent.id);
+        return same(current, agent, ["name", "fullTitle"]) && now.model.isAgentLive(current) === live;
+      },
       onConfirm: () => {
         const tr = getTransportForAgent(agent.id);
         if (live && tr.deleteThread) {

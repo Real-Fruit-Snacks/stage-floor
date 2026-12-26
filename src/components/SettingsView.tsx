@@ -1,5 +1,6 @@
 import { validHiveAddress } from "../engine/startup";
 import type { DestructiveRequest } from "./Modals";
+import { same } from "../app/still";
 import { useState } from "react";
 import type {
   ConnectionStatus,
@@ -34,6 +35,7 @@ interface Props {
   onUpdateSettings: (next: StudioSettings) => void;
   onToggleTheme: (nextLight: boolean) => void;
   onConnectProfile: (profile: ServerProfile) => void;
+  onRemoveProfile: (profile: ServerProfile) => void;
   onRequestResetWorkspace: () => void;
 }
 
@@ -63,6 +65,7 @@ export function SettingsView({
   onUpdateSettings,
   onToggleTheme,
   onConnectProfile,
+  onRemoveProfile,
   onRequestResetWorkspace
 }: Props) {
   const validHive = validHiveAddress(settings.hiveUrl);
@@ -153,6 +156,7 @@ export function SettingsView({
                 title: "Allow network access to T3 Code?",
                 body: "Other devices on your network may be able to connect. Use this only on a trusted network.",
                 confirmLabel: "Start on network",
+                still: null,
                 onConfirm: () => onEnsureDesktopBackends?.(true)
               })}>
                 Start T3 Code on network…
@@ -161,6 +165,7 @@ export function SettingsView({
                 title: "Stop local services?",
                 body: "This disconnects sessions using T3 Code or Hive started by Stage Floor. Save work in those sessions first.",
                 confirmLabel: "Stop services",
+                still: null,
                 onConfirm: () => onStopManagedBackends?.()
               })}>
                 Stop services…
@@ -246,11 +251,9 @@ export function SettingsView({
                             title: `Remove ${p.label}?`,
                             body: "This removes the profile and its saved pairing details from this device. A running session stays connected.",
                             confirmLabel: "Remove profile",
-                            onConfirm: () => onUpdateSettings({
-                              ...settings,
-                              lastConnectedUrl: settings.lastConnectedUrl === p.url ? undefined : settings.lastConnectedUrl,
-                              serverProfiles: settings.serverProfiles.filter((x) => x.id !== p.id)
-                            })
+                            still: ({ workspace }) =>
+                              same(workspace.settings.serverProfiles.find((x) => x.id === p.id), p, ["label", "url"]),
+                            onConfirm: () => onRemoveProfile(p)
                           })}
                         >
                           <UiIcon name="close" size={11} />

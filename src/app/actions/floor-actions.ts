@@ -2,6 +2,7 @@
 
 import { HQ_FLOOR_KEY, isStudioStaff, resolveFloorDisplayName } from "../../engine/suites";
 import type { StageTransport, StudioProjectSummary } from "../../transport/types";
+import { same, type StudioNow } from "../still";
 import type { StudioState } from "../studio-state";
 
 export type FloorActions = ReturnType<typeof floorActions>;
@@ -12,7 +13,7 @@ export function floorActions({ link, threads, workspace, nav, dialogs, model, no
   const { settings, setSettings } = workspace;
   const { layout, page, setPage, selectedId, setSelectedId, setActiveRepo } = nav;
   const { setDestructive, setRenameFloorReq } = dialogs;
-  const { allAgents, allProjects, visibleAgents, pinnedRepoSet, repoSuites } = model;
+  const { allProjects, visibleAgents, pinnedRepoSet, repoSuites } = model;
   const { showToast } = notices;
 
   const resolveLiveProjectTarget = (idOrRepo: string): StudioProjectSummary | undefined =>
@@ -104,9 +105,11 @@ export function floorActions({ link, threads, workspace, nav, dialogs, model, no
     if (!isLive && (matchedProj || targetTransport !== transportRef.current || connStatusRef.current !== "demo")) {
       return showToast("[!] Reconnect to the project before deleting it.");
     }
-    const threadCount = isLive
-      ? (matchedProj?.threadCount ?? allAgents.filter((a) => a.projectId === matchedProj?.id).length)
-      : agents.filter((a) => !isStudioStaff(a) && a.repo === repoTitle).length;
+    const countThreads = (now: Pick<StudioNow, "model" | "threads">) => isLive
+      ? (now.model.allProjects.find((p) => p.id === matchedProj?.id)?.threadCount
+        ?? now.model.allAgents.filter((a) => a.projectId === matchedProj?.id).length)
+      : now.threads.agents.filter((a) => !isStudioStaff(a) && a.repo === repoTitle).length;
+    const threadCount = countThreads({ model, threads });
     const pathNote = matchedProj?.workspaceRoot ? ` (${matchedProj.workspaceRoot})` : "";
     setDestructive({
       title: `Delete “${displayName}”?`,
@@ -114,6 +117,9 @@ export function floorActions({ link, threads, workspace, nav, dialogs, model, no
         ? `This permanently deletes the project${pathNote} and all its threads from T3 Code. You’ll lose the conversation history for ${threadCount} thread${threadCount === 1 ? "" : "s"}. Files on disk stay in place.`
         : `This removes the sandbox floor and ${threadCount} agent${threadCount === 1 ? "" : "s"} from this session. Board tasks and shared Hive data stay in place.`,
       confirmLabel: "Delete floor",
+      still: (now) => now.link.connStatus === connStatus && countThreads(now) === threadCount
+        && now.workspace.settings.floorDisplayNames?.[targetKey] === settings.floorDisplayNames?.[targetKey]
+        && same(now.model.allProjects.find((p) => p.id === matchedProj?.id), matchedProj, ["title", "workspaceRoot"]),
       onConfirm: () => {
         if (isLive) {
           const current = resolveProjectTransport(targetKey, matchedProj);
@@ -156,6 +162,8 @@ export function floorActions({ link, threads, workspace, nav, dialogs, model, no
         title: "Reset the floor name?",
         body: `The floor will be called “${defaultName}” on this device. Your repository name stays the same.`,
         confirmLabel: "Reset name",
+        still: (now) => now.workspace.settings.floorDisplayNames?.[repoKey] === settings.floorDisplayNames?.[repoKey]
+          && now.model.repoSuites.find((s) => s.suiteKey === matchedSuite?.suiteKey)?.repo === matchedSuite?.repo,
         onConfirm: () => saveFloorDisplayName(repoKey, "", true)
       });
       return;

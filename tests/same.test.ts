@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { sameContents, sameFields } from "../src/app/same.ts";
+import { same, shownFact, shownFacts } from "../src/app/still.ts";
 
 test("things are the same only when every field is", () => {
   const agent: Record<string, unknown> = { id: "a", seatX: 1, seatY: 2, exitX: 3, exitY: 4, exitPath: undefined };
@@ -16,4 +17,25 @@ test("things are the same only when every field is", () => {
   assert(!sameFields<object>({ id: "a", hostId: undefined }, { id: "a", pinnedAt: undefined }));
   // Every object has a constructor, but not as a field of its own.
   assert(!sameFields<object>({ constructor: Object }, { id: "a" }));
+});
+
+test("a menu compares only what it names", () => {
+  type Item = { name?: string; repo?: string | null; state?: string; on?: boolean };
+  const then: Item = { name: "First", repo: "main", state: "idle" };
+  assert(same<Item>({ ...then, state: "typing" }, then, ["name", "repo"]));
+  assert(!same<Item>({ ...then, name: "Other" }, then, ["name", "repo"]));
+  assert(same<Item>({ name: "", repo: null, on: false }, {}, ["name", "repo", "on"]));
+  assert(!same<Item>(undefined, then, []));
+  assert(!same<Item>(then, undefined, []));
+  assert(same<Item>(undefined, undefined, ["name"]));
+});
+
+test("a found fact shows its newest text", () => {
+  const fact = (id: string, text: string) => ({ id, text, author: "OPERATOR", timestamp: "10:00" });
+  const facts = [fact("f-2", "corrected"), fact("f-3", "not found")];
+  const foundFacts = [fact("f-1", "old"), fact("f-2", "before")];
+  assert.deepEqual(shownFacts({ facts, foundFacts }).map(({ text }) => text), ["old", "corrected"]);
+  assert.equal(shownFacts({ facts, foundFacts: null }), facts);
+  assert.equal(shownFact({ facts, foundFacts }, "f-2")?.text, "corrected");
+  assert.equal(shownFact({ facts, foundFacts }, "f-3"), undefined);
 });

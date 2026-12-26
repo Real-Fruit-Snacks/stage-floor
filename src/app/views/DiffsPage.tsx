@@ -1,6 +1,7 @@
 /* The Git page of the selected agent. */
 
 import { DiffViewer } from "../../components/ThreadAndDiffViews";
+import { same } from "../still";
 import type { ViewProps } from "./types";
 
 export function DiffsPage({ studio }: Pick<ViewProps, "studio">) {
@@ -80,6 +81,10 @@ export function DiffsPage({ studio }: Pick<ViewProps, "studio">) {
           title: `DROP WORKTREE ${selectedAgent.worktree}?`,
           body: `Permanently removes the isolated worktree directory for ${selectedAgent.name}. This cannot be undone.`,
           confirmLabel: "Drop Worktree",
+          still: ({ model }) => {
+            const now = model.allAgents.find((a) => a.id === selectedAgent.id);
+            return same(now, selectedAgent, ["name", "worktree"]) && model.isAgentLive(now) === selectedAgentLive;
+          },
           onConfirm: () => {
             const tr = getTransportForAgent(selectedAgent.id);
             if (selectedAgentLive && tr.removeWorktree) {

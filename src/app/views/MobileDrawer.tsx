@@ -20,6 +20,8 @@ export function MobileDrawer({ studio, actions }: ViewProps) {
   return (
     <dialog
       ref={drawerRef}
+      data-focus-rest
+      tabIndex={-1}
       className="rfs-dialog mob-drawer-backdrop"
       aria-label="Crew and navigation"
       onKeyDown={(event) => {

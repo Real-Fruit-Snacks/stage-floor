@@ -15,7 +15,7 @@ export function StudioPages({ studio, actions }: ViewProps) {
   const { page, stageMainRef } = studio.nav;
 
   return (
-    <main ref={stageMainRef} className="stage-main rfs-scroll-region" data-page={page}>
+    <main ref={stageMainRef} className="stage-main rfs-scroll-region" data-page={page} data-focus-rest tabIndex={-1}>
       {page === "floor" && <FloorPage studio={studio} actions={actions} />}
       {page === "wall" && <WallPage studio={studio} actions={actions} />}
       {page === "preview" && <PreviewPage studio={studio} actions={actions} />}

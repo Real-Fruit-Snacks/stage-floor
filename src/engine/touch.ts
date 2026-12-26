@@ -4,6 +4,8 @@ import type React from "react";
 export interface LongPressPosition {
   clientX: number;
   clientY: number;
+  /** What the finger is on. */
+  currentTarget: EventTarget | null;
 }
 
 export interface LongPressHandlers {
@@ -58,6 +60,7 @@ export function createLongPressController(delayMs = 520): LongPressController {
         const t = e.touches[0];
         startX = t.clientX;
         startY = t.clientY;
+        const { currentTarget } = e;
         fired = false;
         suppressClickUntil = 0;
         clearTimer();
@@ -72,7 +75,7 @@ export function createLongPressController(delayMs = 520): LongPressController {
               /* ignore unsupported haptics */
             }
           }
-          onLongPress({ clientX: startX, clientY: startY });
+          onLongPress({ clientX: startX, clientY: startY, currentTarget });
         }, delayMs);
       },
       onTouchMove: (e) => {

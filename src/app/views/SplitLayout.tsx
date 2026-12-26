@@ -10,7 +10,7 @@ export function SplitLayout({ studio, actions }: ViewProps) {
   const { replay } = studio;
 
   return (
-    <section className="split-shell" aria-label="Split layout">
+    <section className="split-shell" aria-label="Split layout" data-focus-rest tabIndex={-1}>
       <div className="split-left">
         <FloorStage studio={studio} actions={actions} />
         {replay.open && <ReplayBar studio={studio} />}

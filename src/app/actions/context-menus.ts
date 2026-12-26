@@ -1,14 +1,20 @@
 /* What a right click or a long press offers on an agent, a floor and the workspace. */
 
 import { PERMISSION_MODE_OPTIONS } from "../../components/RfsSelect";
-import { HQ_FLOOR_KEY, resolveFloorDisplayName } from "../../engine/suites";
+import type { MenuPlace } from "../../components/RfsContextMenu";
+import { HQ_FLOOR_KEY, resolveFloorDisplayName, type RepoSuiteSummary } from "../../engine/suites";
 import type { FloorAgent } from "../../transport/types";
+import { same } from "../still";
 import type { StudioState } from "../studio-state";
 import type { FloorActions } from "./floor-actions";
 import type { RequestActions } from "./request-actions";
 import type { ThreadActions } from "./thread-actions";
 
 export type ContextMenus = ReturnType<typeof contextMenus>;
+
+/** Whether a floor is still what the items of a menu call it. */
+const sameFloor = (now: RepoSuiteSummary | undefined, then: RepoSuiteSummary | undefined) =>
+  same(now, then, ["suiteKey", "repo", "projectId", "displayName"]) && now?.theme.floorLabel === then?.theme.floorLabel;
 
 export function contextMenus(
   { link, threads, workspace, nav, dialogs, roster, floor, model, notices }: StudioState,
@@ -17,7 +23,7 @@ export function contextMenus(
   const { getTransportForAgent } = link;
   const { setAgents } = threads;
   const { settings } = workspace;
-  const { page, setPage, setLayout, activeRepo, setActiveRepo, selectedId, setSelectedId } = nav;
+  const { setPage, setLayout, activeRepo, setActiveRepo, selectedId, setSelectedId } = nav;
   const { setCtxMenu, setRenameFloorReq, setNewAgentOpen, setPaletteOpen, setConnectOpen } = dialogs;
   const { collapsedFloors, setCollapsedFloors } = roster;
   const { floorRef } = floor;
@@ -28,14 +34,22 @@ export function contextMenus(
     handleSetRuntimeMode, handleTogglePinThread, handleToggleSettleThread, handleArchiveThread, handleRequestDeleteThread
   } = actions;
 
-  const openAgentContextMenu = (e: { clientX: number; clientY: number }, agent: FloorAgent) => {
+  const openAgentContextMenu = (e: MenuPlace, agent: FloorAgent) => {
     const isSel = selectedId === agent.id;
     const isSynthetic = agent.id === "ORCH-01" || agent.id === "FRONT-01";
     setCtxMenu({
       x: e.clientX,
       y: e.clientY,
       header: `${agent.name} · ${agent.worktree}`,
-      target: { agentId: agent.id },
+      opener: e.currentTarget,
+      still: (now) => {
+        const current = now.model.allAgents.find((a) => a.id === agent.id);
+        return Boolean(current)
+          && same(current, agent, ["name", "fullTitle", "worktree", "projectId", "repo", "permissionMode"])
+          && Boolean(current?.pinnedAt) === Boolean(agent.pinnedAt)
+          && (current?.state === "sleeping") === (agent.state === "sleeping")
+          && (now.nav.selectedId === agent.id) === isSel;
+      },
       items: [
         {
           id: "ctx-sel",
@@ -132,12 +146,15 @@ export function contextMenus(
     });
   };
 
-  const openHqContextMenu = (e: React.MouseEvent) => {
+  const openHqContextMenu = (e: MenuPlace) => {
     const isCustom = Boolean(settings.floorDisplayNames?.[HQ_FLOOR_KEY]?.trim());
     setCtxMenu({
       x: e.clientX,
       y: e.clientY,
       header: `F1 · ${hqDisplayName}`,
+      opener: e.currentTarget,
+      still: ({ model, workspace }) => model.hqDisplayName === hqDisplayName
+        && Boolean(workspace.settings.floorDisplayNames?.[HQ_FLOOR_KEY]?.trim()) === isCustom,
       items: [
         {
           id: "ctx-open-hq",
@@ -145,20 +162,13 @@ export function contextMenus(
           icon: "arrow-right",
           onSelect: () => {
             setActiveRepo("all");
-            if (page !== "floor" && page !== "tasks") setPage("floor");
+            setPage((page) => (page === "tasks" ? page : "floor"));
           }
         },
         {
           id: "ctx-rename-hq",
           label: "Rename floor…",
-          onSelect: () =>
-            setRenameFloorReq({
-              repoKey: HQ_FLOOR_KEY,
-              floorLabel: "F1",
-              defaultName: "Project floors",
-              currentName: hqDisplayName,
-              accent: "var(--rfs-steel-ink)"
-            })
+          onSelect: () => setRenameFloorReq({ repoKey: HQ_FLOOR_KEY })
         },
         ...(isCustom
           ? [
@@ -173,7 +183,7 @@ export function contextMenus(
     });
   };
 
-  const openSuiteContextMenu = (e: { clientX: number; clientY: number }, suiteKeyOrRepo: string, showCollapseToggle = false) => {
+  const openSuiteContextMenu = (e: MenuPlace, suiteKeyOrRepo: string, showCollapseToggle = false) => {
     const suite = repoSuites.find((s) => s.suiteKey === suiteKeyOrRepo || s.projectId === suiteKeyOrRepo || s.repo === suiteKeyOrRepo);
     const repo = suite?.suiteKey ?? suiteKeyOrRepo;
     const label = suite?.theme.floorLabel ?? "Suite";
@@ -185,7 +195,12 @@ export function contextMenus(
       x: e.clientX,
       y: e.clientY,
       header: `${label} · ${displayName}`,
-      target: { floor: suite && { suiteKey: suite.suiteKey, label } },
+      opener: e.currentTarget,
+      still: ({ model, workspace, roster }) =>
+        sameFloor(model.repoSuites.find((s) => s.suiteKey === suite?.suiteKey), suite)
+        && Boolean(workspace.settings.floorDisplayNames?.[repo]?.trim()) === isCustom
+        && model.pinnedRepoSet.has(suite?.projectId ?? repo) === isPinned
+        && (!showCollapseToggle || Boolean(roster.collapsedFloors[repo]) === isCollapsed),
       items: [
         {
           id: "ctx-enter-suite",
@@ -206,14 +221,7 @@ export function contextMenus(
         {
           id: "ctx-rename-floor",
           label: "Rename floor…",
-          onSelect: () =>
-            setRenameFloorReq({
-              repoKey: repo,
-              floorLabel: label,
-              defaultName: suite?.repo ?? repo,
-              currentName: displayName,
-              accent: suite?.theme.inkVar
-            })
+          onSelect: () => setRenameFloorReq({ repoKey: repo })
         },
         ...(isCustom
           ? [
@@ -262,7 +270,7 @@ export function contextMenus(
     });
   };
 
-  const openWorkspaceContextMenu = (e: React.MouseEvent, onCanvas = false) => {
+  const openWorkspaceContextMenu = (e: MenuPlace, onCanvas = false) => {
     const activeSuite =
       activeRepo !== "all"
         ? repoSuites.find((s) => s.suiteKey === activeRepo || s.projectId === activeRepo || s.repo === activeRepo)
@@ -274,7 +282,13 @@ export function contextMenus(
       x: e.clientX,
       y: e.clientY,
       header: onCanvas && activeRepo !== "all" ? `${activeSuite?.theme.floorLabel ?? "SUITE"} · ${activeDisplay}` : "STAGE FLOOR",
-      target: { floor: activeSuite && { suiteKey: activeSuite.suiteKey, label: activeSuite.theme.floorLabel } },
+      opener: e.currentTarget,
+      still: ({ model, nav }) => {
+        if (nav.activeRepo !== activeRepo) return false;
+        if (activeRepo === "all") return true;
+        const current = model.repoSuites.find((s) => s.suiteKey === activeSuite?.suiteKey);
+        return model.hqDisplayName === hqDisplayName && (onCanvas ? sameFloor(current, activeSuite) : !current === !activeSuite);
+      },
       items: [
         ...(activeRepo !== "all"
           ? [
@@ -290,14 +304,7 @@ export function contextMenus(
               {
                 id: "ctx-rename-active",
                 label: "Rename floor…",
-                onSelect: () =>
-                  setRenameFloorReq({
-                    repoKey: activeSuite?.suiteKey ?? activeRepo,
-                    floorLabel: activeSuite?.theme.floorLabel ?? "F2",
-                    defaultName: activeSuite?.repo ?? activeRepo,
-                    currentName: activeDisplay,
-                    accent: activeSuite?.theme.inkVar
-                  })
+                onSelect: () => setRenameFloorReq({ repoKey: activeSuite?.suiteKey ?? activeRepo })
               }
             ]
           : []),

@@ -56,11 +56,17 @@ export function SettingsPage({ studio }: Pick<ViewProps, "studio">) {
       }}
       onToggleTheme={(nextLight) => changeTheme(nextLight ? "light" : "dark")}
       onConnectProfile={(prof) => handleSelectProfile(prof)}
+      onRemoveProfile={({ id, url }) => setSettings((prev) => ({
+        ...prev,
+        lastConnectedUrl: prev.lastConnectedUrl === url ? undefined : prev.lastConnectedUrl,
+        serverProfiles: prev.serverProfiles.filter((profile) => profile.id !== id)
+      }))}
       onRequestResetWorkspace={() =>
         setDestructive({
           title: "Reset the local workspace?",
           body: "This clears local tasks, notes, agents, profiles and preferences. The studio disconnects from your servers and returns to the offline sandbox.",
           confirmLabel: "Reset workspace",
+          still: null,
           onConfirm: resetDemoWorkspace
         })
       }

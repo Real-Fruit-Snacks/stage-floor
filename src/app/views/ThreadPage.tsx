@@ -4,6 +4,7 @@ import { memo } from "react";
 import { ThreadTimelineView } from "../../components/ThreadAndDiffViews";
 import type { Checkpoint, InteractionMode, ModelOption, PermissionMode, ThinkingLevel, TurnAttachment } from "../../transport/types";
 import { useStableActions } from "../stable-actions";
+import { same } from "../still";
 import type { ViewProps } from "./types";
 
 const Timeline = memo(ThreadTimelineView);
@@ -62,6 +63,9 @@ export function ThreadPage({ studio, actions }: ViewProps) {
         title: `Roll back to checkpoint #${ckpt.num}?`,
         body: `Resets ${selectedAgent.worktree} to "${ckpt.summary}". Uncommitted edits after this checkpoint will be discarded.`,
         confirmLabel: "Rollback Checkpoint",
+        still: ({ model, threads }) =>
+          same(threads.checkpoints.find((now) => now.id === ckpt.id), ckpt, ["num", "summary"])
+          && same(model.allAgents.find((now) => now.id === selectedAgent.id), selectedAgent, ["worktree"]),
         onConfirm: () => void getTransportForAgent(selectedAgent.id).rollbackCheckpoint(selectedAgent.id, ckpt.id)
       }),
     openDiffs: () => setPage("diffs"),
