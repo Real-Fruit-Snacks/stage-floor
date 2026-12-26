@@ -222,7 +222,7 @@ const checks = {
   }, { settings: { floorLayouts: { main: { deskPositions: { "bay-arch": { x: 64, y: 168 } } } } } }),
 
   "every view shows what changed": browser => withStudio(browser, [{
-    name: "one", projects: [project("p-main", "main"), project("p-side", "side")],
+    name: "one", projects: [project("p-main", "main"), project("p-side", "side"), project("p-empty", "vacant")],
     threads: [thread("t-1", "First"), thread("t-9", "Elsewhere", { projectId: "p-side" })]
   }], async (page, one) => {
     const ask = (id, request) => one.patch(id, { pendingRuntimeRequest: request });
@@ -290,12 +290,25 @@ const checks = {
     ask("t-1", null);
     await gone(page.getByLabel("Approval gate for First"));
     await differs(() => runCommand(page, "Change studio", 1), "another studio");
-    await differs(async () => {
+    const moveDesks = async () => {
       await page.getByTitle(/^Customize crew/).click();
       await page.getByRole("tab", { name: /Floor Layout/ }).click();
       await page.locator(".designer-dialog .rfs-btn-sm[title]").last().click();
       await page.getByRole("button", { name: "Save Layout" }).click();
-    }, "a new floor layout");
+    };
+    await openRoom(page, "vacant");
+    await differs(moveDesks, "a new layout of an empty room");
+    await openRoom(page, "main");
+    await differs(moveDesks, "a new floor layout");
+    await first.click();
+    await page.locator(".roster-row.is-active", { hasText: "First" }).waitFor();
+    // The agent moved along with its desk, so the next update has nothing left to correct.
+    const moved = await picture();
+    one.patch("t-1", { status: "running" });
+    await first.getByText("[run]").waitFor();
+    one.patch("t-1", { status: "idle" });
+    await first.getByText("[idle]").waitFor();
+    assert.equal(await picture(), moved, "the agent followed its desk only at the next update");
     // The room works no longer, but it did at the start of the recording.
     await page.getByTitle("Show or hide session replay").click();
     await differs(() => page.getByRole("button", { name: "Start replay" }).click(), "a replay");
@@ -315,6 +328,10 @@ const checks = {
     await view(page, "Thread timeline");
     await page.getByLabel("Reply to First").waitFor();
     await conversation(page.locator(".thread-main-col"));
+    one.patch("t-1", { title: "Between" });
+    await page.getByLabel("Reply to Between").waitFor();
+    one.patch("t-1", { title: "First" });
+    await page.getByLabel("Reply to First").waitFor();
 
     // The split layout: the row of agents and the conversation.
     await runCommand(page, "Switch to Split layout");
@@ -346,9 +363,9 @@ const checks = {
     assert.deepEqual(threadsOf("message.dispatch"), ["t-2"]);
 
     await view(page, "Studio floor");
+    await row(page, "First").click();
     await page.getByRole("button", { name: "Live Chat" }).click();
     const chat = page.locator(".floor-chat-drawer");
-    await row(page, "First").click();
     await chat.getByText("make one").waitFor();
     await row(page, "Other").click();
     await chat.getByText("make two").waitFor();
@@ -481,12 +498,15 @@ const checks = {
     await menu.waitFor();
     assert(await menu.evaluate(el => el.scrollHeight > el.clientHeight), "the sheet does not scroll");
     const { x, y, width, height } = await menu.boundingBox();
-    await page.mouse.move(x + width / 2, y + height - 30);
+    await page.mouse.move(x + width / 2, y + height / 2 - 20);
+    const hovered = await menu.locator("[role=menuitem]:hover").textContent();
     await menu.focus();
-    for (let i = 0; i < 7; i++) {
-      await page.keyboard.press("ArrowDown");
-      await turns(page);
-    }
+    for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowDown");
+    await page.waitForFunction(old => {
+      const item = document.querySelector("[role=menuitem]:hover");
+      return item && item.textContent !== old;
+    }, hovered);
+    await turns(page);
     assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), "Archive Thread");
     // The item that looks active is the one with the focus.
     const lit = await menu.locator("[role=menuitem]").evaluateAll(items => {
