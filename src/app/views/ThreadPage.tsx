@@ -1,7 +1,12 @@
 /* The thread page: the whole conversation of the selected agent, with its checkpoints and family. */
 
+import { memo } from "react";
 import { ThreadTimelineView } from "../../components/ThreadAndDiffViews";
+import type { Checkpoint, InteractionMode, ModelOption, PermissionMode, ThinkingLevel, TurnAttachment } from "../../transport/types";
+import { useStableActions } from "../stable-actions";
 import type { ViewProps } from "./types";
+
+const Timeline = memo(ThreadTimelineView);
 
 export function ThreadPage({ studio, actions }: ViewProps) {
   const { setPage, stageMainRef } = studio.nav;
@@ -23,8 +28,49 @@ export function ThreadPage({ studio, actions }: ViewProps) {
     handleRequestDeleteThread, handleOpenFamilyThread, handleAddPromptTemplate, handleRemovePromptTemplate
   } = actions;
 
+  const on = useStableActions({
+    sendTurn: (text: string, attachments?: TurnAttachment[], dispatchMode?: "auto" | "queue" | "steer") =>
+      sendAgentTurn(selectedAgent.id, text, { stayOnPage: true, attachments, dispatchMode }),
+    interrupt: () => void getTransportForAgent(selectedAgent.id).interruptTurn(selectedAgent.id),
+    runInTerminal: (cmd: string) => {
+      void getTransportForAgent(selectedAgent.id).sendTerminalInput(selectedAgent.id, cmd).then((ok) => {
+        if (ok) setPage("pty");
+      });
+    },
+    implementPlan: (planId: string) => handleImplementPlan(selectedAgent.id, planId),
+    setInteractionMode: (mode: InteractionMode) => handleSetInteractionMode(selectedAgent.id, mode),
+    setRuntimeMode: (mode: PermissionMode) => handleSetRuntimeMode(selectedAgent.id, mode),
+    updateModel: (modelId: string, thinking: ThinkingLevel, option?: ModelOption) =>
+      handleUpdateThreadModel(selectedAgent.id, modelId, thinking, option),
+    searchFiles: (query: string) =>
+      handleSearchProjectEntries(selectedAgent.id === "ORCH-01" ? selectedAgent.repo : selectedAgent.id, query),
+    togglePin: () => handleTogglePinThread(selectedAgent),
+    toggleSettle: () => handleToggleSettleThread(selectedAgent),
+    archive: () => handleArchiveThread(selectedAgent),
+    unarchive: () => handleUnarchiveThread(selectedAgent),
+    rename: (nextTitle: string) => handleRenameThread(selectedAgent, nextTitle),
+    deleteThread: () => handleRequestDeleteThread(selectedAgent),
+    previewCheckpointDiff: (ckpt: Checkpoint) => {
+      const toTurn = ckpt.turnCount ?? ckpt.num;
+      return getTransportForAgent(selectedAgent.id).getTurnDiff!(selectedAgent.id, Math.max(0, toTurn - 1), toTurn);
+    },
+    fetchTurnItemDetail: (itemId: string) => getTransportForAgent(selectedAgent.id).fetchTurnItemDetail!(selectedAgent.id, itemId),
+    loadEarlierHistory: () => getTransportForAgent(selectedAgent.id).loadEarlierHistory!(selectedAgent.id),
+    refreshFamily: () => void fetchThreadFamily(selectedAgent.id),
+    requestRollback: (ckpt: Checkpoint) =>
+      setDestructive({
+        title: `Roll back to checkpoint #${ckpt.num}?`,
+        body: `Resets ${selectedAgent.worktree} to "${ckpt.summary}". Uncommitted edits after this checkpoint will be discarded.`,
+        confirmLabel: "Rollback Checkpoint",
+        onConfirm: () => void getTransportForAgent(selectedAgent.id).rollbackCheckpoint(selectedAgent.id, ckpt.id)
+      }),
+    openDiffs: () => setPage("diffs"),
+    openTerminal: () => setPage("pty")
+  });
+  const server = selectedAgentLive ? getTransportForAgent(selectedAgent.id) : null;
+
   return (
-    <ThreadTimelineView
+    <Timeline
       agent={selectedAgent}
       repoIndex={Math.max(0, repos.indexOf(selectedAgent.repo))}
       turns={turns}
@@ -34,67 +80,39 @@ export function ThreadPage({ studio, actions }: ViewProps) {
       modelCatalog={modelCatalog}
       skills={activeSkills}
       isHydrating={hydratingThreadId === selectedAgent.id}
-      onSendTurn={(text, attachments, dispatchMode) =>
-        sendAgentTurn(selectedAgent.id, text, { stayOnPage: true, attachments, dispatchMode })
-      }
+      onSendTurn={on.sendTurn}
       onToast={showToast}
-      onInterrupt={() => void getTransportForAgent(selectedAgent.id).interruptTurn(selectedAgent.id)}
-      onRunInTerminal={(cmd) => {
-        void getTransportForAgent(selectedAgent.id).sendTerminalInput(selectedAgent.id, cmd).then((ok) => {
-          if (ok) setPage("pty");
-        });
-      }}
-      onResolveGate={(id, d, always) => void handleResolveGate(id, d, always)}
-      onRespondQuestion={(reqId, ans) => handleRespondQuestion(reqId, ans)}
-      onDismissQuestion={(reqId) => handleDismissQuestion(reqId)}
-      onImplementPlan={(planId) => handleImplementPlan(selectedAgent.id, planId)}
-      onSetInteractionMode={(m) => handleSetInteractionMode(selectedAgent.id, m)}
-      onSetRuntimeMode={(m) => handleSetRuntimeMode(selectedAgent.id, m)}
-      onUpdateModel={(mid, think, opt) => handleUpdateThreadModel(selectedAgent.id, mid, think, opt)}
-      onSearchFiles={(q) => handleSearchProjectEntries(selectedAgent.id === "ORCH-01" ? selectedAgent.repo : selectedAgent.id, q)}
-      onTogglePinThread={() => handleTogglePinThread(selectedAgent)}
-      onToggleSettleThread={() => handleToggleSettleThread(selectedAgent)}
-      onArchiveThread={() => handleArchiveThread(selectedAgent)}
-      onUnarchiveThread={() => handleUnarchiveThread(selectedAgent)}
-      onRenameThread={(nextTitle) => handleRenameThread(selectedAgent, nextTitle)}
-      onDeleteThread={() => handleRequestDeleteThread(selectedAgent)}
-      onPreviewCheckpointDiff={
-        selectedAgentLive && getTransportForAgent(selectedAgent.id).getTurnDiff
-          ? (ckpt) => {
-              const toTurn = ckpt.turnCount ?? ckpt.num;
-              return getTransportForAgent(selectedAgent.id).getTurnDiff!(selectedAgent.id, Math.max(0, toTurn - 1), toTurn);
-            }
-          : undefined
-      }
-      onFetchTurnItemDetail={
-        selectedAgentLive && getTransportForAgent(selectedAgent.id).fetchTurnItemDetail
-          ? (itemId) => getTransportForAgent(selectedAgent.id).fetchTurnItemDetail!(selectedAgent.id, itemId)
-          : undefined
-      }
+      onInterrupt={on.interrupt}
+      onRunInTerminal={on.runInTerminal}
+      onResolveGate={handleResolveGate}
+      onRespondQuestion={handleRespondQuestion}
+      onDismissQuestion={handleDismissQuestion}
+      onImplementPlan={on.implementPlan}
+      onSetInteractionMode={on.setInteractionMode}
+      onSetRuntimeMode={on.setRuntimeMode}
+      onUpdateModel={on.updateModel}
+      onSearchFiles={on.searchFiles}
+      onTogglePinThread={on.togglePin}
+      onToggleSettleThread={on.toggleSettle}
+      onArchiveThread={on.archive}
+      onUnarchiveThread={on.unarchive}
+      onRenameThread={on.rename}
+      onDeleteThread={on.deleteThread}
+      onPreviewCheckpointDiff={server?.getTurnDiff ? on.previewCheckpointDiff : undefined}
+      onFetchTurnItemDetail={server?.fetchTurnItemDetail ? on.fetchTurnItemDetail : undefined}
       hasMoreHistory={Boolean(hasMoreHistoryByThread[selectedAgent.id])}
-      onLoadEarlierHistory={
-        selectedAgentLive && getTransportForAgent(selectedAgent.id).loadEarlierHistory
-          ? () => getTransportForAgent(selectedAgent.id).loadEarlierHistory!(selectedAgent.id)
-          : undefined
-      }
+      onLoadEarlierHistory={server?.loadEarlierHistory ? on.loadEarlierHistory : undefined}
       promptTemplates={promptTemplates}
       onAddPromptTemplate={handleAddPromptTemplate}
       onRemovePromptTemplate={handleRemovePromptTemplate}
       scrollParentRef={stageMainRef}
       family={familyByThread[selectedAgent.id] ?? null}
       familyLoading={loadingFamilyThreadId === selectedAgent.id}
-      onRefreshFamily={() => void fetchThreadFamily(selectedAgent.id)}
+      onRefreshFamily={on.refreshFamily}
       onSelectFamilyThread={handleOpenFamilyThread}
-      onRequestRollback={(ckpt) =>
-        setDestructive({
-          title: `Roll back to checkpoint #${ckpt.num}?`,
-          body: `Resets ${selectedAgent.worktree} to "${ckpt.summary}". Uncommitted edits after this checkpoint will be discarded.`,
-          confirmLabel: "Rollback Checkpoint",
-          onConfirm: () => void getTransportForAgent(selectedAgent.id).rollbackCheckpoint(selectedAgent.id, ckpt.id)
-        })
-      }
-      onOpenDiffs={() => setPage("diffs")}
-      onOpenTerminal={() => setPage("pty")}
+      onRequestRollback={on.requestRollback}
+      onOpenDiffs={on.openDiffs}
+      onOpenTerminal={on.openTerminal}
     />
   );
 }

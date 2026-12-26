@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useMemo, useSyncExternalStore } from "react";
 import type { AgentAppearance } from "../transport/types";
 import { drawTallCrewPortrait, PORTRAIT_CROP } from "../engine/sprites-tall";
 
@@ -67,8 +67,16 @@ function renderCachedPortraitDataUrl(appearance: AgentAppearance, px: number, is
   return dataUrl;
 }
 
-export function AgentPortrait({ appearance, size = 28, isLight, className }: Props) {
-  const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+/** Zooming the page, or moving the window to another screen, changes the pixel ratio and sends a resize event. */
+function onResize(listener: () => void): () => void {
+  window.addEventListener("resize", listener);
+  return () => window.removeEventListener("resize", listener);
+}
+
+const readPixelRatio = () => window.devicePixelRatio || 1;
+
+export const AgentPortrait = memo(function AgentPortrait({ appearance, size = 28, isLight, className }: Props) {
+  const dpr = useSyncExternalStore(onResize, readPixelRatio);
   const px = computePortraitBackingSize(size, dpr);
   const src = useMemo(
     () => renderCachedPortraitDataUrl(appearance, px, isLight),
@@ -115,4 +123,4 @@ export function AgentPortrait({ appearance, size = 28, isLight, className }: Pro
       aria-hidden="true"
     />
   );
-}
+});

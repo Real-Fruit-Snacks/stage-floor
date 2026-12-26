@@ -11,7 +11,7 @@ export function threadActions({ link, threads, workspace, nav, dialogs, model, n
   const { connStatus, fleetRef, transportRef, getTransportForAgent } = link;
   const { agents, setAgents, setGates, setQuestions, familyByThread } = threads;
   const { setSettings, customAppearancesRef } = workspace;
-  const { activeRepo, setActiveRepo, setSelectedId, setLayout, setPage, setMobileDrawerOpen } = nav;
+  const { activeRepo, setActiveRepo, selectedId, setSelectedId, setLayout, setPage, setMobileDrawerOpen } = nav;
   const { setDestructive } = dialogs;
   const { isAgentLive, selectedAgent } = model;
   const { showToast } = notices;
@@ -178,8 +178,20 @@ export function threadActions({ link, threads, workspace, nav, dialogs, model, n
     setMobileDrawerOpen(false);
   };
 
+  /** A click on an agent in the sidebar. A second click lets go of it. */
+  const toggleRosterAgent = (agent: FloorAgent, suiteKey: string) => {
+    if (agent.id === selectedId) {
+      setSelectedId(null);
+      return;
+    }
+    setSelectedId(agent.id);
+    if (activeRepo !== "all" && activeRepo !== suiteKey && activeRepo !== agent.repo) {
+      setActiveRepo(suiteKey);
+    }
+  };
+
   return {
-    handleTogglePinThread, handleToggleSettleThread, handleArchiveThread, handleUnarchiveThread, handleRenameThread,
+    toggleRosterAgent, handleTogglePinThread, handleToggleSettleThread, handleArchiveThread, handleUnarchiveThread, handleRenameThread,
     handleRequestDeleteThread, handleOpenSearchedThread, handleOpenFamilyThread
   };
 }

@@ -97,6 +97,7 @@ For tour updates, take 1280 × 850 screenshots in a fresh sandbox with sample pr
 
 | Directory | Responsibility |
 | --- | --- |
+| `src/app/` | Studio state, user actions and the views that arrange the components |
 | `src/components/` | Project directory, studio canvas, inbox, terminal and dialogs |
 | `src/engine/` | Layout, sprites, timing, local preferences and startup |
 | `src/transport/` | T3 Code, sandbox and Hive connections |

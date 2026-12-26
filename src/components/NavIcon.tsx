@@ -1,10 +1,11 @@
+import { memo } from "react";
 import type { StudioPageId } from "../engine/director-brain";
 
 /**
  * RFS Precision Silkscreen 24x24 navigation icons (1.75px square/miter strokes).
  * Zero emoji, zero external icon fonts, crisp at 16px across LX 263 Dark & LX 512 Light.
  */
-export function NavIcon({ page, size = 16 }: { page: StudioPageId; size?: number }) {
+export const NavIcon = memo(function NavIcon({ page, size = 16 }: { page: StudioPageId; size?: number }) {
   const common = {
     width: size,
     height: size,
@@ -120,20 +121,20 @@ export function NavIcon({ page, size = 16 }: { page: StudioPageId; size?: number
         </svg>
       );
   }
-}
+});
 
 type StudioGlyph = "search" | "sun" | "moon" | "server" | "menu" | "settings" | "plus" |
   "pin" | "archive" | "close" | "chevron-down" | "arrow-right" | "git-branch" | "play" | "pause" |
   "edit" | "trash" | "check" | "sliders" | "bell" | "wifi" | "shield-check" |
   "alert-triangle" | "terminal" | "filter" | "check-circle" | "folder";
 
-export function Glyph({ name, size = 18 }: { name: StudioGlyph; size?: number }) {
+export const Glyph = memo(function Glyph({ name, size = 18 }: { name: StudioGlyph; size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" className="studio-glyph" aria-hidden="true">
       <use href={`./rfs-icons.svg#rfs-i-${name}`} />
     </svg>
   );
-}
+});
 
 export type UiIconName = "arrow-left" | "arrow-right" | "chevron-left" | "chevron-right" | "close" | "plus";
 
@@ -141,7 +142,7 @@ export type UiIconName = "arrow-left" | "arrow-right" | "chevron-left" | "chevro
  * RFS Precision Silkscreen 24x24 UI action icons (1.75px square/miter strokes).
  * Replaces raw ASCII arrows (`<-`, `->`, `<`, `>`, `x`) with sharp vector geometry.
  */
-export function UiIcon({ name, size = 13 }: { name: UiIconName; size?: number }) {
+export const UiIcon = memo(function UiIcon({ name, size = 13 }: { name: UiIconName; size?: number }) {
   const common = {
     width: size,
     height: size,
@@ -193,4 +194,4 @@ export function UiIcon({ name, size = 13 }: { name: UiIconName; size?: number })
         </svg>
       );
   }
-}
+});

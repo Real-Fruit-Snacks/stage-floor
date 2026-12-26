@@ -25,6 +25,17 @@ The parts that need no open connection are in `src/transport/t3/`: `wire.ts` (me
 | Workspace & Git | `projects.searchEntries`, `review.getDiffPreview`, `git.runStackedAction`, `checkpoint.rollback`, `vcs.removeWorktree` |
 | PTY Streaming | `terminal.attach`, `terminal.write` / live stream chunks mapped into `@xterm/xterm` |
 
+## State and views
+
+`src/App.tsx` puts the screen together. What it shows is in `src/app/`:
+
+- `studio-state.ts` calls the state hooks in order: navigation, dialogs, workspace, threads, connection, services and the lists worked out from them (`studio-model.ts`). `transport-events.ts` has one function for each message from a server.
+- `actions/` holds what a user can do, grouped by subject. The functions keep their identity between renders and always act on the current state.
+- `views/` has one file for each page, bar and group of dialogs. They receive the state as `studio` and the functions as `actions`.
+- `composer.tsx` keeps the message being written, and `notices.ts` the toast and the last event. Only the views that read them are drawn when they change.
+
+Large and repeated views are drawn again only when something they show has changed. Give them values and functions that stay the same: `useStableActions` for handlers, `useSame` for lists that are worked out again after every message. The browser tests fail if typing one letter draws much more than the composer.
+
 ## Studio rendering
 
 - `collision.ts` maps a 480 × 272 pixel room to a 60 × 34 navigation grid. Characters use A* to walk around furniture.

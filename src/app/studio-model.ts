@@ -18,6 +18,7 @@ import { SANDBOX_SKILLS } from "../transport/mock-adapter";
 import type { FloorAgent, HostConnectionInfo, StudioProjectSummary, StudioSettings } from "../transport/types";
 import type { Fleet } from "./fleet";
 import type { Navigation } from "./navigation";
+import { sameItems, useSame } from "./same";
 import type { Services } from "./services";
 import type { ThreadData } from "./thread-data";
 import type { TransportLink } from "./transport-link";
@@ -137,10 +138,13 @@ export function useStudioModel({ link, threads, workspace, nav, fleet, services,
     return allAgents.filter((a) => a.id === "ORCH-01" || !archivedRepoSet.has(a.repo));
   }, [allAgents, archivedRepoSet, connStatus, selectedId]);
 
-  const { visibleGates, visibleQuestions, pendingCount } = useMemo(
+  const inbox = useMemo(
     () => filterVisibleStudioInbox(visibleAgents, allGates, allQuestions, archivedRepoSet.size > 0),
     [visibleAgents, allGates, allQuestions, archivedRepoSet]
   );
+  const { pendingCount } = inbox;
+  const visibleGates = useSame(inbox.visibleGates, sameItems);
+  const visibleQuestions = useSame(inbox.visibleQuestions, sameItems);
 
   const activeSkills = useMemo(
     () => (connStatus === "connected" ? (liveTools?.skills ?? []) : (liveTools?.skills?.length ? liveTools.skills : SANDBOX_SKILLS)),
@@ -270,7 +274,7 @@ export function useStudioModel({ link, threads, workspace, nav, fleet, services,
   const activeLayoutKey = activeRepoTitle === "all" ? (repos[0] || "stage-floor") : activeRepoTitle;
   const activeFloorLayout = settings.floorLayouts?.[activeLayoutKey];
 
-  const floorAgents = useMemo(() => {
+  const agentsOnFloor = useMemo(() => {
     let base: FloorAgent[];
     if (activeRepo === "all") {
       base = visibleAgents;
@@ -287,6 +291,7 @@ export function useStudioModel({ link, threads, workspace, nav, fleet, services,
       return ov ? { ...ag, state: ov.state, bubble: ov.bubble } : ag;
     });
   }, [visibleAgents, activeRepo, repoSuites, activeFloorLayout, dvrReplayFrame]);
+  const floorAgents = useSame(agentsOnFloor, sameItems);
 
   const otherRepoGateCount = useMemo(() => {
     if (activeRepo === "all") return 0;

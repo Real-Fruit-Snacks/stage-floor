@@ -1,17 +1,39 @@
 /* The row of agents under the floor in the split layout. */
 
+import { memo } from "react";
 import { AgentPortrait } from "../../components/AgentPortrait";
 import { getRepoSuiteTheme, resolveFloorDisplayName } from "../../engine/suites";
 import type { FloorAgent } from "../../transport/types";
 import type { ViewProps } from "./types";
 
 export function AgentStrip({ studio, actions }: ViewProps) {
+  const { selectedId, setSelectedId } = studio.nav;
+  const { isLight } = studio.theme;
+  const { settings } = studio.workspace;
   const { setNewAgentOpen } = studio.dialogs;
-  const { prioritizedAgents } = studio.model;
+  const { selectedAgent, repos, repoSuites, prioritizedAgents } = studio.model;
 
   return (
     <div className="agent-strip">
-      {prioritizedAgents.slice(0, 24).map((a) => <StripCard key={a.id} studio={studio} actions={actions} agent={a} />)}
+      {prioritizedAgents.slice(0, 24).map((a) => {
+        const suite = repoSuites.find((s) => (a.projectId ? s.projectId === a.projectId : s.repo === a.repo));
+        const theme = suite?.theme ?? getRepoSuiteTheme(a.repo, Math.max(0, repos.indexOf(a.repo)));
+        return (
+          <StripCard
+            key={a.id}
+            agent={a}
+            floorLabel={theme.floorLabel}
+            floorName={suite?.displayName ?? resolveFloorDisplayName(a.repo, settings.floorDisplayNames)}
+            accent={theme.accent}
+            ink={theme.inkVar}
+            isExplicit={a.id === selectedId}
+            isActiveTarget={a.id === selectedAgent.id}
+            isLight={isLight}
+            onSelect={setSelectedId}
+            onMenu={actions.openAgentContextMenu}
+          />
+        );
+      })}
       <button
         type="button"
         className="strip-card"
@@ -24,35 +46,36 @@ export function AgentStrip({ studio, actions }: ViewProps) {
   );
 }
 
-function StripCard({ studio, actions, agent: a }: ViewProps & { agent: FloorAgent }) {
-  const { selectedId, setSelectedId } = studio.nav;
-  const { isLight } = studio.theme;
-  const { settings } = studio.workspace;
-  const { selectedAgent, repos, repoSuites } = studio.model;
-  const { openAgentContextMenu } = actions;
+const StripCard = memo(function StripCard({ agent: a, floorLabel, floorName, accent, ink, isExplicit, isActiveTarget, isLight, onSelect, onMenu }: {
+  agent: FloorAgent;
+  floorLabel: string;
+  floorName: string;
+  accent: string;
+  ink: string;
+  isExplicit: boolean;
+  isActiveTarget: boolean;
+  isLight: boolean;
+  onSelect: (agentId: string) => void;
+  onMenu: ViewProps["actions"]["openAgentContextMenu"];
+}) {
   const lit = Math.max(1, Math.round(a.ctxPct / 10));
-  const aSuite = repoSuites.find((s) => (a.projectId ? s.projectId === a.projectId : s.repo === a.repo));
-  const aTheme = aSuite?.theme ?? getRepoSuiteTheme(a.repo, Math.max(0, repos.indexOf(a.repo)));
-  const aFloorName = aSuite?.displayName ?? resolveFloorDisplayName(a.repo, settings.floorDisplayNames);
-  const isExplicit = a.id === selectedId;
-  const isActiveTarget = a.id === selectedAgent.id;
 
   return (
     <button
       type="button"
       className={`strip-card ${isExplicit ? "is-selected" : ""}`}
       style={{
-        boxShadow: `inset 3px 0 0 ${aTheme.accent}`,
+        boxShadow: `inset 3px 0 0 ${accent}`,
         ...(!isExplicit && isActiveTarget
-          ? { borderColor: aTheme.accent, background: "var(--rfs-surface-2)" }
+          ? { borderColor: accent, background: "var(--rfs-surface-2)" }
           : {})
       }}
-      title={`${aTheme.floorLabel} · ${aFloorName} — ${a.name} (${a.worktree})`}
-      onClick={() => setSelectedId(a.id)}
+      title={`${floorLabel} · ${floorName} — ${a.name} (${a.worktree})`}
+      onClick={() => onSelect(a.id)}
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        openAgentContextMenu(e, a);
+        onMenu(e, a);
       }}
     >
       <div className="row" style={{ justifyContent: "space-between", gap: 4, flexWrap: "nowrap" }}>
@@ -61,13 +84,13 @@ function StripCard({ studio, actions, agent: a }: ViewProps & { agent: FloorAgen
           style={{
             fontSize: 11,
             fontWeight: 700,
-            color: aTheme.inkVar,
+            color: ink,
             overflow: "hidden",
             textOverflow: "ellipsis",
             whiteSpace: "nowrap"
           }}
         >
-          [{aTheme.floorLabel}] {aFloorName}
+          [{floorLabel}] {floorName}
         </span>
         {isActiveTarget && (
           <span className="mono" style={{ fontSize: 11, color: isExplicit ? "var(--rfs-beacon)" : "var(--rfs-steel-ink)", flexShrink: 0 }}>
@@ -96,4 +119,4 @@ function StripCard({ studio, actions, agent: a }: ViewProps & { agent: FloorAgen
       </div>
     </button>
   );
-}
+});

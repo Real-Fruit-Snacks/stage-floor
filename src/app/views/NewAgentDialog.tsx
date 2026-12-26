@@ -3,8 +3,9 @@
 import { NewAgentModal } from "../../components/Modals";
 import { makeAppearanceKey } from "../../engine/persistence";
 import type { ViewProps } from "./types";
+import { skipWhileClosed } from "./while-closed";
 
-export function NewAgentDialog({ studio }: Pick<ViewProps, "studio">) {
+export const NewAgentDialog = skipWhileClosed(function NewAgentDialog({ studio }: Pick<ViewProps, "studio">) {
   const { activeRepo, setSelectedId } = studio.nav;
   const { isLight } = studio.theme;
   const { newAgentOpen, setNewAgentOpen } = studio.dialogs;
@@ -77,4 +78,4 @@ export function NewAgentDialog({ studio }: Pick<ViewProps, "studio">) {
       }}
     />
   );
-}
+}, (dialogs) => dialogs.newAgentOpen);

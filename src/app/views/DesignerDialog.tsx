@@ -5,8 +5,9 @@ import { makeAppearanceKey } from "../../engine/persistence";
 import { INITIAL_AGENTS } from "../../transport/mock-adapter";
 import type { AgentAppearance, FloorLayoutOverride, SkyMode } from "../../transport/types";
 import type { ViewProps } from "./types";
+import { skipWhileClosed } from "./while-closed";
 
-export function DesignerDialog({ studio }: Pick<ViewProps, "studio">) {
+export const DesignerDialog = skipWhileClosed(function DesignerDialog({ studio }: Pick<ViewProps, "studio">) {
   const { selectedId } = studio.nav;
   const { isLight } = studio.theme;
   const { designerOpen, setDesignerOpen, setDestructive } = studio.dialogs;
@@ -88,4 +89,4 @@ export function DesignerDialog({ studio }: Pick<ViewProps, "studio">) {
       onClose={() => setDesignerOpen(false)}
     />
   );
-}
+}, (dialogs) => dialogs.designerOpen);

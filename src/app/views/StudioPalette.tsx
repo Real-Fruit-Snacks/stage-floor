@@ -5,6 +5,7 @@ import { HQ_FLOOR_KEY, resolveFloorDisplayName } from "../../engine/suites";
 import { formatShortAgentId } from "../../transport/t3code-adapter";
 import type { WorldId } from "../../transport/types";
 import type { ViewProps } from "./types";
+import { skipWhileClosed } from "./while-closed";
 
 const WORLDS: Array<{ id: WorldId; name: string }> = [
   { id: "studio", name: "Cyclorama Studio" },
@@ -13,7 +14,7 @@ const WORLDS: Array<{ id: WorldId; name: string }> = [
   { id: "loft", name: "Alabaster Loft" }
 ];
 
-export function StudioPalette({ studio, actions }: ViewProps) {
+export const StudioPalette = skipWhileClosed(function StudioPalette({ studio, actions }: ViewProps) {
   const { layout, setLayout, setPage, activeRepo, setActiveRepo, setSelectedId } = studio.nav;
   const { isLight, changeTheme } = studio.theme;
   const { paletteOpen, setPaletteOpen, setNewAgentOpen, setConnectOpen, setDesignerOpen } = studio.dialogs;
@@ -81,4 +82,4 @@ export function StudioPalette({ studio, actions }: ViewProps) {
       onClose={() => setPaletteOpen(false)}
     />
   );
-}
+}, (dialogs) => dialogs.paletteOpen);

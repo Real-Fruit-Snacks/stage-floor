@@ -1,9 +1,15 @@
 /* The building directory, or the project floor the user is on. Both layouts show it. */
 
+import { memo } from "react";
 import { BuildingDirectoryView } from "../../components/BuildingDirectoryView";
 import { StudioFloorCanvas } from "../../components/StudioFloorCanvas";
 import { resolveFloorDisplayName } from "../../engine/suites";
+import { useSame } from "../same";
+import { useStableActions } from "../stable-actions";
 import type { ViewProps } from "./types";
+
+const Directory = memo(BuildingDirectoryView);
+const Floor = memo(StudioFloorCanvas);
 
 export function FloorStage({ studio, actions }: ViewProps) {
   const { setLayout, setPage, activeRepo, setActiveRepo, selectedId, setSelectedId } = studio.nav;
@@ -24,10 +30,37 @@ export function FloorStage({ studio, actions }: ViewProps) {
     openAgentContextMenu, openSuiteContextMenu, openWorkspaceContextMenu
   } = actions;
 
+  const suiteTheme = useSame(activeSuiteSummary?.theme, (a, b) => a?.repo === b?.repo && a?.floorNum === b?.floorNum);
+  const activeFloorKey = activeSuiteSummary?.projectId ?? activeRepo;
+  const on = useStableActions({
+    openConnectHost: () => setConnectOpen(true),
+    disconnectHost: (hostId: string) => {
+      fleetRef.current?.disconnectHost(hostId);
+      showToast("[ok] disconnected secondary host from Fleet Mesh");
+    },
+    openInbox: () => {
+      setLayout("studio");
+      setPage("inbox");
+    },
+    openDesigner: () => setDesignerOpen(true),
+    goToHq: () => setActiveRepo("all"),
+    togglePinFloor: (idOrRepo: string) => void handleTogglePinFloor(idOrRepo),
+    restoreFloor: (idOrRepo: string) => void handleArchiveFloor(idOrRepo, false),
+    togglePinActiveFloor: () => void handleTogglePinFloor(activeFloorKey),
+    archiveActiveFloor: () => void handleArchiveFloor(activeFloorKey, true),
+    deleteActiveFloor: () =>
+      handleRequestDeleteFloor(
+        activeFloorKey,
+        activeSuiteSummary?.displayName ?? resolveFloorDisplayName(activeRepo, settings.floorDisplayNames)
+      ),
+    openSuiteMenu: (at: { clientX: number; clientY: number }, repo: string) => openSuiteContextMenu(at, repo, false),
+    openFloorMenu: (at: React.MouseEvent) => openWorkspaceContextMenu(at, true)
+  });
+
   return (
     <>
       {activeRepo === "all" ? (
-        <BuildingDirectoryView
+        <Directory
           suites={repoSuites}
           archivedFloors={archivedFloorItems}
           pinnedRepos={pinnedRepoSet}
@@ -39,31 +72,25 @@ export function FloorStage({ studio, actions }: ViewProps) {
           isLight={isLight}
           hqDisplayName={hqDisplayName}
           connectedHosts={connectedHosts}
-          onOpenConnectHost={() => setConnectOpen(true)}
-          onDisconnectHost={(hid) => {
-            fleetRef.current?.disconnectHost(hid);
-            showToast("[ok] disconnected secondary host from Fleet Mesh");
-          }}
+          onOpenConnectHost={on.openConnectHost}
+          onDisconnectHost={on.disconnectHost}
           onEnterSuite={enterRepoSuite}
           onSelectAgent={setSelectedId}
-          onOpenInbox={() => {
-            setLayout("studio");
-            setPage("inbox");
-          }}
-          onTogglePinFloor={(idOrRepo) => void handleTogglePinFloor(idOrRepo)}
-          onRestoreFloor={(idOrRepo) => void handleArchiveFloor(idOrRepo, false)}
+          onOpenInbox={on.openInbox}
+          onTogglePinFloor={on.togglePinFloor}
+          onRestoreFloor={on.restoreFloor}
           onDeleteFloor={handleRequestDeleteFloor}
-          onContextSuite={(e, repo) => openSuiteContextMenu(e, repo, false)}
+          onContextSuite={on.openSuiteMenu}
           onContextAgent={openAgentContextMenu}
         />
       ) : (
-        <StudioFloorCanvas
+        <Floor
           ref={floorRef}
           agents={floorAgents}
           pendingGates={visibleGates}
           selectedId={selectedId}
           activeRepo={activeRepo}
-          suiteTheme={activeSuiteSummary?.theme}
+          suiteTheme={suiteTheme}
           suiteDisplayName={activeSuiteSummary?.displayName}
           hqDisplayName={hqDisplayName}
           suiteOpenTasks={activeSuiteSummary?.openTasks}
@@ -77,27 +104,19 @@ export function FloorStage({ studio, actions }: ViewProps) {
           dvrOpen={replay.open}
           dvrReplayMode={replay.replayMode}
           onToggleDvr={replay.toggleOpen}
-          onOpenDesigner={() => setDesignerOpen(true)}
+          onOpenDesigner={on.openDesigner}
           onSelectAgent={setSelectedId}
-          onSwitchToHq={() => setActiveRepo("all")}
-          suitePinned={pinnedRepoSet.has(activeSuiteSummary?.projectId ?? activeRepo)}
-          onTogglePinSuite={() => void handleTogglePinFloor(activeSuiteSummary?.projectId ?? activeRepo)}
-          onArchiveSuite={() => void handleArchiveFloor(activeSuiteSummary?.projectId ?? activeRepo, true)}
-          onDeleteSuite={() =>
-            handleRequestDeleteFloor(
-              activeSuiteSummary?.projectId ?? activeRepo,
-              activeSuiteSummary?.displayName ?? resolveFloorDisplayName(activeRepo, settings.floorDisplayNames)
-            )
-          }
-          onResolveGate={(id, d, always) => handleResolveGate(id, d, always)}
-          onOpenInbox={() => {
-            setLayout("studio");
-            setPage("inbox");
-          }}
+          onSwitchToHq={on.goToHq}
+          suitePinned={pinnedRepoSet.has(activeFloorKey)}
+          onTogglePinSuite={on.togglePinActiveFloor}
+          onArchiveSuite={on.archiveActiveFloor}
+          onDeleteSuite={on.deleteActiveFloor}
+          onResolveGate={handleResolveGate}
+          onOpenInbox={on.openInbox}
           onFloorEvent={pushTicker}
           onToast={showToast}
           onContextAgent={openAgentContextMenu}
-          onContextFloor={(e) => openWorkspaceContextMenu(e, true)}
+          onContextFloor={on.openFloorMenu}
         />
       )}
     </>

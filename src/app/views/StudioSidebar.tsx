@@ -1,9 +1,11 @@
 /* The left column of the studio layout: the pages, the agent filter and the agents of each floor. */
 
+import { memo } from "react";
 import { AgentPortrait } from "../../components/AgentPortrait";
 import { NavIcon, UiIcon } from "../../components/NavIcon";
 import type { RepoSuiteSummary } from "../../engine/suites";
 import type { FloorAgent } from "../../transport/types";
+import type { StudioActions } from "../actions/studio-actions";
 import type { PageId } from "../navigation";
 import type { ViewProps } from "./types";
 
@@ -172,6 +174,7 @@ function SidebarFloor({ studio, actions, suite }: ViewProps & { suite: RepoSuite
   const {
     searchRoster, collapsedFloors, setCollapsedFloors, expandedSuiteLimits, setExpandedSuiteLimits
   } = studio.roster;
+  const { isLight } = studio.theme;
   const { openSuiteContextMenu } = actions;
   const suiteKey = suite.suiteKey;
   const q = searchRoster.trim().toLowerCase();
@@ -257,7 +260,9 @@ function SidebarFloor({ studio, actions, suite }: ViewProps & { suite: RepoSuite
           const remaining = Math.max(0, list.length - visibleList.length);
           return (
             <>
-              {visibleList.map((a) => <RosterRow key={a.id} studio={studio} actions={actions} agent={a} suiteKey={suiteKey} />)}
+              {visibleList.map((a) => (
+                <RosterRow key={a.id} agent={a} suiteKey={suiteKey} selected={a.id === selectedId} isLight={isLight} actions={actions} />
+              ))}
               {remaining > 0 && (
                 <button
                   type="button"
@@ -280,29 +285,22 @@ function SidebarFloor({ studio, actions, suite }: ViewProps & { suite: RepoSuite
   );
 }
 
-function RosterRow({ studio, actions, agent: a, suiteKey }: ViewProps & { agent: FloorAgent; suiteKey: string }) {
-  const { activeRepo, setActiveRepo, selectedId, setSelectedId } = studio.nav;
-  const { isLight } = studio.theme;
-  const { openAgentContextMenu } = actions;
-
+const RosterRow = memo(function RosterRow({ agent: a, suiteKey, selected, isLight, actions }: {
+  agent: FloorAgent;
+  suiteKey: string;
+  selected: boolean;
+  isLight: boolean;
+  actions: StudioActions;
+}) {
   return (
     <button
       type="button"
-      className={`roster-row ${a.id === selectedId ? "is-active" : ""}`}
-      onClick={() => {
-        if (a.id === selectedId) {
-          setSelectedId(null);
-          return;
-        }
-        setSelectedId(a.id);
-        if (activeRepo !== "all" && activeRepo !== suiteKey && activeRepo !== a.repo) {
-          setActiveRepo(suiteKey);
-        }
-      }}
+      className={`roster-row ${selected ? "is-active" : ""}`}
+      onClick={() => actions.toggleRosterAgent(a, suiteKey)}
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        openAgentContextMenu(e, a);
+        actions.openAgentContextMenu(e, a);
       }}
     >
       <AgentPortrait appearance={a.appearance} size={28} isLight={isLight} />
@@ -335,4 +333,4 @@ function RosterRow({ studio, actions, agent: a, suiteKey }: ViewProps & { agent:
       </div>
     </button>
   );
-}
+});

@@ -316,7 +316,40 @@ async function hiveState(desktop) {
   console.log("[ok]", desktop ? "desktop" : "web", "Hive state");
 }
 
+/** Typing a message must draw the composer and not the whole studio. React reports each commit to this hook. */
+async function typing() {
+  const base = resolve(import.meta.dirname, "../dist");
+  const page = await browser.newPage({ viewport: { width: 1366, height: 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
+  await page.route("**/*", route => route.fulfill({ path: resolve(base, "." + new URL(route.request().url()).pathname) }));
+  await page.addInitScript(() => {
+    const components = [0, 11, 14, 15]; // function, forwardRef, memo, memo of a plain function
+    window.drawn = 0;
+    const count = (fiber, before) => {
+      if (components.includes(fiber.tag) && fiber.flags & 1) window.drawn++;
+      if (before && fiber.child === before.child) return; // nothing below was touched
+      for (let child = fiber.child; child; child = child.sibling) count(child, child.alternate);
+    };
+    window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+      supportsFiber: true, renderers: new Map(), inject: () => 1, checkDCE() {}, onCommitFiberUnmount() {}, onPostCommitFiberRoot() {},
+      onCommitFiberRoot(_id, root) { count(root.current, root.current.alternate); }
+    };
+  });
+  await page.goto(origin + "/index.html");
+  await page.locator(".composer-input").click();
+  await turns(page);
+  const first = await page.evaluate(() => window.drawn);
+  await page.evaluate(() => { window.drawn = 0; });
+  await page.keyboard.type("hello");
+  await turns(page);
+  const perLetter = await page.evaluate(() => window.drawn / 5);
+  assert(first > 100, "the hook saw only " + first + " components of the first page");
+  assert(perLetter >= 1 && perLetter < 30, "one letter drew " + perLetter + " components");
+  await page.close();
+  console.log("[ok]", "typing draws", perLetter, "components");
+}
+
 try {
+  await typing();
   for (const [width, height, font] of [[1366, 900, 16], [390, 844, 24], [320, 560, 32], [667, 375, 16]]) {
     for (const directory of ["docs", "dist"]) {
       const base = resolve(import.meta.dirname, "..", directory);
