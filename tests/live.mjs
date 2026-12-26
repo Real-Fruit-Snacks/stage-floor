@@ -521,7 +521,7 @@ const checks = {
       return item && item.textContent !== old;
     }, hovered);
     // Some browsers report the scroll as a mouse that moved by nothing.
-    await menu.locator("button:hover").evaluate(item => {
+    await menu.getByRole("menuitem", { name: "Settle Thread" }).evaluate(item => {
       item.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, movementX: 0, movementY: 0 }));
     });
     await turns(page);
