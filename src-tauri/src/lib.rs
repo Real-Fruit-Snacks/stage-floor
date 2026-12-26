@@ -99,13 +99,14 @@ enum HivePort {
 /// Asks who answers at the address. An open port alone may belong to any program.
 #[cfg(desktop)]
 fn ask_hive(addr: SocketAddr, deadline: Instant) -> HivePort {
+    use std::io::ErrorKind::{TimedOut, WouldBlock};
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(220)) else {
         return HivePort::Closed;
     };
-    let _ = write!(
-        stream,
-        "GET /api/hive/health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
-    );
+    // In one piece: a server that answers after the first part and closes would take its answer back.
+    let request =
+        format!("GET /api/hive/health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+    let _ = stream.write_all(request.as_bytes());
     let mut reply = Vec::new();
     let mut part = [0; 1024];
     while reply.len() < 4096 {
@@ -117,6 +118,10 @@ fn ask_hive(addr: SocketAddr, deadline: Instant) -> HivePort {
         match stream.read(&mut part) {
             Ok(0) => return who_answers(&reply),
             Ok(size) => reply.extend_from_slice(&part[..size]),
+            // The system may end the wait a moment before the deadline.
+            Err(e) if reply.is_empty() && matches!(e.kind(), TimedOut | WouldBlock) => {
+                return HivePort::Late;
+            }
             Err(_) => break,
         }
     }
@@ -1075,6 +1080,11 @@ mod tests {
             lower.clone().after(Some(too_large)),
             at(40, 40, 1200, 633, true)
         );
+        let undocked = at(-8, -8, 1920, 1009, true);
+        assert_eq!(
+            undocked.after(Some(at(100, 100, 2200, 1200, false))),
+            at(88, 88, 1824, 913, true)
+        );
         // One that hangs over the edge moves back. A side that fits stays as it is.
         let over_the_edge = at(500, 100, 1000, 600, false);
         assert_eq!(
@@ -1183,6 +1193,46 @@ mod tests {
         assert_eq!(status(), (true, "external".to_string()));
         *late.lock().unwrap() = true;
         assert_eq!(status(), (true, "external".to_string()));
+    }
+
+    #[test]
+    fn a_hive_that_answers_after_one_read_is_understood() {
+        // It closes at once. What arrives after that makes the system throw the answer away.
+        let port = serve(|mut stream| {
+            let _ = stream.read(&mut [0; 1024]);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n{\"service\":\"stagefloor-hive\"}");
+        });
+        // Many at once, so that some are interrupted while they ask.
+        std::thread::scope(|scope| {
+            for _ in 0..16 {
+                scope.spawn(|| {
+                    for _ in 0..60 {
+                        let limit = Instant::now() + Duration::from_secs(10);
+                        let found = ask_hive(([127, 0, 0, 1], port).into(), limit);
+                        assert!(found == HivePort::Hive);
+                    }
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn a_silent_server_is_late_and_not_another_program() {
+        let port = serve(|stream| {
+            std::thread::sleep(Duration::from_secs(1));
+            drop(stream);
+        });
+        std::thread::scope(|scope| {
+            for _ in 0..16 {
+                scope.spawn(|| {
+                    for _ in 0..40 {
+                        let limit = Instant::now() + Duration::from_millis(30);
+                        let found = ask_hive(([127, 0, 0, 1], port).into(), limit);
+                        assert!(found == HivePort::Late);
+                    }
+                });
+            }
+        });
     }
 
     #[test]
