@@ -34,7 +34,7 @@ The parts that need no open connection are in `src/transport/t3/`: `wire.ts` (me
 - `views/` has one file for each page, bar and group of dialogs. They receive the state as `studio` and the functions as `actions`.
 - `composer.tsx` keeps the message being written, and `notices.ts` the toast and the last event. Only the views that read them are drawn when they change.
 
-Large and repeated views are drawn again only when something they show has changed. Give them values and functions that stay the same: `useStableActions` for handlers, `useSame` for lists that are worked out again after every message. The browser tests fail if typing one letter draws much more than the composer.
+Large and repeated views are drawn again only when something they show has changed. Give them values and functions that stay the same: `useStableActions` for handlers, `useSame` for lists that are worked out again after every message. The browser tests fail if typing one letter draws much more than the composer, if an update from the server does not reach the screen, or if an update for another room paints the open one.
 
 ## Studio rendering
 

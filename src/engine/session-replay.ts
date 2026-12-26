@@ -115,6 +115,10 @@ export function useSessionReplay(hiveOnline: boolean, hiveUrl: string | null) {
     setCursorTs(Date.now());
   };
 
+  // The floor and other views that skip a redraw receive these.
+  const toggleOpen = useCallback(() => setOpen((v) => !v), []);
+  const toggleRecording = useCallback(() => setRecording((r) => !r), []);
+
   return {
     liveId,
     liveEvents,
@@ -131,7 +135,7 @@ export function useSessionReplay(hiveOnline: boolean, hiveUrl: string | null) {
     openSession,
     changeReplayMode,
     seek: setCursorTs,
-    toggleOpen: () => setOpen((v) => !v),
-    toggleRecording: () => setRecording((r) => !r)
+    toggleOpen,
+    toggleRecording
   };
 }

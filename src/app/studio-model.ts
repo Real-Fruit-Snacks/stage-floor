@@ -275,23 +275,22 @@ export function useStudioModel({ link, threads, workspace, nav, fleet, services,
   const activeFloorLayout = settings.floorLayouts?.[activeLayoutKey];
 
   const agentsOnFloor = useMemo(() => {
-    let base: FloorAgent[];
-    if (activeRepo === "all") {
-      base = visibleAgents;
-    } else {
-      const matchSuite = repoSuites.find((s) => s.suiteKey === activeRepo || s.projectId === activeRepo || s.repo === activeRepo);
-      base = matchSuite?.projectId
-        ? visibleAgents.filter((a) => a.projectId === matchSuite.projectId || a.id === "ORCH-01")
-        : visibleAgents.filter((a) => a.repo === activeRepo || a.id === "ORCH-01");
-    }
-    const withLayout = applyFloorLayoutToAgents(base, activeFloorLayout);
+    if (activeRepo === "all") return visibleAgents;
+    const matchSuite = repoSuites.find((s) => s.suiteKey === activeRepo || s.projectId === activeRepo || s.repo === activeRepo);
+    return matchSuite?.projectId
+      ? visibleAgents.filter((a) => a.projectId === matchSuite.projectId || a.id === "ORCH-01")
+      : visibleAgents.filter((a) => a.repo === activeRepo || a.id === "ORCH-01");
+  }, [visibleAgents, activeRepo, repoSuites]);
+  // The layout and the replay make new agents, so the comparison comes before them.
+  const agentsHere = useSame(agentsOnFloor, sameItems);
+  const floorAgents = useMemo(() => {
+    const withLayout = applyFloorLayoutToAgents(agentsHere, activeFloorLayout);
     if (!dvrReplayFrame) return withLayout;
     return withLayout.map((ag) => {
       const ov = dvrReplayFrame.agentOverrides[ag.id];
       return ov ? { ...ag, state: ov.state, bubble: ov.bubble } : ag;
     });
-  }, [visibleAgents, activeRepo, repoSuites, activeFloorLayout, dvrReplayFrame]);
-  const floorAgents = useSame(agentsOnFloor, sameItems);
+  }, [agentsHere, activeFloorLayout, dvrReplayFrame]);
 
   const otherRepoGateCount = useMemo(() => {
     if (activeRepo === "all") return 0;

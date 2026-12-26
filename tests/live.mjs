@@ -21,7 +21,7 @@ const replaceRequest = (server, threadId, request) => server.change(
 );
 
 /** Runs a check in its own browser context, with its own servers. */
-async function withStudio(browser, definitions, check) {
+async function withStudio(browser, definitions, check, { settings } = {}) {
   const servers = [];
   const context = await browser.newContext({ viewport: { width: 1366, height: 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
   // The question that the browser asks before a site may connect to this computer.
@@ -40,6 +40,9 @@ async function withStudio(browser, definitions, check) {
       errors.push("Unexpected request to " + route.request().url());
       return route.abort();
     });
+    if (settings) await page.addInitScript(saved => {
+      localStorage.setItem("stage-floor:workspace:v1", JSON.stringify({ version: 1, settings: saved }));
+    }, settings);
     await page.goto(origin + "/index.html");
     await connect(page, servers[0]);
     await check(page, ...servers);
@@ -178,6 +181,14 @@ const checks = {
     await atWork(page, "First");
     assert(await paints() > 0, "an agent of this room started to work and the room was not painted");
 
+    // Another room is none of its business.
+    const before = await paints();
+    for (const status of ["running", "idle", "running"]) {
+      one.patch("t-9", { status });
+      await row(page, "Elsewhere").getByText(status === "running" ? "[run]" : "[idle]").waitFor();
+    }
+    assert.equal(await paints() - before, 0, "updates of another room painted this one");
+
     one.change({ kind: "thread.removed", threadId: "t-1" }, { kind: "thread.updated", thread: thread("t-2", "Second") });
     await row(page, "Second").waitFor();
     assert.equal(await row(page, "First").count(), 0);
@@ -190,7 +201,7 @@ const checks = {
       reached.push(await message.getAttribute("aria-label"));
     }
     assert(reached.includes("Message Second"), "the arrow keys reach " + reached.join(" and "));
-  }),
+  }, { settings: { floorLayouts: { main: { deskPositions: { "bay-arch": { x: 64, y: 168 } } } } } }),
 
   "an open context menu keeps the focus": browser => withStudio(browser, [{
     name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First"), thread("t-2", "Other")]
