@@ -10,6 +10,8 @@ export type ContextMenuItem =
       hint?: string;
       icon?: UiIconName;
       checked?: boolean;
+      /** One of several items of which exactly one is checked. */
+      choice?: boolean;
       danger?: boolean;
       disabled?: boolean;
       onSelect: () => void;
@@ -117,6 +119,7 @@ export function RfsContextMenu({
         onClose();
         return;
       }
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
       // Only the focus says which item is active, so the browser runs exactly that one on Enter or Space.
       const step = e.key === "ArrowDown" || (e.key === "Tab" && !e.shiftKey) ? 1 : e.key === "ArrowUp" || e.key === "Tab" ? -1 : 0;
       if (!step) return;
@@ -178,7 +181,8 @@ export function RfsContextMenu({
             <button
               key={item.id}
               type="button"
-              role="menuitem"
+              role={item.choice ? "menuitemradio" : "menuitem"}
+              aria-checked={item.choice ? Boolean(item.checked) : undefined}
               disabled={item.disabled}
               className={`rfs-ctx-item ${item.danger ? "is-danger" : ""}`}
               onMouseMove={(e) => {

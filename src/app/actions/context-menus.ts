@@ -105,6 +105,7 @@ export function contextMenus(
         ...PERMISSION_MODE_OPTIONS.map((opt) => ({
           id: `ctx-perm-${opt.value}`,
           label: `Supervision: ${opt.label}`,
+          choice: true,
           checked: agent.permissionMode === opt.value,
           onSelect: () => {
             void handleSetRuntimeMode(agent.id, opt.value).then((ok) => {

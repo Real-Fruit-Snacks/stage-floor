@@ -552,6 +552,18 @@ const checks = {
     await page.keyboard.press("Enter");
     await page.locator("dialog[open]").getByRole("button", { name: "Cancel" }).click();
     await back("after a dialog");
+
+    // The permissions say which one is in use. A shortcut of the browser moves nothing.
+    await open(pin);
+    const modes = page.getByRole("menuitemradio");
+    assert.deepEqual([await modes.count() > 1, await page.getByRole("menuitemradio", { checked: true }).count()], [true, 1]);
+    for (const key of ["Control", "Alt", "Meta"]) {
+      const taken = await item(pin).evaluate((el, name) => !el.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "ArrowDown", bubbles: true, cancelable: true, ctrlKey: name === "Control", altKey: name === "Alt", metaKey: name === "Meta"
+      })), key);
+      assert.equal(taken, false, "the menu took an arrow with " + key);
+    }
+    await page.keyboard.press("Escape");
   }),
 
   "a menu closes with its thread": browser => withStudio(browser, [{
