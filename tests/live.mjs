@@ -99,7 +99,7 @@ export async function withStudio({ browser, keep }, definitions, check, { settin
       transformCallback: () => 1,
       invoke: async command => {
         if (!command.endsWith("_backends") && !command.endsWith("_status")) throw new Error("Not in this test");
-        return { isDesktop: true, t3Running: false, t3Source: "not-found", hiveRunning: false, hiveSource: "stopped", hivePort: 3774, ...status };
+        return { isDesktop: true, t3Running: false, t3Source: "not-found", hiveRunning: false, hiveSource: "stopped", hivePort: 3774, ...status, ...window.newStatus };
       }
     };
   }, desktop);
@@ -183,6 +183,34 @@ const clickAsItCloses = (page, at) => page.evaluate(async ([x, y]) => {
     }).observe(document.body, { childList: true, subtree: true });
   });
 }, at);
+/** Presses this button right after Hive's answer with this text, before the studio has drawn what is in it. */
+async function pressesLate(page, button, text, change) {
+  await button.evaluate((button, text) => {
+    const { fetch } = window;
+    let newest = 0;
+    window.clicked = new Promise(done => {
+      window.fetch = async (...request) => {
+        const number = String(request[0]).endsWith("/snapshot") && ++newest;
+        const response = await fetch(...request);
+        const json = response.json.bind(response);
+        response.json = async () => {
+          const answer = await json();
+          // The studio leaves an answer out when it has asked again since.
+          if (number === newest && JSON.stringify(answer).includes(text)) queueMicrotask(async () => {
+            window.fetch = fetch;
+            for (let i = 0; i < 50; i++) await null;
+            done(button.disabled);
+            button.click();
+          });
+          return answer;
+        };
+        return response;
+      };
+    });
+  }, text);
+  change();
+  assert.equal(await page.evaluate(() => window.clicked), false, "the click did not come in between");
+}
 
 /** Approves and answers what is open, and checks that this went out once, to this server, for these requests. */
 async function answerAll(page, server, { approve, answer }) {
@@ -878,7 +906,7 @@ const checks = {
     messages: { "t-1": [] },
     checkpoints: [0, 1, 2].map(n => ({ id: "c-" + n, ordinalWithinScope: n, scopeId: "s-1", status: "ready", files: [{ path: `file-${n}.ts` }] }))
   }], async (page, one) => {
-    const dialog = page.locator("dialog[open]");
+    const dialog = page.locator(".is-destructive[open]");
     const patch = more => () => one.patch("t-1", more);
     /** The question stays when something else changes, and takes no answer once this has changed. */
     const ends = async (ask, yes, changes) => {
@@ -901,21 +929,36 @@ const checks = {
       await page.getByRole("button", { name: "Drop Worktree..." }).click();
       await dialog.getByText("/work/").waitFor();
     }, "Drop Worktree", {
+      "the folder of the project": () => one.change({ kind: "project.updated", project: { ...project("p-main", "main"), workspaceRoot: "/work/moved" } }),
       "another folder": patch({ worktreePath: "/work/after" }),
       "another project": patch({ projectId: "p-side" })
     });
     await view(page, "Thread timeline");
     await ends(() => page.getByRole("button", { name: "Rollback..." }).first().click(), "Rollback Checkpoint", {
       "a new folder": patch({ worktreePath: "/work/last" }),
+      "another scope": () => one.checkpoint("t-1", { id: "c-0", ordinalWithinScope: 0, scopeId: "s-2", status: "ready", files: [{ path: "file-0.ts" }] }),
       "other files": () => one.checkpoint("t-1", { id: "c-0", ordinalWithinScope: 0, scopeId: "s-1", status: "ready", files: [{ path: "other.ts" }] })
     });
+    await view(page, "Terminals");
+    await ends(() => page.getByRole("button", { name: "Clear", exact: true }).last().click(), "Clear terminal", {
+      "another name": patch({ title: "Second" })
+    });
+    await runCommand(page, "Edit the floor and crew in Designer");
+    await ends(() => page.getByRole("button", { name: "Reset Look" }).click(), "Reset appearance", {
+      "the name of the agent": patch({ title: "Third" })
+    });
+    await page.getByRole("tab", { name: /layout/i }).click();
+    await ends(() => page.getByRole("button", { name: "Reset Layout" }).click(), "Reset layout", {
+      "another title": () => one.change({ kind: "project.updated", project: project("p-main", "elsewhere") })
+    });
+    await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Split", exact: true }).click();
     await ends(() => page.getByRole("button", { name: "Kill..." }).click(), "Terminate Bay", {
       "the next run": patch({ activeRunId: "run-2" })
     });
     // The same in a menu.
     await page.getByRole("button", { name: "Studio", exact: true }).click();
-    await rightClick(page, row(page, "First"));
+    await rightClick(page, row(page, "Third"));
     await page.getByRole("menuitem", { name: /^Stop/ }).focus();
     one.patch("t-1", { activeRunId: "run-3" });
     await rests(page);
@@ -947,10 +990,20 @@ const checks = {
   }, { settings: { syncHive: true }, hive: sampleHive() }),
 
   "a server on another port can be removed": run => withStudio(run, [], async page => {
+    const dialog = page.locator("dialog[open]");
     await view(page, "Settings");
     await page.getByRole("button", { name: /^Remove profile .*3775/ }).click();
     await turns(page);
-    await page.locator("dialog[open]").getByRole("button", { name: "Remove profile" }).click();
+    assert.equal(await dialog.getByRole("button", { name: "Remove profile" }).count(), 1, "out of date at once");
+    // The app asks for the port again when its window gets the focus.
+    await page.evaluate(() => {
+      window.newStatus = { t3Port: 3776 };
+      window.dispatchEvent(new Event("focus"));
+    });
+    await dialog.getByText("This has changed since you were asked").waitFor();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await page.getByRole("button", { name: /^Remove profile .*3776/ }).click();
+    await dialog.getByRole("button", { name: "Remove profile" }).click();
     await gone(page.getByRole("button", { name: /^Remove profile .*377/ }));
   }, { settings: { offlineStartup: true }, desktop: { t3Port: 3775 } }),
 
@@ -1189,16 +1242,22 @@ const checks = {
     await page.getByText("Someone else has saved other rules for main.").waitFor();
     assert.deepEqual([await rules.inputValue(), await save.isDisabled()], ["My rules", true]);
     await page.getByRole("button", { name: "Use my rules" }).click();
+    await until(() => hive.rules.main === "My rules", "my rules");
     await synced(page);
-    assert.deepEqual([hive.rules.main, await rules.inputValue()], ["My rules", "My rules"]);
+    assert.equal(await rules.inputValue(), "My rules");
     await rules.fill("Other rules");
     hive.rules = { main: "Third rules" };
     await page.getByRole("button", { name: "Show the new rules" }).click();
     await shows("Third rules");
     await rules.fill("Fourth rules");
     await save.click();
+    await until(() => hive.rules.main === "Fourth rules", "the fourth rules");
     await synced(page);
-    assert.equal(hive.rules.main, "Fourth rules");
+    await rules.fill("Late rules");
+    await pressesLate(page, save, "Fifth rules", () => { hive.rules = { main: "Fifth rules" }; });
+    await page.getByText("Someone else has saved other rules for main.").waitFor();
+    await synced(page);
+    assert.equal(hive.rules.main, "Fifth rules");
   }, { settings: { syncHive: true }, hive: sampleHive() }),
 
   "a title that changed meanwhile is not lost": run => withStudio(run, [{
@@ -1237,31 +1296,7 @@ const checks = {
     // Save comes right after Hive's answer, before the studio has drawn the title in it.
     await edit("Last title");
     await field.fill("Late title");
-    await save.evaluate(button => {
-      const { fetch } = window;
-      let newest = 0;
-      window.clicked = new Promise(done => {
-        window.fetch = async (...request) => {
-          const number = String(request[0]).endsWith("/snapshot") && ++newest;
-          const response = await fetch(...request);
-          const json = response.json.bind(response);
-          response.json = async () => {
-            const answer = await json();
-            // The studio leaves an answer out when it has asked again since.
-            if (number === newest && answer.tasks[0]?.title === "Fourth title") queueMicrotask(async () => {
-              window.fetch = fetch;
-              for (let i = 0; i < 50; i++) await null;
-              done(button.disabled);
-              button.click();
-            });
-            return answer;
-          };
-          return response;
-        };
-      });
-    });
-    rename("Fourth title");
-    assert.equal(await page.evaluate(() => window.clicked), false, "the click did not come in between");
+    await pressesLate(page, save, "Fourth title", () => rename("Fourth title"));
     await page.getByText("This task is now called “Fourth title”.").waitFor();
     assert.deepEqual(hive.patches, [{ id: "tsk-1", title: "My title" }, { id: "tsk-1", title: "Last title" }]);
   }, { settings: { syncHive: true }, hive: sampleHive() }),
