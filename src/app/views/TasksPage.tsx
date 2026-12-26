@@ -12,7 +12,6 @@ export function TasksPage({ studio, actions }: ViewProps) {
   const { setCtxMenu } = studio.dialogs;
   const { showToast, pushTicker } = studio.notices;
   const { tasks, setTasks } = studio.workspace;
-  const { agents } = studio.threads;
   const { hiveOnline, sharedHiveUrl } = studio.services;
   const { visibleAgents, repoSuites, activeRepoTitle } = studio.model;
   const { sendAgentTurn, enterRepoSuite, requestRemoval } = actions;
@@ -30,7 +29,7 @@ export function TasksPage({ studio, actions }: ViewProps) {
       setTasks((prev) =>
         prev.map((t) => {
           if (t.id !== id || t.col === col) return t;
-          const owner = t.agentId ? agents.find((a) => a.id === t.agentId) : undefined;
+          const owner = t.agentId ? visibleAgents.find((a) => a.id === t.agentId) : undefined;
           return {
             ...t,
             col,
@@ -76,7 +75,7 @@ export function TasksPage({ studio, actions }: ViewProps) {
       }}
       onCyclePriority={on.cyclePriority}
       onAssignTask={(id, agentId) => {
-        const targetAgent = agentId ? agents.find((a) => a.id === agentId) : undefined;
+        const targetAgent = agentId ? visibleAgents.find((a) => a.id === agentId) : undefined;
         setTasks((prev) =>
           prev.map((t) => {
             if (t.id !== id) return t;
@@ -116,7 +115,7 @@ export function TasksPage({ studio, actions }: ViewProps) {
         setPage("diffs");
       }}
       onContextTask={(e, task, onStartEdit) => {
-        const owner = task.agentId ? agents.find((a) => a.id === task.agentId) : undefined;
+        const owner = task.agentId ? visibleAgents.find((a) => a.id === task.agentId) : undefined;
         setCtxMenu({
           x: e.clientX,
           y: e.clientY,
