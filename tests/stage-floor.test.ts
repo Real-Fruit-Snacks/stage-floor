@@ -1690,6 +1690,13 @@ test("Hive SQLite FTS5 upsert & HTTP API hardening: CORS, Host guard, CSRF, malf
     hive.pinFact({ id: "fact-upsert-1", author: "CLAUDE-A", repo: "stage-floor", text: "BetaUpdatedToken current policy" });
     assert.equal(hive.searchFacts("AlphaGhostToken", { repo: "stage-floor" }).length, 0, "FTS5 upsert must not retain old ghost text");
     assert.equal(hive.searchFacts("BetaUpdatedToken", { repo: "stage-floor" }).length, 1);
+    // Every change gets a larger number, also within one millisecond, and the list and the search agree on it.
+    const changes = Array.from({ length: 50 }, (_, i) => {
+      hive.pinFact({ id: "fact-upsert-1", author: "CLAUDE-A", repo: "stage-floor", text: "BetaUpdatedToken number " + i });
+      return hive.listFacts({ repo: "stage-floor" })[0].updatedAt;
+    });
+    assert(changes.every((at, i) => i === 0 || at > changes[i - 1]));
+    assert.equal(hive.searchFacts("BetaUpdatedToken", { repo: "stage-floor" })[0].updatedAt, changes.at(-1));
     hive.deleteFact("fact-upsert-1");
     assert.equal(hive.searchFacts("BetaUpdatedToken", { repo: "stage-floor" }).length, 0);
 

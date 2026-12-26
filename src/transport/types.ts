@@ -377,6 +377,8 @@ export interface BlackboardFact {
   repo?: string;
   text: string;
   timestamp: string;
+  /** When Hive last changed it. An older Hive does not say. */
+  updatedAt?: number;
   /** The Hive this new fact is meant for, until that Hive has it. */
   unsentTo?: string;
 }

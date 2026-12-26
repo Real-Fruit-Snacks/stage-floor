@@ -50,6 +50,8 @@ export function useWorkspace(initialSaved: SavedWorkspace) {
   const [facts, setFacts] = useState<BlackboardFact[]>(() => initialSaved?.facts ?? INITIAL_FACTS);
   // What a search in Hive found. The list of facts has only the newest ones.
   const [foundFacts, setFoundFacts] = useState<BlackboardFact[] | null>(null);
+  // The newest version of every fact that the list has had. A search that began earlier can still answer with an older one.
+  const [factVersions] = useState(() => new Map<string, BlackboardFact>());
   const [projectRules, setProjectRules] = useState<Record<string, string>>(() => initialSaved?.projectRules ?? {});
   const [mcps, setMcps] = useState<McpServerItem[]>(() => initialSaved?.mcps ?? INITIAL_MCPS);
   const [automations, setAutomations] = useState<AutomationItem[]>(() => initialSaved?.automations ?? INITIAL_AUTOMATIONS);
@@ -68,7 +70,7 @@ export function useWorkspace(initialSaved: SavedWorkspace) {
     tiers, setTiers,
     tasks, setTasks,
     facts, setFacts,
-    foundFacts, setFoundFacts,
+    foundFacts, setFoundFacts, factVersions,
     projectRules, setProjectRules,
     mcps, setMcps,
     automations, setAutomations,

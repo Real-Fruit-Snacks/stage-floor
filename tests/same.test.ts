@@ -37,8 +37,17 @@ test("a found fact shows its newest text", () => {
   const fact = (id: string, text: string) => ({ id, text, author: "OPERATOR", timestamp: "10:00" });
   const facts = [fact("f-2", "corrected"), fact("f-3", "not found")];
   const foundFacts = [fact("f-1", "old"), fact("f-2", "before")];
-  assert.deepEqual(shownFacts({ facts, foundFacts }).map(({ text }) => text), ["old", "corrected"]);
-  assert.equal(shownFacts({ facts, foundFacts: null }), facts);
-  assert.equal(shownFact({ facts, foundFacts }, "f-2")?.text, "corrected");
-  assert.equal(shownFact({ facts, foundFacts }, "f-3"), undefined);
+  const factVersions = new Map();
+  assert.deepEqual(shownFacts({ facts, foundFacts, factVersions }).map(({ text }) => text), ["old", "corrected"]);
+  assert.equal(shownFacts({ facts, foundFacts: null, factVersions }), facts);
+  assert.equal(shownFact({ facts, foundFacts, factVersions }, "f-2")?.text, "corrected");
+  assert.equal(shownFact({ facts, foundFacts, factVersions }, "f-3"), undefined);
+});
+
+test("the version of a fact that Hive changed last is shown, also when it has left the list", () => {
+  const fact = (text: string, updatedAt?: number) => ({ id: "f-1", text, author: "OPERATOR", timestamp: "10:00", updatedAt });
+  const shown = (known: ReturnType<typeof fact>, found: ReturnType<typeof fact>) =>
+    shownFact({ facts: [], foundFacts: [found], factVersions: new Map([["f-1", known]]) }, "f-1")?.text;
+  assert.equal(shown(fact("corrected", 2), fact("before", 1)), "corrected");
+  assert.equal(shown(fact("before", 1), fact("corrected", 2)), "corrected");
 });

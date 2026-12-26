@@ -25,7 +25,6 @@ import { InteractiveQuestionCard } from "./QuestionAndPlanCards";
 import { PocketTriageDeck } from "./PocketTriageDeck";
 import { copyText } from "../engine/clipboard";
 import { RfsCodeBlock } from "./RfsCodeBlock";
-import { shownFacts } from "../app/still";
 import { useStillThere } from "./focus";
 import { UiIcon } from "./NavIcon";
 import { RfsSelect } from "./RfsSelect";
@@ -1374,6 +1373,7 @@ export function HiveMemoryView({
       window.clearTimeout(timer);
     };
   }, [search, hiveOnline, onSearchFacts, onFoundFacts]);
+  useEffect(() => () => onFoundFacts(null), [onFoundFacts]);
   // What was found may have changed together with the list.
   useEffect(() => {
     searchAgain.current?.();
@@ -1381,7 +1381,7 @@ export function HiveMemoryView({
 
   const baseFacts =
     foundFacts !== null && search.trim()
-      ? shownFacts({ facts, foundFacts })
+      ? foundFacts
       : facts.filter(
           (f) =>
             !search.trim() ||

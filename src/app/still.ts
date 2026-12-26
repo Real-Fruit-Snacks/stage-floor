@@ -34,13 +34,17 @@ export const fieldsOf = <T extends object>(item: T | undefined, ...fields: Array
 export const unchanged = (now: unknown[], before: unknown[]): boolean =>
   now.length === before.length && now.every((value, i) => Object.is(value || null, before[i] || null));
 
-type Facts = Pick<Workspace, "facts" | "foundFacts">;
+type Facts = Pick<Workspace, "facts" | "foundFacts" | "factVersions">;
 
-/** The facts as the page shows them. The list can be newer than what a search found. */
-export function shownFacts({ facts, foundFacts }: Facts): BlackboardFact[] {
+/** The one that Hive changed last. When Hive does not say, that is the known one. */
+export const newerFact = (known: BlackboardFact | undefined, fact: BlackboardFact) =>
+  known && (known.updatedAt ?? 0) >= (fact.updatedAt ?? 0) ? known : fact;
+
+/** The facts as the page shows them. What a search found can be older than what the list says, or has said. */
+export function shownFacts({ facts, foundFacts, factVersions }: Facts): BlackboardFact[] {
   if (!foundFacts) return facts;
   const listed = new Map(facts.map((fact) => [fact.id, fact]));
-  return foundFacts.map((fact) => listed.get(fact.id) ?? fact);
+  return foundFacts.map((fact) => newerFact(factVersions.get(fact.id) ?? listed.get(fact.id), fact));
 }
 
 export const shownFact = (workspace: Facts, id: string) => shownFacts(workspace).find((fact) => fact.id === id);

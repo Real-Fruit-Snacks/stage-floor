@@ -20,6 +20,7 @@ import { getDesktopBackendStatus, listenDesktopEvents, type DesktopBackendStatus
 import type { useSessionReplay } from "../engine/session-replay";
 import { hiveEndpoint, localDefaults } from "../engine/startup";
 import type { Notices } from "./notices";
+import { newerFact } from "./still";
 import type { TransportLink } from "./transport-link";
 import type { Workspace } from "./workspace";
 
@@ -79,7 +80,7 @@ export function useServiceSync({ services, workspace, link, notices, syncHiveSes
     activeHiveUrl, hiveOnline, hiveRefresh, setHiveRefresh, setDesktopBackends, setSyncedHive, setHiveProblem,
     setHiveDbPath, setHiveHandoffs, setHiveCronRuns, setHiveCliConfigs
   } = services;
-  const { settings, setSettings, tasks, setTasks, facts, setFacts, setProjectRules } = workspace;
+  const { settings, setSettings, tasks, setTasks, facts, setFacts, factVersions, setProjectRules } = workspace;
   const { connStatusRef } = link;
   const { showToast } = notices;
 
@@ -107,6 +108,7 @@ export function useServiceSync({ services, workspace, link, notices, syncHiveSes
     setHiveCliConfigs(DEFAULT_CLI_CONFIGS);
     if (!activeHiveUrl) return;
     const targetUrl = setActiveHiveUrl(activeHiveUrl, settings.hiveToken);
+    factVersions.clear();
     let unsubscribe: (() => void) | null = null;
     let reopen: number | undefined;
     let alive = true;
@@ -124,7 +126,11 @@ export function useServiceSync({ services, workspace, link, notices, syncHiveSes
     const sync = async (notify: boolean) => {
       const request = ++sequence;
       const snap = await fetchHiveSnapshot(targetUrl);
-      if (!alive || sequence !== request) return;
+      if (!alive) return;
+      for (const fact of snap?.facts ?? []) {
+        if (fact.updatedAt) factVersions.set(fact.id, newerFact(factVersions.get(fact.id), fact));
+      }
+      if (sequence !== request) return;
       if (!snap) {
         const dropped = live;
         live = false;
@@ -176,7 +182,7 @@ export function useServiceSync({ services, workspace, link, notices, syncHiveSes
     };
   }, [
     activeHiveUrl, settings.hiveToken, hiveRefresh, syncHiveSessions, refreshDesktopBackends, connStatusRef, showToast,
-    setSyncedHive, setHiveProblem, setHiveDbPath, setHiveHandoffs, setHiveCronRuns, setHiveCliConfigs, setTasks, setFacts, setProjectRules
+    setSyncedHive, setHiveProblem, setHiveDbPath, setHiveHandoffs, setHiveCronRuns, setHiveCliConfigs, setTasks, setFacts, factVersions, setProjectRules
   ]);
 
   // Send new tasks and facts once their Hive is there. One that fails is tried again after the next change or reconnect.

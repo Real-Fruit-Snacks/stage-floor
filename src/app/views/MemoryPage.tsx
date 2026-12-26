@@ -11,14 +11,14 @@ import {
 } from "../../transport/hive-client";
 import { useComposerControls } from "../composer";
 import { newId } from "../new-id";
-import { fieldsOf, shownFact } from "../still";
+import { fieldsOf, shownFact, shownFacts } from "../still";
 import type { ViewProps } from "./types";
 
 export function MemoryPage({ studio, actions }: ViewProps) {
   const { setPage } = studio.nav;
   const { setCtxMenu } = studio.dialogs;
   const { showToast } = studio.notices;
-  const { tasks, facts, setFacts, foundFacts, setFoundFacts, projectRules, setProjectRules } = studio.workspace;
+  const { tasks, facts, setFacts, foundFacts, setFoundFacts, factVersions, projectRules, setProjectRules } = studio.workspace;
   const { hiveOnline, sharedHiveUrl, hiveDbPath, hiveHandoffs, setHiveHandoffs } = studio.services;
   const { visibleAgents, selectedAgent, activeRepoTitle } = studio.model;
   const { requestHiveSync } = studio;
@@ -28,7 +28,7 @@ export function MemoryPage({ studio, actions }: ViewProps) {
   return (
     <HiveMemoryView
       facts={facts}
-      foundFacts={foundFacts}
+      foundFacts={foundFacts && shownFacts({ facts, foundFacts, factVersions })}
       agents={visibleAgents}
       tasks={tasks}
       activeRepo={activeRepoTitle}

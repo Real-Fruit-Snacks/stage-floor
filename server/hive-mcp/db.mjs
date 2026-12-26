@@ -35,7 +35,9 @@ function toPlainFact(row) {
     author: String(row.author),
     repo: String(row.repo ?? "all"),
     text: String(row.text),
-    timestamp: String(row.timestamp)
+    timestamp: String(row.timestamp),
+    // Grows with every change of the fact, so the larger one belongs to the newer text.
+    updatedAt: Number(row.created_at)
   };
 }
 
@@ -230,7 +232,7 @@ export function openHiveDb(dbPath = resolveDefaultDbPath()) {
            repo = excluded.repo,
            text = excluded.text,
            timestamp = excluded.timestamp,
-           created_at = excluded.created_at`
+           created_at = MAX(excluded.created_at, facts.created_at + 1)`
       ).run(factId, String(author), String(repo || "all"), clean, String(timestamp), now);
       return { id: factId, author: String(author), repo: String(repo || "all"), text: clean, timestamp: String(timestamp) };
     },
