@@ -2,7 +2,7 @@
 
 All notable changes to `stage-floor` are documented in this file.
 
-## Unreleased
+## 1.2.1 (2026-12-26)
 
 - Typing and thread updates redraw only the parts of the studio that changed. With 60 threads in six projects, typing one letter in a room used to redraw 121 parts of the page and now redraws 8. With a conversation of 40 messages open beside the room it was 243 and is also 8.
 - An open context menu keeps the keyboard focus on the item it has reached when an update arrives.
