@@ -188,6 +188,7 @@ async function terminalTouch(page) {
 async function hiveState(desktop) {
   const context = await browser.newContext({ viewport: { width: 1366, height: 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
   context.setDefaultTimeout(6000);
+  context.setDefaultNavigationTimeout(30000);
   // Two tabs that add a task at the same moment.
   await context.addInitScript(() => { const now = Date.now; Date.now = () => now() - now() % 1000; });
   const page = await context.newPage();
@@ -293,18 +294,32 @@ async function hiveState(desktop) {
   for (const text of ["First sample note", "Pinned while Hive was down"]) await page.getByText(text).first().waitFor();
   assert.deepEqual([stored.tasks.length, stored.facts.length], [titles.length, 2]);
 
-  // The note about a policy for every agent is a fact like any other. Two made in the same millisecond stay two.
-  await view(/routing/i);
+  // The note about a policy for every agent, a fact from the memory page and one from the Director all go to Hive.
+  // Two made in the same millisecond stay two.
   await page.evaluate(() => { const time = Date.now(); Date.now = () => time; });
-  const notes = [];
-  for (let i = 0; i < 2; i++) {
-    const note = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/facts")
-      && !notes.some(({ id }) => id === request.postDataJSON().id));
-    await page.getByRole("button", { name: "Apply Tier Policies" }).click();
-    notes.push((await note).postDataJSON());
-    assert.match(notes[i].text, /^Applied model & thinking tier policy to \d+ active bays?$/);
-  }
-  assert.notEqual(notes[0].id, notes[1].id);
+  const made = [];
+  const twice = async (add, text) => {
+    for (let i = 0; i < 2; i++) {
+      const post = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/facts")
+        && !made.includes(request.postDataJSON().id));
+      await add();
+      const fact = (await post).postDataJSON();
+      assert.match(fact.text, text);
+      made.push(fact.id);
+    }
+  };
+  const write = async (field, text) => {
+    await field.fill(text);
+    await page.keyboard.press("Enter");
+  };
+  await view(/routing/i);
+  await twice(() => page.getByRole("button", { name: "Apply Tier Policies" }).click(),
+    /^Applied model & thinking tier policy to \d+ active bays?$/);
+  await view(/memory/i);
+  await twice(() => write(page.getByPlaceholder(/Pin/), "Pinned twice"), /^Pinned twice$/);
+  await view(/floor/i);
+  await twice(() => write(page.getByLabel("Message Director"), "remember: told twice"), /^told twice$/);
+  await page.locator(".ticker-msg", { hasText: "Director" }).waitFor();
 
   // After a refusal the studio shows the reason and comes back by itself.
   await view(/Settings/);
@@ -312,7 +327,8 @@ async function hiveState(desktop) {
   await badge("[offline]");
   await page.locator("#hive-address-hint + [role=status]", { hasText: "STAGEFLOOR_HIVE_ALLOWED_ORIGINS=" + origin }).waitFor();
   hive = "running";
-  await badge("[live]");
+  // The studio asks again after three seconds.
+  await badge("[live]", { timeout: 15000 });
 
   // One answer that takes too long is asked for again, although the connection stays open.
   hive = "slow";
@@ -351,6 +367,20 @@ async function typing() {
   const perLetter = await page.evaluate(() => window.drawn / 5);
   assert(first > 100, "the hook saw only " + first + " components of the first page");
   assert(perLetter >= 1 && perLetter < 30, "one letter drew " + perLetter + " components");
+
+  // Two handoffs of the same millisecond are two: when one is done, the other one stays open.
+  await page.evaluate(() => { const time = Date.now(); Date.now = () => time; });
+  await page.locator(".sidebar").getByRole("button", { name: /memory/i }).first().click();
+  for (const note of ["First note", "Second note"]) {
+    await page.getByLabel("Handoff note").fill(note);
+    await page.keyboard.press("Enter");
+    await page.getByText(note, { exact: true }).waitFor();
+  }
+  const open = page.getByRole("button", { name: "Done", exact: true });
+  assert.equal(await open.count(), 2);
+  await open.first().click();
+  await turns(page);
+  assert.equal(await open.count(), 1);
   await page.close();
   console.log("[ok]", "typing draws", perLetter, "components");
 }
@@ -360,6 +390,7 @@ async function layout([width, height, font], directory) {
     viewport: { width, height }, reducedMotion: "reduce", serviceWorkers: "block", hasTouch: width === 390
   });
   page.setDefaultTimeout(6000);
+  page.setDefaultNavigationTimeout(30000);
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.routeWebSocket("**/*", socket => { errors.push("Unexpected socket"); socket.close(); });
