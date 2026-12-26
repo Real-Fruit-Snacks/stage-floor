@@ -22,6 +22,8 @@ export function watchCanvas(canvas: HTMLCanvasElement, frame: (now: number, stil
   const repaint = () => {
     if (preference.matches && visible && !document.hidden && !raf) raf = requestAnimationFrame(step);
   };
+  // The sky follows the hour, also when nothing else changes.
+  const minute = setInterval(repaint, 60_000);
   const viewport = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
     refresh();
@@ -34,6 +36,7 @@ export function watchCanvas(canvas: HTMLCanvasElement, frame: (now: number, stil
   return {
     repaint,
     dispose() {
+      clearInterval(minute);
       viewport.disconnect();
       size.disconnect();
       preference.removeEventListener("change", refresh);

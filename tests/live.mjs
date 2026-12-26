@@ -21,7 +21,7 @@ const replaceRequest = (server, threadId, request) => server.change(
 );
 
 /** Runs a check in its own browser context, with its own servers. */
-async function withStudio(browser, definitions, check, { settings } = {}) {
+async function withStudio(browser, definitions, check, { settings, time } = {}) {
   const servers = [];
   const context = await browser.newContext({ viewport: { width: 1366, height: 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
   // The question that the browser asks before a site may connect to this computer.
@@ -40,6 +40,7 @@ async function withStudio(browser, definitions, check, { settings } = {}) {
       errors.push("Unexpected request to " + route.request().url());
       return route.abort();
     });
+    if (time) await page.clock.install({ time });
     if (settings) await page.addInitScript(saved => {
       localStorage.setItem("stage-floor:workspace:v1", JSON.stringify({ version: 1, settings: saved }));
     }, settings);
@@ -202,6 +203,32 @@ const checks = {
     }
     assert(reached.includes("Message Second"), "the arrow keys reach " + reached.join(" and "));
   }, { settings: { floorLayouts: { main: { deskPositions: { "bay-arch": { x: 64, y: 168 } } } } } }),
+
+  "a still room loses its glow and follows the hour": browser => withStudio(browser, [{
+    name: "one", projects: [project("p-main", "main")],
+    threads: [thread("t-1", "First", { pendingRuntimeRequest: approval("a-1", "make one") })]
+  }], async (page, one) => {
+    await view(page, "Approvals");
+    await page.getByRole("button", { name: "Approve Once" }).click();
+    await one.seen(({ payload }) => payload?.decision, "an approval");
+    await view(page, "Studio floor");
+    await openRoom(page, "main");
+    await turns(page);
+    const picture = () => page.locator(".studio-canvas").evaluate(canvas => canvas.toDataURL());
+    const changed = async (before, what) => {
+      await page.waitForFunction(old => document.querySelector(".studio-canvas").toDataURL() !== old, before)
+        .catch(() => assert.fail(what));
+      return picture();
+    };
+    const glowing = await picture();
+    await page.clock.fastForward(19_000);
+    const calm = await changed(glowing, "the desk still glows after 19 seconds");
+    await page.clock.fastForward(61_000);
+    await turns(page);
+    assert.equal(await picture(), calm);
+    await page.clock.fastForward(10 * 60_000);
+    await changed(calm, "the sky is still the one of the hour before");
+  }, { time: new Date(2026, 0, 5, 16, 52) }),
 
   "an open context menu keeps the focus": browser => withStudio(browser, [{
     name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First"), thread("t-2", "Other")]

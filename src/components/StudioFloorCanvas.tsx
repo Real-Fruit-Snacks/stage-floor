@@ -44,6 +44,9 @@ import { UiIcon } from "./NavIcon";
 import { playStudioTone } from "../engine/audio";
 import { AgentPortrait } from "./AgentPortrait";
 
+/** How long a desk glows after something happened there. */
+const GLOW_MS = 18_000;
+
 type AgentJob =
   | { type: "walk-points"; pts: Point2D[]; idx: number; unseatOnStart?: boolean; seatOnEnd?: boolean }
   | {
@@ -599,6 +602,14 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
 
   const repaint = useRef<() => void>(undefined);
   useEffect(() => { repaint.current?.(); });
+  // With reduced motion a desk glow is painted once, so the room has to be painted again when it ends.
+  useEffect(() => {
+    const timers = Object.values(agentTelemetry)
+      .map((signal) => signal.updatedAt + GLOW_MS - Date.now())
+      .filter((left) => left >= 0)
+      .map((left) => window.setTimeout(() => repaint.current?.(), left + 1));
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, [agentTelemetry]);
 
   // Draw at native pixel resolution only while this floor is visible.
   useEffect(() => {
@@ -1205,7 +1216,7 @@ export const StudioFloorCanvas = forwardRef<StudioFloorHandle, Props>(function S
           dc.save();
           for (const meta of agentsRef.current) {
             const sig = telemetryRef.current[meta.id];
-            if (!sig || nowWall - sig.updatedAt > 18_000) continue;
+            if (!sig || nowWall - sig.updatedAt > GLOW_MS) continue;
             const sim = simMapRef.current.get(meta.id);
             if (!sim) continue;
             const glowCol =
