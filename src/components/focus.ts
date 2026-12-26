@@ -56,9 +56,10 @@ export function dropFocus() {
 export function coverPlace({ left, top, width, height }: DOMRect) {
   const cover = document.createElement("div");
   cover.className = "rfs-ctx-cover";
-  // Below the next menu, which can open at the same place.
-  cover.style.cssText = `position:fixed;z-index:9999;left:${left}px;top:${top}px;width:${width}px;height:${height}px`;
-  document.body.append(cover);
+  // Above the page, and below the next menu and what is behind it on a phone.
+  cover.style.cssText = `position:fixed;z-index:998;left:${left}px;top:${top}px;width:${width}px;height:${height}px`;
+  // An open dialog is above everything outside it.
+  ([...document.querySelectorAll("dialog[open]")].at(-1) ?? document.body).append(cover);
   window.setTimeout(() => cover.remove(), 500);
 }
 

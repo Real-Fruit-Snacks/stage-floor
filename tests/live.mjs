@@ -164,6 +164,20 @@ const hears = async (page, change) => {
   await page.evaluate(() => window.heard);
   await turns(page);
 };
+/** Clicks at this place as soon as the menu there has closed by itself, and returns the text of what was pressed. */
+const clickAsItCloses = (page, at) => page.evaluate(async ([x, y]) => {
+  const there = () => document.elementFromPoint(x, y);
+  if (!there().closest("[role=menu]")) throw new Error("The menu is somewhere else");
+  return new Promise(done => {
+    new MutationObserver((_, observer) => {
+      if (document.querySelector("[role=menu]")) return;
+      observer.disconnect();
+      const pressed = there();
+      pressed.click();
+      done(pressed.textContent);
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+}, at);
 
 /** Approves and answers what is open, and checks that this went out once, to this server, for these requests. */
 async function answerAll(page, server, { approve, answer }) {
@@ -1002,18 +1016,17 @@ const checks = {
     }, at);
     await page.getByRole("menu").waitFor();
     await turns(page);
-    const pressed = page.evaluate(async ([x, y]) => {
-      const there = () => document.elementFromPoint(x, y);
-      if (!there().closest("[role=menu]")) throw new Error("The menu does not cover the button");
-      while (document.querySelector("[role=menu]")) await new Promise(done => { setTimeout(done); });
-      there().click();
-      return there().textContent;
-    }, at);
+    const pressed = clickAsItCloses(page, at);
     one.patch("t-2", { title: "Renamed" });
     assert.equal(await pressed, "");
     await turns(page);
     assert.deepEqual(one.commands("runtime-request.respond"), []);
-    // A moment later the button works again.
+    // After a menu that was closed by hand the button works at once.
+    await rightClick(page, approve);
+    await page.getByRole("menu").waitFor();
+    await page.keyboard.press("Escape");
+    await gone(page.getByRole("menu"));
+    assert.equal(await page.locator(".rfs-ctx-cover").count(), 0, "a menu that was closed by hand still takes clicks");
     await approve.click();
     await one.seen(({ payload }) => payload?.decision, "an approval");
   }),
@@ -1039,8 +1052,22 @@ const checks = {
       await page.evaluate(() => window.pressEnds());
       await turns(page);
     };
+    // Remembers the cover, so that the check does not depend on the half second that it lasts.
+    await page.evaluate(() => {
+      new MutationObserver(changes => {
+        window.cover = changes.flatMap(change => [...change.addedNodes]).find(node => node.className === "rfs-ctx-cover") ?? window.cover;
+      }).observe(document.body, { childList: true, subtree: true });
+    });
     await press("First", () => one.patch("t-1", { title: "Renamed", activeRunId: "run-2" }));
     assert.equal(await menu.getAttribute("aria-label"), "Renamed · main");
+    // A tap that is on its way when the menu closes stays in the drawer, and presses nothing there.
+    await turns(page);
+    const { x, y, width, height } = await page.getByRole("menuitem", { name: "Target on Floor" }).boundingBox();
+    const pressed = clickAsItCloses(page, [x + width / 2, y + height / 2]);
+    one.patch("t-1", { activeRunId: "run-3" });
+    assert.equal(await pressed, "");
+    // The next menu opens above the place that still takes clicks.
+    await page.evaluate(() => document.querySelector("dialog[open]").append(window.cover.cloneNode()));
     await press("Renamed", () => one.patch("t-1", { title: "Last" }));
     await page.getByRole("menuitem", { name: "Delete Thread..." }).click();
     await page.locator("dialog[open]").getByText('DELETE THREAD "LAST"?').waitFor();
