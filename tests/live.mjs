@@ -24,7 +24,7 @@ const replaceRequest = (server, threadId, request) => server.change(
 function answerAsHive(route, hive) {
   const request = route.request();
   const url = new URL(request.url());
-  const headers = { "access-control-allow-origin": origin, "access-control-allow-headers": "content-type", "access-control-allow-methods": "DELETE, PATCH" };
+  const headers = { "access-control-allow-origin": origin, "access-control-allow-headers": "content-type", "access-control-allow-methods": "DELETE, PATCH, PUT" };
   if (url.pathname.endsWith("/events")) {
     if (hive.held) return hive.held.push(route);
     return route.fulfill({ headers: { ...headers, "content-type": "text/event-stream" }, body: "retry: 200\ndata: {}\n\n" });
@@ -41,20 +41,25 @@ function answerAsHive(route, hive) {
     hive.tasks = hive.tasks.map(task => task.id === id ? { ...task, ...patch } : task);
     return route.fulfill({ headers, json: { task: hive.tasks.find(task => task.id === id) } });
   }
+  if (request.method() === "PUT") {
+    const repo = decodeURIComponent(url.pathname.split("/").at(-1));
+    hive.rules = { ...hive.rules, [repo]: request.postDataJSON().rules };
+    return route.fulfill({ headers, json: { repo, rules: hive.rules[repo] } });
+  }
   const query = url.searchParams.get("q");
   if (query) {
-    const facts = hive.facts.filter(({ text }) => text.includes(query));
+    const facts = hive.found ?? hive.facts.filter(({ text }) => text.includes(query));
     hive.searched = query;
     // The studio follows Hive several times while it waits for this.
     return setTimeout(() => route.fulfill({ headers, json: { facts } }).catch(() => {}), hive.searchTakes);
   }
   // The snapshot has only the newest facts.
-  const { tasks, facts, newest } = hive;
-  return route.fulfill({ headers, json: { dbPath: "sample.db", tasks, facts: facts.slice(0, newest), handoffs: [], cronRuns: [] } });
+  const { tasks, facts, newest, rules } = hive;
+  return route.fulfill({ headers, json: { dbPath: "sample.db", tasks, facts: facts.slice(0, newest), projectRules: rules, handoffs: [], cronRuns: [] } });
 }
 
 /** Runs a check in its own browser context, with its own servers. */
-export async function withStudio({ browser, keep }, definitions, check, { settings, time, hive, width = 1366 } = {}) {
+export async function withStudio({ browser, keep }, definitions, check, { settings, time, hive, desktop, width = 1366 } = {}) {
   const servers = [];
   for (const definition of definitions) {
     const server = await startT3(definition);
@@ -89,11 +94,20 @@ export async function withStudio({ browser, keep }, definitions, check, { settin
     };
   });
   if (time) await page.clock.install({ time });
+  if (desktop) await page.addInitScript(status => {
+    window.__TAURI_INTERNALS__ = {
+      transformCallback: () => 1,
+      invoke: async command => {
+        if (!command.endsWith("_backends") && !command.endsWith("_status")) throw new Error("Not in this test");
+        return { isDesktop: true, t3Running: false, t3Source: "not-found", hiveRunning: false, hiveSource: "stopped", hivePort: 3774, ...status };
+      }
+    };
+  }, desktop);
   if (settings) await page.addInitScript(saved => {
     localStorage.setItem("stage-floor:workspace:v1", JSON.stringify({ version: 1, settings: saved }));
   }, settings);
   await page.goto(origin + "/index.html");
-  await connect(page, servers[0]);
+  if (servers.length) await connect(page, servers[0]);
   await check(page, ...servers, hive);
   assert.deepEqual(errors, []);
 }
@@ -822,6 +836,254 @@ const checks = {
     one.change({ kind: "thread.removed", threadId: "t-1" });
     await outdated("a removed thread");
     await rests(page);
+  }, { settings: { syncHive: true }, hive: sampleHive() }),
+
+  "a question of a view ends when what yes acts on changes": run => withStudio(run, [{
+    name: "one", projects: [project("p-main", "main"), project("p-side", "side")],
+    threads: [thread("t-1", "First", { status: "running", activeRunId: "run-1", branch: "fix", worktreePath: "/work/before" })],
+    messages: { "t-1": [] },
+    checkpoints: [0, 1, 2].map(n => ({ id: "c-" + n, ordinalWithinScope: n, scopeId: "s-1", status: "ready", files: [{ path: `file-${n}.ts` }] }))
+  }], async (page, one) => {
+    const dialog = page.locator("dialog[open]");
+    const patch = more => () => one.patch("t-1", more);
+    /** The question stays when something else changes, and takes no answer once this has changed. */
+    const ends = async (ask, yes, changes) => {
+      for (const [what, change] of Object.entries(changes)) {
+        await ask();
+        const answer = dialog.getByRole("button", { name: yes });
+        await answer.waitFor();
+        await page.evaluate(() => {
+          window.heard = new Promise(done => { window.socket.addEventListener("message", done, { once: true }); }).then(() => {});
+        });
+        one.change({ kind: "project.updated", project: project("p-" + what, what) });
+        await page.evaluate(() => window.heard);
+        await turns(page);
+        assert.equal(await answer.count(), 1, `${yes} ended for another project`);
+        change();
+        await dialog.getByText("This has changed since you were asked").waitFor().catch(() => assert.fail(`${yes} did not notice: ${what}`));
+        assert.equal(await answer.count(), 0);
+        await dialog.getByRole("button", { name: "Close" }).click();
+        await gone(dialog);
+      }
+    };
+    await row(page, "First").click();
+    await view(page, "Git changes");
+    await ends(async () => {
+      await page.getByRole("button", { name: "Drop Worktree..." }).click();
+      await dialog.getByText("/work/").waitFor();
+    }, "Drop Worktree", {
+      "another folder": patch({ worktreePath: "/work/after" }),
+      "another project": patch({ projectId: "p-side" })
+    });
+    await view(page, "Thread timeline");
+    await ends(() => page.getByRole("button", { name: "Rollback..." }).first().click(), "Rollback Checkpoint", {
+      "a new folder": patch({ worktreePath: "/work/last" }),
+      "other files": () => one.checkpoint("t-1", { id: "c-0", ordinalWithinScope: 0, scopeId: "s-1", status: "ready", files: [{ path: "other.ts" }] })
+    });
+    await page.getByRole("button", { name: "Split", exact: true }).click();
+    await ends(() => page.getByRole("button", { name: "Kill..." }).click(), "Terminate Bay", {
+      "the next run": patch({ activeRunId: "run-2" })
+    });
+    // The same in a menu.
+    await page.getByRole("button", { name: "Studio", exact: true }).click();
+    await row(page, "First").click({ button: "right" });
+    await page.getByRole("menuitem", { name: /^Stop/ }).focus();
+    one.patch("t-1", { activeRunId: "run-3" });
+    await rests(page);
+    const acts = ["thread.stop", "checkpoint.rollback"];
+    assert.deepEqual(one.sent.filter(({ tag, payload }) => acts.includes(payload?.type) || /removeWorktree/.test(tag)), []);
+  }),
+
+  "a menu of a task on a second server stays open": run => withStudio(run, [
+    { name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First")] },
+    { name: "two", projects: [project("p-far", "far")], threads: [thread("t-9", "Distant", { projectId: "p-far" })] }
+  ], async (page, one, two, hive) => {
+    await activate(page, ".topbar-conn-btn");
+    await page.locator("#connect-url").fill(two.url);
+    await page.getByRole("button", { name: "Add second server" }).click();
+    await row(page, "Distant").waitFor();
+    await view(page, "Tasks");
+    await page.getByRole("combobox", { name: "Assign agent for tsk-1" }).click();
+    await page.getByRole("option", { name: /Distant/ }).click();
+    await page.waitForFunction(() => document.querySelector("[aria-label='Assign agent for tsk-1']").textContent.includes("Distant"));
+    await synced(page);
+    await page.getByText("Sample task", { exact: true }).click({ button: "right" });
+    const open = page.getByRole("menuitem", { name: "Open Distant Thread" });
+    await open.waitFor();
+    await synced(page);
+    assert.equal(await open.count(), 1, "the menu closed by itself");
+    two.patch("t-9", { title: "Renamed" });
+    await gone(open);
+    assert.match(hive.tasks[0].agentId, /::t-9$/);
+  }, { settings: { syncHive: true }, hive: sampleHive() }),
+
+  "a server on another port can be removed": run => withStudio(run, [], async page => {
+    await view(page, "Settings");
+    await page.getByRole("button", { name: /^Remove profile .*3775/ }).click();
+    await turns(page);
+    await page.locator("dialog[open]").getByRole("button", { name: "Remove profile" }).click();
+    await gone(page.getByRole("button", { name: /^Remove profile .*377/ }));
+  }, { settings: { offlineStartup: true }, desktop: { t3Port: 3775 } }),
+
+  "a menu and a question stay open in the sandbox": run => withStudio(run, [], async page => {
+    const dialog = page.locator("dialog[open]");
+    const stays = async (what, there) => {
+      await there.waitFor();
+      await turns(page);
+      assert.equal(await there.count(), 1, "closed by itself: " + what);
+      assert.equal(await page.getByText("This has changed since you were asked").count(), 0, "out of date: " + what);
+      await page.keyboard.press("Escape");
+      await gone(there);
+    };
+    const menu = page.getByRole("menu");
+    await view(page, "Tasks");
+    // The floor of its agent is archived.
+    await page.getByText("Compact 42 hive events into SQLite WAL").click({ button: "right" });
+    await stays("a task", menu);
+    await page.getByLabel("Delete tsk-3").click();
+    await stays("Delete task", dialog);
+    await view(page, "memory");
+    await page.getByLabel("Delete fact f-14").click();
+    await stays("Delete fact", dialog);
+    await page.locator(".breaker-row", { hasText: "RFC 7636" }).first().click({ button: "right" });
+    await stays("a fact", menu);
+    await view(page, "Studio floor");
+    const agent = page.locator(".sidebar .roster-row", { hasText: "Architect" });
+    await agent.click({ button: "right" });
+    await stays("an agent", menu);
+    await agent.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Delete Thread..." }).click();
+    await stays("Delete thread", dialog);
+    const floor = page.getByLabel("Open floor for stage-floor", { exact: true });
+    await floor.click({ button: "right" });
+    await stays("a floor", menu);
+    await floor.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Delete floor…" }).click();
+    await stays("Delete floor", dialog);
+    await agent.click();
+    await view(page, "Git changes");
+    await page.getByRole("button", { name: "Drop Worktree..." }).click();
+    await stays("Drop worktree", dialog);
+    await view(page, "Thread timeline");
+    await page.getByRole("button", { name: "Rollback..." }).first().click();
+    await stays("Rollback", dialog);
+    await view(page, "Terminals");
+    await page.getByRole("button", { name: "Clear", exact: true }).last().click();
+    await stays("Clear terminal", dialog);
+    await view(page, "schedules");
+    await page.getByRole("button", { name: /^Delete / }).first().click();
+    await stays("Delete schedule", dialog);
+    await page.getByRole("button", { name: "Split", exact: true }).click();
+    await page.getByRole("button", { name: "Kill..." }).click();
+    await stays("Terminate", dialog);
+  }, { settings: { offlineStartup: true, archivedFloors: ["t3-mcp-hive"] } }),
+
+  "a click meant for a menu that closed presses nothing behind it": run => withStudio(run, [{
+    name: "one", projects: [project("p-main", "main")],
+    threads: [thread("t-1", "First", { pendingRuntimeRequest: approval("a-1", "make one") }), thread("t-2", "Other")]
+  }], async (page, one) => {
+    await view(page, "Approvals");
+    const approve = page.getByRole("button", { name: "Approve Once" });
+    const { x, y, width, height } = await approve.boundingBox();
+    const at = [x + width / 2, y + height / 2];
+    // The menu of the other thread is over the button.
+    await row(page, "Other").evaluate((el, [x, y]) => {
+      el.dispatchEvent(new MouseEvent("contextmenu", { clientX: x - 20, clientY: y - 12, bubbles: true, cancelable: true }));
+    }, at);
+    await page.getByRole("menu").waitFor();
+    await turns(page);
+    const pressed = page.evaluate(async ([x, y]) => {
+      const there = () => document.elementFromPoint(x, y);
+      if (!there().closest("[role=menu]")) throw new Error("The menu does not cover the button");
+      while (document.querySelector("[role=menu]")) await new Promise(done => { setTimeout(done); });
+      there().click();
+      return there().textContent;
+    }, at);
+    one.patch("t-2", { title: "Renamed" });
+    assert.equal(await pressed, "");
+    await turns(page);
+    assert.deepEqual(one.commands("runtime-request.respond"), []);
+    // A moment later the button works again.
+    await approve.click();
+    await one.seen(({ payload }) => payload?.decision, "an approval");
+  }),
+
+  "a corrected fact does not come back with its old text": run => withStudio(run, [{
+    name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First")]
+  }], async (page, one, hive) => {
+    const [newest, middle, oldest] = hive.facts = hive.facts.map((fact, i) => ({ ...fact, updatedAt: 10 - i }));
+    hive.newest = 1;
+    // Every search here is a slow one, which looked before the correction.
+    hive.found = [middle];
+    const note = page.locator(".breaker-row", { hasText: "Middle note" });
+    const listed = text => page.waitForFunction(text => document.querySelector(".stage-main").textContent.includes(text), text);
+    await view(page, "memory");
+    await page.getByLabel("Search shared facts").fill("Middle");
+    await note.getByText("Middle note", { exact: true }).waitFor();
+    const corrected = { ...middle, text: "Middle note, corrected", updatedAt: 20 };
+    hive.facts = [corrected, newest, oldest];
+    await listed(corrected.text);
+    // Newer facts push it out of the list.
+    hive.facts = [{ ...newest, id: "f-9", text: "Later note", updatedAt: 21 }, corrected, newest, oldest];
+    await synced(page);
+    assert.match(await note.textContent(), /Middle note, corrected/);
+    await page.getByLabel("Delete fact f-2").click();
+    await page.locator("dialog[open]").getByText("Remove “Middle note, corrected” from Hive.").waitFor();
+  }, { settings: { syncHive: true }, hive: sampleHive() }),
+
+  "a title and rules that are being typed stay": run => withStudio(run, [{
+    name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First")]
+  }], async (page, one, hive) => {
+    const field = page.getByLabel("Edit task tsk-1");
+    const task = more => { hive.tasks = [{ ...hive.tasks[0], ...more }]; };
+    await view(page, "Tasks");
+    await page.getByText("Sample task", { exact: true }).dblclick();
+    await field.fill("My ");
+    // The card is made anew in the other column.
+    const moved = async change => {
+      const card = await field.elementHandle();
+      await change();
+      await page.waitForFunction(old => !old.isConnected, card);
+    };
+    await moved(() => task({ col: 0 }));
+    await field.waitFor();
+    await has(field, "the field");
+    await page.keyboard.type("own ");
+    await moved(() => task({ col: 1 }));
+    await moved(() => page.getByRole("button", { name: "Ready", exact: true }).click());
+    await field.waitFor();
+    await page.keyboard.type("title");
+    assert.equal(await field.inputValue(), "My own title");
+    await synced(page);
+    await moved(() => task({ archived: true }));
+    task({ archived: false });
+    await field.waitFor();
+    assert.equal(await field.inputValue(), "My own title");
+    await field.press("Enter");
+    await page.getByText("My own title", { exact: true }).waitFor();
+    assert.equal(hive.patches.at(-1).title, "My own title");
+
+    await view(page, "memory");
+    const rules = page.getByLabel("Project rules for main");
+    const save = page.getByRole("button", { name: "Save Rules" });
+    const shows = text => page.waitForFunction(text => document.querySelector("[aria-label^='Project rules']").value === text, text);
+    hive.rules = { main: "First rules" };
+    await shows("First rules");
+    await rules.fill("My rules");
+    hive.rules = { main: "Second rules" };
+    await page.getByText("Someone else has saved other rules for main.").waitFor();
+    assert.deepEqual([await rules.inputValue(), await save.isDisabled()], ["My rules", true]);
+    await page.getByRole("button", { name: "Use my rules" }).click();
+    await synced(page);
+    assert.deepEqual([hive.rules.main, await rules.inputValue()], ["My rules", "My rules"]);
+    await rules.fill("Other rules");
+    hive.rules = { main: "Third rules" };
+    await page.getByRole("button", { name: "Show the new rules" }).click();
+    await shows("Third rules");
+    await rules.fill("Fourth rules");
+    await save.click();
+    await synced(page);
+    assert.equal(hive.rules.main, "Fourth rules");
   }, { settings: { syncHive: true }, hive: sampleHive() }),
 
   "a title that changed meanwhile is not lost": run => withStudio(run, [{

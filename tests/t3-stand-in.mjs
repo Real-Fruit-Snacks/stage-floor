@@ -39,7 +39,7 @@ function* decodeFrames(state) {
 }
 
 /** Starts a server with these projects and threads, in the shape of `orchestration.subscribeShell`. */
-export async function startT3({ name, projects, threads, messages = {} }) {
+export async function startT3({ name, projects, threads, messages = {}, checkpoints = [] }) {
   const sent = []; // every frame the studio sent, in order
   const waiting = new Set();
   const shell = new Map(threads.map((thread) => [thread.id, thread]));
@@ -61,7 +61,7 @@ export async function startT3({ name, projects, threads, messages = {} }) {
     "orchestration.subscribeShell": (id) =>
       chunk(id, { kind: "snapshot", snapshot: { projects: known, threads: [...shell.values()] } }),
     "orchestration.subscribeThread": (id, { threadId }) =>
-      chunk(id, { kind: "snapshot", projection: { messages: messages[threadId] ?? [] }, hasMoreHistory: false }),
+      chunk(id, { kind: "snapshot", projection: { messages: messages[threadId] ?? [], checkpoints }, hasMoreHistory: false }),
     "scheduledTasks.subscribe": (id) => chunk(id, { tasks: [] }),
     "server.getConfig": (id) => succeed(id, { hostname: name, providers: [] }),
     "orchestration.getThreadFamily": (id, { threadId }) => succeed(id, { threads: [shell.get(threadId)].filter(Boolean) })
@@ -136,6 +136,11 @@ export async function startT3({ name, projects, threads, messages = {} }) {
       message.text += text;
       const requestId = streamOf("orchestration.subscribeThread", (payload) => payload.threadId === threadId);
       chunk(requestId, { kind: "text-delta", target: "message", id, offset, chunk: text });
+    },
+    /** Another version of a checkpoint of an open thread. */
+    checkpoint(threadId, payload) {
+      const requestId = streamOf("orchestration.subscribeThread", (open) => open.threadId === threadId);
+      chunk(requestId, { kind: "event", event: { type: "checkpoint.captured", threadId, payload } });
     },
     /** The commands that the studio dispatched, such as an answer to a request. */
     commands: (type) => sent.filter((frame) => frame.tag === "orchestration.dispatchCommand" && frame.payload.type === type)
