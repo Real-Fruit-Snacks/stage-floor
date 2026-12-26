@@ -19,6 +19,8 @@ export interface ContextMenuState {
   x: number;
   y: number;
   header?: string;
+  /** What the items act on. The menu closes when one of these is gone. */
+  target?: { agentId?: string; suiteKey?: string; taskId?: string; factId?: string };
   items: ContextMenuItem[];
 }
 

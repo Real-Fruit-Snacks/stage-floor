@@ -79,6 +79,7 @@ export function MemoryPage({ studio, actions }: ViewProps) {
           x: e.clientX,
           y: e.clientY,
           header: `${fact.author} · ${fact.repo && fact.repo !== "all" ? fact.repo : "global"}`,
+          target: { factId: fact.id },
           items: [
             {
               id: "hf-copy",

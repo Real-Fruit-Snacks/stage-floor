@@ -290,6 +290,34 @@ const checks = {
     assert.deepEqual(one.commands("thread.stop"), []);
   }),
 
+  "a menu closes with its thread": browser => withStudio(browser, [{
+    name: "one", projects: [project("p-main", "main")],
+    threads: [thread("t-1", "First", { status: "running" }), thread("t-2", "Other", { status: "running" })]
+  }], async (page, one) => {
+    const stop = page.getByRole("menuitem", { name: /^Stop/ });
+    const openAtStop = async name => {
+      await row(page, name).click({ button: "right" });
+      await stop.focus();
+    };
+    await openAtStop("First");
+    one.change({ kind: "thread.removed", threadId: "t-2" });
+    await gone(row(page, "Other"));
+    assert.equal(await stop.count(), 1, "the menu closed for another thread");
+    one.change({ kind: "thread.removed", threadId: "t-1" });
+    await gone(row(page, "First"));
+    await page.keyboard.press("Enter");
+    await turns(page);
+    assert.deepEqual([await stop.count(), one.commands("thread.stop")], [0, []]);
+    // It stays closed when the thread comes back, and works again when it is opened again.
+    one.change({ kind: "thread.updated", thread: thread("t-1", "First", { status: "running" }) });
+    await row(page, "First").waitFor();
+    assert.equal(await stop.count(), 0);
+    await openAtStop("First");
+    await page.keyboard.press("Enter");
+    await one.seen(({ payload }) => payload?.type === "thread.stop", "a stop");
+    assert.deepEqual(one.commands("thread.stop").map(({ threadId }) => threadId), ["t-1"]);
+  }),
+
   "a dialog shows what changed while it was closed": browser => withStudio(browser, [{
     name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First")]
   }], async (page, one) => {

@@ -1,6 +1,7 @@
 /* Everything the studio knows. The hooks run in this order because each one may use the ones above it. */
 
 import { useState } from "react";
+import type { ContextMenuState } from "../components/RfsContextMenu";
 import { useSessionReplay } from "../engine/session-replay";
 import { useAlertMemory } from "./alerts";
 import { useConnection } from "./connection";
@@ -21,6 +22,19 @@ import { useTransportLink } from "./transport-link";
 import { usePersistWorkspace, useSavedWorkspace, useWorkspace } from "./workspace";
 
 export type StudioState = ReturnType<typeof useStudioState>;
+
+/** Whether everything that a menu was opened for is still there. */
+function hasTarget(
+  target: ContextMenuState["target"],
+  { allAgents, repoSuites }: ReturnType<typeof useStudioModel>,
+  { tasks, facts }: ReturnType<typeof useWorkspace>
+): boolean {
+  const { agentId, suiteKey, taskId, factId } = target ?? {};
+  return (!agentId || allAgents.some((agent) => agent.id === agentId))
+    && (!suiteKey || repoSuites.some((suite) => suite.suiteKey === suiteKey))
+    && (!taskId || tasks.some((task) => task.id === taskId))
+    && (!factId || facts.some((fact) => fact.id === factId));
+}
 
 export function useStudioState() {
   const initialSaved = useSavedWorkspace();
@@ -45,6 +59,8 @@ export function useStudioState() {
   const fleet = useFleet({ link, threads, workspace, alerts, notices, recordDvr });
 
   const model = useStudioModel({ link, threads, workspace, nav, fleet, services, replay });
+  // Its items would still act on what is gone, such as a stop for a removed thread.
+  if (dialogs.ctxMenu && !hasTarget(dialogs.ctxMenu.target, model, workspace)) dialogs.setCtxMenu(null);
   const inspection = useThreadInspection({ link, threads, nav, model });
   const swarm = useSwarm({ link, workspace, threads, model, floor, notices, hiveOnline, recordDvr });
   usePersistWorkspace(workspace, threads.agents, link.connStatus, link.transportRef);

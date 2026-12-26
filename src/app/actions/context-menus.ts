@@ -35,6 +35,7 @@ export function contextMenus(
       x: e.clientX,
       y: e.clientY,
       header: `${agent.name} · ${agent.worktree}`,
+      target: { agentId: agent.id },
       items: [
         {
           id: "ctx-sel",
@@ -183,6 +184,7 @@ export function contextMenus(
       x: e.clientX,
       y: e.clientY,
       header: `${label} · ${displayName}`,
+      target: { suiteKey: suite?.suiteKey },
       items: [
         {
           id: "ctx-enter-suite",
@@ -271,6 +273,7 @@ export function contextMenus(
       x: e.clientX,
       y: e.clientY,
       header: onCanvas && activeRepo !== "all" ? `${activeSuite?.theme.floorLabel ?? "SUITE"} · ${activeDisplay}` : "STAGE FLOOR",
+      target: { suiteKey: activeSuite?.suiteKey },
       items: [
         ...(activeRepo !== "all"
           ? [
