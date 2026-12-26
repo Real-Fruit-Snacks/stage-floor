@@ -803,7 +803,7 @@ impl SavedWindowGeometry {
         };
         let (x, width) = open(seen.0, own.work.0);
         let (y, tall) = open(seen.1, own.work.1);
-        Some((x - border as i32, y, width, tall - title))
+        Some((x - border as i32, y, width, tall.saturating_sub(title)))
     }
 }
 
@@ -859,15 +859,16 @@ impl Placed for tauri::WebviewWindow {
     }
 }
 
-/// Moves and shrinks one side of a window until it lies within the screen. One that fits stays as it is.
+/// Moves and shrinks one side of a window until it lies within the screen, but not to less than
+/// 320 pixels. One that fits stays as it is.
 #[cfg(desktop)]
 fn fit(at: i32, size: u32, start: i32, room: u32) -> (i32, u32) {
     let end = start + room as i32;
     if at >= start && at + size as i32 <= end {
         return (at, size);
     }
-    let size = size.min(room.saturating_sub(96));
-    (at.clamp(start, end - size as i32), size)
+    let size = size.min(room.saturating_sub(96).max(320));
+    (at.min(end - size as i32).max(start), size)
 }
 
 #[cfg(desktop)]
@@ -1278,6 +1279,11 @@ mod tests {
         assert_eq!(
             at(100, 100, 1500, 1300).on(&[large(), screen(1920, 0, 2560, 1440)], FRAME),
             Some((100, 96, 1500, 913))
+        );
+        // Hardly any room, but still a window.
+        assert_eq!(
+            at(40, 40, 1280, 800).on(&[screen(0, 0, 1920, 140)], FRAME),
+            Some((40, 0, 1280, 289))
         );
     }
 
