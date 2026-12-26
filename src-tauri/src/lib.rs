@@ -754,35 +754,107 @@ impl SavedWindowGeometry {
         }
     }
 
-    /// Where to open the window, and how large. Nothing when its title bar is on no screen.
-    /// It opens where it was, also when it hangs over an edge or covers several screens.
-    /// Only one that is larger than its screen gets smaller.
-    fn on(&self, screens: &[(Side, Side)]) -> Option<(i32, i32, u32, u32)> {
+    /// Opens the window where it was, also when it hangs over an edge or covers several screens.
+    /// Leaves it alone when its title bar is on no screen.
+    fn place(&self, window: &impl Placed, screens: &[Screen]) {
+        // Twice: on a screen with another scale the window gets another size and another frame.
+        for _ in 0..2 {
+            let Some((x, y, width, height)) = self.on(screens, window.frame()) else {
+                return;
+            };
+            window.move_to(x, y);
+            window.resize(width, height);
+        }
+    }
+
+    /// Where to open a window with this frame, and how large. Only one that is larger than its
+    /// screen gets smaller. A frame is what the outer size has more than the inner size.
+    fn on(&self, screens: &[Screen], frame: (u32, u32)) -> Option<(i32, i32, u32, u32)> {
         let width = self.width.clamp(720, 7680);
         let height = self.height.clamp(520, 4320);
         let inside = |at: i32, (start, room): Side| (start..start + room as i32).contains(&at);
-        let &(across, down) = screens.iter().find(|&&(across, down)| {
-            inside(self.x + width as i32 / 2, across) && inside(self.y + 40, down)
+        let own = screens.iter().find(|screen| {
+            inside(self.x + width as i32 / 2, screen.whole.0) && inside(self.y + 40, screen.whole.1)
         })?;
-        let open = |at: i32, size: u32, (start, room): Side, all: Vec<Side>| {
-            // Windows counts an invisible frame of a few pixels as part of the window.
-            let first = all.iter().map(|side| side.0).min().unwrap_or(start) - 16;
-            let last = all.iter().map(|side| side.0 + side.1 as i32).max();
-            if size <= room || at >= first && at + size as i32 <= last.unwrap_or(start) + 16 {
+        // Windows draws no border, but counts one on the left, on the right and below.
+        let border = frame.0 / 2;
+        let title = frame.1.saturating_sub(border);
+        let seen = ((self.x + border as i32, width), (self.y, height + title));
+        let area = |(across, down): Area| u64::from(across.1) * u64::from(down.1);
+        let shown = |screen: &Screen| {
+            area((
+                shared(seen.0, screen.whole.0),
+                shared(seen.1, screen.whole.1),
+            ))
+        };
+        // A sliver may be hidden, because the edges of screens side by side do not always line up.
+        let enough = area(seen) / 50 * 49;
+        let across_screens =
+            shown(own) < enough && screens.iter().map(shown).sum::<u64>() >= enough;
+        let open = |(at, size): Side, (start, room): Side| {
+            if size <= room || across_screens {
                 (at, size)
             } else {
                 fit(at, size, start, room)
             }
         };
-        let (x, width) = open(self.x, width, across, screens.iter().map(|s| s.0).collect());
-        let (y, height) = open(self.y, height, down, screens.iter().map(|s| s.1).collect());
-        Some((x, y, width, height))
+        let (x, width) = open(seen.0, own.work.0);
+        let (y, tall) = open(seen.1, own.work.1);
+        Some((x - border as i32, y, width, tall - title))
     }
 }
 
-/// Where one side of a screen starts, and how long it is.
+/// Where one side of a screen or a window starts, and how long it is.
 #[cfg(desktop)]
 type Side = (i32, u32);
+
+/// A side from left to right, and one from top to bottom.
+#[cfg(desktop)]
+type Area = (Side, Side);
+
+/// A screen, and the part of it that the taskbar leaves.
+#[cfg(desktop)]
+struct Screen {
+    whole: Area,
+    work: Area,
+}
+
+/// The part that two sides have in common.
+#[cfg(desktop)]
+fn shared(a: Side, b: Side) -> Side {
+    let start = a.0.max(b.0);
+    let end = (a.0 + a.1 as i32).min(b.0 + b.1 as i32);
+    (start, (end - start).max(0) as u32)
+}
+
+/// What opening a window at its old place needs from it.
+#[cfg(desktop)]
+trait Placed {
+    fn frame(&self) -> (u32, u32);
+    fn move_to(&self, x: i32, y: i32);
+    fn resize(&self, width: u32, height: u32);
+}
+
+#[cfg(desktop)]
+impl Placed for tauri::WebviewWindow {
+    fn frame(&self) -> (u32, u32) {
+        let (Ok(outer), Ok(inner)) = (self.outer_size(), self.inner_size()) else {
+            return (0, 0);
+        };
+        (
+            outer.width.saturating_sub(inner.width),
+            outer.height.saturating_sub(inner.height),
+        )
+    }
+
+    fn move_to(&self, x: i32, y: i32) {
+        let _ = self.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+
+    fn resize(&self, width: u32, height: u32) {
+        let _ = self.set_size(tauri::PhysicalSize::new(width, height));
+    }
+}
 
 /// Moves and shrinks one side of a window until it lies within the screen. One that fits stays as it is.
 #[cfg(desktop)]
@@ -878,21 +950,17 @@ fn restore_window_geometry(app: &AppHandle) {
         .unwrap_or_default()
         .iter()
         .map(|screen| {
-            let area = screen.work_area();
-            (
-                (area.position.x, area.size.width),
-                (area.position.y, area.size.height),
-            )
+            let area = |at: tauri::PhysicalPosition<i32>, size: tauri::PhysicalSize<u32>| {
+                ((at.x, size.width), (at.y, size.height))
+            };
+            let work = screen.work_area();
+            Screen {
+                whole: area(*screen.position(), *screen.size()),
+                work: area(work.position, work.size),
+            }
         })
         .collect();
-    if let Some((x, y, width, height)) = geom.on(&screens) {
-        let _ = win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
-            width, height,
-        )));
-        let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
-            x, y,
-        )));
-    }
+    geom.place(&win, &screens);
     if geom.maximized {
         let _ = win.maximize();
     }
@@ -1153,44 +1221,156 @@ mod tests {
         assert_eq!(lower.after(Some(snapped)), at(-8, 0, 1296, 721, true));
     }
 
-    #[test]
-    fn a_window_larger_than_its_screen_opens_smaller() {
-        let at = |x, y, width, height| SavedWindowGeometry {
+    /// A window as it was saved.
+    fn at(x: i32, y: i32, width: u32, height: u32) -> SavedWindowGeometry {
+        SavedWindowGeometry {
             x,
             y,
             width,
             height,
             maximized: false,
-        };
-        let small = ((0, 1280), (0, 680));
-        let large = ((0, 1920), (0, 1040));
-        let second = ((1920, 2560), (0, 1400));
+        }
+    }
+
+    /// A screen with a taskbar of 40 pixels at the bottom.
+    fn screen(x: i32, y: i32, width: u32, height: u32) -> Screen {
+        Screen {
+            whole: ((x, width), (y, height)),
+            work: ((x, width), (y, height - 40)),
+        }
+    }
+
+    /// The frame that Windows adds at 100 percent: borders of 8 pixels and a title bar of 31.
+    const FRAME: (u32, u32) = (16, 39);
+
+    #[test]
+    fn a_window_larger_than_its_screen_opens_smaller() {
+        let small = || screen(0, 0, 1280, 720);
+        let large = || screen(0, 0, 1920, 1080);
         // Saved on a larger screen, or before the resolution was lowered.
-        let shrunk = Some((40, 40, 1184, 584));
-        assert_eq!(at(40, 40, 1800, 1000).on(&[small]), shrunk);
-        assert_eq!(at(40, 40, 1184, 584).on(&[small]), shrunk);
+        let shrunk = Some((40, 40, 1184, 553));
+        assert_eq!(at(40, 40, 1800, 1000).on(&[small()], FRAME), shrunk);
+        assert_eq!(at(40, 40, 1184, 553).on(&[small()], FRAME), shrunk);
         assert_eq!(
-            at(-300, 30, 1800, 600).on(&[small]),
-            Some((0, 30, 1184, 600))
+            at(-300, 30, 1800, 600).on(&[small()], FRAME),
+            Some((-8, 30, 1184, 600))
+        );
+        // The title bar needs room too, and more of it at a larger scale.
+        assert_eq!(
+            at(0, 0, 1280, 660).on(&[small()], FRAME),
+            Some((0, 0, 1280, 553))
         );
         assert_eq!(
-            at(1900, 10, 3000, 1300).on(&[second]),
-            Some((1920, 10, 2464, 1300))
+            at(-16, 0, 1920, 990).on(&[large()], (32, 78)),
+            Some((-16, 0, 1920, 882))
         );
-        // One that fits stays where it was left: beside the edge, at half the screen, or across two screens.
+        // A screen elsewhere shows nothing of what hangs out here.
+        assert_eq!(
+            at(40, 40, 1800, 900).on(
+                &[screen(0, 0, 1280, 1080), screen(0, 1080, 1920, 1080)],
+                FRAME
+            ),
+            Some((40, 40, 1184, 900))
+        );
+        assert_eq!(
+            at(100, 100, 1500, 1300).on(&[large(), screen(1920, 0, 2560, 1440)], FRAME),
+            Some((100, 96, 1500, 913))
+        );
+    }
+
+    #[test]
+    fn a_window_that_fits_opens_where_it_was() {
+        let large = || screen(0, 0, 1920, 1080);
+        let second = || screen(1920, 0, 2560, 1440);
         for (window, screens) in [
-            (at(1200, 300, 1000, 700), vec![large]),
-            (at(-8, 0, 976, 1032), vec![large]),
-            (at(-8, 0, 1936, 1032), vec![large]),
-            (at(300, 20, 3600, 900), vec![large, second]),
-            (at(2000, 100, 1280, 800), vec![large, second]),
+            // Over the edge, at half the screen, as wide as the screen, and across two of them.
+            (at(1200, 300, 1000, 700), vec![large()]),
+            (at(-8, 0, 960, 1001), vec![large()]),
+            (at(-8, 0, 1920, 1009), vec![large()]),
+            (at(300, 20, 3600, 900), vec![large(), second()]),
+            (
+                at(300, 20, 1200, 1700),
+                vec![large(), screen(0, 1080, 1920, 1080)],
+            ),
+            (at(2000, 100, 1280, 800), vec![large(), second()]),
+            // The title bar is in the strip of the taskbar.
+            (at(300, 1005, 1280, 800), vec![large()]),
         ] {
             let same = Some((window.x, window.y, window.width, window.height));
-            assert_eq!(window.on(&screens), same);
+            assert_eq!(window.on(&screens, FRAME), same);
         }
+        let taskbar_left = Screen {
+            whole: ((0, 1920), (0, 1080)),
+            work: ((60, 1860), (0, 1080)),
+        };
+        assert_eq!(
+            at(-450, 100, 1000, 700).on(&[taskbar_left], FRAME),
+            Some((-450, 100, 1000, 700))
+        );
         // The screen is gone.
-        assert_eq!(at(2000, 100, 1280, 800).on(&[large]), None);
-        assert_eq!(at(100, 100, 1280, 800).on(&[]), None);
+        assert_eq!(at(2000, 100, 1280, 800).on(&[large()], FRAME), None);
+        assert_eq!(at(100, 100, 1280, 800).on(&[], FRAME), None);
+    }
+
+    /// Like a window on Windows: a new scale changes its size, and it has a larger frame there.
+    struct SampleWindow(std::cell::RefCell<(i32, i32, u32, u32, u32)>);
+
+    impl SampleWindow {
+        /// From x = 1920 on, everything is twice as large.
+        fn follow_scale(&self) {
+            let mut now = self.0.borrow_mut();
+            let scale = if now.0 + now.2 as i32 / 2 < 1920 {
+                1
+            } else {
+                2
+            };
+            if scale != now.4 {
+                (now.2, now.3) = (now.2 * scale / now.4, now.3 * scale / now.4);
+                now.4 = scale;
+            }
+        }
+    }
+
+    impl Placed for SampleWindow {
+        fn frame(&self) -> (u32, u32) {
+            let scale = self.0.borrow().4;
+            (FRAME.0 * scale, FRAME.1 * scale)
+        }
+        fn move_to(&self, x: i32, y: i32) {
+            {
+                let mut now = self.0.borrow_mut();
+                (now.0, now.1) = (x, y);
+            }
+            self.follow_scale();
+        }
+        fn resize(&self, width: u32, height: u32) {
+            {
+                let mut now = self.0.borrow_mut();
+                (now.2, now.3) = (width, height);
+            }
+            self.follow_scale();
+        }
+    }
+
+    #[test]
+    fn a_window_gets_its_place_and_size_on_a_screen_with_another_scale() {
+        let screens = [screen(0, 0, 1920, 1080), screen(1920, 0, 3840, 2160)];
+        let opened = |saved: SavedWindowGeometry| {
+            let window = SampleWindow((60, 60, 1280, 800, 1).into());
+            saved.place(&window, &screens);
+            window.0.into_inner()
+        };
+        assert_eq!(opened(at(100, 90, 1000, 700)), (100, 90, 1000, 700, 1));
+        assert_eq!(
+            opened(at(2400, 200, 2000, 1200)),
+            (2400, 200, 2000, 1200, 2)
+        );
+        // Only its full width brings the middle to the second screen.
+        assert_eq!(opened(at(1000, 200, 2400, 800)), (1000, 200, 2400, 800, 2));
+        // It is made smaller for the frame that it has there.
+        assert_eq!(opened(at(2400, 0, 2000, 2300)), (2400, 0, 2000, 1962, 2));
+        // No screen shows it, so it stays where it opened.
+        assert_eq!(opened(at(9000, 0, 2000, 1200)), (60, 60, 1280, 800, 1));
     }
 
     #[test]
