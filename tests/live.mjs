@@ -540,6 +540,65 @@ const checks = {
     assert.deepEqual(one.commands("thread.stop").map(({ threadId }) => threadId), ["t-1"]);
   }),
 
+  "a menu closes when its floor is gone or has another number": browser => withStudio(browser, [{
+    name: "one", projects: ["one", "two", "three"].map(name => project("p-" + name, name)), threads: []
+  }], async (page, one) => {
+    const card = name => page.locator(".hq-suite-card", { has: page.getByLabel("Open floor for " + name, { exact: true }) });
+    const open = async (name, label) => {
+      await card(name).click({ button: "right" });
+      await page.getByRole("menuitem", { name: `Open ${label} floor` }).focus();
+    };
+    const remove = async name => {
+      one.change({ kind: "project.removed", projectId: "p-" + name });
+      await gone(card(name));
+    };
+    await open("two", "F3");
+    one.change({ kind: "project.updated", project: project("p-four", "four") });
+    await card("four").waitFor();
+    assert.equal(await page.getByRole("menu").count(), 1, "the menu closed for another floor");
+    await remove("one");
+    assert.equal(await page.getByRole("menu").count(), 0, "the menu still says F3");
+    await open("two", "F2");
+    await remove("two");
+    assert.equal(await page.getByRole("menu").count(), 0, "the menu of a removed floor is open");
+    await page.keyboard.press("Enter");
+    await turns(page);
+    assert.equal(await page.locator(".studio-canvas").count(), 0);
+  }),
+
+  "a fact goes to the agent that the menu names": browser => withStudio(browser, [{
+    name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First"), thread("t-2", "Other")]
+  }], async (page, one) => {
+    const load = name => page.getByRole("menuitem", { name: `Load into ${name} Composer` });
+    const open = async name => {
+      await view(page, "memory");
+      // A shorter list would scroll the sidebar back, and scrolling closes the menu as well.
+      await page.locator(".sb-scroll").evaluate(el => el.scrollTo(0, 0));
+      await turns(page);
+      await page.locator(".breaker-row", { hasText: "Sample note" }).click({ button: "right" });
+      await load(name).focus();
+    };
+    await row(page, "Other").click();
+    await page.locator(".composer-input").fill("My draft");
+    await view(page, "memory");
+    await page.getByPlaceholder(/Pin/).fill("Sample note");
+    await page.keyboard.press("Enter");
+    await open("Other");
+    one.patch("t-1", { status: "running" });
+    await atWork(page, "First");
+    assert.equal(await load("Other").count(), 1, "the menu closed for another thread");
+    one.change({ kind: "thread.removed", threadId: "t-2" });
+    await gone(row(page, "Other"));
+    await page.keyboard.press("Enter");
+    await turns(page);
+    assert.equal(await page.getByRole("menu").count(), 0);
+    await view(page, "Studio floor");
+    assert.equal(await page.getByLabel("Message Director").inputValue(), "My draft");
+    await open("Director");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.querySelector(".composer-input")?.value === "Context fact [OPERATOR]: Sample note");
+  }),
+
   "a dialog shows what changed while it was closed": browser => withStudio(browser, [{
     name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First")]
   }], async (page, one) => {

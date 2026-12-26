@@ -19,8 +19,15 @@ export interface ContextMenuState {
   x: number;
   y: number;
   header?: string;
-  /** What the items act on. The menu closes when one of these is gone. */
-  target?: { agentId?: string; suiteKey?: string; taskId?: string; factId?: string };
+  /** What the items act on and name. The menu closes when one of these is gone or no longer the same. */
+  target?: {
+    agentId?: string;
+    /** The agent that gets what an item puts into the composer. */
+    recipientId?: string;
+    floor?: { suiteKey: string; label: string };
+    task?: { id: string; agentId?: string; archived?: boolean };
+    factId?: string;
+  };
   items: ContextMenuItem[];
 }
 

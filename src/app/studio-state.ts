@@ -23,16 +23,18 @@ import { usePersistWorkspace, useSavedWorkspace, useWorkspace } from "./workspac
 
 export type StudioState = ReturnType<typeof useStudioState>;
 
-/** Whether everything that a menu was opened for is still there. */
+/** Whether everything that a menu was opened for is still there, and still what its items say. */
 function hasTarget(
   target: ContextMenuState["target"],
-  { allAgents, repoSuites }: ReturnType<typeof useStudioModel>,
+  { allAgents, selectedAgent, repoSuites }: ReturnType<typeof useStudioModel>,
   { tasks, facts }: ReturnType<typeof useWorkspace>
 ): boolean {
-  const { agentId, suiteKey, taskId, factId } = target ?? {};
+  const { agentId, recipientId, floor, task, factId } = target ?? {};
   return (!agentId || allAgents.some((agent) => agent.id === agentId))
-    && (!suiteKey || repoSuites.some((suite) => suite.suiteKey === suiteKey))
-    && (!taskId || tasks.some((task) => task.id === taskId))
+    && (!recipientId || selectedAgent.id === recipientId)
+    && (!floor || repoSuites.some((suite) => suite.suiteKey === floor.suiteKey && suite.theme.floorLabel === floor.label))
+    && (!task || tasks.some((now) => now.id === task.id
+      && (now.agentId ?? "") === (task.agentId ?? "") && Boolean(now.archived) === Boolean(task.archived)))
     && (!factId || facts.some((fact) => fact.id === factId));
 }
 

@@ -132,7 +132,7 @@ export function TasksPage({ studio, actions }: ViewProps) {
           x: e.clientX,
           y: e.clientY,
           header: `${task.id} · ${task.repo ?? owner?.repo ?? "kanban"}`,
-          target: { taskId: task.id, agentId: owner?.id },
+          target: { task, agentId: owner?.id },
           items: [
             ...(task.col === 0
               ? [{ id: "kt-dir", label: "Director Auto-Assign", icon: "arrow-right" as const, onSelect: () => void sendAgentTurn("ORCH-01", `move task ${task.id} to worktree`, { stayOnPage: true }) }]

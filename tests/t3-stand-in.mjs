@@ -120,6 +120,7 @@ export async function startT3({ name, projects, threads, messages = {} }) {
       else if (item.kind === "thread.patched") shell.set(item.threadId, { ...shell.get(item.threadId), ...item.patch });
       else if (item.kind === "thread.removed") shell.delete(item.threadId);
       else if (item.kind === "project.updated") known.push(item.project);
+      else if (item.kind === "project.removed") known.splice(known.findIndex(({ id }) => id === item.projectId), 1);
     }
     chunk(streamOf("orchestration.subscribeShell"), ...items);
   };

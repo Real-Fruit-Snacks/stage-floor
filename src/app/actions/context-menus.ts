@@ -184,7 +184,7 @@ export function contextMenus(
       x: e.clientX,
       y: e.clientY,
       header: `${label} · ${displayName}`,
-      target: { suiteKey: suite?.suiteKey },
+      target: { floor: suite && { suiteKey: suite.suiteKey, label } },
       items: [
         {
           id: "ctx-enter-suite",
@@ -273,7 +273,7 @@ export function contextMenus(
       x: e.clientX,
       y: e.clientY,
       header: onCanvas && activeRepo !== "all" ? `${activeSuite?.theme.floorLabel ?? "SUITE"} · ${activeDisplay}` : "STAGE FLOOR",
-      target: { suiteKey: activeSuite?.suiteKey },
+      target: { floor: activeSuite && { suiteKey: activeSuite.suiteKey, label: activeSuite.theme.floorLabel } },
       items: [
         ...(activeRepo !== "all"
           ? [
