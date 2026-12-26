@@ -2,6 +2,14 @@
 
 All notable changes to `stage-floor` are documented in this file.
 
+## Unreleased
+
+- Typing and thread updates redraw only the parts of the studio that changed. In a room with a long conversation, typing one letter used to redraw 112 parts of the page and now redraws 8.
+- An open context menu keeps the keyboard focus when an update arrives.
+- The Windows app keeps its normal window size when you close it maximized.
+- A note about a changed tier policy now reaches Hive.
+- The guide loads its light sky only when you switch to the light theme.
+
 ## 1.2.0 (2026-12-25)
 
 - Tasks and facts you add while Hive is down are now kept and sent when it answers again, also after a reload or from another tab. If you change the Hive address first, they wait for the address they were made for.
