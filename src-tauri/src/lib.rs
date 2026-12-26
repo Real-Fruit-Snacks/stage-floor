@@ -1297,6 +1297,11 @@ mod tests {
             (at(-8, 0, 960, 1001), vec![large()]),
             (at(-8, 0, 1920, 1009), vec![large()]),
             (at(300, 20, 3600, 900), vec![large(), second()]),
+            // The second screen stands a little lower, which hides a sliver of the window.
+            (
+                at(300, 0, 3000, 900),
+                vec![large(), screen(1920, 10, 1920, 1080)],
+            ),
             (
                 at(300, 20, 1200, 1700),
                 vec![large(), screen(0, 1080, 1920, 1080)],
@@ -1499,8 +1504,8 @@ mod tests {
         assert_eq!(status(), (true, "external".to_string()));
         assert_eq!(status(), (true, "external".to_string()));
 
-        // Nobody asked for a while, and it happens to be busy once more.
-        next_late(1);
+        // Nobody asked for a while, and it happens to be busy for two questions.
+        next_late(2);
         assert_eq!(status_later(), (true, "external".to_string()));
 
         // It does not count for ever.
