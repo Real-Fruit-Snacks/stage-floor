@@ -24,5 +24,5 @@ export function sameFields<T extends object>(before: T | undefined, after: T | u
   if (Object.is(before, after)) return true;
   if (!before || !after) return false;
   const keys = Object.keys(before) as Array<keyof T>;
-  return keys.length === Object.keys(after).length && keys.every((key) => key in after && Object.is(before[key], after[key]));
+  return keys.length === Object.keys(after).length && keys.every((key) => Object.hasOwn(after, key) && Object.is(before[key], after[key]));
 }

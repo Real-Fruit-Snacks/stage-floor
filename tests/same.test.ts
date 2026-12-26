@@ -14,4 +14,6 @@ test("things are the same only when every field is", () => {
   // As many fields, but not the same ones.
   assert(!sameFields<object>({ id: "a", hostId: undefined }, { id: "a", pinnedAt: "now" }));
   assert(!sameFields<object>({ id: "a", hostId: undefined }, { id: "a", pinnedAt: undefined }));
+  // Every object has a constructor, but not as a field of its own.
+  assert(!sameFields<object>({ constructor: Object }, { id: "a" }));
 });
