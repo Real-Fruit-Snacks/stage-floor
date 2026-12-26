@@ -31,6 +31,23 @@ export interface ContextMenuState {
   items: ContextMenuItem[];
 }
 
+/** Gives the focus back to what had it, unless it is gone or something else took the focus. */
+function returnFocus(opener: Element | null) {
+  if (document.activeElement !== document.body || !(opener instanceof HTMLElement) || !opener.isConnected) return;
+  opener.focus({ preventScroll: true });
+  // The key that ran the item may still be down, and it must not run the opener as well.
+  const release = () => {
+    document.removeEventListener("keydown", onKeyDown, true);
+    document.removeEventListener("keyup", release, true);
+  };
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.repeat) e.preventDefault();
+    else release();
+  };
+  document.addEventListener("keydown", onKeyDown, true);
+  document.addEventListener("keyup", release, true);
+}
+
 export function RfsContextMenu({
   menu,
   onClose
@@ -67,7 +84,10 @@ export function RfsContextMenu({
 
   // Once, when the menu opens. An update that arrives later leaves the focus on the item it has reached.
   useEffect(() => {
-    if (menu) ref.current?.focus();
+    if (!menu) return;
+    const opener = document.activeElement;
+    ref.current?.focus();
+    return () => returnFocus(opener);
   }, [menu]);
 
   useEffect(() => {

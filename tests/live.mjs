@@ -490,15 +490,19 @@ const checks = {
     const menu = page.getByRole("menu");
     await menu.waitFor();
     assert(await menu.evaluate(el => el.scrollHeight > el.clientHeight), "the sheet does not scroll");
-    const { x, y, width, height } = await menu.boundingBox();
-    await page.mouse.move(x + width / 2, y + height / 2 - 20);
-    const hovered = await menu.locator("[role=menuitem]:hover").textContent();
+    // The mouse rests on the middle of an item while the keys scroll the list.
+    await menu.getByRole("menuitem", { name: "Settle Thread" }).hover();
+    const hovered = await menu.locator("button:hover").textContent();
     await menu.focus();
     for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowDown");
     await page.waitForFunction(old => {
-      const item = document.querySelector("[role=menuitem]:hover");
+      const item = document.querySelector("[role=menu] button:hover");
       return item && item.textContent !== old;
     }, hovered);
+    // Some browsers report the scroll as a mouse that moved by nothing.
+    await menu.locator("button:hover").evaluate(item => {
+      item.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, movementX: 0, movementY: 0 }));
+    });
     await turns(page);
     assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), "Archive Thread");
     // The item that looks active is the one with the focus.
@@ -511,6 +515,44 @@ const checks = {
     await one.seen(({ payload }) => payload?.type?.startsWith("thread."), "a command");
     assert.deepEqual(one.sent.filter(({ payload }) => payload?.type).map(({ payload }) => payload.type), ["thread.archive"]);
   }, { width: 390 }),
+
+  "a closed menu gives the focus back": browser => withStudio(browser, [{
+    name: "one", projects: [project("p-main", "main")],
+    threads: [thread("t-1", "First")]
+  }], async (page, one) => {
+    const menu = page.getByRole("menu");
+    const item = name => page.getByRole("menuitem", { name });
+    const pin = /^(Pin|Unpin) Thread/;
+    const first = row(page, "First");
+    const open = async name => {
+      await first.click({ button: "right" });
+      await item(name).focus();
+    };
+    const back = async what => {
+      await turns(page);
+      assert.equal(await menu.count(), 0);
+      assert(await first.evaluate(el => el === document.activeElement), "the row has no focus " + what);
+    };
+    await open(pin);
+    await page.keyboard.press("Escape");
+    await back("after Escape");
+
+    // The key is still down when the row gets the focus, and must not run the row too.
+    await open(pin);
+    for (let i = 0; i < 4; i++) await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await one.seen(({ payload }) => payload?.type?.startsWith("thread."), "a command");
+    await back("after an action");
+    assert.equal(one.sent.filter(({ payload }) => payload?.type?.startsWith("thread.")).length, 1);
+    assert.equal(await page.locator(".roster-row.is-active").count(), 0, "the held key selected the row");
+    await page.keyboard.press("Enter");
+    await page.locator(".roster-row.is-active", { hasText: "First" }).waitFor();
+
+    await open("Delete Thread...");
+    await page.keyboard.press("Enter");
+    await page.locator("dialog[open]").getByRole("button", { name: "Cancel" }).click();
+    await back("after a dialog");
+  }),
 
   "a menu closes with its thread": browser => withStudio(browser, [{
     name: "one", projects: [project("p-main", "main")],
@@ -545,7 +587,7 @@ const checks = {
   }], async (page, one) => {
     const card = name => page.locator(".hq-suite-card", { has: page.getByLabel("Open floor for " + name, { exact: true }) });
     const open = async (name, label) => {
-      await card(name).click({ button: "right" });
+      await page.getByLabel("Open floor for " + name, { exact: true }).click({ button: "right" });
       await page.getByRole("menuitem", { name: `Open ${label} floor` }).focus();
     };
     const remove = async name => {
@@ -558,6 +600,8 @@ const checks = {
     assert.equal(await page.getByRole("menu").count(), 1, "the menu closed for another floor");
     await remove("one");
     assert.equal(await page.getByRole("menu").count(), 0, "the menu still says F3");
+    await turns(page);
+    assert(await card("two").evaluate(el => el.contains(document.activeElement)), "the card has no focus");
     await open("two", "F2");
     await remove("two");
     assert.equal(await page.getByRole("menu").count(), 0, "the menu of a removed floor is open");
