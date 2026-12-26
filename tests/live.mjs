@@ -1099,9 +1099,29 @@ const checks = {
     // Newer facts push it out of the list.
     hive.facts = [{ ...newest, id: "f-9", text: "Later note", updatedAt: 21 }, corrected, newest, oldest];
     await synced(page);
+    await page.waitForResponse(response => response.url().includes("q=Middle"));
+    await turns(page);
     assert.match(await note.textContent(), /Middle note, corrected/);
     await page.getByLabel("Delete fact f-2").click();
     await page.locator("dialog[open]").getByText("Remove “Middle note, corrected” from Hive.").waitFor();
+    await page.keyboard.press("Escape");
+
+    // The search can also be ahead of the list, and the list keeps what it has found.
+    const search = page.getByLabel("Search shared facts");
+    await search.fill("");
+    hive.newest = 3;
+    hive.facts = [corrected, newest, oldest];
+    await note.waitFor();
+    hive.found = [{ ...middle, text: "Middle note, last", updatedAt: 30 }];
+    await search.fill("Middle");
+    await listed("Middle note, last");
+    await search.fill("");
+    await page.getByText("Newest note", { exact: true }).waitFor();
+    await synced(page);
+    assert.match(await note.textContent(), /Middle note, last/);
+    // After a new start only this Hive counts, also when its database is an older one.
+    await page.getByRole("button", { name: "Sync", exact: true }).click();
+    await listed(corrected.text);
   }, { settings: { syncHive: true }, hive: sampleHive() }),
 
   "a title and rules that are being typed stay": run => withStudio(run, [{

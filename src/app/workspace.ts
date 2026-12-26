@@ -1,6 +1,6 @@
 /* What Stage Floor saves on this device: settings, tasks, facts, rules, model tiers and schedules. */
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AutomationItem,
   BlackboardFact,
@@ -24,6 +24,8 @@ import {
   INITIAL_TIERS
 } from "../transport/mock-adapter";
 import { DEFAULT_SETTINGS, loadPersistedWorkspace, savePersistedWorkspace } from "../engine/persistence";
+import { sameItems } from "./same";
+import { newerFact } from "./still";
 
 export type SavedWorkspace = ReturnType<typeof loadPersistedWorkspace>;
 export type Workspace = ReturnType<typeof useWorkspace>;
@@ -50,8 +52,20 @@ export function useWorkspace(initialSaved: SavedWorkspace) {
   const [facts, setFacts] = useState<BlackboardFact[]>(() => initialSaved?.facts ?? INITIAL_FACTS);
   // What a search in Hive found. The list of facts has only the newest ones.
   const [foundFacts, setFoundFacts] = useState<BlackboardFact[] | null>(null);
-  // The newest version of every fact that the list has had. A search that began earlier can still answer with an older one.
+  // The newest version of every fact that Hive has sent. An answer that was asked for earlier can still bring an older one.
   const [factVersions] = useState(() => new Map<string, BlackboardFact>());
+  const newestFacts = useCallback((list: BlackboardFact[]) => list.map((fact) => {
+    const newest = newerFact(factVersions.get(fact.id), fact);
+    if (newest.updatedAt) factVersions.set(fact.id, newest);
+    return newest;
+  }), [factVersions]);
+  const showFoundFacts = useCallback((found: BlackboardFact[] | null) => {
+    setFoundFacts(found && newestFacts(found));
+    if (found) setFacts((prev) => {
+      const next = newestFacts(prev);
+      return sameItems(prev, next) ? prev : next;
+    });
+  }, [newestFacts]);
   const [projectRules, setProjectRules] = useState<Record<string, string>>(() => initialSaved?.projectRules ?? {});
   const [mcps, setMcps] = useState<McpServerItem[]>(() => initialSaved?.mcps ?? INITIAL_MCPS);
   const [automations, setAutomations] = useState<AutomationItem[]>(() => initialSaved?.automations ?? INITIAL_AUTOMATIONS);
@@ -70,7 +84,7 @@ export function useWorkspace(initialSaved: SavedWorkspace) {
     tiers, setTiers,
     tasks, setTasks,
     facts, setFacts,
-    foundFacts, setFoundFacts, factVersions,
+    foundFacts, showFoundFacts, factVersions, newestFacts,
     projectRules, setProjectRules,
     mcps, setMcps,
     automations, setAutomations,

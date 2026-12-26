@@ -18,7 +18,7 @@ export function MemoryPage({ studio, actions }: ViewProps) {
   const { setPage } = studio.nav;
   const { setCtxMenu } = studio.dialogs;
   const { showToast } = studio.notices;
-  const { tasks, facts, setFacts, foundFacts, setFoundFacts, factVersions, projectRules, setProjectRules } = studio.workspace;
+  const { tasks, facts, setFacts, foundFacts, showFoundFacts, factVersions, projectRules, setProjectRules } = studio.workspace;
   const { hiveOnline, sharedHiveUrl, hiveDbPath, hiveHandoffs, setHiveHandoffs } = studio.services;
   const { visibleAgents, selectedAgent, activeRepoTitle } = studio.model;
   const { requestHiveSync } = studio;
@@ -44,7 +44,7 @@ export function MemoryPage({ studio, actions }: ViewProps) {
       }}
       onDeleteFact={id => requestRemoval("fact", id)}
       onSearchFacts={searchHiveFacts}
-      onFoundFacts={setFoundFacts}
+      onFoundFacts={showFoundFacts}
       onPostHandoff={(toAgent, summary, repo) => {
         const localItem: HiveHandoff = {
           id: newId("ho"),

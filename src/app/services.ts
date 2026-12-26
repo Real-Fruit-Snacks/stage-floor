@@ -20,7 +20,6 @@ import { getDesktopBackendStatus, listenDesktopEvents, type DesktopBackendStatus
 import type { useSessionReplay } from "../engine/session-replay";
 import { hiveEndpoint, localDefaults } from "../engine/startup";
 import type { Notices } from "./notices";
-import { newerFact } from "./still";
 import type { TransportLink } from "./transport-link";
 import type { Workspace } from "./workspace";
 
@@ -80,7 +79,7 @@ export function useServiceSync({ services, workspace, link, notices, syncHiveSes
     activeHiveUrl, hiveOnline, hiveRefresh, setHiveRefresh, setDesktopBackends, setSyncedHive, setHiveProblem,
     setHiveDbPath, setHiveHandoffs, setHiveCronRuns, setHiveCliConfigs
   } = services;
-  const { settings, setSettings, tasks, setTasks, facts, setFacts, factVersions, setProjectRules } = workspace;
+  const { settings, setSettings, tasks, setTasks, facts, setFacts, factVersions, newestFacts, setProjectRules } = workspace;
   const { connStatusRef } = link;
   const { showToast } = notices;
 
@@ -108,7 +107,6 @@ export function useServiceSync({ services, workspace, link, notices, syncHiveSes
     setHiveCliConfigs(DEFAULT_CLI_CONFIGS);
     if (!activeHiveUrl) return;
     const targetUrl = setActiveHiveUrl(activeHiveUrl, settings.hiveToken);
-    factVersions.clear();
     let unsubscribe: (() => void) | null = null;
     let reopen: number | undefined;
     let alive = true;
@@ -127,9 +125,9 @@ export function useServiceSync({ services, workspace, link, notices, syncHiveSes
       const request = ++sequence;
       const snap = await fetchHiveSnapshot(targetUrl);
       if (!alive) return;
-      for (const fact of snap?.facts ?? []) {
-        if (fact.updatedAt) factVersions.set(fact.id, newerFact(factVersions.get(fact.id), fact));
-      }
+      // A Hive that was away can come back with an older database.
+      if (!live) factVersions.clear();
+      const newest = newestFacts(snap?.facts ?? []);
       if (sequence !== request) return;
       if (!snap) {
         const dropped = live;
@@ -157,7 +155,7 @@ export function useServiceSync({ services, workspace, link, notices, syncHiveSes
       setHiveProblem(null);
       setHiveDbPath(snap.dbPath);
       if (connStatusRef.current === "connected" || snap.facts.length > 0) {
-        setFacts(prev => keepUnsent(prev, snap.facts));
+        setFacts(prev => keepUnsent(prev, newest));
       }
       if (connStatusRef.current === "connected" || snap.tasks.length > 0) {
         setTasks(prev => keepUnsent(prev, snap.tasks));
@@ -182,7 +180,7 @@ export function useServiceSync({ services, workspace, link, notices, syncHiveSes
     };
   }, [
     activeHiveUrl, settings.hiveToken, hiveRefresh, syncHiveSessions, refreshDesktopBackends, connStatusRef, showToast,
-    setSyncedHive, setHiveProblem, setHiveDbPath, setHiveHandoffs, setHiveCronRuns, setHiveCliConfigs, setTasks, setFacts, factVersions, setProjectRules
+    setSyncedHive, setHiveProblem, setHiveDbPath, setHiveHandoffs, setHiveCronRuns, setHiveCliConfigs, setTasks, setFacts, factVersions, newestFacts, setProjectRules
   ]);
 
   // Send new tasks and facts once their Hive is there. One that fails is tried again after the next change or reconnect.
