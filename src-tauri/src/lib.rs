@@ -70,7 +70,12 @@ pub struct BackendState {
     t3_source: String,
     hive_source: String,
     hive_answered: bool,
+    hive_silent_since: Option<Instant>,
 }
+
+/// How long a Hive that has answered before may be too busy to answer again.
+#[cfg(desktop)]
+const HIVE_PATIENCE: Duration = Duration::from_secs(30);
 
 #[cfg(desktop)]
 pub struct ManagedBackends(pub Mutex<BackendState>);
@@ -461,29 +466,31 @@ fn hive_status(state: &mut BackendState, port: u16) -> (bool, String) {
     }
     let managed = state.hive_child.is_some();
     let answer = probe_hive(port);
-    // A busy Hive can be late once. That says nothing new.
-    state.hive_answered =
-        answer == HivePort::Hive || (answer == HivePort::Late && state.hive_answered);
+    let late = answer == HivePort::Late;
+    let since = state.hive_silent_since.filter(|_| late);
+    state.hive_silent_since = late.then(|| since.unwrap_or_else(Instant::now));
+    let silent = since.is_some_and(|since| since.elapsed() >= HIVE_PATIENCE);
+    // A busy Hive can be late. For a while that says nothing new.
+    state.hive_answered = answer == HivePort::Hive || (late && !silent && state.hive_answered);
     let source = match (state.hive_answered, managed, answer) {
         (true, true, _) => "managed",
         (true, false, _) => "external",
-        (false, true, _) => "managed-starting",
-        (false, false, HivePort::Late) => "not-answering",
-        (false, false, HivePort::Other) => "port-in-use",
-        (false, false, _) if state.hive_source.is_empty() => "stopped",
-        (false, false, _) => &state.hive_source,
+        (false, true, _) if !silent => "managed-starting",
+        (false, _, HivePort::Late) => "not-answering",
+        (false, _, HivePort::Other) => "port-in-use",
+        (false, _, _) if state.hive_source.is_empty() => "stopped",
+        (false, _, _) => &state.hive_source,
     };
     (state.hive_answered, source.to_string())
 }
 
-/// Waits until a Hive that is starting or busy answers or ends.
+/// Waits until a Hive that is starting answers or ends. Another program that keeps silent is asked once.
 #[cfg(desktop)]
 fn wait_for_hive(state: &Mutex<BackendState>, port: u16, limit: Duration) -> (bool, String) {
     let start = Instant::now();
     loop {
         let status = hive_status(&mut state.lock().unwrap_or_else(|e| e.into_inner()), port);
-        let wait = status.1 == "managed-starting" || status.1 == "not-answering";
-        if !wait || start.elapsed() >= limit {
+        if status.1 != "managed-starting" || start.elapsed() >= limit {
             return status;
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -1230,7 +1237,7 @@ mod tests {
     }
 
     #[test]
-    fn one_late_hive_answer_keeps_the_last_status() {
+    fn a_late_hive_answer_keeps_the_last_status_for_a_while() {
         let late = std::sync::Arc::new(Mutex::new(true));
         let is_late = late.clone();
         let port = serve(move |mut stream| {
@@ -1253,6 +1260,38 @@ mod tests {
         assert_eq!(status(), (true, "external".to_string()));
         *late.lock().unwrap() = true;
         assert_eq!(status(), (true, "external".to_string()));
+        assert_eq!(status(), (true, "external".to_string()));
+
+        // It does not count for ever.
+        let wait_is_over = || {
+            let since = Instant::now().checked_sub(HIVE_PATIENCE);
+            state.lock().unwrap().hive_silent_since = since;
+        };
+        wait_is_over();
+        assert_eq!(status(), (false, "not-answering".to_string()));
+        assert_eq!(status(), (false, "not-answering".to_string()));
+        *late.lock().unwrap() = false;
+        assert_eq!(status(), (true, "external".to_string()));
+        // One answer, and the time starts again.
+        *late.lock().unwrap() = true;
+        assert_eq!(status(), (true, "external".to_string()));
+    }
+
+    #[test]
+    fn a_silent_program_does_not_hold_up_the_start() {
+        let port = serve(|stream| {
+            std::thread::sleep(Duration::from_secs(20));
+            drop(stream);
+        });
+        let state = Mutex::new(BackendState::default());
+        let start = Instant::now();
+        let status = wait_for_hive(&state, port, Duration::from_secs(12));
+        assert_eq!(status, (false, "not-answering".to_string()));
+        assert!(
+            start.elapsed() < Duration::from_secs(8),
+            "{:?}",
+            start.elapsed()
+        );
     }
 
     #[test]
