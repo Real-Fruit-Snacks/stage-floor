@@ -32,7 +32,6 @@ export function RfsContextMenu({
   const ref = useRef<HTMLDivElement | null>(null);
   const openedAtRef = useRef<number>(0);
   const [pos, setPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
-  const [activeIdx, setActiveIdx] = useState(-1);
   const [isMobileSheet, setIsMobileSheet] = useState(
     () => typeof window !== "undefined" && window.innerWidth <= 720
   );
@@ -43,14 +42,9 @@ export function RfsContextMenu({
     return () => window.removeEventListener("resize", sync);
   }, []);
 
-  const actionable = (menu?.items ?? [])
-    .map((item, idx) => ({ item, idx }))
-    .filter((x): x is { item: Extract<ContextMenuItem, { id: string }>; idx: number } => x.item.type !== "separator" && !x.item.disabled);
-
   useLayoutEffect(() => {
     if (!menu) return;
     openedAtRef.current = Date.now();
-    setActiveIdx(-1);
     const el = ref.current;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
@@ -69,11 +63,6 @@ export function RfsContextMenu({
 
   useEffect(() => {
     if (!menu) return;
-    const moveTo = (idx: number) => {
-      setActiveIdx(idx);
-      ref.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")[idx]?.focus();
-    };
-
     const onPointerDown = (e: PointerEvent) => {
       // On mobile bottom sheets, let .rfs-ctx-backdrop's onClick handle dismissal post-touchend
       // so the backdrop stays mounted through finger-up and never leaks tap-through clicks.
@@ -99,20 +88,13 @@ export function RfsContextMenu({
         onClose();
         return;
       }
-      if (!actionable.length) return;
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        moveTo((activeIdx + 1) % actionable.length);
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault();
-        moveTo(activeIdx <= 0 ? actionable.length - 1 : activeIdx - 1);
-      } else if (e.key === "Enter" || e.key === " ") {
-        if (activeIdx >= 0 && actionable[activeIdx]) {
-          e.preventDefault();
-          actionable[activeIdx].item.onSelect();
-          onClose();
-        }
-      }
+      // Only the focus says which item is active, so the browser runs exactly that one on Enter or Space.
+      const step = e.key === "ArrowDown" || (e.key === "Tab" && !e.shiftKey) ? 1 : e.key === "ArrowUp" || e.key === "Tab" ? -1 : 0;
+      if (!step) return;
+      e.preventDefault();
+      const items = [...(ref.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+      const at = items.indexOf(document.activeElement as HTMLButtonElement);
+      items.at(at < 0 && step < 0 ? -1 : (at + step) % items.length)?.focus();
     };
 
     document.addEventListener("pointerdown", onPointerDown, true);
@@ -127,7 +109,7 @@ export function RfsContextMenu({
       window.removeEventListener("resize", onResize);
       window.removeEventListener("blur", onBlur);
     };
-  }, [menu, activeIdx, actionable, isMobileSheet, onClose]);
+  }, [menu, isMobileSheet, onClose]);
 
   if (!menu) return null;
 
@@ -163,19 +145,14 @@ export function RfsContextMenu({
           if (item.type === "separator") {
             return <div key={`sep-${idx}`} role="separator" className="rfs-ctx-sep" />;
           }
-          const actPos = actionable.findIndex((a) => a.idx === idx);
-          const isActive = actPos >= 0 && actPos === activeIdx;
           return (
             <button
               key={item.id}
               type="button"
               role="menuitem"
               disabled={item.disabled}
-              className={`rfs-ctx-item ${isActive ? "is-active" : ""} ${item.danger ? "is-danger" : ""}`}
-              onMouseEnter={() => {
-                if (actPos >= 0) setActiveIdx(actPos);
-              }}
-              onFocus={() => setActiveIdx(actPos)}
+              className={`rfs-ctx-item ${item.danger ? "is-danger" : ""}`}
+              onMouseEnter={(e) => e.currentTarget.focus({ preventScroll: true })}
               onClick={() => {
                 if (item.disabled) return;
                 item.onSelect();

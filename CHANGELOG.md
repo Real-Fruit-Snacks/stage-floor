@@ -6,6 +6,7 @@ All notable changes to `stage-floor` are documented in this file.
 
 - Typing and thread updates redraw only the parts of the studio that changed. With 60 threads in six projects, typing one letter in a room used to redraw 121 parts of the page and now redraws 8. With a conversation of 40 messages open beside the room it was 243 and is also 8.
 - An open context menu keeps the keyboard focus on the item it has reached when an update arrives.
+- In a context menu, Enter runs the item that has the focus. Before, it ran the item under the mouse, even when the focus was on another one. Tab stays in the menu.
 - With reduced motion, the glow at a desk ends on time and the sky follows the hour, also when nothing else changes.
 - The Windows app keeps its normal window size when you close it maximized.
 - A note about a changed tier policy now reaches Hive.

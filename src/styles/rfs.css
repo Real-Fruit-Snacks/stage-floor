@@ -474,16 +474,14 @@ html[data-rfs-theme="light"] .rfs-ctx-menu {
   text-align: left;
   cursor: pointer;
 }
-.rfs-ctx-item:hover,
-.rfs-ctx-item.is-active {
+.rfs-ctx-item:focus {
   background: var(--rfs-surface-2);
   border-color: var(--rfs-line);
 }
 .rfs-ctx-item.is-danger {
   color: var(--rfs-fail);
 }
-.rfs-ctx-item.is-danger:hover,
-.rfs-ctx-item.is-danger.is-active {
+.rfs-ctx-item.is-danger:focus {
   background: var(--rfs-fail-wash);
   border-color: var(--rfs-fail);
 }

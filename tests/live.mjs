@@ -272,6 +272,22 @@ const checks = {
     await page.keyboard.press("Enter");
     await page.locator(".stage-main[data-page=pty]").waitFor();
     await gone(page.getByRole("menu"));
+
+    // Hovering takes the focus along, so Enter runs the item that has it. Tab stays in the menu.
+    await open();
+    await page.getByRole("menuitem", { name: /^Stop/ }).hover();
+    assert.match(await focused(), /^menuitem Stop/);
+    await page.keyboard.press("Tab");
+    assert.equal(await focused(), "menuitem Deselect Agent");
+    await page.keyboard.press("Shift+Tab");
+    assert.match(await focused(), /^menuitem Stop/);
+    await page.getByRole("menuitem", { name: "Open Terminal PTY" }).hover();
+    await page.keyboard.press("ArrowUp");
+    assert.equal(await focused(), "menuitem Open Thread Timeline");
+    await page.keyboard.press("Enter");
+    await page.locator(".stage-main[data-page=thread]").waitFor();
+    await gone(page.getByRole("menu"));
+    assert.deepEqual(one.commands("thread.stop"), []);
   }),
 
   "a dialog shows what changed while it was closed": browser => withStudio(browser, [{
