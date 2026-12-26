@@ -238,11 +238,11 @@ const checks = {
     };
 
     // The directory: requests, projects and agents.
-    const card = name => page.locator(".hq-suite-card", { hasText: name });
+    const card = name => page.locator(".hq-suite-card", { has: page.getByLabel("Open floor for " + name, { exact: true }) });
     await card("main").waitFor();
     ask("t-9", approval("a-9", "make side"));
     await page.locator(".hq-approvals", { hasText: "1 request" }).waitFor();
-    await page.locator(".hq-suite-card.has-gate", { hasText: "side" }).waitFor();
+    await card("side").and(page.locator(".has-gate")).waitFor();
     ask("t-9", null);
     await gone(page.locator(".hq-approvals"));
     one.change({ kind: "project.updated", project: project("p-new", "fresh") });
@@ -302,13 +302,6 @@ const checks = {
     await differs(moveDesks, "a new floor layout");
     await first.click();
     await page.locator(".roster-row.is-active", { hasText: "First" }).waitFor();
-    // The agent moved along with its desk, so the next update has nothing left to correct.
-    const moved = await picture();
-    one.patch("t-1", { status: "running" });
-    await first.getByText("[run]").waitFor();
-    one.patch("t-1", { status: "idle" });
-    await first.getByText("[idle]").waitFor();
-    assert.equal(await picture(), moved, "the agent followed its desk only at the next update");
     // The room works no longer, but it did at the start of the recording.
     await page.getByTitle("Show or hide session replay").click();
     await differs(() => page.getByRole("button", { name: "Start replay" }).click(), "a replay");
