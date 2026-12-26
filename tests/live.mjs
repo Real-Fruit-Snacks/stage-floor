@@ -305,8 +305,54 @@ const checks = {
     await page.locator(".stage-main[data-page=thread]").waitFor();
     await gone(page.getByRole("menu"));
 
+    // Two keys before the next picture are two steps.
+    await open();
+    await page.evaluate(() => {
+      for (let i = 0; i < 2; i++) {
+        document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+      }
+    });
+    assert.equal(await focused(), "menuitem Inspect Git Diffs");
+
+    // With the focus elsewhere, Enter belongs to what has it.
+    await page.evaluate(() => {
+      const outside = document.querySelector(".topbar-palette-btn");
+      window.clicked = 0;
+      outside.addEventListener("click", event => { event.stopImmediatePropagation(); window.clicked++; }, { capture: true });
+      outside.focus();
+    });
+    await page.keyboard.press("Enter");
+    assert.equal(await page.evaluate(() => window.clicked), 1);
+    assert.equal(await page.locator(".stage-main").getAttribute("data-page"), "thread");
     assert.deepEqual(one.commands("thread.stop"), []);
   }),
+
+  "a menu that scrolls under the mouse keeps the focus": browser => withStudio(browser, [{
+    name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First")]
+  }], async (page, one) => {
+    await activate(page, ".topbar-crew-btn");
+    await page.locator(".mob-drawer").getByText("First").first().dispatchEvent("contextmenu");
+    const menu = page.getByRole("menu");
+    await menu.waitFor();
+    assert(await menu.evaluate(el => el.scrollHeight > el.clientHeight), "the sheet does not scroll");
+    const { x, y, width, height } = await menu.boundingBox();
+    await page.mouse.move(x + width / 2, y + height - 30);
+    await menu.focus();
+    for (let i = 0; i < 7; i++) {
+      await page.keyboard.press("ArrowDown");
+      await turns(page);
+    }
+    assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), "Archive Thread");
+    // The item that looks active is the one with the focus.
+    const lit = await menu.locator("[role=menuitem]").evaluateAll(items => {
+      const plain = getComputedStyle(items.find(item => item !== document.activeElement && !item.matches(":hover"))).borderColor;
+      return items.filter(item => getComputedStyle(item).borderColor !== plain).map(item => item.textContent.trim());
+    });
+    assert.deepEqual(lit, ["Archive Thread"]);
+    await page.keyboard.press("Enter");
+    await one.seen(({ payload }) => payload?.type?.startsWith("thread."), "a command");
+    assert.deepEqual(one.sent.filter(({ payload }) => payload?.type).map(({ payload }) => payload.type), ["thread.archive"]);
+  }, { width: 390 }),
 
   "a menu closes with its thread": browser => withStudio(browser, [{
     name: "one", projects: [project("p-main", "main")],

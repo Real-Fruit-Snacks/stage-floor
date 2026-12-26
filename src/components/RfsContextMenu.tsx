@@ -154,7 +154,10 @@ export function RfsContextMenu({
               role="menuitem"
               disabled={item.disabled}
               className={`rfs-ctx-item ${item.danger ? "is-danger" : ""}`}
-              onMouseEnter={(e) => e.currentTarget.focus({ preventScroll: true })}
+              onMouseMove={(e) => {
+                // A list that scrolls under a resting mouse must not take the focus from the keyboard.
+                if (e.movementX || e.movementY) e.currentTarget.focus({ preventScroll: true });
+              }}
               onClick={() => {
                 if (item.disabled) return;
                 item.onSelect();
