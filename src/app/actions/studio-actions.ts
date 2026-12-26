@@ -5,6 +5,7 @@ import type { StudioState } from "../studio-state";
 import { contextMenus } from "./context-menus";
 import { directorActions } from "./director-actions";
 import { floorActions } from "./floor-actions";
+import { promptActions } from "./prompt-actions";
 import { removalActions } from "./removal-actions";
 import { requestActions } from "./request-actions";
 import { threadActions } from "./thread-actions";
@@ -21,6 +22,7 @@ export function useStudioActions(studio: StudioState) {
     ...floors,
     ...directorActions(studio),
     ...removalActions(studio),
+    ...promptActions(studio),
     ...contextMenus(studio, { ...requests, ...threads, ...floors })
   });
 }

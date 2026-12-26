@@ -4392,7 +4392,7 @@ test("prepare-android.mjs patches manifests accurately (never false-positives), 
   assert.ok(appSrc.includes("all its threads from T3 Code") && appSrc.includes("conversation history for ${threadCount} thread")
     && appSrc.includes("Files on disk stay in place"), "Delete floor warns about all threads and explains what stays on disk");
   assert.ok(appSrc.includes("filterVisibleStudioInbox("), "App delegates inbox archive filtering to filterVisibleStudioInbox");
-  assert.ok(appSrc.includes("visibleQuestions\n                      .filter"), "Classic Split inbox uses visibleQuestions");
+  assert.match(appSrc, /\{visibleQuestions\s+\.filter\(/, "Classic Split inbox uses visibleQuestions");
   assert.ok(appSrc.includes("{visibleGates.map"), "Classic Split inbox uses visibleGates");
   assert.ok(appSrc.includes("activeRepo={activeRepoTitle}"), "Tasks Kanban and Hive Memory receive resolved repo titles");
   assert.ok(appSrc.includes("return ordered.map((s, idx) => ({ ...s, theme: getRepoSuiteTheme(s.repo, idx) }));"), "repoSuites unconditionally re-indexes floor themes");
