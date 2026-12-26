@@ -238,6 +238,8 @@ async function hiveState(desktop, keep) {
   });
   await page.goto(origin + "/index.html");
   const view = (name, tab = page) => tab.locator(".sidebar").getByRole("button", { name }).first().click();
+  // The first page of a browser takes its time on a busy computer.
+  await page.locator(".sidebar").waitFor({ timeout: 30000 });
   await view(/Settings/);
   const badge = (text, options) => page.locator("label[for=hive-api-url] + .rfs-badge", { hasText: text }).waitFor(options);
   const service = text => desktop && page.locator(".breaker-row", { hasText: "Hive :3774" }).getByText(text).waitFor();
