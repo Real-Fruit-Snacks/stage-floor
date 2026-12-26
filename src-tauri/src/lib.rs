@@ -104,23 +104,40 @@ enum HivePort {
 /// Asks who answers at the address. An open port alone may belong to any program.
 #[cfg(desktop)]
 fn ask_hive(addr: SocketAddr, deadline: Instant) -> HivePort {
-    use std::io::ErrorKind::{TimedOut, WouldBlock};
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(220)) else {
         return HivePort::Closed;
     };
-    // In one piece: a server that answers after the first part and closes would take its answer back.
+    let _ = send_request(&mut stream, addr);
+    read_answer(deadline, |limit, part| {
+        stream.set_read_timeout(Some(limit))?;
+        stream.read(part)
+    })
+}
+
+/// In one piece: a server that answers after the first part and closes would take its answer back.
+#[cfg(desktop)]
+fn send_request(stream: &mut impl Write, addr: SocketAddr) -> std::io::Result<()> {
     let request =
         format!("GET /api/hive/health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
-    let _ = stream.write_all(request.as_bytes());
+    stream.write_all(request.as_bytes())
+}
+
+/// `read` waits for more of the answer, but no longer than the time it is given.
+#[cfg(desktop)]
+fn read_answer(
+    deadline: Instant,
+    mut read: impl FnMut(Duration, &mut [u8]) -> std::io::Result<usize>,
+) -> HivePort {
+    use std::io::ErrorKind::{TimedOut, WouldBlock};
     let mut reply = Vec::new();
     let mut part = [0; 1024];
     while reply.len() < 4096 {
         let left = deadline.saturating_duration_since(Instant::now());
         // A zero limit would be an error, not a wait without end.
-        if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
+        if left.is_zero() {
             break;
         }
-        match stream.read(&mut part) {
+        match read(left, &mut part) {
             Ok(0) => return who_answers(&reply),
             Ok(size) => reply.extend_from_slice(&part[..size]),
             // The system may end the wait a moment before the deadline.
@@ -1295,43 +1312,42 @@ mod tests {
     }
 
     #[test]
-    fn a_hive_that_answers_after_one_read_is_understood() {
-        // It closes at once. What arrives after that makes the system throw the answer away.
-        let port = serve(|mut stream| {
-            let _ = stream.read(&mut [0; 1024]);
-            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n{\"service\":\"stagefloor-hive\"}");
-        });
-        // Many at once, so that some are interrupted while they ask.
-        std::thread::scope(|scope| {
-            for _ in 0..16 {
-                scope.spawn(|| {
-                    for _ in 0..60 {
-                        let limit = Instant::now() + Duration::from_secs(10);
-                        let found = ask_hive(([127, 0, 0, 1], port).into(), limit);
-                        assert!(found == HivePort::Hive);
-                    }
-                });
+    fn the_request_goes_out_in_one_piece() {
+        struct Pieces(Vec<Vec<u8>>);
+        impl Write for Pieces {
+            fn write(&mut self, piece: &[u8]) -> std::io::Result<usize> {
+                self.0.push(piece.to_vec());
+                Ok(piece.len())
             }
-        });
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut pieces = Pieces(Vec::new());
+        send_request(&mut pieces, ([127, 0, 0, 1], 3774).into()).unwrap();
+        assert_eq!(pieces.0.len(), 1);
+        assert!(pieces.0[0].ends_with(b"Host: 127.0.0.1:3774\r\nConnection: close\r\n\r\n"));
     }
 
     #[test]
-    fn a_silent_server_is_late_and_not_another_program() {
-        let port = serve(|stream| {
-            std::thread::sleep(Duration::from_secs(1));
-            drop(stream);
+    fn a_wait_that_ends_too_early_is_late_and_not_another_program() {
+        use std::io::ErrorKind::{ConnectionReset, TimedOut, WouldBlock};
+        let deadline = Instant::now() + Duration::from_secs(60);
+        for kind in [TimedOut, WouldBlock] {
+            assert!(read_answer(deadline, |_, _| Err(kind.into())) == HivePort::Late);
+        }
+        assert!(read_answer(deadline, |_, _| Err(ConnectionReset.into())) == HivePort::Other);
+        // What has arrived until then still counts.
+        let mut parts = vec![
+            &b"\"stagefloor-hive\"}"[..],
+            b"HTTP/1.1 200 OK\r\n\r\n{\"service\":",
+        ];
+        let found = read_answer(deadline, |_, buffer| {
+            let part = parts.pop().ok_or(TimedOut)?;
+            buffer[..part.len()].copy_from_slice(part);
+            Ok(part.len())
         });
-        std::thread::scope(|scope| {
-            for _ in 0..16 {
-                scope.spawn(|| {
-                    for _ in 0..40 {
-                        let limit = Instant::now() + Duration::from_millis(30);
-                        let found = ask_hive(([127, 0, 0, 1], port).into(), limit);
-                        assert!(found == HivePort::Late);
-                    }
-                });
-            }
-        });
+        assert!(found == HivePort::Hive);
     }
 
     #[test]
