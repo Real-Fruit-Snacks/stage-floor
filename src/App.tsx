@@ -1,21 +1,11 @@
 import { ActionLabel } from "./components/ActionLabel";
 import { StudioHeader } from "./components/StudioHeader";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useLayoutEffect, useRef, useState } from "react";
 import type {
   AgentAppearance,
-  BlackboardFact,
-  FloorAgent,
   FloorLayoutOverride,
-  InteractionMode,
-  KanbanTask,
-  ModelOption,
-  PermissionMode,
   PreviewViewportPreset,
   SkyMode,
-  StageTransport,
-  StudioProjectSummary,
-  ThinkingLevel,
-  ThreadSearchHit,
   TurnAttachment,
   WorldId
 } from "./transport/types";
@@ -23,8 +13,6 @@ import { INITIAL_AGENTS } from "./transport/mock-adapter";
 import { formatShortAgentId, shortProviderName } from "./transport/t3code-adapter";
 import {
   hiveAckHandoff,
-  hiveDeleteFact,
-  hiveDeleteTask,
   hivePatchTask,
   hivePostHandoff,
   hiveRecordCronRun,
@@ -35,14 +23,12 @@ import {
 } from "./transport/hive-client";
 import { copyText } from "./engine/clipboard";
 import { applyHiveEdit } from "./engine/startup";
-import { playStudioTone } from "./engine/audio";
 import { useLongPressController } from "./engine/touch";
 import { ensureDesktopBackends, stopManagedDesktopBackends } from "./engine/desktop-bridge";
-import { newTaskId, planDirectorTurn } from "./engine/director-brain";
+import { newTaskId } from "./engine/director-brain";
 import { DEFAULT_PROMPT_TEMPLATES, makeAppearanceKey, readFilesAsAttachments } from "./engine/persistence";
 import { useVoiceDictation } from "./engine/voice";
-import { resolveGlobalShortcut } from "./engine/shortcuts";
-import { isStudioStaff, getRepoSuiteTheme, HQ_FLOOR_KEY, resolveFloorDisplayName } from "./engine/suites";
+import { getRepoSuiteTheme, HQ_FLOOR_KEY, resolveFloorDisplayName } from "./engine/suites";
 import { BuildingDirectoryView } from "./components/BuildingDirectoryView";
 import { StudioFloorCanvas } from "./components/StudioFloorCanvas";
 import { MissionControlView } from "./components/MissionControlView";
@@ -79,6 +65,8 @@ import {
   type PaletteAction
 } from "./components/Modals";
 import { useGateNotifications } from "./app/alerts";
+import { useStudioActions } from "./app/actions/studio-actions";
+import { useGlobalShortcuts } from "./app/shortcuts";
 import { useStore } from "./app/store";
 import { useStudioState } from "./app/studio-state";
 import type { PageId } from "./app/navigation";
@@ -100,9 +88,7 @@ export default function App() {
     setFloorChatOpen, splitTab, setSplitTab, splitFontPx, setSplitFontPx, wallPinnedIds, setWallPinnedIds,
     stageMainRef, splitBodyRef
   } = studio.nav;
-  const {
-    isLight, changeTheme
-  } = studio.theme;
+  const { isLight, changeTheme } = studio.theme;
   const {
     paletteOpen, setPaletteOpen, newAgentOpen, setNewAgentOpen, connectOpen, setConnectOpen, designerOpen,
     setDesignerOpen, destructive, setDestructive, renameFloorReq, setRenameFloorReq, ctxMenu, setCtxMenu
@@ -111,52 +97,37 @@ export default function App() {
     searchRoster, setSearchRoster, serverSearchHits, setServerSearchHits, searchingServer, setSearchingServer,
     serverSearchSeqRef, collapsedFloors, setCollapsedFloors, expandedSuiteLimits, setExpandedSuiteLimits
   } = studio.roster;
-  const {
-    showToast, pushTicker
-  } = studio.notices;
+  const { showToast, pushTicker } = studio.notices;
   const {
     settings, setSettings, worldId, setWorldId, soundOn, setSoundOn, composerWt, setComposerWt, providers,
-    setProviders, tiers, setTiers, tasks, setTasks, facts, setFacts, projectRules, setProjectRules, mcps, setMcps,
-    automations, setAutomations, customAppearancesRef
+    setProviders, tiers, setTiers, tasks, setTasks, facts, setFacts, projectRules, setProjectRules, automations,
+    setAutomations, customAppearancesRef
   } = studio.workspace;
   const {
-    agents, setAgents, setRemovedSandboxFloors, gates, setGates, setQuestions, turns, setTurns, checkpoints,
-    hydratingThreadId, diffsByAgent, loadingDiffAgentId, setLoadingDiffAgentId, vcsStatusByAgent, vcsBranchesByAgent,
-    hasMoreHistoryByThread, familyByThread, loadingFamilyThreadId, modelCatalog, liveTools, liveProjects,
-    liveAutomations, setLiveAutomations
+    agents, setAgents, turns, checkpoints, hydratingThreadId, diffsByAgent, loadingDiffAgentId, setLoadingDiffAgentId,
+    vcsStatusByAgent, vcsBranchesByAgent, hasMoreHistoryByThread, familyByThread, loadingFamilyThreadId, modelCatalog,
+    liveTools, liveProjects, liveAutomations, setLiveAutomations
   } = studio.threads;
   const {
-    connStatus, connStatusRef, connDetail, activeProfile, lastServerUrl, fleetRef, transportRef, getTransportForAgent,
-    getTransportForGate, handleSearchServerThreads
+    connStatus, connDetail, activeProfile, lastServerUrl, fleetRef, transportRef, getTransportForAgent,
+    handleSearchServerThreads
   } = studio.link;
-  const {
-    floorRef, agentTelemetry, pulseAgentTelemetry
-  } = studio.floor;
+  const { floorRef, agentTelemetry } = studio.floor;
   const {
     localSettings, desktopBackends, setDesktopBackends, activeHiveUrl, hiveOnline, sharedHiveUrl, hiveProblem,
     hiveDbPath, hiveHandoffs, setHiveHandoffs, hiveCronRuns, setHiveCronRuns, hiveCliConfigs
   } = studio.services;
+  const { connectLiveServer, switchToDemo, handleSelectProfile, resetDemoWorkspace } = studio.connection;
+  const { fleetHosts, setFleetAgents } = studio.fleet;
   const {
-    connectLiveServer, switchToDemo, handleSelectProfile, resetDemoWorkspace
-  } = studio.connection;
-  const {
-    fleetHosts, setFleetAgents
-  } = studio.fleet;
-  const {
-    allAgents, allGates, allQuestions, allProjects, visibleAgents, visibleGates, visibleQuestions, pendingCount,
-    pendingQuestionAgentIds, isAgentLive, selectedAgent, selectedAgentLive, connectedHosts, promptTemplates,
-    activeSkills, repos, prioritizedAgents, repoSuites, pinnedRepoSet, archivedFloorItems, hqDisplayName,
-    activeSuiteSummary, activeRepoTitle, activeLayoutKey, activeFloorLayout, effectiveWorldId, floorAgents,
-    otherRepoGateCount
+    allAgents, visibleAgents, visibleGates, visibleQuestions, pendingCount, pendingQuestionAgentIds, selectedAgent,
+    selectedAgentLive, connectedHosts, promptTemplates, activeSkills, repos, prioritizedAgents, repoSuites,
+    pinnedRepoSet, archivedFloorItems, hqDisplayName, activeSuiteSummary, activeRepoTitle, activeLayoutKey,
+    activeFloorLayout, effectiveWorldId, floorAgents, otherRepoGateCount
   } = studio.model;
-  const {
-    fetchVcsForAgent, fetchThreadFamily
-  } = studio.inspection;
-  const {
-    swarmRuns, launchDirectorSwarm, stopDirectorSwarm
-  } = studio.swarm;
+  const { fetchVcsForAgent, fetchThreadFamily } = studio.inspection;
+  const { swarmRuns, launchDirectorSwarm, stopDirectorSwarm } = studio.swarm;
   const { replay, requestHiveSync } = studio;
-  const recordDvr = replay.record;
   const toast = useStore(studio.notices.toast);
   const ticker = useStore(studio.notices.ticker);
 
@@ -186,8 +157,17 @@ export default function App() {
     };
   }, []);
   const mobileDrawerLongPress = useLongPressController();
-  const handleResolveGateRef = useRef<(gateId: string, decision: "approved" | "denied", always?: boolean) => Promise<boolean>>(async () => false);
-  useGateNotifications(studio.nav, handleResolveGateRef);
+  const actions = useStudioActions(studio);
+  const {
+    handleRespondQuestion, handleDismissQuestion, handleSetInteractionMode, handleSetRuntimeMode,
+    handleUpdateThreadModel, handleImplementPlan, handleSearchProjectEntries, handleResolveGate, sendAgentTurn,
+    handleTogglePinThread, handleToggleSettleThread, handleArchiveThread, handleUnarchiveThread, handleRenameThread,
+    handleRequestDeleteThread, handleOpenSearchedThread, handleOpenFamilyThread, handleTogglePinFloor,
+    handleArchiveFloor, handleRequestDeleteFloor, saveFloorDisplayName, enterRepoSuite, handleWatchedAgentsChange,
+    requestRemoval, openAgentContextMenu, openHqContextMenu, openSuiteContextMenu, openWorkspaceContextMenu
+  } = actions;
+  useGateNotifications(studio.nav, actions.handleResolveGate);
+  useGlobalShortcuts(studio, actions.handleResolveGate);
 
   const handleAddPromptTemplate = useCallback((text: string) => {
     const clean = text.trim().slice(0, 180);
@@ -225,111 +205,6 @@ export default function App() {
     onError: showToast
   });
 
-  const handleRespondQuestion = async (
-    requestId: string,
-    answers: Record<string, string | string[]>
-  ): Promise<boolean> => {
-    const req = allQuestions.find((q) => q.id === requestId);
-    const targetAgentId = req?.agentId ?? selectedAgent.id;
-    const ok = await getTransportForAgent(targetAgentId).respondUserInput?.(targetAgentId, requestId, answers);
-    if (!ok) return false;
-    setAgents((prev) =>
-      prev.map((a) => (a.id === targetAgentId ? { ...a, state: "typing", bubble: "continuing..." } : a))
-    );
-    floorRef.current?.spawnFx(targetAgentId, "ok");
-    pushTicker(`${req?.agentName ?? targetAgentId} question answered`);
-    return true;
-  };
-
-  const handleDismissQuestion = async (requestId: string): Promise<boolean> => {
-    const req = allQuestions.find((q) => q.id === requestId);
-    const targetAgentId = req?.agentId ?? selectedAgent.id;
-    return Boolean(await getTransportForAgent(targetAgentId).dismissUserInput?.(targetAgentId, requestId));
-  };
-
-  const handleSetInteractionMode = async (agentId: string, mode: InteractionMode): Promise<boolean> => {
-    const tr = getTransportForAgent(agentId);
-    if (agentId !== "ORCH-01" && agentId !== "FRONT-01" && tr.setInteractionMode) {
-      const ok = await tr.setInteractionMode(agentId, mode);
-      if (!ok) return false;
-    } else {
-      showToast(`[ok] switched mode -> ${mode === "plan" ? "Plan Mode" : "Build Mode"}`);
-    }
-    setAgents((prev) => prev.map((a) => (a.id === agentId ? { ...a, interactionMode: mode } : a)));
-    return true;
-  };
-
-  const handleSetRuntimeMode = async (agentId: string, mode: PermissionMode): Promise<boolean> => {
-    const tr = getTransportForAgent(agentId);
-    if (agentId !== "ORCH-01" && agentId !== "FRONT-01" && tr.setRuntimeMode) {
-      const ok = await tr.setRuntimeMode(agentId, mode);
-      if (!ok) return false;
-    }
-    setAgents((prev) => prev.map((a) => (a.id === agentId ? { ...a, permissionMode: mode } : a)));
-    return true;
-  };
-
-  const handleUpdateThreadModel = async (
-    agentId: string,
-    modelId: string,
-    thinkingLevel: ThinkingLevel,
-    modelOpt?: ModelOption
-  ): Promise<boolean> => {
-    const provId = modelOpt?.providerId ?? allAgents.find((a) => a.id === agentId)?.providerId ?? "claude";
-    const pLow = provId.toLowerCase();
-    const cliForProv = pLow.includes("codex")
-      ? "codex-cli"
-      : pLow.includes("gemini") || pLow.includes("antigravity")
-        ? "antigravity"
-        : pLow.includes("ollama") || pLow.includes("opencode")
-          ? "opencode"
-          : pLow.includes("claude")
-            ? "claude-code"
-            : provId;
-    const tr = getTransportForAgent(agentId);
-    if (agentId !== "ORCH-01" && agentId !== "FRONT-01" && tr.updateThreadModel) {
-      const ok = await tr.updateThreadModel(agentId, modelId, thinkingLevel, {
-        providerId: provId,
-        instanceId: modelOpt?.instanceId,
-        effortKey: modelOpt?.effortKey
-      });
-      if (!ok) return false;
-    }
-    setAgents((prev) =>
-      prev.map((a) =>
-        a.id === agentId
-          ? {
-              ...a,
-              providerId: provId,
-              providerInstanceId: modelOpt?.instanceId ?? a.providerInstanceId,
-              cli: cliForProv,
-              model: modelOpt?.label ?? modelId,
-              thinkingLevel
-            }
-          : a
-      )
-    );
-    return true;
-  };
-
-  const handleImplementPlan = async (agentId: string, planId: string): Promise<boolean> => {
-    const ok = await getTransportForAgent(agentId).implementPlan?.(agentId, planId);
-    if (!ok) return false;
-    setAgents((prev) =>
-      prev.map((a) =>
-        a.id === agentId ? { ...a, interactionMode: "default", hasActionableProposedPlan: false, state: "typing" } : a
-      )
-    );
-    floorRef.current?.spawnFx(agentId, "gear");
-    const targetName = allAgents.find((a) => a.id === agentId)?.name ?? selectedAgent.name;
-    pushTicker(`${targetName} implementing plan ${planId}`);
-    return true;
-  };
-
-  const handleSearchProjectEntries = async (agentIdOrRepo: string, query: string) => {
-    return (await getTransportForAgent(agentIdOrRepo).searchProjectEntries?.(agentIdOrRepo, query, 24)) ?? [];
-  };
-
   const floorAssist = useComposerAssist({
     text: composerText,
     cursorPos: composerCursor,
@@ -351,254 +226,6 @@ export default function App() {
       });
     }
   });
-
-  const handleResolveGate = async (gateId: string, decision: "approved" | "denied", always = false): Promise<boolean> => {
-    const gate = allGates.find((g) => g.id === gateId);
-    if (gate && gate.status !== "pending") return false;
-    const targetTransport = getTransportForGate(gateId);
-    const ok = await targetTransport.resolveGate(gateId, decision, always);
-    if (!ok) return false;
-    if (gate) {
-      setAgents((prev) =>
-        prev.map((a) =>
-          a.id === gate.agentId
-            ? { ...a, state: decision === "approved" ? "typing" : "idle", bubble: decision === "approved" ? "[ok] running tests" : "gate denied" }
-            : a
-        )
-      );
-      floorRef.current?.spawnFx(gate.agentId, decision === "approved" ? "ok" : "fail");
-      floorRef.current?.sayTransient(gate.agentId, decision === "approved" ? "[ok] running tests" : "gate denied", 3.4);
-      pulseAgentTelemetry(
-        gate.agentId,
-        decision === "approved" ? "bash" : "error",
-        decision === "approved" ? "ok approved" : "x denied",
-        decision === "approved" ? "ok" : "fail"
-      );
-      recordDvr({
-        kind: "gate",
-        agentId: gate.agentId,
-        agentName: gate.agentName,
-        repo: allAgents.find((a) => a.id === gate.agentId)?.repo ?? "stage-floor",
-        state: decision === "approved" ? "typing" : "idle",
-        bubble: decision === "approved" ? "gate approved" : "gate denied",
-        summary: `Operator ${decision} gate: ${gate.command}`,
-        tone: decision === "approved" ? "ok" : "bad"
-      });
-      pushTicker(`${gate.agentName} gate ${decision}: ${gate.command}`);
-    }
-    showToast(`[${decision === "approved" ? "ok" : "x"}] ${gate?.agentName ?? gateId} ${decision}`);
-    return true;
-  };
-  handleResolveGateRef.current = handleResolveGate;
-
-  /** Unified turn dispatcher: when targeting Director (ORCH-01), plans and executes concrete studio actions across Kanban, Routing, Memory, Approvals, Terminals, Diffs & MCP/Cron. */
-  const sendAgentTurn = async (
-    agentId: string,
-    text: string,
-    opts?: {
-      permissionMode?: PermissionMode;
-      worktree?: boolean;
-      attachments?: TurnAttachment[];
-      stayOnPage?: boolean;
-      dispatchMode?: "auto" | "queue" | "steer";
-    }
-  ): Promise<boolean> => {
-    // Synthetic Director (ORCH-01) is local to Stage Floor; never dispatch an invalid thread ID to a live T3 Code server
-    if (agentId === "ORCH-01" && transportRef.current.mode === "t3code") {
-      const nowOp = new Date().toTimeString().slice(0, 8);
-      setTurns((prev) => [
-        ...prev,
-        {
-          id: `turn-op-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          agentId: "ORCH-01",
-          role: "operator",
-          timestamp: nowOp,
-          text,
-          attachments: opts?.attachments && opts.attachments.length > 0 ? opts.attachments : undefined
-        }
-      ]);
-    } else {
-      const targetTransport = getTransportForAgent(agentId);
-      const ok = await targetTransport.sendTurn(agentId, text, opts);
-      if (!ok) return false;
-    }
-    const targetAgentObj = allAgents.find((a) => a.id === agentId);
-    const targetName = targetAgentObj?.name ?? agentId;
-    floorRef.current?.spawnFx(agentId, "gear");
-    floorRef.current?.sayTransient(agentId, text.slice(0, 24), 3.4);
-    pulseAgentTelemetry(agentId, agentId === "ORCH-01" ? "subagent" : "edit", "[turn] sent", "steel");
-    recordDvr({
-      kind: "turn",
-      agentId,
-      agentName: targetName,
-      repo: targetAgentObj?.repo ?? "stage-floor",
-      state: "typing",
-      bubble: text.slice(0, 24),
-      summary: `Turn sent to ${targetName}: ${text.slice(0, 120)}`,
-      tone: "neutral"
-    });
-    pushTicker(`Dispatched turn to ${targetName}: "${text.slice(0, 48)}"`);
-
-    if (agentId === "ORCH-01") {
-      const plan = planDirectorTurn(text, {
-        agents,
-        tasks,
-        gates,
-        providers,
-        tiers,
-        facts,
-        mcps,
-        automations
-      });
-      const now = new Date().toTimeString().slice(0, 8);
-      const shortTime = now.slice(0, 5);
-      setTurns((prev) => [
-        ...prev,
-        {
-          id: `turn-orch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          agentId: "ORCH-01",
-          role: "agent",
-          timestamp: now,
-          text: plan.replyText,
-          thinking: plan.thinking,
-          tools: plan.tools
-        }
-      ]);
-
-      for (const eff of plan.effects) {
-        if (eff.type === "add_task") {
-          const newTask: KanbanTask = {
-            id: newTaskId(),
-            col: eff.col,
-            title: eff.title,
-            tag: eff.tag,
-            agentId: eff.agentId,
-            repo: activeRepoTitle === "all" ? "stage-floor" : activeRepoTitle,
-            priority: "p1",
-            unsentTo: sharedHiveUrl
-          };
-          setTasks((prev) => [newTask, ...prev]);
-        } else if (eff.type === "move_task") {
-          setTasks((prev) =>
-            prev.map((t) =>
-              t.id === eff.taskId
-                ? { ...t, col: eff.col, agentId: eff.agentId, tag: eff.tag ?? t.tag }
-                : t
-            )
-          );
-          if (hiveOnline) {
-            void hivePatchTask(eff.taskId, {
-              col: eff.col,
-              agentId: eff.agentId,
-              ...(eff.tag ? { tag: eff.tag } : {})
-            });
-          }
-        } else if (eff.type === "dispatch_agent") {
-          void transportRef.current.sendTurn(eff.agentId, eff.prompt).then((subOk) => {
-            if (!subOk) return;
-            floorRef.current?.spawnFx(eff.agentId, "gear");
-            floorRef.current?.sayTransient(eff.agentId, eff.prompt.slice(0, 24), 3.6);
-          });
-        } else if (eff.type === "terminal_cmd") {
-          void transportRef.current.sendTerminalInput(eff.agentId, eff.command);
-        } else if (eff.type === "pin_fact") {
-          const newFact: BlackboardFact = {
-            id: `f-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-            author: "ORCH-01",
-            text: eff.text,
-            timestamp: shortTime,
-            ...(sharedHiveUrl
-              ? { repo: activeRepoTitle === "all" ? "stage-floor" : activeRepoTitle, unsentTo: sharedHiveUrl }
-              : {})
-          };
-          setFacts((prev) => [newFact, ...prev]);
-        } else if (eff.type === "toggle_mcp") {
-          setMcps((prev) => prev.map((m) => (m.id === eff.mcpId ? { ...m, enabled: eff.enabled } : m)));
-        } else if (eff.type === "run_automation") {
-          const auto = automations.find((a) => a.id === eff.automationId);
-          if (auto) {
-            pushTicker(`Director ran automation ${auto.name} -> ${auto.route}`);
-            showToast(`[orch] ran ${auto.name} -> ${auto.route}`);
-          }
-        } else if (eff.type === "launch_swarm") {
-          void launchDirectorSwarm({
-            brief: eff.brief,
-            repo: activeRepoTitle === "all" ? repos[0] || "stage-floor" : activeRepoTitle,
-            autoVerify: eff.autoVerify
-          });
-        } else if (eff.type === "navigate" && !opts?.stayOnPage && layout === "studio") {
-          setPage(eff.page);
-        } else if (eff.type === "floor_action") {
-          if (eff.kind === "brief") floorRef.current?.triggerBrief();
-          else if (eff.kind === "huddle") floorRef.current?.triggerHuddle();
-          else if (eff.kind === "whiteboard") floorRef.current?.triggerWhiteboard();
-          else floorRef.current?.spawnFx("ORCH-01", eff.kind);
-          floorRef.current?.sayTransient("ORCH-01", eff.bubble, 4.0);
-          pushTicker(`Director: ${eff.bubble}`);
-        }
-      }
-      showToast(`[orch] ${plan.tools[0]?.label ?? "Director"} · ${plan.tools[0]?.summary ?? "complete"}`);
-    }
-    return true;
-  };
-
-  // Global keyboard shortcuts (Ctrl+K, Ctrl+Shift+Space, 1-9 focus bay, Alt+Enter approve top gate outside inputs/dialogs)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      const inEditable =
-        tag === "INPUT" ||
-        tag === "TEXTAREA" ||
-        tag === "SELECT" ||
-        Boolean((e.target as HTMLElement | null)?.isContentEditable);
-      const modalOpen =
-        Boolean(document.querySelector('dialog[open], [role="dialog"], [role="menu"]')) ||
-        paletteOpen ||
-        newAgentOpen ||
-        connectOpen ||
-        mobileDrawerOpen ||
-        Boolean(ctxMenu) ||
-        Boolean(destructive) ||
-        Boolean(renameFloorReq);
-
-      const action = resolveGlobalShortcut({
-        repeat: e.repeat,
-        isComposing: e.isComposing,
-        key: e.key,
-        code: e.code,
-        ctrlKey: e.ctrlKey,
-        metaKey: e.metaKey,
-        altKey: e.altKey,
-        shiftKey: e.shiftKey,
-        inEditable,
-        modalOpen,
-        paletteOpen: paletteOpen && !newAgentOpen && !connectOpen && !destructive
-      });
-      if (!action) return;
-
-      if (action.type === "palette") {
-        e.preventDefault();
-        setPaletteOpen((o) => !o);
-      } else if (action.type === "approve-top-gate") {
-        const topGate = visibleGates.find((g) => g.status === "pending");
-        if (topGate) {
-          e.preventDefault();
-          void handleResolveGateRef.current(topGate.id, "approved", false);
-        }
-      } else if (action.type === "focus-bay") {
-        const target = visibleAgents[action.index];
-        if (target) {
-          setSelectedId(target.id);
-          playStudioTone(soundOn, "click");
-        }
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [
-    visibleAgents, visibleGates, soundOn, paletteOpen, newAgentOpen, connectOpen, mobileDrawerOpen, ctxMenu, destructive,
-    renameFloorReq, setPaletteOpen, setSelectedId
-  ]);
 
   // Built on every render so that each command acts on the page the user is on now.
   const paletteActions: PaletteAction[] = [
@@ -649,700 +276,6 @@ export default function App() {
     { id: "p-sound", tag: "[audio]", label: soundOn ? "Mute studio sounds" : "Enable studio sounds", hint: "Audio", run: () => setSoundOn((s) => !s) },
     { id: "p-connect", tag: "[rpc]", label: "Connect to a T3 Code server", hint: "Server", run: () => setConnectOpen(true) }
   ];
-
-  const resolveLiveProjectTarget = (idOrRepo: string): StudioProjectSummary | undefined =>
-    allProjects.find((p) => p.id === idOrRepo) ??
-    allProjects.find((p) => !p.archivedAt && p.title === idOrRepo) ??
-    allProjects.find((p) => p.title === idOrRepo);
-
-  const resolveProjectTransport = (
-    idOrRepo: string,
-    matchedProj?: StudioProjectSummary
-  ): { isLive: boolean; transport: StageTransport; isSecondary: boolean } => {
-    const fleetHit =
-      fleetRef.current?.resolveTransportForProject(matchedProj?.id ?? idOrRepo) ??
-      (matchedProj?.hostId && matchedProj.hostId !== "primary"
-        ? (() => {
-            const tr = fleetRef.current?.getTransport(matchedProj.hostId!);
-            const st = fleetRef.current?.getHostStatus(matchedProj.hostId!);
-            return tr && st ? { hostId: matchedProj.hostId!, status: st, transport: tr } : null;
-          })()
-        : null);
-    if (fleetHit) {
-      return {
-        isLive: fleetHit.status === "connected",
-        transport: fleetHit.transport,
-        isSecondary: true
-      };
-    }
-    return {
-      isLive: connStatus === "connected",
-      transport: transportRef.current,
-      isSecondary: false
-    };
-  };
-
-  const handleTogglePinFloor = async (idOrRepo: string) => {
-    const matchedProj = resolveLiveProjectTarget(idOrRepo);
-    const { isLive, transport: targetTransport } = resolveProjectTransport(idOrRepo, matchedProj);
-    const targetKey = isLive ? (matchedProj?.id ?? idOrRepo) : (matchedProj?.title ?? idOrRepo);
-    const nextPinned = !pinnedRepoSet.has(targetKey);
-    if (isLive && targetTransport.setProjectPinned) {
-      await targetTransport.setProjectPinned(targetKey, nextPinned);
-      return;
-    }
-    setSettings((prev) => {
-      const cur = new Set(prev.pinnedFloors ?? []);
-      if (nextPinned) cur.add(targetKey);
-      else cur.delete(targetKey);
-      return { ...prev, pinnedFloors: [...cur] };
-    });
-    const label = resolveFloorDisplayName(targetKey, settings.floorDisplayNames);
-    showToast(nextPinned ? `[ok] pinned floor "${label}" to top` : `[ok] unpinned floor "${label}"`);
-  };
-
-  const handleTogglePinThread = async (agent: FloorAgent) => {
-    const nextPinned = !agent.pinnedAt;
-    const tr = getTransportForAgent(agent.id);
-    if (isAgentLive(agent) && tr.setThreadPinned) {
-      await tr.setThreadPinned(agent.id, nextPinned);
-      return;
-    }
-    setAgents((prev) =>
-      prev.map((a) => (a.id === agent.id ? { ...a, pinnedAt: nextPinned ? new Date().toISOString() : null } : a))
-    );
-    showToast(nextPinned ? `[ok] pinned ${agent.name}` : `[ok] unpinned ${agent.name}`);
-  };
-
-  const handleToggleSettleThread = async (agent: FloorAgent) => {
-    const nextSettled = agent.state !== "sleeping";
-    const tr = getTransportForAgent(agent.id);
-    if (isAgentLive(agent) && tr.setThreadSettled) {
-      await tr.setThreadSettled(agent.id, nextSettled);
-      return;
-    }
-    setAgents((prev) =>
-      prev.map((a) =>
-        a.id === agent.id ? { ...a, state: nextSettled ? "sleeping" : "idle", bubble: nextSettled ? "zZ · settled" : "ready" } : a
-      )
-    );
-    showToast(nextSettled ? `[ok] settled ${agent.name}` : `[ok] unsettled ${agent.name}`);
-  };
-
-  const handleArchiveThread = async (agent: FloorAgent) => {
-    const tr = getTransportForAgent(agent.id);
-    if (isAgentLive(agent) && tr.setThreadArchived) {
-      const ok = await tr.setThreadArchived(agent.id, true);
-      if (ok) setSelectedId((cur) => (cur === agent.id ? null : cur));
-      return;
-    }
-    setAgents((prev) => prev.filter((a) => a.id === "ORCH-01" || a.id !== agent.id));
-    setGates((prev) => prev.filter((g) => g.agentId !== agent.id));
-    setQuestions((prev) => prev.filter((q) => q.agentId !== agent.id));
-    setSelectedId((cur) => (cur === agent.id ? null : cur));
-    showToast(`[ok] archived ${agent.name}`);
-  };
-
-  const handleUnarchiveThread = async (agent: FloorAgent) => {
-    const tr = getTransportForAgent(agent.id);
-    if (isAgentLive(agent) && tr.setThreadArchived) {
-      await tr.setThreadArchived(agent.id, false);
-      return;
-    }
-    setAgents((prev) => prev.map((a) => (a.id === agent.id ? { ...a, archivedAt: null } : a)));
-    showToast(`[ok] restored ${agent.name}`);
-  };
-
-  const handleRenameThread = async (agent: FloorAgent, nextTitle: string): Promise<boolean> => {
-    const clean = nextTitle.trim();
-    if (!clean) return false;
-    const oldAppKey = makeAppearanceKey(agent.repo, agent.name);
-    const newShort = clean.slice(0, 18);
-    const newAppKey = makeAppearanceKey(agent.repo, newShort);
-    const preserved = customAppearancesRef.current[agent.id] ?? customAppearancesRef.current[oldAppKey];
-    const tr = getTransportForAgent(agent.id);
-    if (isAgentLive(agent) && tr.renameThread) {
-      // Optimistically update both ref AND settings before RPC so mid-flight re-renders
-      // cannot overwrite customAppearancesRef before synchronous shell_snapshot runs.
-      const prevMap = customAppearancesRef.current;
-      if (preserved && oldAppKey !== newAppKey) {
-        const nextMap = { ...prevMap, [newAppKey]: preserved, [agent.id]: preserved };
-        customAppearancesRef.current = nextMap;
-        setSettings((prev) => ({
-          ...prev,
-          customAppearances: { ...(prev.customAppearances ?? {}), [newAppKey]: preserved, [agent.id]: preserved }
-        }));
-      }
-      const ok = await tr.renameThread(agent.id, clean);
-      if (!ok && preserved && oldAppKey !== newAppKey) {
-        customAppearancesRef.current = prevMap;
-        setSettings((prev) => {
-          const rolled = { ...(prev.customAppearances ?? {}) };
-          if (prevMap[newAppKey]) rolled[newAppKey] = prevMap[newAppKey];
-          else delete rolled[newAppKey];
-          if (prevMap[agent.id]) rolled[agent.id] = prevMap[agent.id];
-          else delete rolled[agent.id];
-          return { ...prev, customAppearances: rolled };
-        });
-      }
-      return ok;
-    }
-    if (preserved && oldAppKey !== newAppKey) {
-      customAppearancesRef.current = { ...customAppearancesRef.current, [newAppKey]: preserved, [agent.id]: preserved };
-      setSettings((prev) => ({
-        ...prev,
-        customAppearances: { ...(prev.customAppearances ?? {}), [newAppKey]: preserved, [agent.id]: preserved }
-      }));
-    }
-    setAgents((prev) => prev.map((a) => (a.id === agent.id ? { ...a, name: newShort, fullTitle: clean } : a)));
-    showToast(`[ok] renamed thread -> "${clean}"`);
-    return true;
-  };
-
-  const handleRequestDeleteThread = (agent: FloorAgent) => {
-    const live = isAgentLive(agent);
-    setDestructive({
-      title: `DELETE THREAD "${agent.name.toUpperCase()}"?`,
-      body: live
-        ? `Permanently deletes "${agent.fullTitle || agent.name}" (${formatShortAgentId(agent.id)}) and its conversation history from T3 Code. Your repository files on disk are not deleted.`
-        : `Removes sandbox bay "${agent.name}" from this session.`,
-      confirmLabel: "Delete Thread",
-      onConfirm: () => {
-        const tr = getTransportForAgent(agent.id);
-        if (live && tr.deleteThread) {
-          void tr.deleteThread(agent.id).then((ok) => {
-            if (ok) setSelectedId((cur) => (cur === agent.id ? null : cur));
-          });
-          return;
-        }
-        setAgents((prev) => prev.filter((a) => a.id === "ORCH-01" || a.id !== agent.id));
-        setGates((prev) => prev.filter((g) => g.agentId !== agent.id));
-        setQuestions((prev) => prev.filter((q) => q.agentId !== agent.id));
-        setSelectedId((cur) => (cur === agent.id ? null : cur));
-        showToast(`[ok] deleted ${agent.name}`);
-      }
-    });
-  };
-
-  const handleOpenSearchedThread = (hit: ThreadSearchHit) => {
-    const ok = transportRef.current.openSearchedThread?.(hit.threadId);
-    if (!ok) {
-      showToast(`[!] could not open thread "${hit.title}"`);
-      return;
-    }
-    setSelectedId(hit.threadId);
-    setLayout("studio");
-    setPage("thread");
-    setMobileDrawerOpen(false);
-  };
-
-  const handleOpenFamilyThread = (threadId: string) => {
-    if (!threadId) return;
-    if (threadId === selectedAgent.id) return;
-    const tr = getTransportForAgent(threadId);
-    if (connStatus === "connected" || Boolean(fleetRef.current?.resolveTransportForAgent(threadId))) {
-      const ok = tr.openFamilyThread?.(threadId) ?? tr.openSearchedThread?.(threadId);
-      if (!ok) {
-        showToast(`[!] could not hydrate family thread ${formatShortAgentId(threadId)}`);
-        return;
-      }
-    } else if (!agents.some((a) => a.id === threadId)) {
-      showToast(`[!] thread ${formatShortAgentId(threadId)} not found`);
-      return;
-    }
-    const targetNode =
-      familyByThread[selectedAgent.id]?.nodes.find((n) => n.id === threadId) ??
-      agents.find((a) => a.id === threadId);
-    if (targetNode && activeRepo !== "all") {
-      const targetSuiteKey = connStatus === "connected" ? (targetNode.projectId ?? targetNode.repo) : targetNode.repo;
-      if (targetSuiteKey && targetSuiteKey !== activeRepo && targetNode.repo !== activeRepo) {
-        setActiveRepo(targetSuiteKey);
-      }
-    }
-    setSelectedId(threadId);
-    setMobileDrawerOpen(false);
-  };
-
-  const handleArchiveFloor = async (idOrRepo: string, archived: boolean) => {
-    const matchedProj = resolveLiveProjectTarget(idOrRepo);
-    const { isLive, transport: targetTransport } = resolveProjectTransport(idOrRepo, matchedProj);
-    const targetKey = isLive ? (matchedProj?.id ?? idOrRepo) : (matchedProj?.title ?? idOrRepo);
-    const repoTitle = matchedProj?.title ?? idOrRepo;
-    if (isLive && targetTransport.setProjectArchived) {
-      const ok = await targetTransport.setProjectArchived(targetKey, archived);
-      if (ok && archived) {
-        setActiveRepo((cur) => (cur === targetKey || cur === repoTitle ? "all" : cur));
-      }
-      return;
-    }
-    setSettings((prev) => {
-      const cur = new Set(prev.archivedFloors ?? []);
-      if (archived) cur.add(targetKey);
-      else cur.delete(targetKey);
-      return { ...prev, archivedFloors: [...cur] };
-    });
-    if (archived) {
-      setActiveRepo((cur) => (cur === targetKey || cur === repoTitle ? "all" : cur));
-      setSelectedId((cur) => {
-        if (!cur || cur === "ORCH-01") return cur;
-        const hit = agents.find((a) => a.id === cur);
-        return hit && hit.repo === repoTitle ? null : cur;
-      });
-    }
-    const label = resolveFloorDisplayName(repoTitle, settings.floorDisplayNames);
-    showToast(archived ? `[ok] archived floor "${label}" (threads kept)` : `[ok] restored floor "${label}"`);
-  };
-
-  const handleRequestDeleteFloor = (idOrRepo: string, displayName: string) => {
-    const matchedProj = resolveLiveProjectTarget(idOrRepo);
-    const { isLive, transport: targetTransport } = resolveProjectTransport(idOrRepo, matchedProj);
-    const targetKey = isLive ? (matchedProj?.id ?? idOrRepo) : (matchedProj?.title ?? idOrRepo);
-    const repoTitle = matchedProj?.title ?? idOrRepo;
-    if (!isLive && (matchedProj || targetTransport !== transportRef.current || connStatusRef.current !== "demo")) {
-      return showToast("[!] Reconnect to the project before deleting it.");
-    }
-    const threadCount = isLive
-      ? (matchedProj?.threadCount ?? allAgents.filter((a) => a.projectId === matchedProj?.id).length)
-      : agents.filter((a) => !isStudioStaff(a) && a.repo === repoTitle).length;
-    const pathNote = matchedProj?.workspaceRoot ? ` (${matchedProj.workspaceRoot})` : "";
-    setDestructive({
-      title: `Delete “${displayName}”?`,
-      body: isLive
-        ? `This permanently deletes the project${pathNote} and all its threads from T3 Code. You’ll lose the conversation history for ${threadCount} thread${threadCount === 1 ? "" : "s"}. Files on disk stay in place.`
-        : `This removes the sandbox floor and ${threadCount} agent${threadCount === 1 ? "" : "s"} from this session. Board tasks and shared Hive data stay in place.`,
-      confirmLabel: "Delete floor",
-      onConfirm: () => {
-        if (isLive) {
-          const current = resolveProjectTransport(targetKey, matchedProj);
-          if (current.transport !== targetTransport || !current.isLive || !targetTransport.deleteProject ||
-            (!current.isSecondary && connStatusRef.current !== "connected")) {
-            return showToast("[!] The connection changed. Reopen the project before deleting it.");
-          }
-          void targetTransport.deleteProject(targetKey, true).then((ok) => {
-            if (!ok) return showToast("[!] T3 Code did not confirm deletion. Check the project list.");
-            setActiveRepo((cur) => (cur === targetKey || cur === repoTitle ? "all" : cur));
-          }).catch(() => showToast("[x] Could not delete the project. Check the connection."));
-          return;
-        }
-        if (targetTransport !== transportRef.current || connStatusRef.current !== "demo") {
-          return showToast("[!] Reopen the floor from the sandbox to delete it.");
-        }
-        const removedIds = new Set(agents.filter((a) => !isStudioStaff(a) && a.repo === repoTitle).map((a) => a.id));
-        setRemovedSandboxFloors(prev => [...new Set([...prev, repoTitle])]);
-        setAgents(prev => prev.filter(a => isStudioStaff(a) || a.repo !== repoTitle));
-        setGates((prev) => prev.filter((g) => !removedIds.has(g.agentId)));
-        setQuestions((prev) => prev.filter((q) => !removedIds.has(q.agentId)));
-        setSelectedId((cur) => (cur && removedIds.has(cur) ? null : cur));
-        setSettings((prev) => ({
-          ...prev,
-          archivedFloors: (prev.archivedFloors ?? []).filter((r) => r !== repoTitle),
-          pinnedFloors: (prev.pinnedFloors ?? []).filter((r) => r !== repoTitle)
-        }));
-        setActiveRepo((cur) => (cur === targetKey || cur === repoTitle ? "all" : cur));
-        showToast(`[ok] deleted floor "${displayName}"`);
-      }
-    });
-  };
-
-  const requestRemoval = (kind: "task" | "fact" | "schedule", id: string) => {
-    const liveSchedule = kind === "schedule" && connStatus === "connected";
-    const item = kind === "task" ? tasks.find(t => t.id === id)?.title
-      : kind === "fact" ? facts.find(f => f.id === id)?.text
-      : (liveSchedule ? liveAutomations : automations)?.find(a => a.id === id)?.name;
-    const target = kind === "schedule" ? (liveSchedule ? "T3 Code" : null) : (hiveOnline ? "Hive" : null);
-    const server = transportRef.current;
-    setDestructive({
-      title: `Delete this ${kind}?`,
-      body: `Remove “${item ?? id}” from ${target ?? "this workspace"}. This can’t be undone.`,
-      confirmLabel: `Delete ${kind}`,
-      onConfirm: async () => {
-        try {
-          if (kind === "schedule") {
-            if (liveSchedule) {
-              if (server !== transportRef.current || !await server.deleteScheduledTask?.(id)) throw new Error();
-              setLiveAutomations(prev => prev?.filter(a => a.id !== id) ?? null);
-            } else setAutomations(prev => prev.filter(a => a.id !== id));
-          } else {
-            const remove = kind === "task" ? hiveDeleteTask : hiveDeleteFact;
-            if (target && (!activeHiveUrl || !await remove(id, activeHiveUrl))) throw new Error();
-            if (kind === "task") setTasks(prev => prev.filter(t => t.id !== id));
-            else setFacts(prev => prev.filter(f => f.id !== id));
-          }
-          showToast(`[ok] Deleted ${kind}.`);
-        } catch {
-          showToast(`[x] Couldn’t delete the ${kind}. Check your connection to ${target} and try again.`);
-        }
-      }
-    });
-  };
-
-  const saveFloorDisplayName = (repoKey: string, nextName: string, confirmed = false) => {
-    const clean = nextName.trim();
-    const matchedSuite = repoSuites.find((s) => s.suiteKey === repoKey || s.projectId === repoKey || s.repo === repoKey);
-    const defaultName = repoKey === HQ_FLOOR_KEY ? "Project floors" : (matchedSuite?.repo ?? repoKey);
-    if (!confirmed && (!clean || clean === defaultName) && settings.floorDisplayNames?.[repoKey]) {
-      setDestructive({
-        title: "Reset the floor name?",
-        body: `The floor will be called “${defaultName}” on this device. Your repository name stays the same.`,
-        confirmLabel: "Reset name",
-        onConfirm: () => saveFloorDisplayName(repoKey, "", true)
-      });
-      return;
-    }
-    setSettings((prev) => {
-      const nextMap = { ...(prev.floorDisplayNames ?? {}) };
-      if (!clean || clean === defaultName) {
-        delete nextMap[repoKey];
-      } else {
-        nextMap[repoKey] = clean;
-      }
-      return { ...prev, floorDisplayNames: nextMap };
-    });
-    setRenameFloorReq(null);
-    showToast(
-      !clean || clean === defaultName
-        ? `[ok] reset floor name to ${defaultName}`
-        : `[ok] renamed floor -> ${clean}`
-    );
-  };
-
-  const enterRepoSuite = (suiteKeyOrRepo: string, targetAgentId?: string) => {
-    setActiveRepo(suiteKeyOrRepo);
-    if (targetAgentId) {
-      setSelectedId(targetAgentId);
-    } else if (selectedId && selectedId !== "ORCH-01") {
-      const cur = visibleAgents.find((a) => a.id === selectedId);
-      if (!cur || (cur.projectId !== suiteKeyOrRepo && cur.repo !== suiteKeyOrRepo)) {
-        setSelectedId(null);
-      }
-    }
-    if (layout === "studio" && page !== "floor" && page !== "tasks") {
-      setPage("floor");
-    }
-  };
-
-  const handleWatchedAgentsChange = useCallback((ids: string[]) => {
-    const primaryIds: string[] = [];
-    const secondaryIds: string[] = [];
-    for (const id of ids) {
-      if (!id || id === "ORCH-01" || id === "FRONT-01") continue;
-      if (fleetRef.current?.resolveTransportForAgent(id)) {
-        secondaryIds.push(id);
-      } else {
-        primaryIds.push(id);
-      }
-    }
-    transportRef.current.setWatchedThreads?.(primaryIds);
-    fleetRef.current?.setWatchedThreads(secondaryIds);
-  }, [fleetRef, transportRef]);
-
-  const openAgentContextMenu = (e: { clientX: number; clientY: number }, agent: FloorAgent) => {
-    const isSel = selectedId === agent.id;
-    const isSynthetic = agent.id === "ORCH-01" || agent.id === "FRONT-01";
-    setCtxMenu({
-      x: e.clientX,
-      y: e.clientY,
-      header: `${agent.name} · ${agent.worktree}`,
-      items: [
-        {
-          id: "ctx-sel",
-          label: isSel ? "Deselect Agent" : "Target on Floor",
-          icon: isSel ? "close" : "arrow-right",
-          onSelect: () => {
-            if (isSel) setSelectedId(null);
-            else enterRepoSuite(agent.projectId ?? agent.repo, agent.id);
-          }
-        },
-        {
-          id: "ctx-thread",
-          label: "Open Thread Timeline",
-          icon: "arrow-right",
-          onSelect: () => {
-            setSelectedId(agent.id);
-            setLayout("studio");
-            setPage("thread");
-          }
-        },
-        {
-          id: "ctx-pty",
-          label: "Open Terminal PTY",
-          onSelect: () => {
-            setSelectedId(agent.id);
-            setLayout("studio");
-            setPage("pty");
-          }
-        },
-        {
-          id: "ctx-diffs",
-          label: "Inspect Git Diffs",
-          onSelect: () => {
-            setSelectedId(agent.id);
-            setLayout("studio");
-            setPage("diffs");
-          }
-        },
-        ...(!isSynthetic
-          ? [
-              { type: "separator" as const },
-              {
-                id: "ctx-pin-thread",
-                label: agent.pinnedAt ? "Unpin Thread" : "Pin Thread to Top",
-                checked: Boolean(agent.pinnedAt),
-                onSelect: () => void handleTogglePinThread(agent)
-              },
-              {
-                id: "ctx-settle-thread",
-                label: agent.state === "sleeping" ? "Unsettle Thread" : "Settle Thread",
-                onSelect: () => void handleToggleSettleThread(agent)
-              },
-              {
-                id: "ctx-archive-thread",
-                label: "Archive Thread",
-                onSelect: () => void handleArchiveThread(agent)
-              },
-              {
-                id: "ctx-delete-thread",
-                label: "Delete Thread...",
-                danger: true,
-                onSelect: () => handleRequestDeleteThread(agent)
-              }
-            ]
-          : []),
-        { type: "separator" },
-        ...PERMISSION_MODE_OPTIONS.map((opt) => ({
-          id: `ctx-perm-${opt.value}`,
-          label: `Supervision: ${opt.label}`,
-          checked: agent.permissionMode === opt.value,
-          onSelect: () => {
-            void handleSetRuntimeMode(agent.id, opt.value).then((ok) => {
-              if (ok && (agent.id === "ORCH-01" || agent.id === "FRONT-01")) {
-                showToast(`[ok] ${agent.name} set to ${opt.label}`);
-              }
-            });
-          }
-        })),
-        { type: "separator" },
-        {
-          id: "ctx-stop",
-          label: "Stop / Interrupt Turn",
-          danger: true,
-          onSelect: () => {
-            void getTransportForAgent(agent.id).interruptTurn(agent.id).then((ok) => {
-              if (!ok) return;
-              setAgents((prev) => prev.map((a) => (a.id === agent.id ? { ...a, state: "idle", bubble: "stopped" } : a)));
-              showToast(`[ok] interrupted ${agent.name}`);
-            });
-          }
-        }
-      ]
-    });
-  };
-
-  const openHqContextMenu = (e: React.MouseEvent) => {
-    const isCustom = Boolean(settings.floorDisplayNames?.[HQ_FLOOR_KEY]?.trim());
-    setCtxMenu({
-      x: e.clientX,
-      y: e.clientY,
-      header: `F1 · ${hqDisplayName}`,
-      items: [
-        {
-          id: "ctx-open-hq",
-          label: `Open F1 ${hqDisplayName}`,
-          icon: "arrow-right",
-          onSelect: () => {
-            setActiveRepo("all");
-            if (page !== "floor" && page !== "tasks") setPage("floor");
-          }
-        },
-        {
-          id: "ctx-rename-hq",
-          label: "Rename floor…",
-          onSelect: () =>
-            setRenameFloorReq({
-              repoKey: HQ_FLOOR_KEY,
-              floorLabel: "F1",
-              defaultName: "Project floors",
-              currentName: hqDisplayName,
-              accent: "var(--rfs-steel-ink)"
-            })
-        },
-        ...(isCustom
-          ? [
-              {
-                id: "ctx-reset-hq",
-                label: "Reset floor name",
-                onSelect: () => saveFloorDisplayName(HQ_FLOOR_KEY, "")
-              }
-            ]
-          : [])
-      ]
-    });
-  };
-
-  const openSuiteContextMenu = (e: { clientX: number; clientY: number }, suiteKeyOrRepo: string, showCollapseToggle = false) => {
-    const suite = repoSuites.find((s) => s.suiteKey === suiteKeyOrRepo || s.projectId === suiteKeyOrRepo || s.repo === suiteKeyOrRepo);
-    const repo = suite?.suiteKey ?? suiteKeyOrRepo;
-    const label = suite?.theme.floorLabel ?? "Suite";
-    const displayName = suite?.displayName ?? resolveFloorDisplayName(repo, settings.floorDisplayNames);
-    const isCustom = Boolean(settings.floorDisplayNames?.[repo]?.trim());
-    const isCollapsed = Boolean(collapsedFloors[repo]);
-    const isPinned = pinnedRepoSet.has(suite?.projectId ?? repo);
-    setCtxMenu({
-      x: e.clientX,
-      y: e.clientY,
-      header: `${label} · ${displayName}`,
-      items: [
-        {
-          id: "ctx-enter-suite",
-          label: `Open ${label} floor`,
-          icon: "arrow-right",
-          onSelect: () => enterRepoSuite(repo)
-        },
-        ...(showCollapseToggle
-          ? [
-              {
-                id: "ctx-toggle-collapse",
-                label: isCollapsed ? "Expand Floor Roster" : "Collapse Floor Roster",
-                icon: (isCollapsed ? "chevron-right" : "chevron-left") as "chevron-right" | "chevron-left",
-                onSelect: () => setCollapsedFloors((prev) => ({ ...prev, [repo]: !prev[repo] }))
-              }
-            ]
-          : []),
-        {
-          id: "ctx-rename-floor",
-          label: "Rename floor…",
-          onSelect: () =>
-            setRenameFloorReq({
-              repoKey: repo,
-              floorLabel: label,
-              defaultName: suite?.repo ?? repo,
-              currentName: displayName,
-              accent: suite?.theme.inkVar
-            })
-        },
-        ...(isCustom
-          ? [
-              {
-                id: "ctx-reset-floor",
-                label: "Reset floor name",
-                onSelect: () => saveFloorDisplayName(repo, "")
-              }
-            ]
-          : []),
-        {
-          id: "ctx-suite-kanban",
-          label: "View project tasks",
-          onSelect: () => {
-            setActiveRepo(repo);
-            setLayout("studio");
-            setPage("tasks");
-          }
-        },
-        { type: "separator" },
-        {
-          id: "ctx-spawn-here",
-          label: "New agent…",
-          icon: "plus",
-          onSelect: () => setNewAgentOpen(true)
-        },
-        { type: "separator" },
-        {
-          id: "ctx-pin-floor",
-          label: isPinned ? "Unpin floor" : "Pin floor to top",
-          checked: isPinned,
-          onSelect: () => void handleTogglePinFloor(repo)
-        },
-        {
-          id: "ctx-archive-floor",
-          label: "Archive floor",
-          onSelect: () => void handleArchiveFloor(repo, true)
-        },
-        {
-          id: "ctx-delete-floor",
-          label: "Delete floor…",
-          danger: true,
-          onSelect: () => handleRequestDeleteFloor(repo, displayName)
-        }
-      ]
-    });
-  };
-
-  const openWorkspaceContextMenu = (e: React.MouseEvent, onCanvas = false) => {
-    const activeSuite =
-      activeRepo !== "all"
-        ? repoSuites.find((s) => s.suiteKey === activeRepo || s.projectId === activeRepo || s.repo === activeRepo)
-        : undefined;
-    const activeDisplay =
-      activeSuite?.displayName ??
-      (activeRepo !== "all" ? resolveFloorDisplayName(activeRepo, settings.floorDisplayNames) : "");
-    setCtxMenu({
-      x: e.clientX,
-      y: e.clientY,
-      header: onCanvas && activeRepo !== "all" ? `${activeSuite?.theme.floorLabel ?? "SUITE"} · ${activeDisplay}` : "STAGE FLOOR",
-      items: [
-        ...(activeRepo !== "all"
-          ? [
-              {
-                id: "ctx-hq",
-                label: hqDisplayName,
-                icon: "arrow-left" as const,
-                onSelect: () => {
-                  setActiveRepo("all");
-                  setPage("floor");
-                }
-              },
-              {
-                id: "ctx-rename-active",
-                label: "Rename floor…",
-                onSelect: () =>
-                  setRenameFloorReq({
-                    repoKey: activeSuite?.suiteKey ?? activeRepo,
-                    floorLabel: activeSuite?.theme.floorLabel ?? "F2",
-                    defaultName: activeSuite?.repo ?? activeRepo,
-                    currentName: activeDisplay,
-                    accent: activeSuite?.theme.inkVar
-                  })
-              }
-            ]
-          : []),
-        ...(onCanvas && activeRepo !== "all"
-          ? [
-              {
-                id: "ctx-desks",
-                label: "Return Crew to Desks",
-                onSelect: () => floorRef.current?.returnAllHome()
-              }
-            ]
-          : []),
-        {
-          id: "ctx-spawn",
-          label: "New agent…",
-          icon: "plus",
-          onSelect: () => setNewAgentOpen(true)
-        },
-        {
-          id: "ctx-palette",
-          label: "Command Palette",
-          hint: "Ctrl+K",
-          onSelect: () => setPaletteOpen(true)
-        },
-        { type: "separator" },
-        {
-          id: "ctx-server",
-          label: "Server Connection...",
-          onSelect: () => setConnectOpen(true)
-        },
-        {
-          id: "ctx-settings",
-          label: "Settings",
-          onSelect: () => {
-            setLayout("studio");
-            setPage("settings");
-          }
-        }
-      ]
-    });
-  };
 
   const sessionControls = replay.open && (
     <SessionDvrBar

@@ -28,7 +28,7 @@ type ResolveGate = (gateId: string, decision: "approved" | "denied", always?: bo
 /** Approve or deny straight from an Android or desktop notification. */
 export function useGateNotifications(
   { setSelectedId, setPage }: Pick<Navigation, "setSelectedId" | "setPage">,
-  handleResolveGateRef: React.RefObject<ResolveGate>
+  handleResolveGate: ResolveGate
 ): void {
   useEffect(() => {
     let disposed = false;
@@ -42,9 +42,9 @@ export function useGateNotifications(
         return;
       }
       if (ev.actionId === "approve-once") {
-        void handleResolveGateRef.current(ev.gateId, "approved", false);
+        void handleResolveGate(ev.gateId, "approved", false);
       } else if (ev.actionId === "deny-gate") {
-        void handleResolveGateRef.current(ev.gateId, "denied", false);
+        void handleResolveGate(ev.gateId, "denied", false);
       } else {
         setPage("inbox");
       }
@@ -59,5 +59,5 @@ export function useGateNotifications(
       disposed = true;
       cleanup?.();
     };
-  }, [setSelectedId, setPage, handleResolveGateRef]);
+  }, [setSelectedId, setPage, handleResolveGate]);
 }
