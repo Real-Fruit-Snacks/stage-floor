@@ -123,6 +123,11 @@ const view = (page, name) => page.locator(".sidebar .rfs-nav-btn", { hasText: na
 const row = (page, name) => page.locator(".sidebar .roster-row", { hasText: name });
 /** Waits until the sidebar shows this thread at work, which means that the update has arrived. */
 const atWork = (page, name) => row(page, name).getByText("[run]").waitFor();
+/** Opens a menu. The place of one that has closed by itself takes no click for a moment. */
+const rightClick = async (page, locator) => {
+  await gone(page.locator(".rfs-ctx-cover").last());
+  await locator.click({ button: "right" });
+};
 const gone = locator => locator.waitFor({ state: "hidden" });
 const has = (locator, what) => locator.evaluate(el => el === document.activeElement)
   .then(focused => assert(focused, what + " has no focus"));
@@ -496,7 +501,7 @@ const checks = {
       await turns(page);
     };
     const open = async () => {
-      await row(page, "First").click({ button: "right" });
+      await rightClick(page, row(page, "First"));
       await page.getByRole("menu").waitFor();
       assert.match(await focused(), /^menu /);
       for (let i = 0; i < 2; i++) await page.keyboard.press("Tab");
@@ -604,7 +609,7 @@ const checks = {
     const pin = /^(Pin|Unpin) Thread/;
     const first = row(page, "First");
     const open = async name => {
-      await first.click({ button: "right" });
+      await rightClick(page, first);
       await item(name).focus();
     };
     const back = async what => {
@@ -673,7 +678,7 @@ const checks = {
   }], async (page, one) => {
     const stop = page.getByRole("menuitem", { name: /^Stop/ });
     const openAtStop = async name => {
-      await row(page, name).click({ button: "right" });
+      await rightClick(page, row(page, name));
       await stop.focus();
     };
     await openAtStop("First");
@@ -700,7 +705,7 @@ const checks = {
   }], async (page, one) => {
     const card = name => page.locator(".hq-suite-card", { has: page.getByLabel("Open floor for " + name, { exact: true }) });
     const open = async (name, label) => {
-      await page.getByLabel("Open floor for " + name, { exact: true }).click({ button: "right" });
+      await rightClick(page, page.getByLabel("Open floor for " + name, { exact: true }));
       await page.getByRole("menuitem", { name: `Open ${label} floor` }).focus();
     };
     const remove = async name => {
@@ -747,7 +752,7 @@ const checks = {
       // A shorter list would scroll the sidebar back, and scrolling closes the menu as well.
       await page.locator(".sb-scroll").evaluate(el => el.scrollTo(0, 0));
       await turns(page);
-      await page.locator(".breaker-row", { hasText: "Sample note" }).click({ button: "right" });
+      await rightClick(page, page.locator(".breaker-row", { hasText: "Sample note" }));
       await load(name).focus();
     };
     await row(page, "Other").click();
@@ -822,16 +827,16 @@ const checks = {
       assert.equal(await page.evaluate(() => window.clicked), false, "the click did not come in between");
       await turns(page);
     };
-    await row(page, "First").click({ button: "right" });
+    await rightClick(page, row(page, "First"));
     await page.getByRole("menuitem", { name: "Delete Thread..." }).click();
     await clickAfterMessage(dialog.getByRole("button", { name: "Delete Thread" }), () => one.patch("t-1", { title: "Renamed" }));
     await outdated("another name");
-    await row(page, "Renamed").click({ button: "right" });
+    await rightClick(page, row(page, "Renamed"));
     await clickAfterMessage(page.getByRole("menuitem", { name: "Archive Thread" }), () => one.patch("t-1", { title: "Last" }));
     assert.equal(await page.getByRole("menu").count(), 0);
     assert.deepEqual(one.sent.filter(({ payload }) => payload?.type?.startsWith("thread.")), []);
     // The opener of a menu can go while a question is open.
-    await row(page, "Last").click({ button: "right" });
+    await rightClick(page, row(page, "Last"));
     await page.getByRole("menuitem", { name: "Delete Thread..." }).click();
     one.change({ kind: "thread.removed", threadId: "t-1" });
     await outdated("a removed thread");
@@ -886,7 +891,7 @@ const checks = {
     });
     // The same in a menu.
     await page.getByRole("button", { name: "Studio", exact: true }).click();
-    await row(page, "First").click({ button: "right" });
+    await rightClick(page, row(page, "First"));
     await page.getByRole("menuitem", { name: /^Stop/ }).focus();
     one.patch("t-1", { activeRunId: "run-3" });
     await rests(page);
@@ -907,7 +912,7 @@ const checks = {
     await page.getByRole("option", { name: /Distant/ }).click();
     await page.waitForFunction(() => document.querySelector("[aria-label='Assign agent for tsk-1']").textContent.includes("Distant"));
     await synced(page);
-    await page.getByText("Sample task", { exact: true }).click({ button: "right" });
+    await rightClick(page, page.getByText("Sample task", { exact: true }));
     const open = page.getByRole("menuitem", { name: "Open Distant Thread" });
     await open.waitFor();
     await synced(page);
@@ -938,26 +943,26 @@ const checks = {
     const menu = page.getByRole("menu");
     await view(page, "Tasks");
     // The floor of its agent is archived.
-    await page.getByText("Compact 42 hive events into SQLite WAL").click({ button: "right" });
+    await rightClick(page, page.getByText("Compact 42 hive events into SQLite WAL"));
     await stays("a task", menu);
     await page.getByLabel("Delete tsk-3").click();
     await stays("Delete task", dialog);
     await view(page, "memory");
     await page.getByLabel("Delete fact f-14").click();
     await stays("Delete fact", dialog);
-    await page.locator(".breaker-row", { hasText: "RFC 7636" }).first().click({ button: "right" });
+    await rightClick(page, page.locator(".breaker-row", { hasText: "RFC 7636" }).first());
     await stays("a fact", menu);
     await view(page, "Studio floor");
     const agent = page.locator(".sidebar .roster-row", { hasText: "Architect" });
-    await agent.click({ button: "right" });
+    await rightClick(page, agent);
     await stays("an agent", menu);
-    await agent.click({ button: "right" });
+    await rightClick(page, agent);
     await page.getByRole("menuitem", { name: "Delete Thread..." }).click();
     await stays("Delete thread", dialog);
     const floor = page.getByLabel("Open floor for stage-floor", { exact: true });
-    await floor.click({ button: "right" });
+    await rightClick(page, floor);
     await stays("a floor", menu);
-    await floor.click({ button: "right" });
+    await rightClick(page, floor);
     await page.getByRole("menuitem", { name: "Delete floor…" }).click();
     await stays("Delete floor", dialog);
     await agent.click();
@@ -1093,7 +1098,7 @@ const checks = {
     const save = page.getByRole("button", { name: "Save", exact: true });
     const rename = title => { hive.tasks = [{ ...hive.tasks[0], title }]; };
     const edit = async title => {
-      await page.getByText(title, { exact: true }).click({ button: "right" });
+      await rightClick(page, page.getByText(title, { exact: true }));
       await page.getByRole("menuitem", { name: "Edit Title" }).click();
       await turns(page);
       await has(field, "the field");
@@ -1157,13 +1162,13 @@ const checks = {
     const menu = page.getByRole("menu");
     await openRoom(page, "two");
     await view(page, "Approvals");
-    await page.getByRole("button", { name: "Approve Once" }).click({ button: "right" });
+    await rightClick(page, page.getByRole("button", { name: "Approve Once" }));
     await menu.waitFor();
     one.change({ kind: "project.removed", projectId: "p-two" });
     await rests(page);
     assert.deepEqual(one.commands("runtime-request.respond"), []);
     // Escape is an answer, so the focus goes back.
-    await page.getByRole("button", { name: "Approve Once" }).click({ button: "right" });
+    await rightClick(page, page.getByRole("button", { name: "Approve Once" }));
     await menu.waitFor();
     await page.keyboard.press("Escape");
     await turns(page);
@@ -1173,7 +1178,7 @@ const checks = {
     for (const [col, name] of [[1, "Ready"], [0, "Director Assign"]]) {
       hive.tasks = [{ ...hive.tasks[0], col, title: "Sample task" }];
       const button = page.getByRole("button", { name, exact: true });
-      await button.click({ button: "right" });
+      await rightClick(page, button);
       await menu.waitFor();
       hive.tasks = [{ ...hive.tasks[0], title: "Renamed task" }];
       await rests(page);
@@ -1239,7 +1244,7 @@ const checks = {
   }], async (page, one, hive) => {
     const menu = page.getByRole("menu");
     const open = async text => {
-      await page.getByText(text, { exact: true }).click({ button: "right" });
+      await rightClick(page, page.getByText(text, { exact: true }));
       await menu.waitFor();
     };
     const closes = what => gone(menu).catch(() => assert.fail("the menu is still open: " + what));
