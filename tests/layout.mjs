@@ -1,16 +1,12 @@
 // Run after pnpm build. Each viewport gets an isolated, offline sandbox.
 import assert from "node:assert/strict";
-import { resolve, sep } from "node:path";
+import { availableParallelism } from "node:os";
+import { resolve } from "node:path";
 import { chromium } from "playwright-core";
+import { liveChecks } from "./live.mjs";
+import { activate, fileFor, folder, origin, turns } from "./page.mjs";
 
-const origin = "https://studio.test";
 const browser = await chromium.launch();
-const turns = page => page.evaluate(async () => {
-  await document.fonts.ready;
-  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  await Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations === 1)
-    .map(a => a.finished.catch(() => {})));
-});
 
 async function snapshot(page, selectors) {
   await turns(page);
@@ -34,8 +30,6 @@ async function stable(page, selectors) {
     });
   };
 }
-
-const activate = (page, selector) => page.locator(selector).first().evaluate(el => el.click());
 
 async function copyCheck(page, selector) {
   const button = page.locator(selector).first();
@@ -209,7 +203,7 @@ async function hiveState(desktop) {
   await context.route("**/*", route => {
     const url = new URL(route.request().url());
     if (url.origin === origin) {
-      return route.fulfill({ path: resolve(import.meta.dirname, "../dist", "." + url.pathname) });
+      return route.fulfill({ path: resolve(folder("dist"), "." + url.pathname) });
     }
     if (url.origin !== "http://127.0.0.1:3774" || hive === "stopped") return route.abort();
     // One more message, then an open connection. The data does not arrive in the time that the studio waits.
@@ -331,7 +325,7 @@ async function hiveState(desktop) {
 
 /** Typing a message must draw the composer and not the whole studio. React reports each commit to this hook. */
 async function typing() {
-  const base = resolve(import.meta.dirname, "../dist");
+  const base = folder("dist");
   const page = await browser.newPage({ viewport: { width: 1366, height: 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
   await page.route("**/*", route => route.fulfill({ path: resolve(base, "." + new URL(route.request().url()).pathname) }));
   await page.addInitScript(() => {
@@ -361,47 +355,53 @@ async function typing() {
   console.log("[ok]", "typing draws", perLetter, "components");
 }
 
-try {
-  await typing();
-  for (const [width, height, font] of [[1366, 900, 16], [390, 844, 24], [320, 560, 32], [667, 375, 16]]) {
-    for (const directory of ["docs", "dist"]) {
-      const base = resolve(import.meta.dirname, "..", directory);
-      const page = await browser.newPage({
-        viewport: { width, height }, reducedMotion: "reduce", serviceWorkers: "block", hasTouch: width === 390
-      });
-      page.setDefaultTimeout(6000);
-      const errors = [];
-      page.on("pageerror", error => errors.push(error.message));
-      await page.routeWebSocket("**/*", socket => { errors.push("Unexpected socket"); socket.close(); });
-      await page.route("**/*", async route => {
-        const url = new URL(route.request().url());
-        const file = resolve(base, "." + decodeURIComponent(url.pathname));
-        if (url.origin !== origin || !file.startsWith(base + sep)) {
-          errors.push("Unexpected request");
-          return route.abort();
-        }
-        await route.fulfill({ path: file });
-      });
-      await page.addInitScript(() => {
-        Object.defineProperty(navigator, "clipboard", { value: {
-          writeText() {
-            if (window.copyResult === "pending") return new Promise(resolve => { window.releaseCopy = resolve; });
-            if (window.copyResult === "denied") return Promise.reject(new Error("Clipboard unavailable"));
-            return Promise.resolve();
-          }
-        } });
-      });
-      await page.goto(origin + "/index.html");
-      await page.evaluate(size => { document.documentElement.style.fontSize = size + "px"; }, font);
-      if (directory === "docs") await guide(page);
-      else await studio(page, width);
-      if (directory === "dist" && width === 390) await terminalTouch(page);
-      assert.deepEqual(errors, []);
-      await page.close();
-      console.log("[ok]", directory, width, height, "root text", font);
+async function layout([width, height, font], directory) {
+  const page = await browser.newPage({
+    viewport: { width, height }, reducedMotion: "reduce", serviceWorkers: "block", hasTouch: width === 390
+  });
+  page.setDefaultTimeout(6000);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.routeWebSocket("**/*", socket => { errors.push("Unexpected socket"); socket.close(); });
+  await page.route("**/*", async route => {
+    const path = fileFor(route.request().url(), folder(directory));
+    if (!path) {
+      errors.push("Unexpected request");
+      return route.abort();
     }
-  }
-  for (const desktop of [false, true]) await hiveState(desktop);
+    await route.fulfill({ path });
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: {
+      writeText() {
+        if (window.copyResult === "pending") return new Promise(resolve => { window.releaseCopy = resolve; });
+        if (window.copyResult === "denied") return Promise.reject(new Error("Clipboard unavailable"));
+        return Promise.resolve();
+      }
+    } });
+  });
+  await page.goto(origin + "/index.html");
+  await page.evaluate(size => { document.documentElement.style.fontSize = size + "px"; }, font);
+  if (directory === "docs") await guide(page);
+  else await studio(page, width);
+  if (directory === "dist" && width === 390) await terminalTouch(page);
+  assert.deepEqual(errors, []);
+  await page.close();
+  console.log("[ok]", directory, width, height, "root text", font);
+}
+
+// The checks share nothing but the browser, so several run at the same time. The longest ones start first.
+const sizes = [[1366, 900, 16], [390, 844, 24], [320, 560, 32], [667, 375, 16]];
+const checks = [
+  ...[false, true].map(desktop => () => hiveState(desktop)),
+  ...["dist", "docs"].flatMap(directory => sizes.map(size => () => layout(size, directory))),
+  typing,
+  ...liveChecks(browser)
+];
+try {
+  await Promise.all(Array.from({ length: Math.min(6, Math.max(2, availableParallelism())) }, async () => {
+    for (let check = checks.shift(); check; check = checks.shift()) await check();
+  }));
 } finally {
   await browser.close();
 }

@@ -1,0 +1,244 @@
+// The studio connected to a T3 Code server: what an update shows, what stays as it is, and where an answer goes.
+// layout.mjs runs these checks. The server is a stand-in on 127.0.0.1, and no other connection is allowed.
+import assert from "node:assert/strict";
+import { activate, fileFor, folder, origin, turns } from "./page.mjs";
+import { startT3 } from "./t3-stand-in.mjs";
+
+const project = (id, title) => ({ id, title, workspaceRoot: "/work/" + id });
+const thread = (id, title, more = {}) => ({
+  id, title, projectId: "p-main", providerInstanceId: "claudeAgent", status: "idle", branch: "main", ...more
+});
+const approval = (id, command) => ({ id, kind: "command", title: "Run a command", command });
+const question = (id, text) => ({
+  id, kind: "user_input",
+  questions: [{ id: "choice", header: "Choice", question: text, options: [{ label: "Yes" }, { label: "No" }] }]
+});
+
+/** The first request is over and the next one is there, in one message. The number of open requests stays the same. */
+const replaceRequest = (server, threadId, request) => server.change(
+  { kind: "thread.patched", threadId, patch: { pendingRuntimeRequest: null } },
+  { kind: "thread.patched", threadId, patch: { pendingRuntimeRequest: request } }
+);
+
+/** Runs a check in its own browser context, with its own servers. */
+async function withStudio(browser, definitions, check) {
+  const servers = [];
+  const context = await browser.newContext({ viewport: { width: 1366, height: 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
+  // The question that the browser asks before a site may connect to this computer.
+  await context.grantPermissions(["local-network-access"], { origin });
+  try {
+    for (const definition of definitions) servers.push(await startT3(definition));
+    context.setDefaultTimeout(6000);
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    const allowed = servers.map(({ url }) => new URL(url).host);
+    await page.routeWebSocket(url => !allowed.includes(url.host), socket => { errors.push("Unexpected socket"); socket.close(); });
+    await page.route("**/*", route => {
+      const path = fileFor(route.request().url(), folder("dist"));
+      if (path) return route.fulfill({ path });
+      errors.push("Unexpected request to " + route.request().url());
+      return route.abort();
+    });
+    await page.goto(origin + "/index.html");
+    await connect(page, servers[0]);
+    await check(page, ...servers);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+    await Promise.all(servers.map(server => server.close()));
+  }
+}
+
+async function connect(page, server) {
+  await activate(page, ".topbar-conn-btn");
+  await page.locator("#connect-url").fill(server.url);
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await server.seen(({ tag }) => tag === "orchestration.subscribeShell", "a subscription to the threads");
+}
+
+const view = (page, name) => page.locator(".sidebar .rfs-nav-btn", { hasText: name }).click();
+const row = (page, name) => page.locator(".sidebar .roster-row", { hasText: name });
+/** Waits until the sidebar shows this thread at work, which means that the update has arrived. */
+const atWork = (page, name) => row(page, name).getByText("[run]").waitFor();
+const gone = locator => locator.waitFor({ state: "hidden" });
+
+/** Approves and answers what is open, and checks that this went out once, to this server, for these requests. */
+async function answerAll(page, server, { approve, answer }) {
+  await page.getByRole("button", { name: "Approve Once" }).click();
+  await server.seen(({ payload }) => payload?.decision, "an approval");
+  await page.locator(".t3-q-opt", { hasText: "Yes" }).click();
+  await page.getByRole("button", { name: "Submit Answer" }).click();
+  await server.seen(({ payload }) => payload?.answers, "an answer");
+  for (const { threadId } of [approve, answer]) server.patch(threadId, { pendingRuntimeRequest: null, status: "running" });
+  await page.getByText("0 pending gates").waitFor();
+  const type = "runtime-request.respond";
+  const sent = server.commands(type);
+  assert.deepEqual(sent, [
+    { type, commandId: sent[0].commandId, ...approve, decision: "accept" },
+    { type, commandId: sent[1]?.commandId, ...answer, answers: { choice: "Yes" } }
+  ]);
+}
+
+const waitingThreads = name => [
+  thread(name + "-build", name + " build", { pendingRuntimeRequest: approval(name + "-a1", "make " + name) }),
+  thread(name + "-plan", name + " plan", { pendingRuntimeRequest: question(name + "-q1", "Use " + name + "?") })
+];
+
+const checks = {
+  "a new request takes the place of the last one": browser => withStudio(browser, [
+    { name: "one", projects: [project("p-main", "main")], threads: waitingThreads("one") }
+  ], async (page, one) => {
+    await view(page, "Approvals");
+    const command = page.locator(".pocket-triage-cmd");
+    const card = page.locator(".t3-question-card");
+    await command.getByText("make one").waitFor();
+    await card.getByText("Use one?").waitFor();
+    replaceRequest(one, "one-build", approval("one-a2", "make again"));
+    replaceRequest(one, "one-plan", question("one-q2", "Use it again?"));
+    await command.getByText("make again").waitFor();
+    await card.getByText("Use it again?").waitFor();
+    assert.deepEqual([await command.count(), await card.count()], [1, 1]);
+    await answerAll(page, one, {
+      approve: { threadId: "one-build", requestId: "one-a2" },
+      answer: { threadId: "one-plan", requestId: "one-q2" }
+    });
+  }),
+
+  "answers go to the server in use": browser => withStudio(browser, ["one", "two"].map(name => (
+    { name, projects: [project("p-main", "main")], threads: waitingThreads(name) }
+  )), async (page, one, two) => {
+    await view(page, "Approvals");
+    const command = page.locator(".pocket-triage-cmd");
+    const card = page.locator(".t3-question-card");
+    await command.getByText("make one").waitFor();
+    await card.getByText("Use one?").waitFor();
+    await connect(page, two);
+    await command.getByText("make two").waitFor();
+    await card.getByText("Use two?").waitFor();
+    assert.deepEqual([await command.count(), await card.count()], [1, 1]);
+    assert.equal(one.connected(), false);
+    const before = one.sent.length;
+    await answerAll(page, two, {
+      approve: { threadId: "two-build", requestId: "two-a1" },
+      answer: { threadId: "two-plan", requestId: "two-q1" }
+    });
+    assert.deepEqual([one.sent.length, one.connections(), one.commands("runtime-request.respond")], [before, 1, []]);
+  }),
+
+  "streamed text appears and a draft stays": browser => withStudio(browser, [{
+    name: "one", projects: [project("p-main", "main")],
+    threads: [thread("t-1", "Writer"), thread("t-2", "Reader")],
+    messages: { "t-1": [{ id: "m-1", role: "assistant", text: "Once" }] }
+  }], async (page, one) => {
+    await row(page, "Writer").click();
+    let text = "Once";
+    /** Streams in two steps, with another thread's update between them, while a message is being written. */
+    const streamInto = async (place, field, words) => {
+      await page.locator(place).getByText(text).waitFor();
+      await field.fill("My draft");
+      await field.press("ArrowLeft");
+      for (const word of words) {
+        one.stream("t-1", "m-1", word);
+        text += word;
+        await page.locator(place).getByText(text).waitFor();
+        one.patch("t-2", { status: word === words[0] ? "running" : "idle" });
+        await row(page, "Reader").getByText(word === words[0] ? "[run]" : "[idle]").waitFor();
+      }
+      await page.keyboard.type("!");
+      assert.equal(await field.inputValue(), "My draf!t");
+    };
+    await view(page, "Thread timeline");
+    await streamInto(".thread-main-col .rfs-transcript-shell", page.getByLabel("Reply to Writer"), [" upon", " a time"]);
+    await view(page, "Studio floor");
+    await page.getByRole("button", { name: "Live Chat" }).click();
+    await streamInto(".floor-chat-drawer", page.locator(".composer-input"), [" there", " was a floor"]);
+  }),
+
+  "the floor follows its own agents": browser => withStudio(browser, [{
+    name: "one", projects: [project("p-main", "main"), project("p-side", "side")],
+    threads: [thread("t-1", "First"), thread("t-9", "Elsewhere", { projectId: "p-side" })]
+  }], async (page, one) => {
+    await row(page, "First").click();
+    await openRoom(page, "main");
+    // With reduced motion the room is painted only when it is drawn again.
+    await page.evaluate(() => {
+      const draw = CanvasRenderingContext2D.prototype.drawImage;
+      window.paints = 0;
+      CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+        if (this.canvas.matches(".studio-canvas")) window.paints++;
+        return draw.apply(this, args);
+      };
+    });
+    const paints = async () => {
+      await turns(page);
+      return page.evaluate(() => window.paints);
+    };
+    one.patch("t-1", { status: "running" });
+    await atWork(page, "First");
+    assert(await paints() > 0, "an agent of this room started to work and the room was not painted");
+
+    one.change({ kind: "thread.removed", threadId: "t-1" }, { kind: "thread.updated", thread: thread("t-2", "Second") });
+    await row(page, "Second").waitFor();
+    assert.equal(await row(page, "First").count(), 0);
+    const message = page.locator(".composer-input");
+    await page.locator(".studio-canvas").focus();
+    const reached = [];
+    for (let i = 0; i < 2; i++) {
+      await page.keyboard.press("ArrowRight");
+      await turns(page);
+      reached.push(await message.getAttribute("aria-label"));
+    }
+    assert(reached.includes("Message Second"), "the arrow keys reach " + reached.join(" and "));
+  }),
+
+  "a dialog shows what changed while it was closed": browser => withStudio(browser, [{
+    name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First")]
+  }], async (page, one) => {
+    const spawn = () => page.getByRole("button", { name: "+ Spawn" }).click();
+    const agents = page.locator(".command-dialog").getByRole("button", { name: /^\[bay \d+\] Focus/ });
+    const places = page.getByRole("option", { name: /main|side/ });
+    const openPlaces = () => page.locator("dialog[open]").getByRole("combobox").filter({ hasText: "main" }).click();
+    await row(page, "First").waitFor();
+    await activate(page, ".topbar-palette-btn");
+    await agents.filter({ hasText: "First" }).waitFor();
+    await page.keyboard.press("Escape");
+    await spawn();
+    await openPlaces();
+    assert.equal(await places.count(), 1);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await gone(page.locator("dialog[open]"));
+
+    one.change(
+      { kind: "project.updated", project: project("p-side", "side") },
+      { kind: "thread.patched", threadId: "t-1", patch: { title: "Renamed" } }
+    );
+    await row(page, "Renamed").waitFor();
+    await activate(page, ".topbar-palette-btn");
+    await agents.filter({ hasText: "Renamed" }).waitFor();
+    assert.equal(await agents.filter({ hasText: "First" }).count(), 0);
+    await page.keyboard.press("Escape");
+    await spawn();
+    await openPlaces();
+    assert.equal(await places.count(), 2);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await activate(page, ".topbar-conn-btn");
+    assert.equal(await page.locator("#connect-url").inputValue(), one.url);
+  })
+};
+
+async function openRoom(page, title) {
+  await activate(page, ".topbar-palette-btn");
+  await page.getByRole("textbox", { name: "Find commands and threads" }).fill("open floor · " + title);
+  await page.getByRole("button", { name: "Open floor · " + title }).first().waitFor();
+  await page.keyboard.press("Enter");
+  await page.locator(".studio-canvas").waitFor();
+}
+
+/** One function for each check, so that they can run side by side. */
+export const liveChecks = browser => Object.entries(checks).map(([name, check]) => async () => {
+  await check(browser);
+  console.log("[ok] live:", name);
+});

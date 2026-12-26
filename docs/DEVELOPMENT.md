@@ -15,7 +15,7 @@ pnpm preview --open
 
 Use `pnpm dev --open` for hot reload. The build writes the production app to `dist/`. The offline worker caches only build output. Test it over HTTPS or localhost after a successful first visit. The separate GitHub Pages guide lives in `docs/`.
 
-After a production build, run the layout checks against the guide and sandbox. They load local files in disposable browser contexts, mock clipboard responses and block external traffic.
+After a production build, run the layout checks against the guide and sandbox. They load local files in disposable browser contexts, mock clipboard responses and block external traffic. The checks in `tests/live.mjs` connect the studio to a small T3 Code stand-in on 127.0.0.1 (`tests/t3-stand-in.mjs`). They send it updates and look at the screen and at the messages that come back.
 
 ```sh
 pnpm exec playwright-core install --only-shell chromium

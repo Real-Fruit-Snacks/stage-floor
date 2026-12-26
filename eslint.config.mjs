@@ -30,8 +30,8 @@ export default [
     rules: { "no-undef": "off", "no-unused-vars": "off" }
   },
   { files: ["{scripts,server,tests}/**/*.mjs"], languageOptions: { globals: globals.node } },
-  // These two also hold functions that run inside a page.
-  { files: ["scripts/installer-art.mjs", "tests/layout.mjs"], languageOptions: { globals: globals.browser } },
+  // These also hold functions that run inside a page.
+  { files: ["scripts/installer-art.mjs", "tests/{layout,live,page}.mjs"], languageOptions: { globals: globals.browser } },
   { files: ["public/sw.js"], languageOptions: { globals: { ...globals.serviceworker, revision: "readonly", files: "readonly" } } },
   // Some tests send numbers that are too large on purpose.
   { files: ["tests/**"], rules: { "no-loss-of-precision": "off" } }
