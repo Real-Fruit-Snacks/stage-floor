@@ -82,9 +82,41 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  try-app:
+    # Install the EXE on a clean machine and start the app, which no other check does.
+    needs: windows
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: stage-floor-release
+          path: release
+
+      - name: Install and start the app
+        shell: pwsh
+        run: .github/scripts/try-installer.ps1 -Setup (Get-Item release/*-setup.exe).FullName -Picture "$env:RUNNER_TEMP/stage-floor.png"
+
+      - name: Save the picture of its window
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stage-floor-window
+          path: ${{ runner.temp }}/stage-floor.png
+          retention-days: 14
+          if-no-files-found: ignore
+
   attest:
     # Separate from the build, so the code being built never holds the signing permission.
-    needs: windows
+    needs: [windows, try-app]
+    # The record is public and stays, so only a tag gets one.
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

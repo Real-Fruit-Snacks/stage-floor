@@ -54,9 +54,9 @@ cargo build --locked
 
 ### Release builds
 
-Pushing a tag such as `v1.2.0` starts the `release` workflow. You can also run it by hand from the Actions tab. It stops if `package.json`, `tauri.conf.json`, `Cargo.toml`, `CHANGELOG.md` and the tag do not agree on the version. It then builds the EXE and MSI from that commit and saves them with a source zip and `SHA256SUMS.txt` as the `stage-floor-release` artifact. Nothing is published. Download the artifact, try the installers, then attach the files to the release.
+Pushing a tag such as `v1.2.0` starts the `release` workflow. You can also run it by hand from the Actions tab. It stops if `package.json`, `tauri.conf.json`, `Cargo.toml`, `CHANGELOG.md` and the tag do not agree on the version. It then builds the EXE and MSI from that commit and saves them with a source zip and `SHA256SUMS.txt` as the `stage-floor-release` artifact. Nothing is published. On a clean machine, it installs the EXE, starts the app twice and saves a picture of the window as `stage-floor-window`. Download the artifact, try the installers, then attach the files to the release.
 
-The workflow also records where the files were built. Anyone can check a download with the GitHub CLI:
+For a tag, the workflow also records where the files were built. Anyone can check a download with the GitHub CLI:
 
 ```sh
 gh attestation verify Stage-Floor_1.2.0_x64-setup.exe --repo Real-Fruit-Snacks/stage-floor
