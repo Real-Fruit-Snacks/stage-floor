@@ -25,6 +25,7 @@ function answerAsHive(route, hive) {
   const request = route.request();
   const url = new URL(request.url());
   const headers = { "access-control-allow-origin": origin, "access-control-allow-headers": "content-type", "access-control-allow-methods": "DELETE, PATCH, PUT" };
+  if (hive.away) return route.abort();
   if (url.pathname.endsWith("/events")) {
     if (hive.held) return hive.held.push(route);
     return route.fulfill({ headers: { ...headers, "content-type": "text/event-stream" }, body: "retry: 200\ndata: {}\n\n" });
@@ -107,6 +108,8 @@ export async function withStudio({ browser, keep }, definitions, check, { settin
     localStorage.setItem("stage-floor:workspace:v1", JSON.stringify({ version: 1, settings: saved }));
   }, settings);
   await page.goto(origin + "/index.html");
+  // On a busy computer the studio takes longer to start than a click may wait.
+  await page.locator(".topbar-conn-btn").waitFor({ state: "attached", timeout: 30000 });
   if (servers.length) await connect(page, servers[0]);
   await check(page, ...servers, hive);
   assert.deepEqual(errors, []);
@@ -169,25 +172,31 @@ const hears = async (page, change) => {
   await page.evaluate(() => window.heard);
   await turns(page);
 };
-/** Clicks at this place as soon as the menu there has closed by itself, and returns the text of what was pressed. */
-const clickAsItCloses = (page, at) => page.evaluate(async ([x, y]) => {
-  const there = () => document.elementFromPoint(x, y);
-  if (!there().closest("[role=menu]")) throw new Error("The menu is somewhere else");
-  return new Promise(done => {
-    new MutationObserver((_, observer) => {
-      if (document.querySelector("[role=menu]")) return;
-      observer.disconnect();
-      const pressed = there();
-      pressed.click();
-      done(pressed.textContent);
-    }).observe(document.body, { childList: true, subtree: true });
-  });
-}, at);
+/** Clicks at this place as soon as the change has closed the menu there, and returns the text of what was pressed. */
+const clickAsItCloses = async (page, at, change) => {
+  await page.evaluate(([x, y]) => {
+    const there = () => document.elementFromPoint(x, y);
+    if (!there().closest("[role=menu]")) throw new Error("The menu is somewhere else");
+    window.pressed = new Promise(done => {
+      new MutationObserver((_, observer) => {
+        if (document.querySelector("[role=menu]")) return;
+        observer.disconnect();
+        const pressed = there();
+        pressed.click();
+        done(pressed.textContent);
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+  }, at);
+  change();
+  return page.evaluate(() => window.pressed);
+};
 /** Presses this button right after Hive's answer with this text, before the studio has drawn what is in it. */
 async function pressesLate(page, button, text, change) {
   await button.evaluate((button, text) => {
     const { fetch } = window;
     let newest = 0;
+    let follows;
+    window.followed = new Promise(done => { follows = done; });
     window.clicked = new Promise(done => {
       window.fetch = async (...request) => {
         const number = String(request[0]).endsWith("/snapshot") && ++newest;
@@ -195,6 +204,7 @@ async function pressesLate(page, button, text, change) {
         const json = response.json.bind(response);
         response.json = async () => {
           const answer = await json();
+          if (number) follows();
           // The studio leaves an answer out when it has asked again since.
           if (number === newest && JSON.stringify(answer).includes(text)) queueMicrotask(async () => {
             window.fetch = fetch;
@@ -208,6 +218,8 @@ async function pressesLate(page, button, text, change) {
       };
     });
   }, text);
+  // By then no request from before is still on its way.
+  await page.evaluate(() => window.followed);
   change();
   assert.equal(await page.evaluate(() => window.clicked), false, "the click did not come in between");
 }
@@ -937,7 +949,7 @@ const checks = {
     await ends(() => page.getByRole("button", { name: "Rollback..." }).first().click(), "Rollback Checkpoint", {
       "a new folder": patch({ worktreePath: "/work/last" }),
       "another scope": () => one.checkpoint("t-1", { id: "c-0", ordinalWithinScope: 0, scopeId: "s-2", status: "ready", files: [{ path: "file-0.ts" }] }),
-      "other files": () => one.checkpoint("t-1", { id: "c-0", ordinalWithinScope: 0, scopeId: "s-1", status: "ready", files: [{ path: "other.ts" }] })
+      "other files": () => one.checkpoint("t-1", { id: "c-0", ordinalWithinScope: 0, scopeId: "s-2", status: "ready", files: [{ path: "other.ts" }] })
     });
     await view(page, "Terminals");
     await ends(() => page.getByRole("button", { name: "Clear", exact: true }).last().click(), "Clear terminal", {
@@ -1074,9 +1086,7 @@ const checks = {
     }, at);
     await page.getByRole("menu").waitFor();
     await turns(page);
-    const pressed = clickAsItCloses(page, at);
-    one.patch("t-2", { title: "Renamed" });
-    assert.equal(await pressed, "");
+    assert.equal(await clickAsItCloses(page, at, () => one.patch("t-2", { title: "Renamed" })), "");
     await turns(page);
     assert.deepEqual(one.commands("runtime-request.respond"), []);
     // After a menu that was closed by hand the button works at once.
@@ -1090,7 +1100,7 @@ const checks = {
   }),
 
   "a long press opens the menu of what is there when it ends": run => withStudio(run, [{
-    name: "one", projects: [project("p-main", "main")],
+    name: "one", projects: [project("p-main", "main"), project("p-side", "side")],
     threads: [thread("t-1", "First", { status: "running", activeRunId: "run-1" }), thread("t-2", "Other")]
   }], async (page, one) => {
     const drawer = page.locator(".mob-drawer-backdrop");
@@ -1101,8 +1111,8 @@ const checks = {
       const { setTimeout } = window;
       window.setTimeout = (run, ms, ...more) => ms === 520 ? (window.pressEnds = run, 0) : setTimeout(run, ms, ...more);
     });
-    const press = async (name, change) => {
-      await drawer.locator(".roster-row", { hasText: name }).evaluate(el => {
+    const press = async (place, change) => {
+      await place.evaluate(el => {
         const touch = new Touch({ identifier: 1, target: el, clientX: 90, clientY: 300 });
         el.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, cancelable: true, touches: [touch], changedTouches: [touch] }));
       });
@@ -1116,22 +1126,32 @@ const checks = {
         window.cover = changes.flatMap(change => [...change.addedNodes]).find(node => node.className === "rfs-ctx-cover") ?? window.cover;
       }).observe(document.body, { childList: true, subtree: true });
     });
-    await press("First", () => one.patch("t-1", { title: "Renamed", activeRunId: "run-2" }));
+    const inDrawer = name => drawer.locator(".roster-row", { hasText: name });
+    await press(inDrawer("First"), () => one.patch("t-1", { title: "Renamed", activeRunId: "run-2" }));
     assert.equal(await menu.getAttribute("aria-label"), "Renamed · main");
     // A tap that is on its way when the menu closes stays in the drawer, and presses nothing there.
     await turns(page);
     const { x, y, width, height } = await page.getByRole("menuitem", { name: "Target on Floor" }).boundingBox();
-    const pressed = clickAsItCloses(page, [x + width / 2, y + height / 2]);
-    one.patch("t-1", { activeRunId: "run-3" });
-    assert.equal(await pressed, "");
+    const at = [x + width / 2, y + height / 2];
+    assert.equal(await clickAsItCloses(page, at, () => one.patch("t-1", { activeRunId: "run-3" })), "");
     // The next menu opens above the place that still takes clicks.
     await page.evaluate(() => document.querySelector("dialog[open]").append(window.cover.cloneNode()));
-    await press("Renamed", () => one.patch("t-1", { title: "Last" }));
+    await press(inDrawer("Renamed"), () => one.patch("t-1", { title: "Last" }));
     await page.getByRole("menuitem", { name: "Delete Thread..." }).click();
     await page.locator("dialog[open]").getByText('DELETE THREAD "LAST"?').waitFor();
     await page.locator("dialog[open]").getByRole("button", { name: "Cancel" }).click();
-    await press("Other", () => one.change({ kind: "thread.removed", threadId: "t-2" }));
+    await press(inDrawer("Other"), () => one.change({ kind: "thread.removed", threadId: "t-2" }));
     assert.equal(await menu.count(), 0, "a menu for a thread that is gone");
+    // The same for a floor.
+    await page.keyboard.press("Escape");
+    await gone(drawer);
+    const floor = name => page.locator(".hq-suite-card", { hasText: name });
+    await press(floor("side"), () => one.change({ kind: "project.updated", project: project("p-side", "beside") }));
+    assert.match(await menu.getAttribute("aria-label"), /beside/);
+    await page.keyboard.press("Escape");
+    await gone(menu);
+    await press(floor("beside"), () => one.change({ kind: "project.removed", projectId: "p-side" }));
+    assert.equal(await menu.count(), 0, "a menu for a floor that is gone");
   }, { width: 390 }),
 
   "a corrected fact does not come back with its old text": run => withStudio(run, [{
@@ -1142,7 +1162,7 @@ const checks = {
     // Every search here is a slow one, which looked before the correction.
     hive.found = [middle];
     const note = page.locator(".breaker-row", { hasText: "Middle note" });
-    const listed = text => page.waitForFunction(text => document.querySelector(".stage-main").textContent.includes(text), text);
+    const listed = (text, limit) => page.waitForFunction(text => document.querySelector(".stage-main").textContent.includes(text), text, limit);
     await view(page, "memory");
     await page.getByLabel("Search shared facts").fill("Middle");
     await note.getByText("Middle note", { exact: true }).waitFor();
@@ -1168,13 +1188,24 @@ const checks = {
     hive.found = [{ ...middle, text: "Middle note, last", updatedAt: 30 }];
     await search.fill("Middle");
     await listed("Middle note, last");
+    // At once, without news from Hive,
+    hive.held = [];
+    while (!hive.held.length) await page.waitForTimeout(50);
     await search.fill("");
     await page.getByText("Newest note", { exact: true }).waitFor();
+    assert.match(await note.textContent(), /Middle note, last/);
+    // and also with the next news.
+    const news = hive.held;
+    delete hive.held;
+    for (const route of news) answerAsHive(route, hive);
     await synced(page);
     assert.match(await note.textContent(), /Middle note, last/);
-    // After a new start only this Hive counts, also when its database is an older one.
-    await page.getByRole("button", { name: "Sync", exact: true }).click();
-    await listed(corrected.text);
+    // When Hive was away only the new one counts, also with an older database.
+    hive.away = true;
+    await page.getByText(/Hive stopped answering/).first().waitFor();
+    delete hive.away;
+    // The studio looks for it again after three seconds.
+    await listed(corrected.text, { timeout: 20000 });
   }, { settings: { syncHive: true }, hive: sampleHive() }),
 
   "a title and rules that are being typed stay": run => withStudio(run, [{
