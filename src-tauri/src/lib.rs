@@ -684,7 +684,7 @@ struct SavedWindowGeometry {
 #[cfg(desktop)]
 impl SavedWindowGeometry {
     /// What to save for a window that is `self` now and was saved as `last`. A maximized window
-    /// keeps the size it returns to, on the screen it is on.
+    /// keeps the size it returns to, on the screen it is on and no larger than that.
     fn after(self, last: Option<Self>) -> Self {
         let Some(last) = last.filter(|_| self.maximized) else {
             return self;
@@ -695,11 +695,18 @@ impl SavedWindowGeometry {
         );
         let same_screen = (self.x..self.x + self.width as i32).contains(&x)
             && (self.y..self.y + self.height as i32).contains(&y);
+        if same_screen {
+            return Self {
+                maximized: true,
+                ..last
+            };
+        }
         Self {
-            x: if same_screen { last.x } else { self.x + 48 },
-            y: if same_screen { last.y } else { self.y + 48 },
+            x: self.x + 48,
+            y: self.y + 48,
+            width: last.width.min(self.width.saturating_sub(96)),
+            height: last.height.min(self.height.saturating_sub(96)),
             maximized: true,
-            ..last
         }
     }
 }
@@ -1045,6 +1052,10 @@ mod tests {
         // Moved to a second screen while maximized: it opens there again.
         let second = at(1912, -8, 2560, 1369, true);
         assert_eq!(second.after(Some(normal)), at(1960, 40, 1280, 800, true));
+        // A smaller screen: the middle of the window has to be on it, or it opens elsewhere.
+        let large = at(300, 100, 3000, 1800, false);
+        let small = at(3832, -8, 1296, 1009, true);
+        assert_eq!(small.after(Some(large)), at(3880, 40, 1200, 913, true));
     }
 
     #[test]
