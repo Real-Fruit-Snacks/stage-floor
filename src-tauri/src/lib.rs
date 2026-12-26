@@ -672,13 +672,36 @@ fn stop_managed_backends() -> DesktopBackendStatus {
 }
 
 #[cfg(desktop)]
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct SavedWindowGeometry {
     x: i32,
     y: i32,
     width: u32,
     height: u32,
     maximized: bool,
+}
+
+#[cfg(desktop)]
+impl SavedWindowGeometry {
+    /// What to save for a window that is `self` now and was saved as `last`. A maximized window
+    /// keeps the size it returns to, on the screen it is on.
+    fn after(self, last: Option<Self>) -> Self {
+        let Some(last) = last.filter(|_| self.maximized) else {
+            return self;
+        };
+        let (x, y) = (
+            last.x + last.width as i32 / 2,
+            last.y + last.height as i32 / 2,
+        );
+        let same_screen = (self.x..self.x + self.width as i32).contains(&x)
+            && (self.y..self.y + self.height as i32).contains(&y);
+        Self {
+            x: if same_screen { last.x } else { self.x + 48 },
+            y: if same_screen { last.y } else { self.y + 48 },
+            maximized: true,
+            ..last
+        }
+    }
 }
 
 #[cfg(desktop)]
@@ -694,6 +717,11 @@ fn window_state_path(app: &AppHandle) -> Option<PathBuf> {
     let dir = app.path().app_data_dir().ok()?;
     let _ = std::fs::create_dir_all(&dir);
     Some(dir.join("window-state.json"))
+}
+
+#[cfg(desktop)]
+fn read_window_geometry(path: &Path) -> Option<SavedWindowGeometry> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
 #[cfg(desktop)]
@@ -723,10 +751,10 @@ fn save_window_geometry(window: &tauri::WebviewWindow) {
         height: size.height,
         maximized,
     };
-    if let Ok(json) = serde_json::to_string_pretty(&geom) {
-        // Closing the window saves at once and may meet a delayed save.
-        static WRITING: Mutex<()> = Mutex::new(());
-        let _guard = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    // Closing the window saves at once and may meet a delayed save.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _guard = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Ok(json) = serde_json::to_string_pretty(&geom.after(read_window_geometry(&path))) {
         let _ = std::fs::write(path, json);
     }
 }
@@ -748,13 +776,7 @@ fn debounce<T: Send + 'static>(quiet: Duration, action: impl Fn(T) + Send + 'sta
 
 #[cfg(desktop)]
 fn restore_window_geometry(app: &AppHandle) {
-    let Some(path) = window_state_path(app) else {
-        return;
-    };
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return;
-    };
-    let Ok(geom) = serde_json::from_str::<SavedWindowGeometry>(&raw) else {
+    let Some(geom) = window_state_path(app).and_then(|path| read_window_geometry(&path)) else {
         return;
     };
     let Some(win) = app.get_webview_window("main") else {
@@ -1002,6 +1024,27 @@ mod tests {
             assert_eq!(results.recv_timeout(wait), Ok(last));
         }
         assert!(results.recv_timeout(Duration::from_millis(400)).is_err());
+    }
+
+    #[test]
+    fn a_maximized_window_keeps_the_size_it_returns_to() {
+        let at = |x, y, width, height, maximized| SavedWindowGeometry {
+            x,
+            y,
+            width,
+            height,
+            maximized,
+        };
+        let normal = at(200, 120, 1280, 800, false);
+        let full = at(-8, -8, 1920, 1009, true);
+        let kept = at(200, 120, 1280, 800, true);
+        assert_eq!(full.clone().after(Some(normal.clone())), kept);
+        assert_eq!(full.clone().after(Some(kept.clone())), kept);
+        assert_eq!(normal.clone().after(Some(kept)), normal);
+        assert_eq!(full.clone().after(None), full);
+        // Moved to a second screen while maximized: it opens there again.
+        let second = at(1912, -8, 2560, 1369, true);
+        assert_eq!(second.after(Some(normal)), at(1960, 40, 1280, 800, true));
     }
 
     #[test]
