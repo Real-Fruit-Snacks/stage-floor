@@ -4,8 +4,9 @@ All notable changes to `stage-floor` are documented in this file.
 
 ## Unreleased
 
-- Typing and thread updates redraw only the parts of the studio that changed. In a room with a long conversation, typing one letter used to redraw 112 parts of the page and now redraws 8.
-- An open context menu keeps the keyboard focus when an update arrives.
+- Typing and thread updates redraw only the parts of the studio that changed. With 60 threads in six projects, typing one letter in a room used to redraw 121 parts of the page and now redraws 8. With a conversation of 40 messages open beside the room it was 243 and is also 8.
+- An open context menu keeps the keyboard focus on the item it has reached when an update arrives.
+- With reduced motion, the glow at a desk ends on time and the sky follows the hour, also when nothing else changes.
 - The Windows app keeps its normal window size when you close it maximized.
 - A note about a changed tier policy now reaches Hive.
 - The guide loads its light sky only when you switch to the light theme.
