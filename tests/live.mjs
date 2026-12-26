@@ -643,6 +643,22 @@ const checks = {
     assert.equal(await page.locator(".studio-canvas").count(), 0);
   }),
 
+  "an open room takes its new number and colours": browser => withStudio(browser, [{
+    name: "one", projects: [project("p-one", "one"), project("p-two", "two")], threads: [thread("t-1", "First", { projectId: "p-two" })]
+  }], async (page, one) => {
+    await row(page, "First").waitFor();
+    await openRoom(page, "two");
+    const label = text => page.locator(".suite-bar .rfs-badge .k", { hasText: text }).first();
+    await label("F3").waitFor();
+    await turns(page);
+    const picture = () => page.locator(".studio-canvas").evaluate(canvas => canvas.toDataURL());
+    const before = await picture();
+    one.change({ kind: "project.removed", projectId: "p-one" });
+    await label("F2").waitFor();
+    await turns(page);
+    assert.notEqual(await picture(), before);
+  }),
+
   "a fact goes to the agent that the menu names": browser => withStudio(browser, [{
     name: "one", projects: [project("p-main", "main")], threads: [thread("t-1", "First"), thread("t-2", "Other")]
   }], async (page, one) => {
@@ -684,35 +700,41 @@ const checks = {
       await page.getByText(text, { exact: true }).click({ button: "right" });
       await menu.waitFor();
     };
-    /** Changes something in Hive while a menu is open, and says whether the menu is still there after that. */
-    const stays = async change => {
-      change();
-      for (let i = 0; i < 2; i++) await page.waitForResponse(response => response.url().endsWith("/snapshot"));
+    const closes = what => gone(menu).catch(() => assert.fail("the menu is still open: " + what));
+    /** Waits until the studio has used an answer that Hive gave after this. The third answer comes after the second one. */
+    const stays = async what => {
+      for (let i = 0; i < 3; i++) await page.waitForResponse(response => response.url().endsWith("/snapshot"));
       await turns(page);
-      return await menu.count() === 1;
+      assert.equal(await menu.count(), 1, "the menu closed: " + what);
     };
     const task = more => { hive.tasks = [{ ...hive.tasks[0], ...more }]; };
     await view(page, "Tasks");
     await open("Sample task");
     await page.getByRole("menuitem", { name: "Open First Thread" }).waitFor();
-    assert(await stays(() => task({ priority: "p0" })), "the menu closed for another priority");
-    assert(!await stays(() => task({ agentId: "t-2" })), "the menu names the owner before");
+    task({ priority: "p0" });
+    await stays("another priority");
+    task({ agentId: "t-2" });
+    await closes("another owner");
     await open("Sample task");
-    assert(!await stays(() => task({ archived: true })), "the menu of an archived task is open");
+    task({ archived: true });
+    await closes("an archived task");
     task({ archived: false });
     await open("Sample task");
-    assert(!await stays(() => { hive.tasks = []; }), "the menu of a removed task is open");
+    hive.tasks = [];
+    await closes("a removed task");
 
     await view(page, "memory");
     await open("Newest note");
-    assert(await stays(() => {}));
-    assert(!await stays(() => { hive.facts = hive.facts.slice(1); hive.newest = 1; }), "the menu of a removed fact is open");
+    await stays("a fact");
+    hive.facts = hive.facts.slice(1);
+    hive.newest = 1;
+    await closes("a removed fact");
     // Only the search finds an old one.
     const old = page.getByText("Oldest note", { exact: true });
     assert.equal(await old.count(), 0);
     await page.getByLabel("Search shared facts").fill("Oldest");
     await open("Oldest note");
-    assert(await stays(() => {}), "the menu of a found fact closed");
+    await stays("a found fact");
     await page.getByRole("menuitem", { name: "Delete Fact" }).click();
     await page.locator("dialog[open]").getByText("Remove “Oldest note” from Hive.").waitFor();
     hive.facts.push({ ...hive.facts.at(-1), id: "f-4", text: "Oldest of all" });
@@ -720,7 +742,8 @@ const checks = {
     await page.getByText("Oldest of all", { exact: true }).waitFor();
     await gone(old);
     await open("Oldest of all");
-    assert(!await stays(() => { hive.facts.pop(); }), "the menu of a found fact that was removed is open");
+    hive.facts.pop();
+    await closes("a found fact that was removed");
   }, {
     settings: { syncHive: true },
     hive: {
