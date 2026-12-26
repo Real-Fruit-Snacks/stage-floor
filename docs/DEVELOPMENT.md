@@ -22,6 +22,8 @@ pnpm exec playwright-core install --only-shell chromium
 pnpm test:layout
 ```
 
+`pnpm test:size` compares the build with the size limits in `tests/size.mjs`. Raise a limit only in the change that needs the room.
+
 To run the studio with local services, use `pnpm studio`. See [server addresses and configuration](USAGE.md#run-local-services). Run `pnpm studio --help` for launcher options. Use `pnpm hive:http` for the local HTTP API, `pnpm hive:mcp` for standard input and output, or `pnpm hive:configs` for client configuration examples.
 
 ## Windows x64

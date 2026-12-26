@@ -47,6 +47,9 @@ jobs:
       - name: Production build
         run: pnpm build
 
+      - name: Check the size of the web build
+        run: pnpm test:size
+
       - name: Verify studio and guide layout
         run: |
           pnpm exec playwright-core install --with-deps --only-shell chromium

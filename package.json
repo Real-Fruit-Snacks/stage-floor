@@ -17,6 +17,7 @@
     "lint": "eslint --max-warnings 0 .",
     "test": "node --test \"tests/*.test.ts\"",
     "test:layout": "node tests/layout.mjs",
+    "test:size": "node tests/size.mjs",
     "hive:http": "node server/hive-mcp/index.mjs --http",
     "hive:mcp": "node server/hive-mcp/index.mjs --stdio",
     "hive:configs": "node server/hive-mcp/index.mjs --print-configs",
