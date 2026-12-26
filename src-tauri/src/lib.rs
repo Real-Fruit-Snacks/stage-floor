@@ -1361,6 +1361,8 @@ mod tests {
             window.0.into_inner()
         };
         assert_eq!(opened(at(100, 90, 1000, 700)), (100, 90, 1000, 700, 1));
+        // One that is too wide moves as well.
+        assert_eq!(opened(at(-300, 60, 2100, 700)), (-8, 60, 1824, 700, 1));
         assert_eq!(
             opened(at(2400, 200, 2000, 1200)),
             (2400, 200, 2000, 1200, 2)
