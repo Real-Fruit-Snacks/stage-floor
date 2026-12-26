@@ -1,6 +1,12 @@
 # Reporting a security issue
 
-Report vulnerabilities privately through [GitHub Security Advisories](https://github.com/Real-Fruit-Snacks/stage-floor/security/advisories/new). Include the affected version, operating system and steps to reproduce with sample data. Keep real credentials, pairing links, screenshots of private work and database contents out of reports.
+Keep sensitive details private. Leave identifying information, logs and attachments out of public issues and pull requests.
+
+Open the affected repository’s **Security** tab and choose [**Report a vulnerability**](https://github.com/Real-Fruit-Snacks/stage-floor/security/advisories/new) if it’s available. Otherwise, [request a private contact](https://github.com/Real-Fruit-Snacks/.github/issues/new?template=contact.yml). That request is public, so leave out the details.
+
+Once you have a private channel, include the affected version, operating system and steps to reproduce with sample data. Keep real credentials, pairing links, screenshots of private work and database contents out of reports.
+
+Expect an acknowledgement within seven days. Once the issue is confirmed, the maintainer will explain the planned fix or mitigation.
 
 ## What stays on the device
 
