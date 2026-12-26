@@ -715,7 +715,36 @@ impl SavedWindowGeometry {
             maximized: true,
         }
     }
+
+    /// Where to open the window, and how large. Nothing when its title bar is on no screen.
+    /// It opens where it was, also when it hangs over an edge or covers several screens.
+    /// Only one that is larger than its screen gets smaller.
+    fn on(&self, screens: &[(Side, Side)]) -> Option<(i32, i32, u32, u32)> {
+        let width = self.width.clamp(720, 7680);
+        let height = self.height.clamp(520, 4320);
+        let inside = |at: i32, (start, room): Side| (start..start + room as i32).contains(&at);
+        let &(across, down) = screens.iter().find(|&&(across, down)| {
+            inside(self.x + width as i32 / 2, across) && inside(self.y + 40, down)
+        })?;
+        let open = |at: i32, size: u32, (start, room): Side, all: Vec<Side>| {
+            // Windows counts an invisible frame of a few pixels as part of the window.
+            let first = all.iter().map(|side| side.0).min().unwrap_or(start) - 16;
+            let last = all.iter().map(|side| side.0 + side.1 as i32).max();
+            if size <= room || at >= first && at + size as i32 <= last.unwrap_or(start) + 16 {
+                (at, size)
+            } else {
+                fit(at, size, start, room)
+            }
+        };
+        let (x, width) = open(self.x, width, across, screens.iter().map(|s| s.0).collect());
+        let (y, height) = open(self.y, height, down, screens.iter().map(|s| s.1).collect());
+        Some((x, y, width, height))
+    }
 }
+
+/// Where one side of a screen starts, and how long it is.
+#[cfg(desktop)]
+type Side = (i32, u32);
 
 /// Moves and shrinks one side of a window until it lies within the screen. One that fits stays as it is.
 #[cfg(desktop)]
@@ -806,33 +835,24 @@ fn restore_window_geometry(app: &AppHandle) {
     let Some(win) = app.get_webview_window("main") else {
         return;
     };
-    let width = geom.width.clamp(720, 7680);
-    let height = geom.height.clamp(520, 4320);
-
-    // Ensure saved coordinates overlap at least one currently attached monitor
-    let on_screen = win
+    let screens: Vec<_> = win
         .available_monitors()
-        .ok()
-        .map(|mons| {
-            mons.iter().any(|m| {
-                let mp = m.position();
-                let ms = m.size();
-                let cx = geom.x + (width as i32) / 2;
-                let cy = geom.y + 40;
-                cx >= mp.x
-                    && cx <= mp.x + (ms.width as i32)
-                    && cy >= mp.y
-                    && cy <= mp.y + (ms.height as i32)
-            })
+        .unwrap_or_default()
+        .iter()
+        .map(|screen| {
+            let area = screen.work_area();
+            (
+                (area.position.x, area.size.width),
+                (area.position.y, area.size.height),
+            )
         })
-        .unwrap_or(false);
-
-    if on_screen {
+        .collect();
+    if let Some((x, y, width, height)) = geom.on(&screens) {
         let _ = win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
             width, height,
         )));
         let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
-            geom.x, geom.y,
+            x, y,
         )));
     }
     if geom.maximized {
@@ -1093,6 +1113,46 @@ mod tests {
         );
         let snapped = at(-8, 0, 1296, 721, false);
         assert_eq!(lower.after(Some(snapped)), at(-8, 0, 1296, 721, true));
+    }
+
+    #[test]
+    fn a_window_larger_than_its_screen_opens_smaller() {
+        let at = |x, y, width, height| SavedWindowGeometry {
+            x,
+            y,
+            width,
+            height,
+            maximized: false,
+        };
+        let small = ((0, 1280), (0, 680));
+        let large = ((0, 1920), (0, 1040));
+        let second = ((1920, 2560), (0, 1400));
+        // Saved on a larger screen, or before the resolution was lowered.
+        let shrunk = Some((40, 40, 1184, 584));
+        assert_eq!(at(40, 40, 1800, 1000).on(&[small]), shrunk);
+        assert_eq!(at(40, 40, 1184, 584).on(&[small]), shrunk);
+        assert_eq!(
+            at(-300, 30, 1800, 600).on(&[small]),
+            Some((0, 30, 1184, 600))
+        );
+        assert_eq!(
+            at(1900, 10, 3000, 1300).on(&[second]),
+            Some((1920, 10, 2464, 1300))
+        );
+        // One that fits stays where it was left: beside the edge, at half the screen, or across two screens.
+        for (window, screens) in [
+            (at(1200, 300, 1000, 700), vec![large]),
+            (at(-8, 0, 976, 1032), vec![large]),
+            (at(-8, 0, 1936, 1032), vec![large]),
+            (at(300, 20, 3600, 900), vec![large, second]),
+            (at(2000, 100, 1280, 800), vec![large, second]),
+        ] {
+            let same = Some((window.x, window.y, window.width, window.height));
+            assert_eq!(window.on(&screens), same);
+        }
+        // The screen is gone.
+        assert_eq!(at(2000, 100, 1280, 800).on(&[large]), None);
+        assert_eq!(at(100, 100, 1280, 800).on(&[]), None);
     }
 
     #[test]
