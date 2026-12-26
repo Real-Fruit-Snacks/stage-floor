@@ -1340,11 +1340,13 @@ export function HiveMemoryView({
 
   const repoRules = projectRules[rulesRepo];
   const savedRulesText = repoRules ?? defaultRulesFor(rulesRepo);
-  const [rulesDraft, setRulesDraft] = useState<string>(savedRulesText);
-
-  useEffect(() => {
-    setRulesDraft(repoRules ?? defaultRulesFor(rulesRepo));
-  }, [rulesRepo, repoRules]);
+  const [rules, setRules] = useState({ repo: rulesRepo, text: savedRulesText, from: savedRulesText });
+  const nextRules = rules.repo === rulesRepo
+    ? follow(rules, savedRulesText)
+    : { repo: rulesRepo, text: savedRulesText, from: savedRulesText };
+  if (nextRules !== rules) setRules(nextRules);
+  const rulesChanged = nextRules.from !== savedRulesText;
+  const stillThere = useStillThere();
 
   useEffect(() => {
     if (activeRepo !== "all") {
@@ -1460,7 +1462,7 @@ export function HiveMemoryView({
       : [])
   ].join("\n");
 
-  const rulesDirty = rulesDraft !== savedRulesText;
+  const rulesDirty = rules.text !== savedRulesText;
 
   return (
     <div className="page-wrap two-col">
@@ -1724,8 +1726,10 @@ export function HiveMemoryView({
                 <button
                   type="button"
                   className="rfs-btn rfs-btn-steel"
-                  disabled={!rulesDirty}
-                  onClick={() => onSaveProjectRules(rulesRepo, rulesDraft)}
+                  disabled={!rulesDirty || rulesChanged}
+                  onClick={({ currentTarget: button }) => {
+                    if (stillThere(button) && !button.disabled) onSaveProjectRules(rulesRepo, rules.text);
+                  }}
                 >
                   <ActionLabel labels={["Saved", "Save Rules"]} current={rulesDirty} />
                 </button>
@@ -1738,11 +1742,24 @@ export function HiveMemoryView({
                 </button>
               </div>
             </div>
+            <div role="status" className="t-warn" style={{ fontSize: 11 }}>
+              {rulesChanged && (
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <span>Someone else has saved other rules for {rulesRepo}.</span>
+                  <button className="rfs-btn rfs-btn-outline" type="button" style={{ padding: "2px 7px", fontSize: 11 }} onClick={() => onSaveProjectRules(rulesRepo, rules.text)}>
+                    Use my rules
+                  </button>
+                  <button className="rfs-btn rfs-btn-outline" type="button" style={{ padding: "2px 7px", fontSize: 11 }} onClick={() => setRules({ repo: rulesRepo, text: savedRulesText, from: savedRulesText })}>
+                    Show the new rules
+                  </button>
+                </div>
+              )}
+            </div>
             <textarea
               className="rfs-input mono"
               aria-label={`Project rules for ${rulesRepo}`}
-              value={rulesDraft}
-              onChange={(e) => setRulesDraft(e.target.value)}
+              value={rules.text}
+              onChange={(e) => setRules({ ...rules, text: e.target.value })}
               rows={16}
               style={{
                 width: "100%",
