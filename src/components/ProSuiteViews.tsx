@@ -776,23 +776,39 @@ export function DirectorRoutingView({
   );
 }
 
-/** Edits the title of a task. Someone else can give it another title meanwhile, and that one is not lost by accident. */
-function TaskTitleForm({ task, onSave, onCancel }: { task: KanbanTask; onSave: (title: string) => void; onCancel: () => void }) {
-  const [draft, setDraft] = useState(task.title);
-  const [started, setStarted] = useState(task.title);
+/** A text that is being edited, and the saved one it began with. */
+interface Draft {
+  text: string;
+  from: string;
+}
+
+/** Someone else can save another text meanwhile. A draft that nobody has touched takes it, a changed one stays. */
+const follow = <T extends Draft>(draft: T, saved: string): T =>
+  draft.from !== saved && (draft.text === draft.from || draft.text === saved) ? { ...draft, text: saved, from: saved } : draft;
+
+/** Edits the title of a task. The draft lives in the board, because a card is made anew when it moves to another column. */
+function TaskTitleForm({ task, draft, onDraft, onSave, onCancel }: {
+  task: KanbanTask;
+  draft: Draft;
+  onDraft: (text: string) => void;
+  onSave: (title: string) => void;
+  onCancel: () => void;
+}) {
+  const field = useRef<HTMLInputElement>(null);
   const latest = useRef(task.title);
   const stillThere = useStillThere();
   useLayoutEffect(() => {
     latest.current = task.title;
   });
-  const changed = task.title !== started;
-  if (changed && (draft === started || draft === task.title)) {
-    setStarted(task.title);
-    setDraft(task.title);
-  }
+  const [untouched] = useState(draft.text === draft.from);
+  useLayoutEffect(() => {
+    // A card that has moved took the focus with it. It does not take it from another field.
+    if (untouched || document.activeElement === document.body) field.current?.focus();
+  }, [untouched]);
+  const changed = task.title !== draft.from;
   /** What was pressed belongs to the title that was on the screen. */
   const save = (control: Element) => {
-    if (stillThere(control) && latest.current === task.title && draft.trim()) onSave(draft.trim());
+    if (stillThere(control) && latest.current === task.title && draft.text.trim()) onSave(draft.text.trim());
   };
 
   return (
@@ -800,17 +816,17 @@ function TaskTitleForm({ task, onSave, onCancel }: { task: KanbanTask; onSave: (
       style={{ display: "grid", gap: 6 }}
       onSubmit={(e) => {
         e.preventDefault();
-        if (!draft.trim()) onCancel();
+        if (!draft.text.trim()) onCancel();
         else save(e.currentTarget);
       }}
     >
       <div className="row">
         <input
+          ref={field}
           className="rfs-input"
           style={{ flex: 1, padding: "4px 6px", fontSize: 12 }}
-          aria-label={`Edit task ${task.id}`} value={draft}
-          autoFocus
-          onChange={(e) => setDraft(e.target.value)}
+          aria-label={`Edit task ${task.id}`} value={draft.text}
+          onChange={(e) => onDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Escape") onCancel();
           }}
@@ -877,7 +893,12 @@ export function TasksKanbanView({
   const [draftPrio, setDraftPrio] = useState<"p0" | "p1" | "p2">("p1");
   const [draftRepo, setDraftRepo] = useState<string>(() => (activeRepo !== "all" ? activeRepo : allRepos[0] ?? "stage-floor"));
   const [showArchived, setShowArchived] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<(Draft & { id: string }) | null>(null);
+  const editedTask = editing && tasks.find((t) => t.id === editing.id);
+  if (editedTask) {
+    const next = follow(editing, editedTask.title);
+    if (next !== editing) setEditing(next);
+  }
   const [dragTaskId, setDragTaskId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<0 | 1 | 2 | null>(null);
 
@@ -1082,8 +1103,8 @@ export function TasksKanbanView({
                   const owner = t.agentId ? agents.find((a) => a.id === t.agentId) : undefined;
                   const taskRepo = t.repo ?? owner?.repo;
                   const repoTheme = taskRepo ? getRepoSuiteTheme(taskRepo, Math.max(0, allRepos.indexOf(taskRepo))) : null;
-                  const isEditing = editingId === t.id;
-                  const startEdit = () => setEditingId(t.id);
+                  const isEditing = editing?.id === t.id;
+                  const startEdit = () => setEditing({ id: t.id, text: t.title, from: t.title });
                   return (
                     <div
                       key={t.id}
@@ -1145,11 +1166,13 @@ export function TasksKanbanView({
                       {isEditing ? (
                         <TaskTitleForm
                           task={t}
+                          draft={editing}
+                          onDraft={(text) => setEditing({ ...editing, text })}
                           onSave={(title) => {
                             onEditTask(t.id, title);
-                            setEditingId(null);
+                            setEditing(null);
                           }}
-                          onCancel={() => setEditingId(null)}
+                          onCancel={() => setEditing(null)}
                         />
                       ) : (
                         <strong
