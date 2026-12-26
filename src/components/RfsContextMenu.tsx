@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { dropFocus, returnFocus, useStillThere } from "./focus";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { coverPlace, dropFocus, returnFocus, useStillThere } from "./focus";
 import { UiIcon, type UiIconName } from "./NavIcon";
 
 export type ContextMenuItem =
@@ -46,6 +46,12 @@ export function RfsContextMenu({
   const [pos, setPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
   /** Whether the person closed the menu, with Escape or a choice. */
   const dismissedRef = useRef(false);
+  /** Where the menu is, for as long as it has not been closed by hand. */
+  const placeRef = useRef<DOMRect | null>(null);
+  const close = useCallback(() => {
+    placeRef.current = null;
+    onClose();
+  }, [onClose]);
   const stillThere = useStillThere();
   const [isMobileSheet, setIsMobileSheet] = useState(
     () => typeof window !== "undefined" && window.innerWidth <= 720
@@ -69,6 +75,15 @@ export function RfsContextMenu({
     const left = Math.max(pad, Math.min(vw - w - pad, menu.x));
     const top = Math.max(pad, Math.min(vh - h - pad, menu.y));
     setPos({ left: Math.round(left), top: Math.round(top) });
+    // A sheet covers the whole page.
+    placeRef.current = isMobileSheet ? new DOMRect(0, 0, vw, vh) : new DOMRect(left, top, w, h);
+  }, [menu, isMobileSheet]);
+
+  useLayoutEffect(() => {
+    if (!menu) return;
+    return () => {
+      if (placeRef.current) coverPlace(placeRef.current);
+    };
   }, [menu]);
 
   // Once, when the menu opens. An update that arrives later leaves the focus on the item it has reached.
@@ -92,24 +107,24 @@ export function RfsContextMenu({
       if (isMobileSheet) return;
       const target = e.target as Node | null;
       if (target && ref.current?.contains(target)) return;
-      onClose();
+      close();
     };
     const onScroll = (e: Event) => {
       const target = e.target as Node | null;
       // Never dismiss when scrolling inside the overflowing menu/bottom-sheet itself
       if (target && ref.current?.contains(target)) return;
-      onClose();
+      close();
     };
     const onResize = () => {
-      if (!isMobileSheet) onClose();
+      if (!isMobileSheet) close();
     };
-    const onBlur = () => onClose();
+    const onBlur = () => close();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
         dismissedRef.current = true;
-        onClose();
+        close();
         return;
       }
       if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -134,7 +149,7 @@ export function RfsContextMenu({
       window.removeEventListener("resize", onResize);
       window.removeEventListener("blur", onBlur);
     };
-  }, [menu, isMobileSheet, onClose]);
+  }, [menu, isMobileSheet, close]);
 
   if (!menu) return null;
 
@@ -152,7 +167,7 @@ export function RfsContextMenu({
             e.preventDefault();
             e.stopPropagation();
             if (Date.now() - openedAtRef.current < 320) return;
-            onClose();
+            close();
           }}
         />
       )}
@@ -186,7 +201,7 @@ export function RfsContextMenu({
                 if (item.disabled || !stillThere(e.currentTarget)) return;
                 dismissedRef.current = true;
                 item.onSelect();
-                onClose();
+                close();
               }}
             >
               <span className="rfs-ctx-item-left">

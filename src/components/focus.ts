@@ -52,6 +52,15 @@ export function dropFocus() {
   restFocus();
 }
 
+/** Takes a click that is on its way to a menu which has just closed by itself, so that nothing behind it is pressed. */
+export function coverPlace({ left, top, width, height }: DOMRect) {
+  const cover = document.createElement("div");
+  // Below the next menu, which can open at the same place.
+  cover.style.cssText = `position:fixed;z-index:9999;left:${left}px;top:${top}px;width:${width}px;height:${height}px`;
+  document.body.append(cover);
+  window.setTimeout(() => cover.remove(), 500);
+}
+
 /** Closes a dialog. The browser gives the focus back to what had it, if that is still there. */
 export function closeDialog(dialog: HTMLDialogElement) {
   muteHeldKeys();
