@@ -64,8 +64,8 @@ export function ThreadPage({ studio, actions }: ViewProps) {
         body: `Resets ${selectedAgent.worktree} to "${ckpt.summary}". Uncommitted edits after this checkpoint will be discarded.`,
         confirmLabel: "Rollback Checkpoint",
         uses: ({ model, threads }) => [
-          ...fieldsOf(threads.checkpoints.find((now) => now.id === ckpt.id), "num", "summary"),
-          ...fieldsOf(model.allAgents.find((now) => now.id === selectedAgent.id), "worktree")
+          ...fieldsOf(threads.checkpoints.find((now) => now.id === ckpt.id), "num", "summary", "scopeId"),
+          ...fieldsOf(model.allAgents.find((now) => now.id === selectedAgent.id), "worktree", "cwd", "projectId")
         ],
         onConfirm: () => void getTransportForAgent(selectedAgent.id).rollbackCheckpoint(selectedAgent.id, ckpt.id)
       }),

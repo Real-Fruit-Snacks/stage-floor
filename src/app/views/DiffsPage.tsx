@@ -79,11 +79,14 @@ export function DiffsPage({ studio }: Pick<ViewProps, "studio">) {
       onRequestDropWorktree={() =>
         setDestructive({
           title: `DROP WORKTREE ${selectedAgent.worktree}?`,
-          body: `Permanently removes the isolated worktree directory for ${selectedAgent.name}. This cannot be undone.`,
+          body: `Permanently removes ${selectedAgent.cwd ?? "the isolated worktree directory"} for ${selectedAgent.name}. This cannot be undone.`,
           confirmLabel: "Drop Worktree",
           uses: ({ model }) => {
             const now = model.allAgents.find((a) => a.id === selectedAgent.id);
-            return [...fieldsOf(now, "name", "worktree"), model.isAgentLive(now)];
+            const project = model.allProjects.find((p) => p.id === selectedAgent.projectId);
+            return [
+              ...fieldsOf(now, "name", "worktree", "cwd", "projectId"), project?.workspaceRoot, model.isAgentLive(now)
+            ];
           },
           onConfirm: () => {
             const tr = getTransportForAgent(selectedAgent.id);
